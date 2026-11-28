@@ -256,15 +256,15 @@
           <div popover id="account-menu" data-menu role="menu">
             <template data-sn-if="menuAcc">
               <button type="button" role="menuitem" data-icon="user"
-                      data-sn-on-click="ancestor($el, '[popover]')?.hidePopover(); sidebarOpen = false; emit('identities-open', menuAcc.account_id)"
+                      data-sn-on-click="closePopover(); sidebarOpen = false; emit('identities-open', menuAcc.account_id)"
                       data-sn-text="m.mail_identities()"></button>
               <button type="button" role="menuitem" data-icon="pencil"
-                      data-sn-on-click="ancestor($el, '[popover]')?.hidePopover(); sidebarOpen = false; emit('account-edit', {acct: editAccount(menuAcc, identities), ui: accountUi('details')})"
+                      data-sn-on-click="closePopover(); sidebarOpen = false; emit('account-edit', {acct: editAccount(menuAcc, identities), ui: accountUi('details')})"
                       data-sn-text="m.mail_editAccountHeading()"></button>
               <hr>
               <button type="button" role="menuitem" data-icon="trash-2" data-tone="danger"
                       data-sn-let="{ acc: menuAcc }"
-                      data-sn-on-click="ancestor($el, '[popover]')?.hidePopover()"
+                      data-sn-on-click="closePopover()"
                       data-sn-delete="/email/account?account_id={acc.account_id}"
                       data-sn-confirm="m.mail_removeAccountConfirm({name: acc.display_name})"
                       data-sn-then="sidebarOpen = false; refresh(accounts); collapsed = collapsed.filter(id => id !== acc.account_id); cur.account_id === acc.account_id && emit('view-removed')"
