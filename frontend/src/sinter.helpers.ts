@@ -114,4 +114,4 @@ export {
 export { threadOfEmail } from './lib/thread.ts';
 
 // Focus and scroll targets for handlers (typed, no casts).
-export { elementIn, ancestor } from './lib/dom.ts';
+export { elementIn } from './lib/dom.ts';
