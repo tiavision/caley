@@ -31,11 +31,17 @@ const MAX_LINES = 3; // lines a title may take in a cell with room to spare
  * (a live update) keeps the counts, so the grid does not flash.
  * A newly shown month (other dates, or the first data) is fitted with `settled: false`, so the page can keep the
  * chips invisible until the last step instead of showing each one; a live update or a resize is fitted in view.
+ *
+ * Every step runs before the browser paints: the fit starts in an animation frame (or in the ResizeObserver's
+ * callback, also before the paint), each report is rendered by sinter in a microtask, and the next step measures
+ * the result at once (reading the layout forces it). So a new month's first frame shows it fitted: `settled: false`
+ * is never painted, unless sinter renders the month in an animation frame itself (a server event), for a frame.
  */
 export default class extends MonthFitComponent {
   #ro: ResizeObserver | null = null;
   #mql: MediaQueryList | null = null;
   #frame = 0;
+  #run = 0; // the current fit; a newer one (new events, a resize) makes an older one stop
   #size = '';
   #events = '';
   #counts: Record<string, number> = {};
@@ -74,7 +80,8 @@ export default class extends MonthFitComponent {
     this.#ro = new ResizeObserver(() => {
       const g = this.#grid();
       const size = `${g?.clientWidth}x${g?.clientHeight}`;
-      if (size !== this.#size) { this.#size = size; this.#schedule(); }
+      // fitted at once: the observer is called between layout and paint
+      if (size !== this.#size) { this.#size = size; this.#schedule(true); }
     });
     const grid = this.#grid();
     if (grid) this.#ro.observe(grid);
@@ -87,6 +94,7 @@ export default class extends MonthFitComponent {
     this.#ro?.disconnect();
     this.#mql?.removeEventListener('change', this.#onMedia);
     cancelAnimationFrame(this.#frame);
+    this.#run++;
   }
 
   #onMedia = () => this.#schedule();
@@ -120,15 +128,36 @@ export default class extends MonthFitComponent {
     if (hiding || Object.keys(flow).length) this.#report(this.#counts, this.#lines, flow);
   }
 
-  /** After sinter has rendered the last report and the browser has laid it out (two frames). */
-  #later(fn: () => void) {
+  /**
+   * The cells' first render without limits now (every chip, so the counts come from their heights), then the fit,
+   * in the next animation frame (before its paint) or `now` (called before a paint already).
+   */
+  #schedule(now = false) {
     cancelAnimationFrame(this.#frame);
-    this.#frame = requestAnimationFrame(() => { this.#frame = requestAnimationFrame(fn); });
+    const run = ++this.#run;
+    this.#report({});
+    if (now) void this.#fit(run);
+    else this.#frame = requestAnimationFrame(() => void this.#fit(run));
   }
 
-  #schedule() {
-    this.#report({});
-    this.#later(() => this.#measure());
+  /** Once sinter has rendered the last report: it renders in a microtask queued when the report was handled. */
+  async #rendered(run: number) {
+    await Promise.resolve();
+    await Promise.resolve();
+    return run === this.#run && this.root.isConnected;
+  }
+
+  /** Every step of one fit, each measuring what the last one rendered; it stops when a newer fit started. */
+  async #fit(run: number) {
+    if (!(await this.#rendered(run))) return;
+    this.#report(this.#measure());
+    if (!(await this.#check(run, MAX_PASSES))) return;
+    const lines = this.#grow();
+    if (lines) {
+      this.#report(this.#counts, lines);
+      if (!(await this.#check(run, MAX_PASSES))) return;
+    }
+    this.#done();
   }
 
   #cells() {
@@ -136,6 +165,7 @@ export default class extends MonthFitComponent {
     return grid ? [...grid.querySelectorAll<HTMLElement>('.month-cell')] : [];
   }
 
+  /** How many chips fit each cell that overflows, from the chips' heights. */
   #measure() {
     const counts: Record<string, number> = {};
     for (const cell of this.#cells()) {
@@ -149,8 +179,7 @@ export default class extends MonthFitComponent {
       while (n < chips.length && chips[n]!.getBoundingClientRect().bottom - top <= room) n++;
       counts[cell.dataset.date!] = n;
     }
-    this.#report(counts);
-    this.#later(() => this.#check(MAX_PASSES, true));
+    return counts;
   }
 
   /**
@@ -158,7 +187,7 @@ export default class extends MonthFitComponent {
    * takes all its lines (a title that needs fewer takes fewer), so the estimate errs towards fitting; #check
    * takes lines back from a cell that still overflows.
    */
-  #grow() {
+  #grow(): Record<string, number> | null {
     const lines: Record<string, number> = {};
     for (const cell of this.#cells()) {
       const date = cell.dataset.date!;
@@ -172,41 +201,37 @@ export default class extends MonthFitComponent {
       const n = Math.min(MAX_LINES, 1 + Math.floor(spare / (cut.length * lineH)));
       if (n > 1) lines[date] = n;
     }
-    if (!Object.keys(lines).length) return this.#done();
-    this.#report(this.#counts, lines);
-    this.#later(() => this.#check(MAX_PASSES, false));
+    return Object.keys(lines).length ? lines : null;
   }
 
   /**
-   * In every cell that still overflows: a line less for its titles, or else one chip fewer, until none overflows.
-   * `grow`: then give cells with room to spare more lines (once, after the chips' counts have settled).
+   * In every cell that still overflows: a line less for its titles, or else one chip fewer, until none overflows
+   * (at most `passes` corrections). False when a newer fit started meanwhile.
    */
-  #check(passes: number, grow: boolean) {
-    const counts = { ...this.#counts };
-    const lines = { ...this.#lines };
-    let changed = false;
-    for (const cell of this.#cells()) {
-      const box = cell.querySelector<HTMLElement>('.cell-events');
-      const more = box?.querySelector<HTMLElement>('.cell-more');
-      if (more) this.#moreH = more.offsetHeight;
-      if (!box || box.scrollHeight <= box.clientHeight + 0.5) continue;
-      const date = cell.dataset.date!;
-      if ((lines[date] ?? 1) > 1) {
-        lines[date] = lines[date]! - 1;
+  async #check(run: number, passes: number): Promise<boolean> {
+    for (; ;) {
+      if (!(await this.#rendered(run))) return false;
+      const counts = { ...this.#counts };
+      const lines = { ...this.#lines };
+      let changed = false;
+      for (const cell of this.#cells()) {
+        const box = cell.querySelector<HTMLElement>('.cell-events');
+        const more = box?.querySelector<HTMLElement>('.cell-more');
+        if (more) this.#moreH = more.offsetHeight;
+        if (!box || box.scrollHeight <= box.clientHeight + 0.5) continue;
+        const date = cell.dataset.date!;
+        if ((lines[date] ?? 1) > 1) {
+          lines[date] = lines[date]! - 1;
+          changed = true;
+          continue;
+        }
+        const shown = counts[date] ?? box.querySelectorAll('.event-trigger').length;
+        if (shown === 0) continue; // only the "+N" left: the cell is too small for even that
+        counts[date] = shown - 1;
         changed = true;
-        continue;
       }
-      const shown = counts[date] ?? box.querySelectorAll('.event-trigger').length;
-      if (shown === 0) continue; // only the "+N" left: the cell is too small for even that
-      counts[date] = shown - 1;
-      changed = true;
+      if (!changed || passes-- === 0) return true;
+      this.#report(counts, lines);
     }
-    if (!changed || passes === 0) {
-      if (grow) this.#grow();
-      else this.#done();
-      return;
-    }
-    this.#report(counts, lines);
-    this.#later(() => this.#check(passes - 1, grow));
   }
 }

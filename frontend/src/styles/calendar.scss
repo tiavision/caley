@@ -3,6 +3,8 @@
 // The page fills main: toolbar on top, the calendar scrolls in .pane below it.
 .cal { min-block-size: 0; }
 .month { block-size: 100%; }
+// The pane scrolls down only: a week or month sliding in (below) must not make it scroll sideways for a moment.
+.pane { overflow-x: hidden; }
 // The toolbar is one line at every width: the calendar below needs the height. Where it still runs short, the range
 // is the part that gives (cut with …), everything else keeps its size.
 .cal-toolbar {
@@ -164,10 +166,22 @@
   block-size: 100%;
   min-block-size: 0;
 }
-// A new month's grid (one per month, calendar/index.html) fades in, the old one gone at once: a short blink
-// rather than a jump, at every width (buttons, keys, swipes). Reduced motion keeps it: a fade does not move.
-.month-grid { animation: month-in 160ms ease-out; }
-@keyframes month-in { from { opacity: 0; } }
+// A new month's grid (one per month, calendar/index.html), and a new week's days, slide in from the side the step came
+// from (`data-step`: 1 forward, from the end; -1 back, from the start; 0, the page's first, not at all), the old ones
+// gone at once. They start half visible and a short way off, so the step reads as a move, not as the events vanishing
+// and coming back. Reduced motion: a short fade, which does not move.
+.month-view:not([data-step='0']) .month-grid,
+.week:not([data-step='0']) > .day {
+  animation: step-in 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.month-view[data-step='-1'] .month-grid,
+.week[data-step='-1'] > .day { --step-from: -1; }
+@keyframes step-in {
+  from { opacity: 0.4; translate: calc(var(--step-from, 1) * 1.5rem) 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes step-in { from { opacity: 0.6; } }
+}
 // Weekday names: each at the end of its column, right above the day numbers (cell padding 2px + the number's 2px = xs),
 // in the case the messages give ("Mo", "Di"); the grid's top rule is the only line under them.
 .month-view .dow {
@@ -358,17 +372,14 @@
 }
 
 // While <month-fit> fits a newly shown month (fit.settled false), its chips are laid out but invisible, so the cells
-// do not show each step (all chips, then "+N", then more lines); they fade in once the fit is done. A fallback
-// shows them after a second whatever happens, should the fit never report.
+// do not show each step (all chips, then "+N", then more lines). The fit runs before the browser paints
+// (month-fit.ts), so this is normally never seen; a fallback shows them after a second whatever happens, should the
+// fit never report.
 .month-grid.fitting .cell-events :is(.chips, .cell-more) {
   visibility: hidden;
   animation: fit-fallback 0s 1s forwards;
 }
-.month-grid:not(.fitting) .cell-events .chips {
-  animation: fit-in 120ms ease-out;
-}
 @keyframes fit-fallback { to { visibility: visible; } }
-@keyframes fit-in { from { opacity: 0; } }
 // A title takes --lines lines (1 unless <month-fit> found room to spare in its cell, up to 3), cut with an ellipsis:
 // a busy day keeps one line per event, a quiet day shows its long titles. Words break with hyphens in the page's
 // language, and anywhere when a word is still too long for a narrow cell. The whole title is the chip's tooltip, in
