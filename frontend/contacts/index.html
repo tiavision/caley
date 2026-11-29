@@ -27,7 +27,7 @@
     <sn-event name="contacts_refetch" resource="contacts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="addressbooks" op="refresh"></sn-event>
   </sn-sync>
-  <main data-tm-gutter data-sn-on-contact-saved="sel = $event.detail; openDialog('contact-detail')">
+  <main data-tm-gutter data-tm-surface="wash" data-sn-on-contact-saved="sel = $event.detail; openDialog('contact-detail')">
     <div data-tm-density="compact"
          data-sn-let="{
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
@@ -88,7 +88,7 @@
             <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 10rem">
               <template data-sn-for="c in g.items" data-sn-key="contactKey(c)">
                 <article data-tm-layout="stack" data-tm-gap="xs" data-tm-align="center">
-                  <span data-tm-avatar>
+                  <span data-tm-avatar data-sn-attr="{'data-tm-seed': contactSeed(c)}">
                     <template data-sn-if="c.has_photo"><img alt="" loading="lazy" decoding="async" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
                     <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
                   </span>
@@ -137,7 +137,7 @@
         </header>
 
         <template data-sn-if="c">
-          <span data-tm-avatar data-tm-self="center" style="--tm-avatar-size: 4rem">
+          <span data-tm-avatar data-tm-self="center" style="--tm-avatar-size: 4rem" data-sn-attr="{'data-tm-seed': contactSeed(c)}">
             <template data-sn-if="c.has_photo"><img alt="" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
             <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
           </span>

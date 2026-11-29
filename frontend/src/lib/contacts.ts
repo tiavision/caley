@@ -60,6 +60,13 @@ export function addressbookName(addressbooks: readonly AddressbookJson[], c: Con
   return addressbooks.find((ab) => ab.account_id === c.account_id && ab.href === c.addressbook_href)?.name ?? '';
 }
 
+/** The avatar's colour, temper's `data-tm-seed` (0–11): from a hash of the name, so a person keeps their colour. */
+export function contactSeed(c: ContactJson): string {
+  let h = 0;
+  for (const ch of c.fn_name) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  return String(h % 12);
+}
+
 /** Avatar letter. */
 export function contactInitial(c: ContactJson): string {
   return (c.fn_name[0] ?? '?').toUpperCase();

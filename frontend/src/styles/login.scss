@@ -1,5 +1,5 @@
-// Login page (index.html): the language picker in the corner, then a column centered in the rest of the screen:
-// the logo and the app's name over the sign-in card.
+// Login page (index.html): the language picker in the corner, then the front door centered in the rest of the
+// screen: the brand, the tagline (temper's display type), the sign-in button and what Caley does.
 
 body:has(> main.login) {
   display: grid;
@@ -10,22 +10,20 @@ body:has(> main.login) {
 main.login {
   align-content: center;
   // A little above the middle: the eye reads the optical center higher than the geometric one.
-  padding-block-end: 12dvh;
+  padding-block-end: 8dvh;
 }
 
-.login-brand {
-  align-items: center;
-  text-align: center;
+.login-brand h1 {
+  font-size: var(--tm-text-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
 
-  img {
-    inline-size: 4.5rem;
-    block-size: 4.5rem;
-  }
+.login-actions {
+  inline-size: min(100%, 20rem);
+}
 
-  h1 {
-    font-size: calc(var(--tm-text-xl) * 1.6);
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    line-height: 1.1;
-  }
+.login-features {
+  inline-size: 100%;
+  text-align: start;
 }
