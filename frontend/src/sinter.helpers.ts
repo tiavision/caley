@@ -19,6 +19,9 @@ export {
 
 export { contactShare, eventShare } from './lib/share.ts';
 
+// files dragged onto the page from the desktop (compose, the calendar)
+export { hasFiles, droppedFiles, droppedIcs } from './lib/dropped-files.ts';
+
 // the words of sinter-alloy's components (their `text` prop)
 export { rangeText, sortableText } from './lib/alloy-text.ts';
 

@@ -26,8 +26,11 @@
     <sn-resource name="pendingCompose" call="mail.pendingCompose()" when="pending && !!$meta.identities.loadedAt"
                  then="$result && (compose = sharedDraft($result, identities)); $result && openDialog('email-compose')"></sn-resource>
     <slot></slot>
+    <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
-            data-sn-on-close="composeError = ''; sending = false; edited = false">
+            data-sn-on-close="composeError = ''; sending = false; edited = false"
+            data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
+            data-sn-on-drop="compose && hasFiles($event) && $event.preventDefault(); compose && hasFiles($event) && (edited = true); compose && (compose.files = [...compose.files, ...droppedFiles($event)])">
       <template data-sn-if="compose">
         <div class="compose-inner" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
              data-sn-on-input="edited = true" data-sn-on-change="edited = true"

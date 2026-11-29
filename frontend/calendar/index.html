@@ -57,14 +57,19 @@
     <sn-event name="event_removed" resource="monthDays" op="refresh"></sn-event>
     <sn-event name="event_removed" resource="monthGrid" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="calendars" op="refresh"></sn-event>
+    <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="monthGrid" op="refresh"></sn-event>
   </sn-sync>
   <main data-tm-layout="stack" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-calendar-chosen="defaultCal = $event.detail">
     <div data-tm-layout="stack" data-tm-density="compact" data-tm-grow data-sn-let="{ today: todayIso($now) }">
+      <!-- an .ics file dropped on the calendar (from the desktop) opens the import, into the remembered calendar -->
+      <import-dialog data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar); refresh(weekDays, monthGrid, monthDays)">
       <event-form data-sn-on-event-saved="refresh(weekDays, monthGrid, monthDays)"
                   data-sn-on-event-deleted="refresh(weekDays, monthGrid, monthDays)">
         <div class="cal" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm" data-tm-grow role="application"
+             data-sn-on-dragover="hasFiles($event) && $event.preventDefault()"
+             data-sn-on-drop="hasFiles($event) && $event.preventDefault(); droppedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, droppedIcs($event), null))"
              data-sn-on-touchstart="tx = $event.touches[0].clientX; ty = $event.touches[0].clientY"
              data-sn-on-touchend="swipeStep(tx, ty, $event, view) && view === 'week' && (weekStart = addDays(weekStart, swipeStep(tx, ty, $event, view))); swipeStep(tx, ty, $event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, swipeStep(tx, ty, $event, view)))">
           <!-- One line at every width (the calendar needs the height): menu and range (the page's heading, it opens the
@@ -344,6 +349,7 @@
                                        loading: $meta.threadNodes.loading || $meta.threadEventGroups.loading }"
                        data-sn-on-event-open="detail = $event.detail; openDialog('event-detail')"></thread-dialog>
       </event-form>
+      </import-dialog>
     </div>
   </main>
   <script type="module" src="/src/main/calendar.ts"></script>

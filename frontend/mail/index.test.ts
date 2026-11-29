@@ -638,6 +638,20 @@ test('reply opens the compose dialog with the quoted message, and sends it', asy
   expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(false);
 });
 
+test('files dropped on the compose dialog are attached', async () => {
+  const { root, settle } = await show();
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
+  root.querySelector('#email-compose .compose-body')!.dispatchEvent(drop);
+  await settle();
+  expect(drop.defaultPrevented).toBe(true);
+  expect([...root.querySelectorAll('#email-compose .compose-attachments li')].map((li) => li.textContent!.trim())).toEqual([expect.stringContaining('notes.txt')]);
+});
+
 test('the forward preview loads no remote image of a decrypted message (the consent given in the reader is not carried over); those of a plain message go through the proxy', async () => {
   htmlBody = '<p>Secret</p><img src="https://img.example/a.png" alt="logo">';
   for (const enc of [true, false]) {

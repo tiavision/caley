@@ -42,7 +42,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
-    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
+    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true }], addressbooks: [] }] },
     'GET /api/events': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
       const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
@@ -58,6 +58,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
+    ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
   };
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream },
@@ -128,6 +129,23 @@ test('the month view shows the month grid, and is remembered across reloads', as
   expect(range(second.root)).toBe('November 2026');
   expect(second.root.querySelectorAll('.month-cell')).toHaveLength(42);
   expect(second.root.querySelector<HTMLInputElement>('input[name=cal-view]:checked')!.value).toBe('month');
+});
+
+test('an .ics file dropped on the calendar opens the import with it; another file is not taken', async () => {
+  const { root, settle } = await show();
+  const drop = (file: File) => {
+    const e = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+    root.querySelector('.cal .week')!.dispatchEvent(e);
+    return e;
+  };
+  drop(new File(['x'], 'photo.png', { type: 'image/png' }));
+  await settle();
+  expect(root.querySelector<HTMLDialogElement>('#import-ics')!.open).toBe(false);
+  expect(drop(new File(['BEGIN:VCALENDAR'], 'party.ics', { type: 'text/calendar' })).defaultPrevented).toBe(true);
+  await settle();
+  expect(root.querySelector<HTMLDialogElement>('#import-ics')!.open).toBe(true);
+  expect(root.querySelector('#import-ics')!.textContent).toContain('party.ics');
 });
 
 test('a first visit starts in the week view', async () => {
