@@ -3,14 +3,14 @@
   <head>
     <app-head></app-head>
   </head>
-  <body data-sn-state="{ error: '', saving: false }">
+  <body data-tm-surface="wash" data-sn-state="{ error: '', saving: false }">
     <!-- Signed out, /api/user answers 401, which src/sinter.config.ts turns into `null` on this page. Signed in, the
          server redirects `/` before this page is sent; on the Vite dev server, which cannot, `then` goes to the calendar. -->
     <sn-resource name="user" src="/user"
                  then="$result && navigate(pagePath('/calendar/'), { replace: true })"></sn-resource>
     <sn-resource name="authConfig" src="/auth/config"></sn-resource>
 
-    <!-- The language picker in the page's corner; the column below is the logo, the name and the sign-in card. -->
+    <!-- The language picker in the page's corner; the front door below. -->
     <header class="login-lang" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-justify="end" data-tm-pad="md">
       <span data-tm-icon="globe" data-tm-muted></span>
       <!-- each language is its own page: choosing one goes there (src/islands/common.ts) -->
@@ -20,16 +20,20 @@
       </select>
     </header>
 
-    <main class="login" data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 24rem"
+    <!-- The front door (temper's expressive.css): the brand, the tagline as the one display line, the sign-in button,
+         and what Caley does; the wash on <body> colours the top of the page. -->
+    <main class="login" data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 44rem"
           data-sn-let="{ ready: ($meta.user.loadedAt || $meta.user.error) && !user && ($meta.authConfig.loadedAt || $meta.authConfig.error) }">
-      <div data-tm-layout="stack" data-tm-gap="xl">
-        <div class="login-brand" data-tm-layout="stack" data-tm-gap="sm">
-          <img src="/icons/favicon-128x128.png" alt="" width="72" height="72">
-          <h1 data-sn-text="m.app_brand()"></h1>
-          <p data-tm-muted data-sn-text="m.login_tagline()"></p>
+      <div data-tm-hero data-tm-pad="none" data-tm-layout="stack" data-tm-gap="xl" data-tm-align="center">
+        <div data-tm-layout="stack" data-tm-gap="lg" data-tm-align="center">
+          <div class="login-brand" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-justify="center">
+            <img src="/icons/favicon-128x128.png" alt="" width="40" height="40">
+            <h1 data-sn-text="m.app_brand()"></h1>
+          </div>
+          <p data-tm-display="xl" data-sn-text="m.login_tagline()"></p>
         </div>
 
-        <article data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="lg">
+        <div class="login-actions" data-tm-layout="stack" data-tm-gap="md">
           <template data-sn-if="ready">
             <!-- The demo (DEMO_MODE) signs in without credentials, as its fixed user (backend/src/local_auth.rs). -->
             <template data-sn-if="authConfig.demo_mode">
@@ -41,18 +45,37 @@
                 <template data-sn-if="error">
                   <p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="error"></p>
                 </template>
-                <button type="submit" data-sn-attr="{disabled: saving, 'aria-busy': saving ? 'true' : null}" data-sn-text="m.login_demo()"></button>
+                <button type="submit" data-tm-size="lg" data-sn-attr="{disabled: saving, 'aria-busy': saving ? 'true' : null}" data-sn-text="m.login_demo()"></button>
               </form>
             </template>
 
             <template data-sn-if="authConfig.oidc_enabled">
-              <a href="/auth/oidc" role="button" data-sn-text="m.login_oidc_button()"></a>
+              <a href="/auth/oidc" role="button" data-tm-size="lg" data-sn-text="m.login_oidc_button()"></a>
             </template>
           </template>
           <template data-sn-else>
             <p aria-busy="true" data-sn-text="m.nav_loading()"></p>
           </template>
-        </article>
+        </div>
+
+        <ul class="login-features" role="list" data-tm-layout="grid" data-tm-gap="lg" style="--tm-min: 9.5rem">
+          <li data-tm-layout="stack" data-tm-gap="xs">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"><span data-tm-icon="mail" data-tm-tone="accent" aria-hidden="true"></span><strong data-sn-text="m.login_feature_mail()"></strong></div>
+            <small data-tm-muted data-sn-text="m.login_feature_mailText()"></small>
+          </li>
+          <li data-tm-layout="stack" data-tm-gap="xs">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"><span data-tm-icon="calendar" data-tm-tone="accent" aria-hidden="true"></span><strong data-sn-text="m.login_feature_calendar()"></strong></div>
+            <small data-tm-muted data-sn-text="m.login_feature_calendarText()"></small>
+          </li>
+          <li data-tm-layout="stack" data-tm-gap="xs">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"><span data-tm-icon="users" data-tm-tone="accent" aria-hidden="true"></span><strong data-sn-text="m.login_feature_contacts()"></strong></div>
+            <small data-tm-muted data-sn-text="m.login_feature_contactsText()"></small>
+          </li>
+          <li data-tm-layout="stack" data-tm-gap="xs">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"><span data-tm-icon="lock" data-tm-tone="accent" aria-hidden="true"></span><strong data-sn-text="m.login_feature_pgp()"></strong></div>
+            <small data-tm-muted data-sn-text="m.login_feature_pgpText()"></small>
+          </li>
+        </ul>
       </div>
     </main>
     <script type="module" src="/src/main/login.ts"></script>

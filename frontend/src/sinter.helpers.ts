@@ -33,6 +33,7 @@ export {
   contactKey,
   addressbookName,
   contactInitial,
+  contactSeed,
   contactPhotoUrl,
   addressQuery,
   addressLines,
