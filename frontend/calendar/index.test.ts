@@ -170,21 +170,24 @@ test('an .ics file dropped on the calendar opens the import with it; another fil
   expect(root.querySelector('#import-ics')!.textContent).toContain('party.ics');
 });
 
-test('an event dragged onto another day is saved there, its time kept; onto its own day nothing is sent', async () => {
+test('an event dragged onto another day is saved there, its time kept; its own day refuses it', async () => {
   const { root, settle, requests } = await show({ 'POST /api/event': { uid: 'l1' } });
   const chip = root.querySelector<HTMLElement>('.day[data-date="2026-11-11"] .event-trigger')!;
   const key = chip.getAttribute('data-al-drag')!;
   expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('data-al-drop')).toBe('2026-11-13');
   // what <alloy-drop> emits for a drag: lift (the chip's key), then move onto a day
   const drop = root.querySelector('.alloy-drop')!;
-  const drag = (target: string) => {
+  const drag = async (target: string) => {
     drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+    await settle(); // the pointer moves a while before it is let go
     drop.dispatchEvent(new CustomEvent('move', { detail: { key, target }, bubbles: true, cancelable: true }));
   };
-  drag('2026-11-11');
+  drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
   await settle();
-  expect(requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/event')).toHaveLength(0);
-  drag('2026-11-13');
+  expect(root.querySelector('.day[data-date="2026-11-11"]')!.getAttribute('aria-disabled')).toBe('true'); // its own day refuses it
+  expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('aria-disabled')).toBeNull();
+  drop.dispatchEvent(new CustomEvent('cancel', { detail: key, bubbles: true, cancelable: true }));
+  await drag('2026-11-13');
   await settle();
   const saves = requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/event');
   expect(saves).toHaveLength(1);

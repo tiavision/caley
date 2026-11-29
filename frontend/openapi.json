@@ -4671,6 +4671,8 @@
           "recurrence",
           "calendar_href",
           "master_dtstart",
+          "recurrence_id",
+          "recurrence_tz",
           "alarms",
           "attendees"
         ],
@@ -4727,6 +4729,13 @@
             "type": "string"
           },
           "master_dtstart": {
+            "type": "string"
+          },
+          "recurrence_id": {
+            "type": "string",
+            "description": "an occurrence of a recurring event: its original start (RECURRENCE-ID) and that start's timezone, which a save\nof the occurrence alone sends as `original_dtstart` / `original_tz` (also once it was moved); else empty"
+          },
+          "recurrence_tz": {
             "type": "string"
           },
           "alarms": {

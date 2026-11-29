@@ -85,6 +85,11 @@
 .month-cell .placeholder-chip { block-size: calc(var(--chip-font) * var(--chip-lh) + 2 * var(--chip-pad)); }
 
 // Week grid: seven columns, one column with collapsible days on narrow screens.
+// The week's seven columns run the pane's whole height: an event dragged onto a day (<alloy-drop>) lands anywhere in
+// its column, not only on its heading and chips. (Narrow, the days are rows: each row is its target.)
+@media (width >= 60rem) {
+  .week { min-block-size: 100%; }
+}
 .day { min-inline-size: 0; }
 .day-heading { font-size: var(--tm-text-md); font-weight: 600; text-align: start; }
 .day-date { text-align: end; font-weight: 400; font-size: var(--tm-text-sm); }

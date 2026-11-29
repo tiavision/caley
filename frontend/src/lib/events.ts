@@ -205,8 +205,9 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
   }
   return {
     mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, is_all_day: ev.is_all_day, start_time: start, end_time: end,
-    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.tz || '',
-    original_dtstart: ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
+    // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
+    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
+    original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
     attendees: ev.attendees.map((a) => ({ ...a })),
