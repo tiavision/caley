@@ -58,12 +58,12 @@ a.mail-attachment-chip:hover {
 // <main> (later in the page) painted over everything in the rail: the collapsed rail's tooltips (its links' ::after)
 // were hidden behind the content. The rail (sticky, so positioned) goes above it; on phones it is a popover drawer in
 // the top layer anyway.
-body[data-shell] > nav[data-rail] {
+body[data-tm-shell] > nav[data-tm-rail] {
   view-transition-name: nav-rail;
   z-index: 1;
 }
 
-body[data-shell] > main {
+body[data-tm-shell] > main {
   view-transition-name: page;
 }
 
@@ -107,7 +107,7 @@ body[data-shell] > main {
   }
 }
 
-[data-rail]:has([data-rail-collapse]:checked) .nav-brand {
+[data-tm-rail]:has([data-tm-rail-collapse]:checked) .nav-brand {
   justify-content: center;
   padding-inline: 0;
 }
@@ -115,14 +115,14 @@ body[data-shell] > main {
 // Caley's own rule (temper keeps the rail as the toggle says on every height): a screen wide enough for the rail but
 // short (a phone or small tablet held sideways) gets the icon-only rail, whatever the collapse toggle says, so the page
 // next to it keeps its width; the toggle is hidden there, it could not expand it. These are temper's collapsed-rail
-// rules (app.css, feedback.css for the tooltips) under that condition, so temper check's TM208 on the badge is expected.
+// rules (app.css, feedback.css for the tooltips) under that condition, without the unread badge's (the rail has none).
 @media (width >= 48rem) and (height < 30rem) {
-  [data-rail] {
+  [data-tm-rail] {
     --_w: var(--tm-rail-width-collapsed, calc(var(--tm-control-h) + 2 * var(--tm-space-sm) + 1px));
 
-    :where(a, button) > span:not([data-badge]),
-    [data-rail-label],
-    [data-rail-collapse] {
+    :where(a, button) > span,
+    [data-tm-rail-label],
+    [data-tm-rail-collapse] {
       display: none;
     }
 
@@ -132,19 +132,7 @@ body[data-shell] > main {
       gap: var(--tm-space-xs);
     }
 
-    :where(a, button):has(> [data-badge]) { position: relative; }
-    :where(a, button) > [data-badge] {
-      position: absolute;
-      inset-block-start: 0.3rem;
-      inset-inline-end: 0.3rem;
-      block-size: 0.5rem;
-      inline-size: 0.5rem;
-      padding: 0;
-      background: var(--tm-tone);
-      font-size: 0;
-    }
-
-    [data-tooltip]::after { display: inline; }
+    [data-tm-tooltip]::after { display: inline; }
 
     .nav-brand {
       justify-content: center;
