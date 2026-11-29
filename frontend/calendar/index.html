@@ -82,9 +82,9 @@
             <nav-toggle></nav-toggle>
             <!-- the heading opens a calendar (<alloy-day>): a day picked goes to its week (week view, the week filled) or
                  its month (month view); each day carries a dot per calendar it has events in (pickerGrid, the month the
-                 calendar shows) -->
+                 calendar shows); its weeks start on Monday, as the page's do -->
             <alloy-day data-sn-with="{ value: view === 'month' ? gridMonth + '-01' : weekStart, start: view === 'week' ? weekStart : undefined, end: view === 'week' ? addDays(weekStart, 6) : undefined,
-                                       label: m.cal_pickDay(), marks: dayMarks(pickerGrid), text: dayText() }"
+                                       label: m.cal_pickDay(), marks: dayMarks(pickerGrid), firstDay: 1, text: dayText() }"
                        data-sn-on-month="pickerAt = $event.detail"
                        data-sn-on-change="gridMonth = monthOf($event.detail);
                                           weekStart = view === 'week' ? mondayOf($event.detail) : weekStart;

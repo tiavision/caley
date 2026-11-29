@@ -106,6 +106,7 @@ test('the heading opens a calendar: the week filled, a dot per calendar with eve
   expect(requests.calls.some((c) => c.path === '/api/calendar' && c.url.includes('month=2026-11'))).toBe(true);
   const day = (iso: string) => root.querySelector<HTMLButtonElement>(`.alloy-day [data-al-day="${iso}"]`)!;
   expect(day('2026-11-12').classList.contains('between')).toBe(true);                   // the week shown, filled
+  expect(root.querySelector('.alloy-day th')!.getAttribute('abbr')).toBe('Monday');      // the page's Monday weeks
   expect([...day('2026-11-11').querySelectorAll<HTMLElement>('.al-dot')].map((d) => d.style.getPropertyValue('--al-mark'))).toEqual(['#3a3', '#c33']);
   day('2026-11-19').click();
   await settle();

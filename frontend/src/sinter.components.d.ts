@@ -71,13 +71,13 @@ declare module '*/alloy-date.html' {
   type DateText = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').DateText;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-alloy/sinter/components/alloy-date.ts`: props, events, refs and state as `alloy-date.html` declares them */
-  export class AlloyDateComponent extends Base<{ value: string; label: string; placeholder?: string; required?: boolean; min?: string; max?: string; marks?: readonly string[]; text?: Partial<DateText> }, { change: string }, { field: HTMLElementTagNameMap["div"]; input: HTMLElementTagNameMap["input"]; toggle: HTMLElementTagNameMap["button"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string; invalid: boolean }> {}
+  export class AlloyDateComponent extends Base<{ value: string; label: string; placeholder?: string; required?: boolean; min?: string; max?: string; firstDay?: number; marks?: readonly string[]; text?: Partial<DateText> }, { change: string }, { field: HTMLElementTagNameMap["div"]; input: HTMLElementTagNameMap["input"]; toggle: HTMLElementTagNameMap["button"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string; invalid: boolean }> {}
 }
 declare module '*/alloy-day.html' {
   type DayText = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').DayText;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-alloy/sinter/components/alloy-day.ts`: props, events, refs and state as `alloy-day.html` declares them */
-  export class AlloyDayComponent extends Base<{ value: string; label: string; start?: string; end?: string; min?: string; max?: string; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; size?: 'sm'; text?: Partial<DayText>; button?: Slot }, { change: string; month: string }, { trigger: HTMLElementTagNameMap["span"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string }> {}
+  export class AlloyDayComponent extends Base<{ value: string; label: string; start?: string; end?: string; min?: string; max?: string; firstDay?: number; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; size?: 'sm'; text?: Partial<DayText>; button?: Slot }, { change: string; month: string }, { trigger: HTMLElementTagNameMap["span"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string }> {}
 }
 declare module '*/alloy-drop.html' {
   type DropMove = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').DropMove;
@@ -103,7 +103,7 @@ declare module '*/alloy-range.html' {
   type RangeText = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').RangeText;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-alloy/sinter/components/alloy-range.ts`: props, events, refs and state as `alloy-range.html` declares them */
-  export class AlloyRangeComponent extends Base<{ start?: string | null; end?: string | null; label: string; params?: readonly [string, string]; min?: string; max?: string; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; size?: 'sm'; text?: Partial<RangeText>; button?: Slot }, { change: DateRange }, { trigger: HTMLElementTagNameMap["span"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string; first: string }> {}
+  export class AlloyRangeComponent extends Base<{ start?: string | null; end?: string | null; label: string; params?: readonly [string, string]; min?: string; max?: string; firstDay?: number; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; size?: 'sm'; text?: Partial<RangeText>; button?: Slot }, { change: DateRange }, { trigger: HTMLElementTagNameMap["span"]; popover: HTMLElementTagNameMap["div"] }, { open: boolean; today: string; first: string }> {}
 }
 declare module '*/alloy-sortable.html' {
   type Move = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').Move;
@@ -126,5 +126,5 @@ declare module '*/alloy-virtual.html' {
 declare module '*/alloy-calendar.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-alloy/sinter/components/internal/alloy-calendar.ts`: props, events, refs and state as `alloy-calendar.html` declares them */
-  export class AlloyCalendarComponent extends Base<{ locale: string; today: string; value?: string; start?: string; end?: string; min?: string; max?: string; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; prev: string; next: string }, { pick: string; month: string }, {  }, { month: string; focus: string; hover: string; title: string; names: any[]; weeks: any[]; labels: any; dots: any }> {}
+  export class AlloyCalendarComponent extends Base<{ locale: string; today: string; value?: string; start?: string; end?: string; min?: string; max?: string; marks?: readonly string[] | Readonly<Record<string, readonly string[]>>; firstDay?: number; prev: string; next: string }, { pick: string; month: string }, {  }, { month: string; focus: string; hover: string; title: string; names: any[]; weeks: any[]; labels: any; dots: any }> {}
 }
