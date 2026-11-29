@@ -170,6 +170,29 @@ test('an .ics file dropped on the calendar opens the import with it; another fil
   expect(root.querySelector('#import-ics')!.textContent).toContain('party.ics');
 });
 
+test('an event dragged onto another day is saved there, its time kept; onto its own day nothing is sent', async () => {
+  const { root, settle, requests } = await show({ 'POST /api/event': { uid: 'l1' } });
+  const chip = root.querySelector<HTMLElement>('.day[data-date="2026-11-11"] .event-trigger')!;
+  const key = chip.getAttribute('data-al-drag')!;
+  expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('data-al-drop')).toBe('2026-11-13');
+  // what <alloy-drop> emits for a drag: lift (the chip's key), then move onto a day
+  const drop = root.querySelector('.alloy-drop')!;
+  const drag = (target: string) => {
+    drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+    drop.dispatchEvent(new CustomEvent('move', { detail: { key, target }, bubbles: true, cancelable: true }));
+  };
+  drag('2026-11-11');
+  await settle();
+  expect(requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/event')).toHaveLength(0);
+  drag('2026-11-13');
+  await settle();
+  const saves = requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/event');
+  expect(saves).toHaveLength(1);
+  const body = new URLSearchParams(String(saves[0]!.body));
+  expect([body.get('uid'), body.get('date'), body.get('summary'), body.get('scope')]).toEqual(['l1', '2026-11-13', 'Lunch', 'series']);
+  expect(requests.calls.slice(requests.calls.indexOf(saves[0]!)).some((c) => c.path === '/api/events')).toBe(true); // the week reloads
+});
+
 test('a first visit starts in the week view', async () => {
   const { root } = await show();
   expect(range(root)).toBe('Nov 9 – 15');

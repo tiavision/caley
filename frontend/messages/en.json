@@ -13,6 +13,7 @@
   "cal_loadingCalendar": "Loading calendar…",
   "cal_aria_month": "Month",
   "cal_pickDay": "Go to a day",
+  "cal_moveError": "The event could not be moved.",
   "cal_aria_year": "Year",
   "cal_aria_prevMonth": "Previous month",
   "cal_aria_nextMonth": "Next month",
