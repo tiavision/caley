@@ -166,14 +166,18 @@
       <span hidden id="wipe" data-sn-call="mail.wipe()"></span>
       <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>
 
-      <!-- sidebarW, listW: the widths of the folder and message columns, set with the two <email-split>s (persisted). -->
-      <div class="mail-layout" data-tm-grow data-sn-state="{ sidebarW: 220, listW: 320 }" data-sn-persist="mail-widths"
-           data-sn-style="{'--sidebar-w': sidebarW + 'px', '--list-w': listW + 'px'}">
+      <!-- sidebarW, listW: the widths of the folder and message columns, set with the two <alloy-split>s (persisted). The
+           folders | (list | reader): one split in the other's end pane; the narrow layouts are mail.scss's. -->
+      <div class="mail-layout" data-tm-grow data-sn-state="{ sidebarW: 220, listW: 320 }" data-sn-persist="mail-widths">
         <!-- ── Folders ───────────────────────────────────────────────────────── -->
         <button type="button" class="sidebar-backdrop" data-sn-show="sidebarOpen" data-sn-on-click="sidebarOpen = false"
                 data-sn-attr="{'aria-label': m.mail_aria_folders()}"></button>
         <!-- menuAcc: the account whose "…" button opened #account-menu (one menu for every account). -->
-        <aside class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
+        <!-- value + change, not data-sn-model: `change` bubbles, the inner split's and the inputs' in the panes too, so
+             each split takes only its own (the event's target is the split). -->
+        <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
+                     data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
+        <aside slot="start" class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
                data-sn-state="{ menuAcc: /** @type {Account|null} */ (null) }"
                data-sn-class="{open: sidebarOpen}" data-sn-attr="{'aria-label': m.mail_aria_folders()}">
           <template data-sn-if="folders.length > 0">
@@ -281,14 +285,11 @@
                     data-sn-text="m.mail_addVirtualFolder()"></button>
           </div>
         </aside>
-        <email-split class="resize-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="140" aria-valuemax="400"
-                    data-sn-with="{ width: sidebarW }"
-                    data-sn-attr="{'aria-label': m.mail_resizeFolders(), 'aria-valuenow': sidebarW}"
-                    data-sn-on-split-resize="sidebarW = clampWidth('sidebar', $event.detail)"
-                    data-sn-on-keydown="sidebarW = keyWidth('sidebar', $event, sidebarW); ($event.key === 'ArrowLeft' || $event.key === 'ArrowRight') && $event.preventDefault()"></email-split>
 
         <!-- ── Message list ───────────────────────────────────────────────────── -->
-        <section class="message-list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{'aria-label': m.nav_mail()}">
+        <alloy-split slot="end" class="mail-panes" data-sn-on-change="$event.target === $el && (listW = $event.detail)"
+                     data-sn-with="{ value: listW, initial: 320, min: 180, max: 600, label: m.mail_resizeMessages() }">
+        <section slot="start" class="message-list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{'aria-label': m.nav_mail()}">
           <div class="message-list-header" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm">
             <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
               <nav-toggle></nav-toggle>
@@ -522,15 +523,10 @@
             </nav>
           </template>
         </section>
-        <email-split class="resize-handle detail-resize-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="600"
-                    data-sn-with="{ width: listW }"
-                    data-sn-attr="{'aria-label': m.mail_resizeMessages(), 'aria-valuenow': listW}"
-                    data-sn-on-split-resize="listW = clampWidth('list', $event.detail)"
-                    data-sn-on-keydown="listW = keyWidth('list', $event, listW); ($event.key === 'ArrowLeft' || $event.key === 'ArrowRight') && $event.preventDefault()"></email-split>
 
         <!-- ── Reader, or the bulk menu for marked rows ─────────────────────────── -->
         <!-- Escape: clears the marks (the bulk menu shows here) or closes the overlay. -->
-        <section class="message-detail" data-tm-layout="stack" data-tm-gap="none" tabindex="-1"
+        <section slot="end" class="message-detail" data-tm-layout="stack" data-tm-gap="none" tabindex="-1"
                  data-sn-on-keydown-escape="bulk.messages.length > 0 && (sel = bulkBack(sel)); bulk.messages.length === 0 && emit('reader-back')"
                  data-sn-on-keydown-pageup="!bulk.messages.length && emit('reader-scroll', $event)"
                  data-sn-on-keydown-pagedown="!bulk.messages.length && emit('reader-scroll', $event)"
@@ -618,6 +614,8 @@
             </email-reader>
           </template>
         </section>
+        </alloy-split>
+        </alloy-split>
       </div>
 
       <!-- ── Empty trash ───────────────────────────────────────────────────────── -->

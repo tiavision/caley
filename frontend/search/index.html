@@ -19,7 +19,7 @@
           <nav-toggle></nav-toggle>
           <!-- The field and its button are one unit (temper's data-tm-join).
                Submitting puts the words into the URL, which loads the search; the same words again reload it.
-               The dates (models on $url) and calendars below write their URL parameters when changed: they apply at once. -->
+               The period and the calendars below write their URL parameters when changed: they apply at once. -->
           <form data-tm-join data-tm-grow
                 data-sn-on-submit="$event.preventDefault();
                                    q.trim() && q.trim() === $url.q && refresh(results);
@@ -43,14 +43,9 @@
             </template>
           </div>
 
-          <label data-tm-layout="row" data-tm-gap="xs">
-            <small data-tm-muted data-sn-text="m.search_from()"></small>
-            <input type="date" data-tm-size="sm" data-sn-model="$url.start">
-          </label>
-          <label data-tm-layout="row" data-tm-gap="xs">
-            <small data-tm-muted data-sn-text="m.search_to()"></small>
-            <input type="date" data-tm-size="sm" data-sn-model="$url.end">
-          </label>
+          <!-- the period: <alloy-range> writes a range into the URL's start and end with navigate() (a history entry,
+               as the date inputs before it), which reloads the results; Clear removes them -->
+          <alloy-range data-sn-with="{ params: ['start', 'end'], start: $url.start, end: $url.end, label: m.search_period(), text: rangeText() }"></alloy-range>
         </div>
 
         <!-- A new search keeps the last results, dimmed, with a bar above them; the text only while there are none. -->
