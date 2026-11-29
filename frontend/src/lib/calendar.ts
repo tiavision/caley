@@ -111,25 +111,16 @@ export function inWeek(iso: string, weekStart: string): boolean {
   return iso >= weekStart && iso <= addDays(weekStart, 6);
 }
 
-// ── Month view and picker ───────────────────────────────────────────────────
+// ── Month view and the heading's picker ───────────────────────────────────────────────────
 
-/** Monday-first weekday names, short (picker) or from the messages (month grid header). */
-export function weekdayNames(locale: string): string[] {
-  return Array.from({ length: 7 }, (_, i) => dateFormat(locale, { weekday: 'short' }).format(new Date(2024, 0, 1 + i)));
-}
-
+/** The month grid's header: the weekday names from the messages, Monday first. */
 export function monthGridHeader(): string[] {
   return [m.event_dayMo(), m.event_dayTu(), m.event_dayWe(), m.event_dayTh(), m.event_dayFr(), m.event_daySa(), m.event_daySu()];
 }
 
-export function monthNames(locale: string): string[] {
-  return Array.from({ length: 12 }, (_, i) => dateFormat(locale, { month: 'long' }).format(new Date(2024, i, 1)));
-}
-
-/** The picker's years: fifty back and fifty ahead of `today`'s. */
-export function pickerYears(today: string): number[] {
-  const y = parse(today).getFullYear();
-  return Array.from({ length: 101 }, (_, i) => y - 50 + i);
+/** The heading picker's dots (<alloy-day>'s marks): each day of the month shown with its events' calendar colours. */
+export function dayMarks(grid: MonthGridJson | null | undefined): Record<string, string[]> {
+  return Object.fromEntries((grid?.days ?? []).filter((d) => d.is_current_month && d.event_colors.length > 0).map((d) => [d.date_str, d.event_colors]));
 }
 
 export function monthTitle(grid: MonthGridJson | null): string {
@@ -189,13 +180,6 @@ const NO_DAYS: readonly DayEventsJson[] = Object.freeze([]);
 export function monthDaysOf(days: readonly DayEventsJson[] | null | undefined, ym: string): readonly DayEventsJson[] {
   const { start, end } = monthRange(ym);
   return days && hasDay(days, start) && hasDay(days, end) ? days : NO_DAYS;
-}
-
-/** A month of the picker's grid with its month or year changed by the selects. */
-export function pickerMonth(grid: MonthGridJson | null, field: 'month' | 'year', value: string): string {
-  const year = field === 'year' ? Number(value) : grid?.year ?? new Date().getFullYear();
-  const month = field === 'month' ? Number(value) : grid?.month_number ?? 1;
-  return `${year}-${String(month).padStart(2, '0')}`;
 }
 
 /** The events of the cells the month grid shows: those that fit (`fit`, measured by <month-fit>), the rest as "+N". */

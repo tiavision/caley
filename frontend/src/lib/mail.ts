@@ -379,16 +379,28 @@ export function listStatus(searching: boolean, q: string, accounts: number, view
   return !view.account_id && !view.folder_id ? m.mail_selectMailbox() : m.mail_noMessages();
 }
 
-/** The message dragged to a mailbox of the sidebar, and the mailbox under it (its sidebar key). */
-export interface Drag { msg: Message | null; over: string | null }
+/** The messages dragged to a mailbox of the sidebar (<alloy-drop>): the row picked up, or every marked row with it. */
+export interface Drag { msgs: Message[] }
 
 export function noDrag(): Drag {
-  return { msg: null, over: null };
+  return { msgs: [] };
 }
 
-/** Whether the dragged message can be dropped on `mb`: another mailbox of its account. */
-export function canDrop(msg: Message | null, mb: Mailbox): boolean {
-  return !!msg && msg.account_id === mb.account_id && msg.mailbox !== mb.name;
+/** What a drag picks up from the row `key`: the marked messages when the row is one of them, else that one. */
+export function dragOf(list: Message[], marked: Message[], key: string): Drag {
+  if (marked.some((msg) => messageKey(msg) === key)) return { msgs: marked };
+  const msg = list.find((x) => messageKey(x) === key);
+  return { msgs: msg ? [msg] : [] };
+}
+
+/** Whether the dragged messages can be dropped on `mb`: a mailbox of their account that none of them is in. */
+export function canDrop(msgs: Message[], mb: Mailbox): boolean {
+  return msgs.length > 0 && msgs.every((msg) => msg.account_id === mb.account_id && msg.mailbox !== mb.name);
+}
+
+/** The mailbox name of a sidebar key (`mailboxKey()`: the account's id, `|`, the name). */
+export function mailboxOfKey(key: string): string {
+  return key.slice(key.indexOf('|') + 1);
 }
 
 /** The flags of `msg` once read (for the lists, as the server marks it read when it opens). */

@@ -2,10 +2,11 @@
 <!-- view: 'week' or 'month', remembered across visits by the week/month switcher (data-sn-persist on its radios; `calendar-mode`, since
      `calendar-view` held the old page's whole <html> state).
      weekStart: Monday of the week shown (YYYY-MM-DD); gridMonth: the month grid's month (YYYY-MM), which the
-     week view's picker browses too; pickerAt: the month the month view's picker browses; focusDate: the day new
+     heading's picker (<alloy-day>) goes to; pickerAt: the month the picker shows (its dots); focusDate: the day new
      events go to; flippedDays: days whose collapsed state was toggled; focusPos: the week grid's focused chip;
      dayDate: the day of #day-events; fit: what <month-fit> measured; tx, ty: where a touch started.
-     detail: the event <event-detail> shows; threadRef: the mail thread <thread-dialog> shows.
+     detail: the event <event-detail> shows; threadRef: the mail thread <thread-dialog> shows; moving: the event
+     dragged to another day (<alloy-drop>), moveError: its save failed.
      Shortcuts: c new event, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
      <event-detail>); Shift+N/P four weeks or three months (key filters below, farStep()), swipes (swipeStep()):
      days in the week view, months in the month view. -->
@@ -15,7 +16,6 @@
               weekStart: mondayOf(todayIso($now)),
               gridMonth: monthOf(mondayOf(todayIso($now))),
               pickerAt: '',
-              pickerOpen: false,
               focusDate: '',
               flippedDays: /** @type {string[]} */ ([]),
               focusPos: '0:0',
@@ -25,6 +25,8 @@
               ty: 0,
               detail: /** @type {EventJson|null} */ (null),
               threadRef: /** @type {ThreadRef|null} */ (null),
+              moving: /** @type {EventJson|null} */ (null),
+              moveError: false,
             }"
             data-sn-on-keydown-shift-n="farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)"
             data-sn-on-keydown-shift-p="farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)">
@@ -42,7 +44,7 @@
                src="/email/thread?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
   <sn-resource name="threadEventGroups" when="threadRef"
                src="/email/thread-events?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
-  <sn-resource name="pickerGrid" when="view === 'month' && pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
+  <sn-resource name="pickerGrid" when="pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
   <!-- The page's server events (shares the rail's connection). A changed event can move between
        days, so the day lists reload rather than patch one item. -->
   <sn-sync src="/events/stream">
@@ -57,14 +59,19 @@
     <sn-event name="event_removed" resource="monthDays" op="refresh"></sn-event>
     <sn-event name="event_removed" resource="monthGrid" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="calendars" op="refresh"></sn-event>
+    <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="monthGrid" op="refresh"></sn-event>
   </sn-sync>
   <main data-tm-layout="stack" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-calendar-chosen="defaultCal = $event.detail">
     <div data-tm-layout="stack" data-tm-density="compact" data-tm-grow data-sn-let="{ today: todayIso($now) }">
+      <!-- an .ics file dropped on the calendar (from the desktop) opens the import, into the remembered calendar -->
+      <import-dialog data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar); refresh(weekDays, monthGrid, monthDays)">
       <event-form data-sn-on-event-saved="refresh(weekDays, monthGrid, monthDays)"
                   data-sn-on-event-deleted="refresh(weekDays, monthGrid, monthDays)">
         <div class="cal" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm" data-tm-grow role="application"
+             data-sn-on-dragover="hasFiles($event) && $event.preventDefault()"
+             data-sn-on-drop="hasFiles($event) && $event.preventDefault(); droppedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, droppedIcs($event), null))"
              data-sn-on-touchstart="tx = $event.touches[0].clientX; ty = $event.touches[0].clientY"
              data-sn-on-touchend="swipeStep(tx, ty, $event, view) && view === 'week' && (weekStart = addDays(weekStart, swipeStep(tx, ty, $event, view))); swipeStep(tx, ty, $event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, swipeStep(tx, ty, $event, view)))">
           <!-- One line at every width (the calendar needs the height): menu and range (the page's heading, it opens the
@@ -73,12 +80,18 @@
                week/month switch into a menu showing the current view. -->
           <div class="cal-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
             <nav-toggle></nav-toggle>
-            <template data-sn-if="view === 'month'">
-              <button type="button" class="cal-range" data-tm-variant="ghost" popovertarget="month-picker"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></button>
-            </template>
-            <template data-sn-else>
-              <button type="button" class="cal-range" data-tm-variant="ghost" popovertarget="month-picker"><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></button>
-            </template>
+            <!-- the heading opens a calendar (<alloy-day>): a day picked goes to its week (week view, the week filled) or
+                 its month (month view); each day carries a dot per calendar it has events in (pickerGrid, the month the
+                 calendar shows); its weeks start on Monday, as the page's do -->
+            <alloy-day data-sn-with="{ value: view === 'month' ? gridMonth + '-01' : weekStart, start: view === 'week' ? weekStart : undefined, end: view === 'week' ? addDays(weekStart, 6) : undefined,
+                                       label: m.cal_pickDay(), marks: dayMarks(pickerGrid), firstDay: 1, text: dayText() }"
+                       data-sn-on-month="pickerAt = $event.detail"
+                       data-sn-on-change="gridMonth = monthOf($event.detail);
+                                          weekStart = view === 'week' ? mondayOf($event.detail) : weekStart;
+                                          focusDate = view === 'week' ? $event.detail : focusDate;
+                                          view === 'week' && $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)">
+              <button slot="button" type="button" class="cal-range" data-tm-variant="ghost"><template data-sn-if="view === 'month'"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></template><template data-sn-else><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></template></button>
+            </alloy-day>
             <div class="cal-view-controls" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
               <div class="cal-view-switch" role="radiogroup" data-tm-segmented data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_view()}">
                 <label><input type="radio" name="cal-view" value="week" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_week()"></span></label>
@@ -129,61 +142,17 @@
             </template>
           </div>
 
-          <!-- Month picker (was MonthPicker.svelte): picks a week in the week view, a month in the month view. -->
-          <div popover id="month-picker" data-tm-menu
-               data-sn-on-beforetoggle="pickerOpen = pickerOpen || $event.newState === 'open'; $event.newState === 'open' && view === 'month' && (pickerAt = gridMonth)">
-            <div class="picker" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="xs"
-                 data-sn-let="{ pg: view === 'month' ? pickerGrid : monthGrid }">
-              <template data-sn-if="pickerOpen && pg">
-                <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-left" data-sn-attr="{'aria-label': m.cal_aria_prevMonth()}"
-                          data-sn-on-click="view === 'month' ? pickerAt = pg.prev_month : gridMonth = pg.prev_month"></button>
-                  <select data-tm-size="sm" data-tm-grow data-sn-attr="{'aria-label': m.cal_aria_month()}"
-                          data-sn-on-change="view === 'month' ? pickerAt = pickerMonth(pg, 'month', $el.value) : gridMonth = pickerMonth(pg, 'month', $el.value)">
-                    <template data-sn-for="(name, i) in monthNames($locale)" data-sn-key="i">
-                      <option data-sn-attr="{value: String(i + 1), selected: pg.month_number === i + 1}" data-sn-text="name"></option>
-                    </template>
-                  </select>
-                  <select data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_year()}"
-                          data-sn-on-change="view === 'month' ? pickerAt = pickerMonth(pg, 'year', $el.value) : gridMonth = pickerMonth(pg, 'year', $el.value)">
-                    <template data-sn-for="y in pickerYears(today)" data-sn-key="y">
-                      <option data-sn-attr="{value: String(y), selected: pg.year === y}" data-sn-text="String(y)"></option>
-                    </template>
-                  </select>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-right" data-sn-attr="{'aria-label': m.cal_aria_nextMonth()}"
-                          data-sn-on-click="view === 'month' ? pickerAt = pg.next_month : gridMonth = pg.next_month"></button>
-                </div>
-                <div data-tm-layout="grid" data-tm-cols="7" data-tm-gap="xs">
-                  <template data-sn-for="(name, i) in weekdayNames($locale)" data-sn-key="i">
-                    <span class="picker-dow" data-tm-caption aria-hidden="true" data-sn-text="name"></span>
-                  </template>
-                  <template data-sn-for="day in pg.days" data-sn-key="day.date_str">
-                    <template data-sn-if="day.is_current_month">
-                      <button type="button" class="picker-date" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="stack" data-tm-gap="none" data-tm-align="center"
-                              popovertarget="month-picker" popovertargetaction="hide"
-                              data-sn-attr="{'aria-pressed': view === 'week' && inWeek(day.date_str, weekStart) ? 'true' : 'false', 'data-date': day.date_str}"
-                              data-sn-on-click="gridMonth = monthOf(day.date_str);
-                                                weekStart = view === 'week' ? mondayOf(day.date_str) : weekStart;
-                                                focusDate = view === 'week' ? day.date_str : focusDate;
-                                                view === 'week' && $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)">
-                        <span data-sn-attr="{'aria-current': day.date_str === today ? 'date' : null}" data-sn-text="String(day.day_number)"></span>
-                        <span class="picker-dots" aria-hidden="true">
-                          <template data-sn-for="(color, i) in day.event_colors.slice(0, 3)" data-sn-key="i">
-                            <span class="picker-dot" data-sn-style="{'--tm-tone': color}"></span>
-                          </template>
-                        </span>
-                      </button>
-                    </template>
-                    <template data-sn-else><span></span></template>
-                  </template>
-                </div>
-              </template>
-              <template data-sn-else data-sn-if="pickerOpen">
-                <p data-tm-muted aria-busy="true" data-sn-text="m.cal_loadingCalendar()"></p>
-              </template>
-            </div>
-          </div>
-
+          <!-- An event dragged onto another day (a mouse, or a held touch): <alloy-drop> around both grids. A chip is an
+               item (data-al-drag: its eventKey), a day of the week or a cell of the month a target (data-al-drop: the
+               date; its own day refuses it). The event keeps its times and everything else; an occurrence of a recurring event moves alone
+               (movedEventBody). The keyboard's way is the event form's date. -->
+          <template data-sn-if="moveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_moveError()"></p></template>
+          <alloy-drop data-sn-on-lift="moving = eventByKey(view === 'week' ? weekDays : monthDays, $event.detail); moveError = false"
+                      data-sn-on-cancel="moving = null"
+                      data-sn-post="/event" data-sn-encoding="form" data-sn-trigger="move"
+                      data-sn-body="movedEventBody(moving, $event.detail.target)"
+                      data-sn-then="moving = null; refresh(weekDays, monthGrid, monthDays)"
+                      data-sn-catch="moving = null; moveError = true">
           <div class="pane" data-tm-grow data-tm-scroll="y">
             <template data-sn-if="view === 'week'">
               <!-- Arrow keys move between chips; at the edge of the grid they keep their default (they scroll), so one
@@ -200,7 +169,7 @@
                   <div class="day" data-tm-layout="stack" data-tm-gap="xs"
                        data-sn-let="{ events: eventsOn(weekDays, iso), past: iso < today, collapsed: dayCollapsed(iso, today, flippedDays) }"
                        data-sn-class="{past: past, 'past-empty': past && hasDay(weekDays, iso) && events.length === 0, collapsed: collapsed && events.length > 0}"
-                       data-sn-attr="{'data-date': iso}">
+                       data-sn-attr="{'data-date': iso, 'data-al-drop': iso, 'aria-disabled': moving && eventDay(moving) === iso ? 'true' : null}">
                     <div class="day-head" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                       <button type="button" class="day-heading" data-tm-variant="ghost" data-tm-grow data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-justify="start"
                               data-sn-attr="{'aria-current': iso === today ? 'date' : null, title: dayLabel(iso, $locale, {dateStyle: 'long'})}"
@@ -228,7 +197,7 @@
                         <template data-sn-for="event in events" data-sn-key="eventKey(event)">
                           <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar
                                   data-sn-style="{'--tm-tone': event.color || null}"
-                                  data-sn-attr="{tabindex: pos[eventKey(event)] === tabPos ? '0' : '-1', 'data-pos': pos[eventKey(event)]}"
+                                  data-sn-attr="{tabindex: pos[eventKey(event)] === tabPos ? '0' : '-1', 'data-pos': pos[eventKey(event)], 'data-al-drag': eventKey(event)}"
                                   data-sn-on-click="detail = event; openDialog('event-detail')">
                             <small data-tm-muted data-sn-text="eventTimeLabel(event)"></small>
                             <span data-tm-clamp="2" data-sn-text="event.summary"></span>
@@ -260,7 +229,7 @@
                       <div class="month-cell" data-tm-layout="stack" data-tm-gap="none"
                            data-sn-let="{ ce: cellEvents(days, cell.date_str, fit.counts) }"
                            data-sn-class="{'other-month': !cell.is_current_month, 'has-events': ce.all.length > 0, flow: !!fit.flow[cell.date_str]}"
-                           data-sn-attr="{'data-date': cell.date_str}"
+                           data-sn-attr="{'data-date': cell.date_str, 'data-al-drop': cell.date_str, 'aria-disabled': moving && eventDay(moving) === cell.date_str ? 'true' : null}"
                            data-sn-style="{'--lines': String(fit.lines[cell.date_str] ?? 1)}"
                            data-sn-on-click="dayDate = cell.date_str; fit.narrow && ce.all.length > 0 && openDialog('day-events')">
                         <!-- The day number floats in the cell's top corner: only the first chip wraps around it, the
@@ -274,7 +243,7 @@
                             <div class="chips">
                               <template data-sn-for="event in ce.shown" data-sn-key="eventKey(event)">
                                 <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar tabindex="-1"
-                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary}"
+                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': eventKey(event)}"
                                         data-sn-on-click="$event.stopPropagation(); detail = event; openDialog('event-detail')">
                                   <span class="chip-text" data-sn-attr="{'data-day': String(cell.day_number), 'data-today': cell.date_str === today ? '' : null}" data-sn-text="event.summary"></span>
                                 </button>
@@ -309,6 +278,7 @@
               </div>
             </template>
           </div>
+          </alloy-drop>
         </div>
 
         <button type="button" class="cal-new" data-tm-fab data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.event_new()}"
@@ -344,6 +314,7 @@
                                        loading: $meta.threadNodes.loading || $meta.threadEventGroups.loading }"
                        data-sn-on-event-open="detail = $event.detail; openDialog('event-detail')"></thread-dialog>
       </event-form>
+      </import-dialog>
     </div>
   </main>
   <script type="module" src="/src/main/calendar.ts"></script>

@@ -83,7 +83,7 @@ test('the calendar menu and the period narrow the search, at once when one is sh
   // the period: two days picked in <alloy-range>'s calendar (it opens on today's month) go into the URL with
   // navigate(), which render() records (and the reload test below shows a URL with a period)
   const ym = new Date().toISOString().slice(0, 7);
-  root.querySelector<HTMLButtonElement>('.alloy-range > button')!.click();
+  root.querySelector<HTMLButtonElement>('.alloy-range button[aria-haspopup]')!.click();
   await flush();
   root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-16"]`)!.click();
   root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-10"]`)!.click();
@@ -105,7 +105,7 @@ test('a reload shows the search in the URL again, its period and calendars', asy
   const { root, requests } = await show({}, '/search/?q=din&start=2026-11-01&end=2026-11-30&cal=' + encodeURIComponent('acc\0/cal/home/'));
   expect(requests.calls.filter((c) => c.path === '/api/search').map((c) => c.url)).toEqual(['/api/search?q=din&start=2026-11-01&end=2026-11-30&cal=acc%00%2Fcal%2Fhome%2F']);
   expect(root.querySelector<HTMLInputElement>('main input[type=search]')!.value).toBe('din');
-  expect(root.querySelector('.alloy-range > button')!.textContent).toBe('Nov 1, 2026 – Nov 30, 2026');
+  expect(root.querySelector('.alloy-range button[aria-haspopup]')!.textContent).toBe('Nov 1, 2026 – Nov 30, 2026');
   expect([...root.querySelectorAll<HTMLInputElement>('#search-calendars input[type=checkbox]')].map((b) => b.checked)).toEqual([false, true, false]);
 });
 

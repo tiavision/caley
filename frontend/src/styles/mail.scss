@@ -65,12 +65,14 @@ $phone: 639px;
     font-weight: 550;
   }
 
+  // while messages are dragged (<alloy-drop>): the mailboxes they may go to, and the one under the pointer (temper's
+  // data-tm-drop, which the drop sets)
   &.drag-target {
     outline: 1px dashed var(--tm-accent);
     outline-offset: -1px;
   }
 
-  &.drag-over {
+  &[data-tm-drop] {
     background: var(--tm-tone-soft);
     outline: 1px solid var(--tm-accent);
     outline-offset: -1px;
@@ -105,10 +107,6 @@ $phone: 639px;
 
 .filter-popover {
   inline-size: min(20rem, 100vw - 1rem);
-}
-
-.filter-popover-date {
-  inline-size: 14rem;
 }
 
 .filter-chip {

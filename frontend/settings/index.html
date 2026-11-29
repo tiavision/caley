@@ -7,7 +7,7 @@
               draft: /** @type {AccountDraft|null} */ (null),
               draftError: '',
             }">
-  <sn-resource name="caldavAccounts" src="/caldav/accounts"></sn-resource>
+  <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
   <sn-sync src="/events/stream">
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
@@ -70,8 +70,11 @@
             </div>
           </div>
 
-          <template data-sn-for="account in caldavAccounts">
-            <article data-tm-layout="stack" data-tm-gap="sm">
+          <!-- reordered by their handles: <alloy-sortable> saves the order (PUT /caldav/accounts/order), which is also
+               the order of their calendars and address books on the other pages -->
+          <alloy-sortable data-sn-with="{ items: caldavAccounts, keyOf: (a) => a.account_id, nameOf: (a) => a.display_name, label: m.settings_accountsHeading(),
+                                          resource: 'caldavAccounts', save: '/api/caldav/accounts/order', text: sortableText() }">
+            <article slot="item" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
               <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
                 <div data-tm-layout="stack" data-tm-gap="none">
                   <h4 data-sn-text="account.display_name"></h4>
@@ -111,9 +114,9 @@
                 </ul>
               </template>
             </article>
-          </template>
+          </alloy-sortable>
           <!-- the list's empty state: no account yet, once the accounts have loaded -->
-          <template data-sn-else>
+          <template data-sn-if="!caldavAccounts.length && !!$meta.caldavAccounts.loadedAt">
             <p data-tm-muted data-sn-text="m.settings_subtitle()"></p>
           </template>
 

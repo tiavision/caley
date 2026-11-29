@@ -214,6 +214,33 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
 
+test('dragging a marked row onto a mailbox moves the marked ones in one request; another mailbox account is refused', async () => {
+  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [] } });
+  const r = rows(root);
+  expect(r[0]!.getAttribute('data-al-drag')).toBe('work INBOX 3');
+  r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  r[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  await settle();
+  // what <alloy-drop> emits for a drag of a marked row: lift (its key), then move onto a target
+  const drop = root.querySelector('.alloy-drop')!;
+  drop.dispatchEvent(new CustomEvent('lift', { detail: 'work INBOX 3', bubbles: true, cancelable: true }));
+  await settle();
+  const target = (key: string) => root.querySelector<HTMLButtonElement>(`[data-al-drop="${key}"]`)!;
+  expect(target('work|Archive').getAttribute('aria-disabled')).toBeNull();
+  expect(target('work|Archive').classList.contains('drag-target')).toBe(true);
+  expect(target('work|INBOX').getAttribute('aria-disabled')).toBe('true'); // where they are
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key: 'work INBOX 3', target: 'work|Archive' }, bubbles: true, cancelable: true }));
+  await settle();
+  const moves = () => requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/email/messages/move');
+  expect(moves().map((c) => c.body)).toEqual([{ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] }]);
+  expect(target('work|INBOX').getAttribute('aria-disabled')).toBeNull(); // the drag is over
+  // an unmarked row goes alone
+  drop.dispatchEvent(new CustomEvent('lift', { detail: 'work INBOX 2', bubbles: true, cancelable: true }));
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key: 'work INBOX 2', target: 'work|Archive' }, bubbles: true, cancelable: true }));
+  await settle();
+  expect(moves().at(-1)!.body).toEqual({ messages: [{ ...ref(2), dest_mailbox: 'Archive' }] });
+});
+
 test('a bulk delete that fails keeps every message marked, with the error', async () => {
   const { root, settle, requests } = await show({ 'POST /api/email/messages/delete': { status: 500 } });
   const r = rows(root);
@@ -609,6 +636,20 @@ test('reply opens the compose dialog with the quoted message, and sends it', asy
   root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
   await settle();
   expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(false);
+});
+
+test('files dropped on the compose dialog are attached', async () => {
+  const { root, settle } = await show();
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
+  root.querySelector('#email-compose .compose-body')!.dispatchEvent(drop);
+  await settle();
+  expect(drop.defaultPrevented).toBe(true);
+  expect([...root.querySelectorAll('#email-compose .compose-attachments li')].map((li) => li.textContent!.trim())).toEqual([expect.stringContaining('notes.txt')]);
 });
 
 test('the forward preview loads no remote image of a decrypted message (the consent given in the reader is not carried over); those of a plain message go through the proxy', async () => {
@@ -1007,6 +1048,21 @@ test('a message and a mailbox are history entries: Back returns to the message, 
   await settle();
   expect(query(url())).toEqual({ account_id: 'work', mailbox: 'INBOX' });
   expect(root.querySelector('.message-detail')!.classList.contains('is-open')).toBe(false);
+});
+
+test('the date filter: a range from the toolbar\'s calendar button goes into the URL (after, before), and searches', async () => {
+  const { root, settle, navigations, requests } = await show({ 'GET /api/email/search': { messages: [msg(2, 'Second')] } },
+    null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=INBOX&q=sec&after=2026-11-01&before=2026-11-15');
+  const button = root.querySelector<HTMLButtonElement>(`button[aria-label="${m.mail_filterByDate()}"]`)!;
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(requests.calls.some((c) => c.path === '/api/email/search' && c.url.includes('date_from=2026-11-01&date_to=2026-11-15'))).toBe(true);
+  button.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.alloy-range [data-al-preset="clear"]')!.click();
+  await settle();
+  const q = new URL(navigations.at(-1)!).searchParams;
+  expect([q.get('after'), q.get('before')]).toEqual([null, null]);
 });
 
 test('the search and its filters are in the URL; another mailbox drops them', async () => {

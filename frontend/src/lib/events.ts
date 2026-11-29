@@ -3,7 +3,7 @@
 // the DOM, storage or the network.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type {
-  AlarmFields, AttendeeFields, CalDavAccountJson, CalendarJson, ContactJson, EventJson, PartStat, RecurrenceInfo,
+  AlarmFields, AttendeeFields, CalDavAccountJson, CalendarJson, ContactJson, DayEventsJson, EventJson, PartStat, RecurrenceInfo,
 } from '../types/calendar.ts';
 import { dateFromEventValue, localDateIso } from './format.ts';
 import { browserTimeZone, dateFormat } from './date-format.ts';
@@ -205,8 +205,9 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
   }
   return {
     mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, is_all_day: ev.is_all_day, start_time: start, end_time: end,
-    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.tz || '',
-    original_dtstart: ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
+    // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
+    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
+    original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
     attendees: ev.attendees.map((a) => ({ ...a })),
@@ -220,6 +221,31 @@ export function newAlarm(): AlarmFields {
 
 export function newAttendee(): AttendeeFields {
   return { cn: '', email: '', partstat: 'NEEDS-ACTION' };
+}
+
+// ── Moving an event to another day (dragged in the week or month grid) ──────────────────────────────────────
+
+/** The event of `key` (eventKey()) in the days shown, or null. */
+export function eventByKey(days: readonly DayEventsJson[], key: string): EventJson | null {
+  for (const day of days) for (const ev of day.events) if (eventKey(ev) === key) return ev;
+  return null;
+}
+
+/** The day an event (this occurrence) starts on, in the viewer's time: the day the grids show it under first. */
+export function eventDay(ev: EventJson): string {
+  if (ev.is_all_day) return ev.dtstart.split('T')[0] ?? '';
+  const d = dateFromEventValue(ev.dtstart);
+  return d ? localDateIso(d) : ev.dtstart.split('T')[0] ?? '';
+}
+
+/**
+ * The save of an event moved to `date` (POST /event, the form's fields): its times, length and everything else kept.
+ * An occurrence of a recurring event moves alone (`this_instance`); the series is changed in the form.
+ */
+export function movedEventBody(ev: EventJson | null, date: string): Record<string, string | string[]> {
+  if (!ev) return {};
+  const draft = editEventDraft(ev, ev.is_recurring ? 'this_instance' : 'series');
+  return eventFormBody({ ...draft, date });
 }
 
 /** HH:MM thirty minutes after `start` (HH:MM), wrapping at midnight. */

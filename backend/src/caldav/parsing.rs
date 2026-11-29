@@ -1191,8 +1191,15 @@ fn expand_events(
                     })
                 });
 
-                if let Some(override_event) = matched_override {
-                    events.push(create_event(
+                // the occurrence's original start, which an override keeps as its RECURRENCE-ID: what a save of
+                // this occurrence alone names (`original_dtstart`, `original_tz`), wherever an override moved it
+                let (recurrence_id, recurrence_tz) = if master.dtstart_is_date {
+                    (dt.format("%Y-%m-%d").to_string(), String::new())
+                } else {
+                    (format_datetime_with_tz(dt, &dt_tz), dt_tz.display_tz())
+                };
+                let mut occurrence = if let Some(override_event) = matched_override {
+                    create_event(
                         &override_event.uid,
                         &override_event.summary,
                         &override_event.description,
@@ -1207,9 +1214,9 @@ fn expand_events(
                         master_dtstart_str.clone(),
                         override_event.alarms.clone(),
                         override_event.attendees.clone(),
-                    ));
+                    )
                 } else {
-                    events.push(create_event(
+                    create_event(
                         &master.uid,
                         &master.summary,
                         &master.description,
@@ -1224,8 +1231,11 @@ fn expand_events(
                         master_dtstart_str.clone(),
                         master.alarms.clone(),
                         master.attendees.clone(),
-                    ));
-                }
+                    )
+                };
+                occurrence.recurrence_id = recurrence_id;
+                occurrence.recurrence_tz = recurrence_tz;
+                events.push(occurrence);
             }
         } else {
             events.push(create_event(
@@ -1497,6 +1507,8 @@ fn create_event(
         is_recurring,
         recurrence,
         master_dtstart,
+        recurrence_id: String::new(),
+        recurrence_tz: String::new(),
         alarms,
         attendees,
     }
@@ -2267,6 +2279,72 @@ END:VCALENDAR\r\n";
 
         assert_eq!(events.len(), 5);
         assert_eq!(events[0].tz, "Europe/Paris");
+    }
+
+    #[test]
+    fn an_occurrence_keeps_its_original_start_once_an_override_moved_it() {
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekly\r\n\
+DTSTART;TZID=Europe/Berlin:20261102T100000\r\n\
+DTEND;TZID=Europe/Berlin:20261102T110000\r\n\
+RRULE:FREQ=WEEKLY;COUNT=3\r\n\
+SUMMARY:Groceries\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekly\r\n\
+RECURRENCE-ID;TZID=Europe/Berlin:20261109T100000\r\n\
+DTSTART;TZID=Europe/Berlin:20261111T100000\r\n\
+DTEND;TZID=Europe/Berlin:20261111T110000\r\n\
+SUMMARY:Groceries\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let start = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let events = parse_and_expand_events(ical, start, end);
+        let got: Vec<(&str, &str, &str)> = events
+            .iter()
+            .map(|e| {
+                (
+                    e.dtstart.as_str(),
+                    e.recurrence_id.as_str(),
+                    e.recurrence_tz.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "2026-11-02T10:00:00+01:00",
+                    "2026-11-02T10:00:00+01:00",
+                    "Europe/Berlin"
+                ),
+                // moved to Wednesday: still named by its Monday
+                (
+                    "2026-11-11T10:00:00+01:00",
+                    "2026-11-09T10:00:00+01:00",
+                    "Europe/Berlin"
+                ),
+                (
+                    "2026-11-16T10:00:00+01:00",
+                    "2026-11-16T10:00:00+01:00",
+                    "Europe/Berlin"
+                ),
+            ]
+        );
+        // an event that does not recur names nothing
+        let single = parse_and_expand_events(
+            &ical
+                .replace("RRULE:FREQ=WEEKLY;COUNT=3\r\n", "")
+                .replace("UID:weekly\r\nRECURRENCE-ID", "UID:other\r\nX-RID"),
+            start,
+            end,
+        );
+        assert!(single.iter().all(|e| e.recurrence_id.is_empty()));
     }
 
     #[test]

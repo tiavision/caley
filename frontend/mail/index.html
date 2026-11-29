@@ -19,7 +19,7 @@
             data-sn-on-keydown-j="pageKey($event) && elementIn($el, '.mail-page')?.dispatchEvent(listStep(1))"
             data-sn-on-keydown-k="pageKey($event) && elementIn($el, '.mail-page')?.dispatchEvent(listStep(-1))">
   <sn-resource name="unread" src="/email/unread-counts" cache></sn-resource>
-  <sn-resource name="identities" src="/email/identities" cache></sn-resource>
+  <sn-resource name="identities" src="/email/identities" cache order="sort_order"></sn-resource>
   <sn-resource name="contacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" when="needContacts"></sn-resource>
   <email-reader-data data-sn-with="{ open: urlRef($url.account_id, $url.mailbox, $url.uid), threadRef, wiped }"></email-reader-data>
   <!-- sinter-mail's warm-up: parses a sample mail while the page waits for the message, so the parser is compiled
@@ -38,7 +38,7 @@
           cur: shownView(urlView($url.folder, $url.account_id, $url.mailbox), view),
           open: urlRef($url.account_id, $url.mailbox, $url.uid),
         }">
-    <sn-resource name="accounts" src="/email/accounts" cache
+    <sn-resource name="accounts" src="/email/accounts" cache order="sort_order"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: true, folders: !!$meta.folders.loadedAt });
                        urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <sn-resource name="mailboxes" for="a in accounts" src="/email/mailboxes?account_id={a.account_id}"
@@ -68,8 +68,8 @@
   <email-account>
   <email-folder>
     <!-- List state: sel (Selection: the cursor, the rows marked for a bulk action, the bulk menu), searchBox (the
-         sender filter's box; search, MailSearch, is the URL's query and filters with it), drag (the message dragged
-         to a mailbox, the mailbox under it).
+         sender filter's box; search, MailSearch, is the URL's query and filters with it), drag (the messages dragged
+         to a mailbox: the row picked up, or every marked row with it).
          Events of the list (emitted inside it, handled here):
            mail-open {detail: Message}: show it in the reader (its ref into the URL), with the cursor on it;
            mail-view: the list shows another view (viewHref() has no message, page or search): no marks;
@@ -153,6 +153,8 @@
                   then="$url.uid = null"></sn-event>
         <sn-event name="email_removed" resource="unread" op="refresh"></sn-event>
         <sn-event name="accounts_changed" resource="accounts" op="refresh"></sn-event>
+        <sn-event name="folders_changed" resource="folders" op="refresh"></sn-event>
+        <sn-event name="identities_changed" resource="identities" op="refresh"></sn-event>
         <sn-event name="accounts_changed" resource="mailboxes" op="refresh"></sn-event>
         <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
         <sn-event name="mailboxes_changed" resource="mailboxes" op="refresh" type="AccountEvent"></sn-event>
@@ -175,6 +177,17 @@
         <!-- menuAcc: the account whose "…" button opened #account-menu (one menu for every account). -->
         <!-- value + change, not data-sn-model: `change` bubbles, the inner split's and the inputs' in the panes too, so
              each split takes only its own (the event's target is the split). -->
+        <!-- Messages dragged onto a mailbox of the sidebar (a mouse, or a held touch): <alloy-drop> around both columns.
+             A row is an item (data-al-drag), a mailbox a target (data-al-drop: its sidebar key; refused unless every
+             dragged message can go there); a marked row takes the marked ones along. The keyboard's way is the Move
+             menu (reader, bulk menu). The move is the bulk one; the server's email_removed events take the rows out. -->
+        <alloy-drop data-sn-with="{ ghost: drag.msgs.length > 1 ? m.mail_selectedCount({n: drag.msgs.length}) : '' }"
+                    data-sn-on-lift="drag = dragOf(list, bulk.messages, $event.detail)"
+                    data-sn-on-cancel="drag = noDrag()"
+                    data-sn-post="/email/messages/move" data-sn-trigger="move"
+                    data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target), mailboxes)"
+                    data-sn-then="drag.msgs.some(x => isRef(open, x)) && ($url.uid = null); sel = afterBulk(sel, $result.failed); drag = noDrag(); refresh(unread)"
+                    data-sn-catch="drag = noDrag()">
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
         <aside slot="start" class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
@@ -185,8 +198,12 @@
               <div class="section-header" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                 <span data-tm-caption data-tm-truncate data-tm-grow data-sn-text="m.mail_virtualFolders()"></span>
               </div>
-              <template data-sn-for="f in folders">
-                <div data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-sn-let="{ n: unread?.folders?.[f.folder_id] ?? 0 }">
+              <!-- reordered by dragging a row's handle (or Space and the arrows on it): <alloy-sortable> saves the order
+                   itself (PUT /email/folders/order) and the resource's sort_order sorts the row into place -->
+              <alloy-sortable data-sn-with="{ items: folders, keyOf: (f) => f.folder_id, nameOf: (f) => f.display_name, label: m.mail_virtualFolders(),
+                                              resource: 'folders', save: '/api/email/folders/order', quiet: true, text: sortableText() }">
+                <div slot="item" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-grow
+                     data-sn-let="{ f: $slot.item, n: unread?.folders?.[$slot.item.folder_id] ?? 0 }">
                   <button type="button" class="sidebar-item" data-tm-variant="item" data-tm-size="sm" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-grow
                           data-sn-attr="{'aria-current': cur.folder_id === f.folder_id ? 'true' : null}"
                           data-sn-on-click="navigate(viewHref(folderView(f.folder_id))); sidebarOpen = false; emit('mail-view')">
@@ -204,7 +221,7 @@
                                         urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"
                           data-sn-attr="{'aria-label': m.mail_removeAttachment()}"></button>
                 </div>
-              </template>
+              </alloy-sortable>
             </div>
           </template>
 
@@ -213,8 +230,10 @@
               <template data-sn-for="w in [40, 70, 55, 62, 48]" data-sn-key="w"><span class="placeholder-bar" data-sn-style="{'--w': w + '%'}"></span></template>
             </div>
           </template>
-          <template data-sn-for="section in sidebarSections(accounts, mailboxes, unread, collapsed)" data-sn-key="section.account.account_id">
-            <div data-tm-layout="stack" data-tm-gap="none" data-sn-let="{ acc: section.account }">
+          <!-- the accounts, reordered by their handles as the virtual folders are (PUT /email/accounts/order) -->
+          <alloy-sortable data-sn-with="{ items: sidebarSections(accounts, mailboxes, unread, collapsed), keyOf: (s) => s.account.account_id, nameOf: (s) => s.account.display_name,
+                                          label: m.mail_accounts(), resource: 'accounts', save: '/api/email/accounts/order', quiet: true, text: sortableText() }">
+            <div slot="item" data-tm-layout="stack" data-tm-gap="none" data-tm-grow data-sn-let="{ section: $slot.item, acc: $slot.item.account }">
               <div class="section-header" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none">
                 <button type="button" class="account-collapse-btn" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-down"
                         data-sn-class="{collapsed: section.collapsed}"
@@ -233,18 +252,11 @@
               </template>
               <template data-sn-for="item in section.mailboxes" data-sn-key="item.key">
                 <div class="sidebar-drop" data-tm-layout="stack" data-tm-gap="none"
-                     data-sn-let="{ mb: item.mailbox, canDrop: canDrop(drag.msg, item.mailbox) }"
-                     data-sn-on-dragover="canDrop && $event.preventDefault(); drag.over = canDrop ? item.key : drag.over"
-                     data-sn-on-dragleave="drag.over === item.key && (drag.over = null)"
-                     data-sn-on-drop="isRef(open, drag.msg) && ($url.uid = null)"
-                     data-sn-post="/email/message/move" data-sn-trigger="drop"
-                     data-sn-when="drag.msg" data-sn-body="moveBody(drag.msg, mb.name)"
-                     data-sn-optimistic="remove(drag.msg)"
-                     data-sn-then="refresh(messages, results, unread)">
+                     data-sn-let="{ mb: item.mailbox, canDrop: canDrop(drag.msgs, item.mailbox) }">
                   <button type="button" class="sidebar-item" data-tm-variant="item" data-tm-size="sm" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"
                           data-sn-let="{ busy: syncing.includes(item.key), kind: folderKind(mb.name) }"
-                          data-sn-class="{'drag-target': canDrop, 'drag-over': drag.over === item.key}"
-                          data-sn-attr="{'aria-busy': busy ? 'true' : null, 'aria-current': cur.account_id === mb.account_id && cur.mailbox === mb.name ? 'true' : null}"
+                          data-sn-class="{'drag-target': canDrop}"
+                          data-sn-attr="{'data-al-drop': item.key, 'aria-disabled': drag.msgs.length && !canDrop ? 'true' : null, 'aria-busy': busy ? 'true' : null, 'aria-current': cur.account_id === mb.account_id && cur.mailbox === mb.name ? 'true' : null}"
                           data-sn-post="/email/sync?account_id={mb.account_id}&mailbox={mb.name}" data-sn-catch="sel.error = sel.error"
                           data-sn-on-click="navigate(viewHref(mailboxView(mb.account_id, mb.name))); sidebarOpen = false; emit('mail-view')">
                     <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
@@ -254,7 +266,7 @@
                 </div>
               </template>
             </div>
-          </template>
+          </alloy-sortable>
 
           <!-- The actions of the account in menuAcc, under the "…" button that opened it. -->
           <div popover id="account-menu" data-tm-menu role="menu">
@@ -356,25 +368,13 @@
                       </button>
                     </template>
                   </div>
-                  <button type="button" data-tm-variant="ghost" data-tm-icon="calendar" data-tm-tooltip popovertarget="email-filter-date"
-                          data-sn-attr="{'aria-label': m.mail_filterByDate(), 'aria-pressed': search.filter.from || search.filter.to ? 'true' : 'false'}"></button>
-                  <div popover id="email-filter-date" class="filter-popover filter-popover-date" data-tm-menu role="dialog"
-                       data-sn-attr="{'aria-label': m.mail_filterByDate()}">
-                    <div data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="xs">
-                      <label>
-                        <span data-sn-text="m.mail_filterDateFrom()"></span>
-                        <input type="date" data-sn-model="$url.after" data-sn-on-change="sel = unmarked(sel); $url.uid = null">
-                      </label>
-                      <label>
-                        <span data-sn-text="m.mail_filterDateTo()"></span>
-                        <input type="date" data-sn-model="$url.before" data-sn-on-change="sel = unmarked(sel); $url.uid = null">
-                      </label>
-                      <template data-sn-if="search.filter.from || search.filter.to">
-                        <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-self="start"
-                                data-sn-on-click="$url.after = null; $url.before = null; sel = unmarked(sel); $url.uid = null" data-sn-text="m.mail_filterClearDate()"></button>
-                      </template>
-                    </div>
-                  </div>
+                  <!-- the dates: <alloy-range> from the toolbar's own icon button, writing after/before into the URL with
+                       navigate() (a history entry); Clear is its own. The marks go, the open message stays. -->
+                  <alloy-range data-sn-with="{ params: ['after', 'before'], start: $url.after, end: $url.before, label: m.mail_filterByDate(), text: rangeText() }"
+                               data-sn-on-change="$event.target === $el && (sel = unmarked(sel))">
+                    <button slot="button" type="button" data-tm-variant="ghost" data-tm-icon="calendar" data-tm-tooltip
+                            data-sn-attr="{'aria-label': m.mail_filterByDate(), 'aria-pressed': search.filter.from || search.filter.to ? 'true' : 'false'}"></button>
+                  </alloy-range>
                   <button type="button" data-tm-variant="ghost" data-tm-icon="circle-check" data-tm-tooltip
                           data-sn-on-click="$url.unread = !search.filter.unread; sel = unmarked(sel); $url.uid = null"
                           data-sn-attr="{'aria-label': m.mail_filterUnread(), 'aria-pressed': search.filter.unread ? 'true' : 'false'}"></button>
@@ -428,10 +428,11 @@
               </template>
             </template>
             <template data-sn-for="msg in list">
-              <button type="button" class="message-row" data-tm-variant="item" data-tm-layout="stack" data-tm-gap="none" data-tm-align="stretch" data-tm-bar draggable="true"
+              <button type="button" class="message-row" data-tm-variant="item" data-tm-layout="stack" data-tm-gap="none" data-tm-align="stretch" data-tm-bar
                       data-sn-let="{ k: messageKey(msg) }"
                       data-sn-class="{unread: !msg.is_read, cursor: k === sel.cursor}"
                       data-sn-attr="{
+                        'data-al-drag': k,
                         'aria-pressed': sel.keys.includes(k) ? 'true' : 'false',
                         'aria-current': !bulk.messages.length && isRef(open, msg) ? 'true' : null,
                         tabindex: k === sel.cursor || (!sel.cursor && list[0] === msg) ? '0' : '-1',
@@ -441,9 +442,7 @@
                       data-sn-on-keydown-mod-space="sel = rowClick($event, sel, k, list, open)"
                       data-sn-on-keydown-shift-space="sel = rowClick($event, sel, k, list, open)"
                       data-sn-on-keydown-arrowdown="siblingRow($el, 1)?.focus(); !siblingRow($el, 1) && page(list, 'next')"
-                      data-sn-on-keydown-arrowup="siblingRow($el, -1)?.focus(); !siblingRow($el, -1) && page(list, 'prev')"
-                      data-sn-on-dragstart="drag.msg = msg"
-                      data-sn-on-dragend="drag = noDrag()">
+                      data-sn-on-keydown-arrowup="siblingRow($el, -1)?.focus(); !siblingRow($el, -1) && page(list, 'prev')">
                 <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                   <template data-sn-if="sel.selecting">
                     <template data-sn-if="sel.keys.includes(k)"><span class="row-check" data-tm-icon="square-check" aria-hidden="true"></span></template>
@@ -616,6 +615,7 @@
         </section>
         </alloy-split>
         </alloy-split>
+        </alloy-drop>
       </div>
 
       <!-- ── Empty trash ───────────────────────────────────────────────────────── -->

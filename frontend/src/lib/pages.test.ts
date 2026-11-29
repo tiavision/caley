@@ -3,7 +3,8 @@ import '../test-messages.ts';
 import { describe, expect, test } from 'vitest';
 import type { DayEventsJson } from '../types/calendar.ts';
 import { farStep, hasDay, inWeek, monthCells, monthDaysOf, monthRange, swipeStep, weekDates } from './calendar.ts';
-import { calendarKey, calendarsLabel, newCalendarBody, newCalendarDraft, sameEvent } from './events.ts';
+import { calendarKey, calendarsLabel, eventByKey, eventDay, eventKey, movedEventBody, newCalendarBody, newCalendarDraft, sameEvent } from './events.ts';
+import type { EventJson } from '../types/calendar.ts';
 import { addressbooksLabel, sameContact } from './contacts.ts';
 import { elementIn } from './dom.ts';
 
@@ -92,6 +93,29 @@ describe('events and search', () => {
     expect(newCalendarDraft([]).account_id).toBe('');
     expect(newCalendarBody({ name: ' Work ', account_id: 'x', color: '#ff0000', useColor: false })).toEqual({ name: 'Work', account_id: 'x', color: null });
     expect(newCalendarBody({ name: 'Work', account_id: 'x', color: '#ff0000', useColor: true }).color).toBe('#ff0000');
+  });
+});
+
+describe('an event moved to another day', () => {
+  const ev = (extra: Partial<EventJson> = {}): EventJson => ({
+    account_id: 'acc', uid: 'u1', time_range: '', summary: 'Groceries', color: '', dtstart: '2026-11-29', dtend: '', is_all_day: true,
+    tz: '', location: 'Market', description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/', master_dtstart: '',
+    recurrence_id: '', recurrence_tz: '', alarms: [], attendees: [], ...extra,
+  });
+  test('found by its key in the days shown; its day', () => {
+    const days = [{ date_iso: '2026-11-29', day_name: '', is_today: false, events: [ev()] }] as DayEventsJson[];
+    expect(eventByKey(days, eventKey(ev()))?.summary).toBe('Groceries');
+    expect(eventByKey(days, 'nope')).toBeNull();
+    expect(eventDay(ev())).toBe('2026-11-29');
+  });
+  test('the save keeps everything but the date; an occurrence moves alone, named by its original start even once moved', () => {
+    const plain = movedEventBody(ev(), '2026-11-24');
+    expect([plain.date, plain.summary, plain.location, plain.scope, plain.uid]).toEqual(['2026-11-24', 'Groceries', 'Market', 'series', 'u1']);
+    // an occurrence an override already moved from the 29th to the 23rd
+    const moved = ev({ is_recurring: true, dtstart: '2026-11-23', master_dtstart: '2026-11-01', recurrence_id: '2026-11-29', recurrence_tz: '' });
+    const body = movedEventBody(moved, '2026-11-24');
+    expect([body.date, body.scope, body.original_dtstart, body.original_tz]).toEqual(['2026-11-24', 'this_instance', '2026-11-29', '']);
+    expect(movedEventBody(null, '2026-11-24')).toEqual({});
   });
 });
 

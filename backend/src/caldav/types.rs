@@ -74,6 +74,10 @@ pub struct Event {
     pub is_recurring: bool,
     pub recurrence: Option<RecurrenceInfo>,
     pub master_dtstart: String,
+    /// An occurrence of a recurring event: its original start (its RECURRENCE-ID, formatted as `dtstart` is) and
+    /// that start's timezone (as `tz`), also once an override has moved it; empty for other events.
+    pub recurrence_id: String,
+    pub recurrence_tz: String,
     pub alarms: Vec<Alarm>,
     pub attendees: Vec<Attendee>,
 }

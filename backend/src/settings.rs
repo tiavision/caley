@@ -11,6 +11,8 @@ use crate::calendar::CalendarJson;
 use crate::contacts::AddressbookJson;
 use crate::db::{CalDavAccount, UserSettings};
 use crate::oidc::{AppState, CurrentUser};
+use crate::order::{self, OrderBody, OrderedList};
+use crate::sse::SseMessage;
 use crate::sync::SyncTrigger;
 
 #[derive(serde::Deserialize, ToSchema)]
@@ -142,6 +144,46 @@ pub async fn list_caldav_accounts(State(state): State<AppState>, user: CurrentUs
     }
 
     Json(CalDavAccounts { accounts: result }).into_response()
+}
+
+/// Puts the CalDAV accounts in the order `order` gives: each account's `sort_order` is its index there, all in one
+/// transaction (the calendars and address books are listed in their accounts' order). Every id must be one of the
+/// caller's accounts (404 otherwise, and nothing changes); an id given twice is a 400; accounts left out keep their
+/// relative order after the listed ones. Answers the accounts as `GET /caldav/accounts` does, and sends
+/// `calendars_changed` and `contacts_refetch` to the user's other pages.
+#[utoipa::path(
+    put,
+    path = "/caldav/accounts/order",
+    request_body = OrderBody,
+    responses(
+        (status = 200, body = CalDavAccounts),
+        (status = 400, body = ApiError, description = "an id given twice"),
+        (status = 404, body = ApiError, description = "an id that is not one of the caller's accounts"),
+        (status = 500, description = "database error")
+    )
+)]
+pub async fn order_caldav_accounts(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<OrderBody>,
+) -> Response {
+    if let Err(e) = order::reorder(
+        &state.db,
+        OrderedList::CalDavAccounts,
+        &user.user_id,
+        &body.order,
+    )
+    .await
+    {
+        return e.into_response();
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::CalendarsChanged);
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::ContactsRefetch);
+    list_caldav_accounts(State(state), user).await
 }
 
 /// Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty
@@ -409,5 +451,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(settings_form))
         .routes(routes!(save_settings))
         .routes(routes!(list_caldav_accounts))
+        .routes(routes!(order_caldav_accounts))
         .routes(routes!(save_caldav_account, delete_caldav_account))
 }

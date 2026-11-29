@@ -42,7 +42,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
-    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
+    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true }], addressbooks: [] }] },
     'GET /api/events': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
       const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
@@ -58,6 +58,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
+    ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
   };
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream },
@@ -88,6 +89,29 @@ test('shows the current week; n, p and t move it', async () => {
   key(root, 't');
   await settle();
   expect(range(root)).toBe('Nov 9 – 15');
+});
+
+test('the heading opens a calendar: the week filled, a dot per calendar with events; a day picked goes to its week', async () => {
+  const { root, settle, requests } = await show({
+    'GET /api/calendar': (call) => {
+      const g = grid(new URL(call.url, 'http://x').searchParams.get('month')!);
+      return { ...g, days: g.days.map((d) => (d.date_str === '2026-11-11' ? { ...d, event_colors: ['#3a3', '#c33'] } : d)) };
+    },
+  });
+  const heading = root.querySelector<HTMLButtonElement>('.cal-toolbar button.cal-range')!;
+  expect(heading.getAttribute('aria-haspopup')).toBe('dialog');
+  heading.click();
+  await settle();
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(requests.calls.some((c) => c.path === '/api/calendar' && c.url.includes('month=2026-11'))).toBe(true);
+  const day = (iso: string) => root.querySelector<HTMLButtonElement>(`.alloy-day [data-al-day="${iso}"]`)!;
+  expect(day('2026-11-12').classList.contains('between')).toBe(true);                   // the week shown, filled
+  expect(root.querySelector('.alloy-day th')!.getAttribute('abbr')).toBe('Monday');      // the page's Monday weeks
+  expect([...day('2026-11-11').querySelectorAll<HTMLElement>('.al-dot')].map((d) => d.style.getPropertyValue('--al-mark'))).toEqual(['#3a3', '#c33']);
+  day('2026-11-19').click();
+  await settle();
+  expect(range(root)).toBe('Nov 16 – 22');
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
 });
 
 test('Shift+N/P move four weeks with the focus in the week grid; the arrows stay the grid\'s', async () => {
@@ -128,6 +152,49 @@ test('the month view shows the month grid, and is remembered across reloads', as
   expect(range(second.root)).toBe('November 2026');
   expect(second.root.querySelectorAll('.month-cell')).toHaveLength(42);
   expect(second.root.querySelector<HTMLInputElement>('input[name=cal-view]:checked')!.value).toBe('month');
+});
+
+test('an .ics file dropped on the calendar opens the import with it; another file is not taken', async () => {
+  const { root, settle } = await show();
+  const drop = (file: File) => {
+    const e = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+    root.querySelector('.cal .week')!.dispatchEvent(e);
+    return e;
+  };
+  drop(new File(['x'], 'photo.png', { type: 'image/png' }));
+  await settle();
+  expect(root.querySelector<HTMLDialogElement>('#import-ics')!.open).toBe(false);
+  expect(drop(new File(['BEGIN:VCALENDAR'], 'party.ics', { type: 'text/calendar' })).defaultPrevented).toBe(true);
+  await settle();
+  expect(root.querySelector<HTMLDialogElement>('#import-ics')!.open).toBe(true);
+  expect(root.querySelector('#import-ics')!.textContent).toContain('party.ics');
+});
+
+test('an event dragged onto another day is saved there, its time kept; its own day refuses it', async () => {
+  const { root, settle, requests } = await show({ 'POST /api/event': { uid: 'l1' } });
+  const chip = root.querySelector<HTMLElement>('.day[data-date="2026-11-11"] .event-trigger')!;
+  const key = chip.getAttribute('data-al-drag')!;
+  expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('data-al-drop')).toBe('2026-11-13');
+  // what <alloy-drop> emits for a drag: lift (the chip's key), then move onto a day
+  const drop = root.querySelector('.alloy-drop')!;
+  const drag = async (target: string) => {
+    drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+    await settle(); // the pointer moves a while before it is let go
+    drop.dispatchEvent(new CustomEvent('move', { detail: { key, target }, bubbles: true, cancelable: true }));
+  };
+  drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+  await settle();
+  expect(root.querySelector('.day[data-date="2026-11-11"]')!.getAttribute('aria-disabled')).toBe('true'); // its own day refuses it
+  expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('aria-disabled')).toBeNull();
+  drop.dispatchEvent(new CustomEvent('cancel', { detail: key, bubbles: true, cancelable: true }));
+  await drag('2026-11-13');
+  await settle();
+  const saves = requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/event');
+  expect(saves).toHaveLength(1);
+  const body = new URLSearchParams(String(saves[0]!.body));
+  expect([body.get('uid'), body.get('date'), body.get('summary'), body.get('scope')]).toEqual(['l1', '2026-11-13', 'Lunch', 'series']);
+  expect(requests.calls.slice(requests.calls.indexOf(saves[0]!)).some((c) => c.path === '/api/events')).toBe(true); // the week reloads
 });
 
 test('a first visit starts in the week view', async () => {

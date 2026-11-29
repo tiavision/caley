@@ -9,9 +9,11 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use crate::api::ApiError;
 use crate::email_db;
 use crate::email_sync::EmailSyncTrigger;
 use crate::oidc::{AppState, CurrentUser};
+use crate::order::{self, OrderBody, OrderedList};
 use crate::sse::SseMessage;
 
 pub(crate) mod attachments;
@@ -162,6 +164,42 @@ pub async fn list_accounts(State(state): State<AppState>, user: CurrentUser) -> 
             (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
         }
     }
+}
+
+/// Puts the mail accounts (IMAP and JMAP) in the order `order` gives: each account's `sort_order` is its index
+/// there, all in one transaction. Every id must be one of the caller's accounts (404 otherwise, and nothing
+/// changes); an id given twice is a 400; accounts left out keep their relative order after the listed ones.
+/// Answers the accounts as `GET /email/accounts` does, and sends `accounts_changed` to the user's other pages.
+#[utoipa::path(
+    put,
+    path = "/email/accounts/order",
+    request_body = OrderBody,
+    responses(
+        (status = 200, body = AccountsResponse),
+        (status = 400, body = ApiError, description = "an id given twice"),
+        (status = 404, body = ApiError, description = "an id that is not one of the caller's accounts"),
+        (status = 500, description = "database error")
+    )
+)]
+pub async fn order_accounts(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<OrderBody>,
+) -> axum::response::Response {
+    if let Err(e) = order::reorder(
+        &state.db,
+        OrderedList::MailAccounts,
+        &user.user_id,
+        &body.order,
+    )
+    .await
+    {
+        return e.into_response();
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::AccountsChanged);
+    list_accounts(State(state), user).await.into_response()
 }
 
 /// A mail account to add (no `account_id`) or update.
@@ -667,6 +705,43 @@ pub async fn list_identities(
     }
 }
 
+/// Puts the sender identities (of all the caller's accounts: the list `GET /email/identities` gives) in the order
+/// `order` gives: each identity's `sort_order` is its index there, all in one transaction. Every id must be one of
+/// the caller's identities (404 otherwise, and nothing changes); an id given twice is a 400; identities left out
+/// keep their relative order after the listed ones. Answers the identities as `GET /email/identities` does, and
+/// sends `identities_changed` to the user's other pages.
+#[utoipa::path(
+    put,
+    path = "/email/identities/order",
+    request_body = OrderBody,
+    responses(
+        (status = 200, body = IdentitiesResponse),
+        (status = 400, body = ApiError, description = "an id given twice"),
+        (status = 404, body = ApiError, description = "an id that is not one of the caller's identities"),
+        (status = 500, description = "database error")
+    )
+)]
+pub async fn order_identities(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<OrderBody>,
+) -> axum::response::Response {
+    if let Err(e) = order::reorder(
+        &state.db,
+        OrderedList::Identities,
+        &user.user_id,
+        &body.order,
+    )
+    .await
+    {
+        return e.into_response();
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::IdentitiesChanged);
+    list_identities(State(state), user).await.into_response()
+}
+
 /// A sender identity to add (no `identity_id`) or update.
 #[derive(Deserialize, ToSchema)]
 pub struct IdentityBody {
@@ -926,6 +1001,44 @@ pub async fn list_virtual_folders(
     }
 }
 
+/// Puts the virtual folders in the order `order` gives: each folder's `sort_order` is its index there, all in one
+/// transaction. Every id must be one of the caller's folders (404 otherwise, and nothing changes); an id given
+/// twice is a 400; folders left out keep their relative order after the listed ones. Answers the folders as
+/// `GET /email/folders` does, and sends `folders_changed` to the user's other pages.
+#[utoipa::path(
+    put,
+    path = "/email/folders/order",
+    request_body = OrderBody,
+    responses(
+        (status = 200, body = VirtualFoldersResponse),
+        (status = 400, body = ApiError, description = "an id given twice"),
+        (status = 404, body = ApiError, description = "an id that is not one of the caller's folders"),
+        (status = 500, description = "database error")
+    )
+)]
+pub async fn order_virtual_folders(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<OrderBody>,
+) -> axum::response::Response {
+    if let Err(e) = order::reorder(
+        &state.db,
+        OrderedList::VirtualFolders,
+        &user.user_id,
+        &body.order,
+    )
+    .await
+    {
+        return e.into_response();
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::FoldersChanged);
+    list_virtual_folders(State(state), user)
+        .await
+        .into_response()
+}
+
 /// Unread counts; a database error gives empty maps.
 #[utoipa::path(get, path = "/email/unread-counts", responses((status = 200, body = UnreadCounts)))]
 pub async fn get_unread_counts(
@@ -1062,13 +1175,16 @@ pub async fn delete_virtual_folder(
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_accounts))
+        .routes(routes!(order_accounts))
         .routes(routes!(save_account, delete_account))
         .routes(routes!(list_mailboxes))
         .routes(routes!(trigger_mailbox_sync))
         .routes(routes!(get_unread_counts))
         .routes(routes!(list_virtual_folders))
+        .routes(routes!(order_virtual_folders))
         .routes(routes!(save_virtual_folder, delete_virtual_folder))
         .routes(routes!(list_identities))
+        .routes(routes!(order_identities))
         .routes(routes!(save_identity, delete_identity))
         .merge(messages::routes())
         .merge(attachments::routes())

@@ -72,6 +72,10 @@ pub struct EventJson {
     pub recurrence: Option<RecurrenceInfo>,
     pub calendar_href: String,
     pub master_dtstart: String,
+    /// an occurrence of a recurring event: its original start (RECURRENCE-ID) and that start's timezone, which a save
+    /// of the occurrence alone sends as `original_dtstart` / `original_tz` (also once it was moved); else empty
+    pub recurrence_id: String,
+    pub recurrence_tz: String,
     pub alarms: Vec<AlarmFields>,
     pub attendees: Vec<AttendeeFields>,
 }
@@ -315,6 +319,8 @@ pub(super) fn build_event_json(
         recurrence: event.recurrence.clone(),
         calendar_href: calendar_href.to_string(),
         master_dtstart: event.master_dtstart.clone(),
+        recurrence_id: event.recurrence_id.clone(),
+        recurrence_tz: event.recurrence_tz.clone(),
         alarms,
         attendees,
     }
@@ -738,6 +744,8 @@ mod viewer_local_tests {
             is_recurring: false,
             recurrence: None,
             master_dtstart: String::new(),
+            recurrence_id: String::new(),
+            recurrence_tz: String::new(),
             alarms: vec![],
             attendees: vec![],
         }

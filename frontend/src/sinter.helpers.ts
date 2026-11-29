@@ -19,8 +19,11 @@ export {
 
 export { contactShare, eventShare } from './lib/share.ts';
 
+// files dragged onto the page from the desktop (compose, the calendar)
+export { hasFiles, droppedFiles, droppedIcs } from './lib/dropped-files.ts';
+
 // the words of sinter-alloy's components (their `text` prop)
-export { rangeText } from './lib/alloy-text.ts';
+export { rangeText, sortableText, dayText } from './lib/alloy-text.ts';
 
 export {
   addressbookKey,
@@ -62,6 +65,9 @@ export {
   newAttendee,
   halfHourAfter,
   eventFormBody,
+  eventByKey,
+  eventDay,
+  movedEventBody,
   intervalUnit,
   calendarGroups,
   summarySuggestions,
@@ -102,7 +108,7 @@ export {
   isIcsAttachment, formatDate, humanSize, textSegments, messageKey, senderName,
   // page state (src/lib/mail.ts "Page state") and the keys without a control of their own
   bodyOf, readerOn, noReader, inMailbox, noSelection, unmarked, cleared, selecting, allMarked, bulkBack, openedAt, rowClick, opensRow, afterBulk,
-  noSearch, searchActive, addableSender, senderAdded, listStatus, noView, noDrag, canDrop, markedRead, sharedDraft,
+  noSearch, searchActive, addableSender, senderAdded, listStatus, noView, noDrag, dragOf, canDrop, mailboxOfKey, markedRead, sharedDraft,
   pageKey, listStep, readerScroller, scrollTopFor, siblingRow,
   // the page's URL (src/lib/mail.ts "The mail page's URL")
   urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch,
@@ -111,8 +117,8 @@ export {
 // Calendar page.
 export {
   userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
-  weekPositions, weekColumnDate, farStep, inWeek, weekdayNames, monthGridHeader, monthNames, pickerYears, monthTitle,
-  pickerMonth, cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthDaysOf, weekDates, hasDay,
+  weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
+  cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthDaysOf, weekDates, hasDay,
 } from './lib/calendar.ts';
 export { threadOfEmail } from './lib/thread.ts';
 

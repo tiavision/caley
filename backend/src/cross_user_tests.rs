@@ -194,6 +194,16 @@ fn cases() -> Vec<Case> {
             })),
         ),
         case(
+            "PUT",
+            "/api/email/accounts/order",
+            Payload::Json(json!({ "order": [A_MAIL] })),
+        ),
+        case(
+            "PUT",
+            "/api/email/accounts/order",
+            Payload::Json(json!({ "order": [M_MAIL, A_MAIL] })),
+        ),
+        case(
             "DELETE",
             format!("/api/email/account?account_id={A_MAIL}"),
             Payload::None,
@@ -347,6 +357,11 @@ fn cases() -> Vec<Case> {
             ),
         ),
         case(
+            "PUT",
+            "/api/email/identities/order",
+            Payload::Json(json!({ "order": [A_IDENTITY] })),
+        ),
+        case(
             "DELETE",
             format!("/api/email/identity?identity_id={A_IDENTITY}"),
             Payload::None,
@@ -372,6 +387,11 @@ fn cases() -> Vec<Case> {
             "POST",
             "/api/email/folder",
             Payload::Json(json!({ "folder_id": A_FOLDER, "display_name": "Mallory", "rules": [] })),
+        ),
+        case(
+            "PUT",
+            "/api/email/folders/order",
+            Payload::Json(json!({ "order": [A_FOLDER] })),
         ),
         case(
             "DELETE",
@@ -409,6 +429,16 @@ fn cases() -> Vec<Case> {
             "POST",
             "/api/caldav/account",
             caldav_form(&format!("{ALICE}:default")),
+        ),
+        case(
+            "PUT",
+            "/api/caldav/accounts/order",
+            Payload::Json(json!({ "order": [A_CAL] })),
+        ),
+        case(
+            "PUT",
+            "/api/caldav/accounts/order",
+            Payload::Json(json!({ "order": [M_CAL, A_CAL] })),
         ),
         case(
             "DELETE",
@@ -814,6 +844,15 @@ async fn seed(state: &AppState) {
         .await
         .unwrap();
     }
+    // Alice's lists in an order no reorder of Mallory's would write (her index 0): a leak would show
+    for sql in [
+        "UPDATE imap_accounts SET sort_order = 5 WHERE user_id = ?",
+        "UPDATE email_identities SET sort_order = 5 WHERE user_id = ?",
+        "UPDATE virtual_folders SET sort_order = 5 WHERE user_id = ?",
+        "UPDATE caldav_accounts SET sort_order = 5 WHERE user_id = ?",
+    ] {
+        sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
+    }
     db::upsert_cached_calendar(pool, A_CAL, "/cal/", &format!("{SECRET} calendar"), None)
         .await
         .unwrap();
@@ -1196,6 +1235,52 @@ fn handlers_never_skip_the_check() {
             );
         }
     }
+}
+
+/// A user's four ordered lists, `id=sort_order` each.
+async fn orders(state: &AppState, user: &str) -> Vec<Option<String>> {
+    let mut out = Vec::new();
+    for sql in [
+        "SELECT group_concat(account_id || '=' || sort_order) FROM imap_accounts WHERE user_id = ?",
+        "SELECT group_concat(identity_id || '=' || sort_order) FROM email_identities WHERE user_id = ?",
+        "SELECT group_concat(folder_id || '=' || sort_order) FROM virtual_folders WHERE user_id = ?",
+        "SELECT group_concat(account_id || '=' || sort_order) FROM caldav_accounts WHERE user_id = ?",
+    ] {
+        let row: Option<String> = sqlx::query_scalar(sql)
+            .bind(user)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        out.push(row);
+    }
+    out
+}
+
+/// A reorder naming any of Alice's ids is a 404 for Mallory, and changes neither Alice's order nor her own.
+#[tokio::test]
+async fn reorders_refuse_another_users_ids() {
+    let state = state().await;
+    seed(&state).await;
+    let app = router(&state);
+    let (alice, mallory) = (orders(&state, ALICE).await, orders(&state, MALLORY).await);
+    for (uri, ids) in [
+        ("/api/email/accounts/order", vec![A_MAIL]),
+        ("/api/email/accounts/order", vec![M_MAIL, A_MAIL]),
+        ("/api/email/identities/order", vec![A_IDENTITY]),
+        ("/api/email/folders/order", vec![A_FOLDER]),
+        ("/api/caldav/accounts/order", vec![A_CAL]),
+        ("/api/caldav/accounts/order", vec![M_CAL, A_CAL]),
+    ] {
+        let (status, body) = call(
+            &app,
+            MALLORY,
+            &case("PUT", uri, Payload::Json(json!({ "order": ids }))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {ids:?}: {body}");
+    }
+    assert_eq!(orders(&state, ALICE).await, alice);
+    assert_eq!(orders(&state, MALLORY).await, mallory);
 }
 
 /// The import preview says which events replace one in the target calendar: for Alice's own calendar; a

@@ -41,6 +41,10 @@ export interface EventJson {
   recurrence: RecurrenceInfo | null;
   calendar_href: string;
   master_dtstart: string;
+  /** an occurrence of a recurring event: its original start (RECURRENCE-ID) and that start's timezone, also once an
+   * override moved it (what saving the occurrence alone names); '' for other events */
+  recurrence_id: string;
+  recurrence_tz: string;
   alarms: AlarmFields[];
   attendees: AttendeeFields[];
 }
