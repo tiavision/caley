@@ -73,33 +73,39 @@ test('searches every calendar in one request, newest first', async () => {
   expect(root.querySelector('.search-result small[data-tm-caption]')!.textContent).toBe('Home');
 });
 
-test('the calendar menu and dates narrow the search, at once when one is shown', async () => {
-  const { root, settle, flush, requests, url } = await show();
+test('the calendar menu and the period narrow the search, at once when one is shown', async () => {
+  const { root, settle, flush, requests, url, navigations } = await show();
   const boxes = root.querySelectorAll<HTMLInputElement>('#search-calendars input[type=checkbox]');
   expect([...boxes].map((b) => b.checked)).toEqual([false, false, false]);
   boxes[0]!.click();
   await flush();
   expect(root.querySelector('button[popovertarget=search-calendars]')!.textContent).toBe('Calendars (1/3)');
-  const from = root.querySelectorAll<HTMLInputElement>('main input[type=date]')[0]!;
-  from.value = '2026-11-10';
-  from.dispatchEvent(new Event('input', { bubbles: true }));
+  // the period: two days picked in <alloy-range>'s calendar (it opens on today's month) go into the URL with
+  // navigate(), which render() records (and the reload test below shows a URL with a period)
+  const ym = new Date().toISOString().slice(0, 7);
+  root.querySelector<HTMLButtonElement>('.alloy-range > button')!.click();
+  await flush();
+  root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-16"]`)!.click();
+  root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-10"]`)!.click();
   await settle();
+  const period = new URL(navigations.at(-1)!).searchParams;
+  expect([period.get('start'), period.get('end')]).toEqual([`${ym}-10`, `${ym}-16`]);
   expect(requests.calls.filter((c) => c.path === '/api/search')).toHaveLength(0); // no words yet: no search
   await search(root, settle, 'dinner');
-  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner&start=2026-11-10&cal=acc%00%2Fcal%2Fwork%2F');
+  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner&cal=acc%00%2Fcal%2Fwork%2F');
   expect(titles(root)).toEqual(['Standup']);
   expect(new URL(url()).searchParams.getAll('cal')).toEqual(['acc\0/cal/work/']);
   boxes[0]!.click(); // none checked again: every calendar, at once
   await settle();
-  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner&start=2026-11-10');
-  expect(Object.fromEntries(new URL(url()).searchParams)).toEqual({ q: 'dinner', start: '2026-11-10' });
+  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner');
+  expect(Object.fromEntries(new URL(url()).searchParams)).toEqual({ q: 'dinner' });
 });
 
-test('a reload shows the search in the URL again, its calendars checked', async () => {
-  const { root, requests } = await show({}, '/search/?q=din&end=2026-11-30&cal=' + encodeURIComponent('acc\0/cal/home/'));
-  expect(requests.calls.filter((c) => c.path === '/api/search').map((c) => c.url)).toEqual(['/api/search?q=din&end=2026-11-30&cal=acc%00%2Fcal%2Fhome%2F']);
+test('a reload shows the search in the URL again, its period and calendars', async () => {
+  const { root, requests } = await show({}, '/search/?q=din&start=2026-11-01&end=2026-11-30&cal=' + encodeURIComponent('acc\0/cal/home/'));
+  expect(requests.calls.filter((c) => c.path === '/api/search').map((c) => c.url)).toEqual(['/api/search?q=din&start=2026-11-01&end=2026-11-30&cal=acc%00%2Fcal%2Fhome%2F']);
   expect(root.querySelector<HTMLInputElement>('main input[type=search]')!.value).toBe('din');
-  expect(root.querySelectorAll<HTMLInputElement>('main input[type=date]')[1]!.value).toBe('2026-11-30');
+  expect(root.querySelector('.alloy-range > button')!.textContent).toBe('Nov 1, 2026 – Nov 30, 2026');
   expect([...root.querySelectorAll<HTMLInputElement>('#search-calendars input[type=checkbox]')].map((b) => b.checked)).toEqual([false, true, false]);
 });
 

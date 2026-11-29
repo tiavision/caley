@@ -371,7 +371,7 @@ test('keyboard: j/k open the neighbours, Ctrl/Shift+Space mark, Escape clears, S
   press(rows(root)[1], 'k');
   await settle();
   expect(subject()).toBe('Third');
-  const handle = root.querySelector('.detail-resize-handle')!;     // over a resize handle: its arrows, the page's j/k
+  const handle = root.querySelector('.mail-panes > [role="separator"]')!; // over a resize handle: its arrows, the page's j/k
   expect(press(handle, 'ArrowRight')).toBe(false);
   press(handle, 'j');
   await settle();
@@ -1031,11 +1031,11 @@ test('the column widths set with the dividers are remembered for the next visit'
   const storage = memoryStorage();
   storage.setItem('sn:mail-widths', JSON.stringify({ sidebarW: 260, listW: 400 }));
   const { root, flush } = await show({}, null, storage);
-  const layout = root.querySelector<HTMLElement>('.mail-layout')!;
-  expect(layout.style.getPropertyValue('--sidebar-w')).toBe('260px');
-  expect(layout.style.getPropertyValue('--list-w')).toBe('400px');
-  const split = root.querySelector('.detail-resize-handle')!;
-  split.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  const [folders, list] = [...root.querySelectorAll<HTMLElement>('.mail-layout [role="separator"]')];
+  expect(folders.getAttribute('aria-valuenow')).toBe('260');
+  expect(root.querySelector<HTMLElement>('.mail-columns')!.style.getPropertyValue('--al-size')).toBe('260px');
+  expect(list.getAttribute('aria-valuenow')).toBe('400');
+  list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   await flush();
   const saved = JSON.parse(storage.getItem('sn:mail-widths')!);
   expect(saved.sidebarW).toBe(260);

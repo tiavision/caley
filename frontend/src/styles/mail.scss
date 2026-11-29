@@ -10,7 +10,7 @@ $phone: 639px;
 
 .mail-layout {
   display: grid;
-  grid-template-columns: var(--sidebar-w, 220px) 5px var(--list-w, 320px) 5px 1fr;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-block-size: 0;
   overflow: hidden;
 
@@ -32,8 +32,16 @@ $phone: 639px;
   background: color-mix(in oklch, var(--tm-text) 25%, transparent);
 }
 
-// No border of its own beside the columns: the resize handle next to it is the line (a border made it a pixel wider
-// than the other handle's); the drawer (phones, below) has one.
+// The columns are two <alloy-split>s (mail/index.html): .mail-columns (folders | the rest), and in its end pane
+// .mail-panes (list | reader). Each column fills its pane. The narrow layouts below reach into the splits' own parts
+// (the separator, the grid's columns): sinter-alloy has no narrow mode of its own.
+.mail-sidebar,
+.message-list,
+.message-detail {
+  block-size: 100%;
+}
+
+// No border of its own beside the columns: the split's separator is the line; the drawer (phones, below) has one.
 .mail-sidebar {
   background: var(--tm-bg);
 }
@@ -72,22 +80,6 @@ $phone: 639px;
 .sidebar-add {
   margin-block-start: auto;
   align-items: start;
-}
-
-.resize-handle {
-  display: block;
-  inline-size: 3px;
-  cursor: col-resize;
-  touch-action: none;
-  background: var(--tm-border);
-  transition: background-color var(--tm-duration) var(--tm-ease);
-
-  &:hover,
-  &:focus-visible,
-  &.dragging {
-    background: var(--tm-accent);
-    outline: none;
-  }
 }
 
 // ── Message list ─────────────────────────────────────────────────────────────
@@ -619,11 +611,12 @@ $phone: 639px;
 // ── Narrow layouts ───────────────────────────────────────────────────────────
 
 @media (max-width: $overlay) {
-  .mail-layout {
-    grid-template-columns: var(--sidebar-w, 220px) 5px 1fr;
+  // the list takes the whole pane; the reader is an overlay (below), its pane takes no room
+  .mail-panes {
+    grid-template-columns: minmax(0, 1fr) 0;
   }
 
-  .detail-resize-handle,
+  .mail-panes > [role='separator'],
   .wide-only {
     display: none;
   }
@@ -676,15 +669,15 @@ $phone: 639px;
 @media (max-width: $phone) {
   .mail-layout {
     position: relative;
-    display: flex;
+  }
+
+  // the folders are a drawer over the page (positioned against .mail-layout), their pane takes no room
+  .mail-columns {
+    grid-template-columns: 0 minmax(0, 1fr);
   }
 
   .folder-toggle {
     display: inline-flex;
-  }
-
-  .message-list {
-    flex: 1;
   }
 
   .mail-sidebar {
@@ -703,7 +696,7 @@ $phone: 639px;
     }
   }
 
-  .mail-sidebar + .resize-handle {
+  .mail-columns > [role='separator'] {
     display: none;
   }
 }

@@ -518,17 +518,6 @@ export function siblingRow(row: Element, step: number): HTMLElement | null {
   return el instanceof HTMLElement && el.matches('.message-row') ? el : null;
 }
 
-/** The resize handles' widths: [min, max]. */
-export function clampWidth(which: 'sidebar' | 'list', width: number): number {
-  return which === 'sidebar' ? Math.max(140, Math.min(400, width)) : Math.max(180, Math.min(600, width));
-}
-
-/** Arrow keys on a resize handle: the new width, or the same one for other keys. */
-export function keyWidth(which: 'sidebar' | 'list', e: KeyboardEvent, width: number): number {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return width;
-  return clampWidth(which, width + (e.shiftKey ? 25 : 10) * (e.key === 'ArrowRight' ? 1 : -1));
-}
-
 // ── Reader ────────────────────────────────────────────────────────────────────
 
 /** The decrypted/parsed body (mail.body()) when it is the one of `msg`, else null (still loading another one). */
