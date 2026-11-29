@@ -198,8 +198,9 @@ pub async fn upsert_account(
     let result = sqlx::query(
         "INSERT INTO imap_accounts
             (account_id, user_id, display_name, host, port, username, password, use_tls, smtp_host, smtp_port,
-             protocol, jmap_url, auth, oauth_client_id, oauth_client_secret)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             protocol, jmap_url, auth, oauth_client_id, oauth_client_secret, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                 (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM imap_accounts WHERE user_id = ?2))
          ON CONFLICT(account_id) DO UPDATE SET
             display_name = excluded.display_name,
             host         = excluded.host,
@@ -369,8 +370,9 @@ pub async fn upsert_identity(
         .await?;
     }
     let result = sqlx::query(
-        "INSERT INTO email_identities (identity_id, account_id, user_id, name, email, is_default)
-         VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO email_identities (identity_id, account_id, user_id, name, email, is_default, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                 (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM email_identities WHERE user_id = ?3))
          ON CONFLICT(identity_id) DO UPDATE SET
             name       = excluded.name,
             email      = excluded.email,

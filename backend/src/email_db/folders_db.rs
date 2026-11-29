@@ -70,7 +70,9 @@ pub async fn create_virtual_folder(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO virtual_folders (folder_id, user_id, display_name, only_flagged, only_attachments) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO virtual_folders (folder_id, user_id, display_name, only_flagged, only_attachments, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+                 (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM virtual_folders WHERE user_id = ?2))",
     )
     .bind(folder_id)
     .bind(user_id)

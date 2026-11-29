@@ -21,6 +21,7 @@ mod local_auth;
 mod notifications;
 mod oidc;
 mod oidc_tokens;
+mod order;
 mod pgp;
 mod public_net;
 mod public_origin;

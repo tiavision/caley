@@ -71,8 +71,12 @@ pub enum SseMessage {
         from_addr: Option<String>,
         subject: Option<String>,
     },
-    /// The account list changed (account added or removed)
+    /// The account list changed (account added or removed, or the accounts reordered)
     AccountsChanged,
+    /// The virtual folder list changed (reordered) — client should re-fetch /api/email/folders
+    FoldersChanged,
+    /// The identity list changed (reordered) — client should re-fetch /api/email/identities
+    IdentitiesChanged,
     /// The mailbox list for an account changed
     MailboxesChanged { account_id: String },
     /// A mailbox sync has started
@@ -131,7 +135,8 @@ impl SseBroadcaster {
         content_type = "text/event-stream",
         description = "Server-sent events, each an `event:` name with a `data:` line. With data `1` \
 (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` \
-(/api/contacts), `accounts_changed` (the email accounts), `vault_changed` (/api/pgp/vault: the vault, its keys or its \
+(/api/contacts), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` \
+(/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its \
 devices, e.g. a pending device approved). With JSON data: \
 `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, \
 `event_removed` `{account_id, uid, calendar_href}`, \
@@ -230,6 +235,12 @@ pub async fn events_stream(
             }
             Ok(SseMessage::AccountsChanged) => {
                 Some(Event::default().event("accounts_changed").data("1"))
+            }
+            Ok(SseMessage::FoldersChanged) => {
+                Some(Event::default().event("folders_changed").data("1"))
+            }
+            Ok(SseMessage::IdentitiesChanged) => {
+                Some(Event::default().event("identities_changed").data("1"))
             }
             Ok(SseMessage::MailboxesChanged { account_id }) => {
                 Some(Event::default().event("mailboxes_changed").data(

@@ -171,6 +171,56 @@
         }
       }
     },
+    "/caldav/accounts/order": {
+      "put": {
+        "summary": "Puts the CalDAV accounts in the order `order` gives: each account's `sort_order` is its index there, all in one\ntransaction (the calendars and address books are listed in their accounts' order). Every id must be one of the\ncaller's accounts (404 otherwise, and nothing changes); an id given twice is a 400; accounts left out keep their\nrelative order after the listed ones. Answers the accounts as `GET /caldav/accounts` does, and sends\n`calendars_changed` and `contacts_refetch` to the user's other pages.",
+        "operationId": "order_caldav_accounts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalDavAccounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an id given twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "an id that is not one of the caller's accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error"
+          }
+        }
+      }
+    },
     "/calendar": {
       "get": {
         "operationId": "list_calendar",
@@ -640,6 +690,56 @@
         }
       }
     },
+    "/email/accounts/order": {
+      "put": {
+        "summary": "Puts the mail accounts (IMAP and JMAP) in the order `order` gives: each account's `sort_order` is its index\nthere, all in one transaction. Every id must be one of the caller's accounts (404 otherwise, and nothing\nchanges); an id given twice is a 400; accounts left out keep their relative order after the listed ones.\nAnswers the accounts as `GET /email/accounts` does, and sends `accounts_changed` to the user's other pages.",
+        "operationId": "order_accounts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an id given twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "an id that is not one of the caller's accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error"
+          }
+        }
+      }
+    },
     "/email/attachment": {
       "get": {
         "summary": "An attachment of a cached message. Shown (`inline`) only as a PNG, JPEG, GIF, WebP or AVIF its bytes\nare, a PDF, UTF-8 plain text or one of a list of audio and video types, all but PDF sandboxed\n(`Content-Security-Policy: sandbox …`); anything else is `application/octet-stream`, `attachment`.",
@@ -863,6 +963,56 @@
         }
       }
     },
+    "/email/folders/order": {
+      "put": {
+        "summary": "Puts the virtual folders in the order `order` gives: each folder's `sort_order` is its index there, all in one\ntransaction. Every id must be one of the caller's folders (404 otherwise, and nothing changes); an id given\ntwice is a 400; folders left out keep their relative order after the listed ones. Answers the folders as\n`GET /email/folders` does, and sends `folders_changed` to the user's other pages.",
+        "operationId": "order_virtual_folders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualFoldersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an id given twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "an id that is not one of the caller's folders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error"
+          }
+        }
+      }
+    },
     "/email/identities": {
       "get": {
         "summary": "The sender identities of all accounts.",
@@ -873,6 +1023,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IdentitiesResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error"
+          }
+        }
+      }
+    },
+    "/email/identities/order": {
+      "put": {
+        "summary": "Puts the sender identities (of all the caller's accounts: the list `GET /email/identities` gives) in the order\n`order` gives: each identity's `sort_order` is its index there, all in one transaction. Every id must be one of\nthe caller's identities (404 otherwise, and nothing changes); an id given twice is a 400; identities left out\nkeep their relative order after the listed ones. Answers the identities as `GET /email/identities` does, and\nsends `identities_changed` to the user's other pages.",
+        "operationId": "order_identities",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentitiesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an id given twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "an id that is not one of the caller's identities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -2398,7 +2598,7 @@
         "operationId": "events_stream",
         "responses": {
           "200": {
-            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `accounts_changed` (the email accounts), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`.",
+            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -5217,6 +5417,22 @@
           },
           "dest_mailbox": {
             "type": "string"
+          }
+        }
+      },
+      "OrderBody": {
+        "type": "object",
+        "description": "A list's new order.",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the ids in their new order, each once and each one of the caller's rows of the list; rows left out keep their\nrelative order after the listed ones"
           }
         }
       },
