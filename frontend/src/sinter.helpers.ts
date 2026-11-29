@@ -20,7 +20,7 @@ export {
 export { contactShare, eventShare } from './lib/share.ts';
 
 // the words of sinter-alloy's components (their `text` prop)
-export { rangeText } from './lib/alloy-text.ts';
+export { rangeText, sortableText } from './lib/alloy-text.ts';
 
 export {
   addressbookKey,

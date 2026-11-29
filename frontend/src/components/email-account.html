@@ -26,9 +26,11 @@
         <button type="button" commandfor="email-identities" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
       </header>
       <template data-sn-if="identities.some(i => i.account_id === idAccount)">
-        <ul data-tm-list>
-          <template data-sn-for="id in identities.filter(i => i.account_id === idAccount)">
-            <li data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-pad="xs">
+        <!-- this account's identities, reordered by their handles (the order compose offers them in): <alloy-sortable>
+             saves the order of all the user's identities (PUT /email/identities/order), this account's moved among them -->
+        <alloy-sortable data-sn-with="{ items: identities.filter(i => i.account_id === idAccount), keyOf: (i) => i.identity_id, nameOf: (i) => i.name || i.email,
+                                        label: m.mail_identities(), resource: 'identities', save: '/api/email/identities/order', disabled: !!idForm, text: sortableText() }">
+            <div slot="item" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-pad="xs" data-tm-grow data-sn-let="{ id: $slot.item }">
               <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-grow>
                 <strong data-tm-truncate data-sn-text="id.name"></strong>
                 <small data-tm-muted data-tm-truncate data-sn-text="`<${id.email}>`"></small>
@@ -49,9 +51,8 @@
                         data-sn-then="refresh(identities)"
                         data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_removeAttachment()}"></button>
               </template>
-            </li>
-          </template>
-        </ul>
+            </div>
+        </alloy-sortable>
       </template>
       <template data-sn-if="!idForm">
         <div data-tm-layout="row">

@@ -569,5 +569,13 @@
   "share_share": "Teilen",
   "share_downloadIcs": ".ics herunterladen",
   "share_downloadVCard": ".vCard herunterladen",
-  "share_email": "Per E-Mail senden"
+  "share_email": "Per E-Mail senden",
+  "mail_accounts": "E-Mail-Konten",
+  "sort_handle": "{name} verschieben",
+  "sort_instructions": "Leertaste zum Aufnehmen, Pfeiltasten zum Verschieben, Leertaste zum Ablegen, Escape zum Abbrechen.",
+  "sort_lifted": "{name} aufgenommen. Position {position} von {total}.",
+  "sort_moved": "{name}: Position {position} von {total}.",
+  "sort_dropped": "{name} an Position {position} von {total} abgelegt.",
+  "sort_cancelled": "Verschieben abgebrochen. {name} ist wieder an Position {position}.",
+  "sort_failed": "Die neue Reihenfolge konnte nicht gespeichert werden."
 }

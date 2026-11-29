@@ -16,11 +16,12 @@ import page from './index.html?raw';
 import { app, scripts } from '../src/test-components.ts';
 import type { VaultView } from '../src/actions/pgp-vault.ts';
 import type { StoredPublicKey } from '../src/lib/pgp/public-keys.ts';
+import { sortableText } from '../src/lib/alloy-text.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
 const helpers = { calendarValue, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, withCalendarActive, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
-  fingerprintText, keyChanges, keyState, keyStateLabel };
+  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, ...extra });
@@ -120,7 +121,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     pgpVault: pgp.ns,
     pgpKeys: { keyFile, publicKey, storedKeyFacts },
   };
-  const r = await render(page, { ...app, scripts: { 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, streams: { '/api/events/stream': stream } });
+  const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, streams: { '/api/events/stream': stream } });
   await r.settle();
   return { ...r, requests, stream, pgp };
 }
@@ -155,6 +156,22 @@ test('lists the CalDAV accounts with their calendars and address books', async (
   expect(dots[1]!.hidden).toBe(true);
   expect(article.querySelector('li')!.textContent).toBe('Contacts');
   expect(root.querySelector('[role=tab][aria-selected=true]')!.textContent).toBe('Settings');
+});
+
+test('the accounts are reordered with a handle\'s keys; the order is saved', async () => {
+  const two = { accounts: [account(), { ...account(), account_id: 'acc2', display_name: 'Work', sort_order: 1 }] };
+  const saved = { accounts: [{ ...two.accounts[1]!, sort_order: 0 }, { ...two.accounts[0]!, sort_order: 1 }] }; // renumbered
+  const { root, requests, settle } = await show({ 'GET /api/caldav/accounts': two, 'PUT /api/caldav/accounts/order': saved });
+  const names = () => [...root.querySelectorAll('main article header h4')].map((h) => h.textContent);
+  expect(names()).toEqual(['Home', 'Work']);
+  const handle = root.querySelector<HTMLButtonElement>('button.al-handle[aria-label="Move Work"]')!;
+  handle.click();                                                            // Space or Enter: picked up
+  handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  root.querySelector<HTMLButtonElement>('button.al-handle[aria-label="Move Work"]')!.click(); // dropped
+  await settle();
+  const put = requests.calls.find((c) => c.method === 'PUT' && c.path === '/api/caldav/accounts/order')!;
+  expect(put.body).toEqual({ order: ['acc2', 'acc'] });
+  expect(names()).toEqual(['Work', 'Home']);
 });
 
 test('no accounts: the hint', async () => {

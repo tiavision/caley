@@ -569,5 +569,13 @@
   "share_share": "Share",
   "share_downloadIcs": "Download .ics",
   "share_downloadVCard": "Download .vCard",
-  "share_email": "Send by email"
+  "share_email": "Send by email",
+  "mail_accounts": "Mail accounts",
+  "sort_handle": "Move {name}",
+  "sort_instructions": "Press Space to pick up, the arrow keys to move, Space to drop, Escape to cancel.",
+  "sort_lifted": "Picked up {name}. Position {position} of {total}.",
+  "sort_moved": "{name}: position {position} of {total}.",
+  "sort_dropped": "Dropped {name} at position {position} of {total}.",
+  "sort_cancelled": "Move cancelled. {name} is back at position {position}.",
+  "sort_failed": "The new order could not be saved."
 }
