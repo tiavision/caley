@@ -91,6 +91,28 @@ test('shows the current week; n, p and t move it', async () => {
   expect(range(root)).toBe('Nov 9 – 15');
 });
 
+test('the heading opens a calendar: the week filled, a dot per calendar with events; a day picked goes to its week', async () => {
+  const { root, settle, requests } = await show({
+    'GET /api/calendar': (call) => {
+      const g = grid(new URL(call.url, 'http://x').searchParams.get('month')!);
+      return { ...g, days: g.days.map((d) => (d.date_str === '2026-11-11' ? { ...d, event_colors: ['#3a3', '#c33'] } : d)) };
+    },
+  });
+  const heading = root.querySelector<HTMLButtonElement>('.cal-toolbar button.cal-range')!;
+  expect(heading.getAttribute('aria-haspopup')).toBe('dialog');
+  heading.click();
+  await settle();
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(requests.calls.some((c) => c.path === '/api/calendar' && c.url.includes('month=2026-11'))).toBe(true);
+  const day = (iso: string) => root.querySelector<HTMLButtonElement>(`.alloy-day [data-al-day="${iso}"]`)!;
+  expect(day('2026-11-12').classList.contains('between')).toBe(true);                   // the week shown, filled
+  expect([...day('2026-11-11').querySelectorAll<HTMLElement>('.al-dot')].map((d) => d.style.getPropertyValue('--al-mark'))).toEqual(['#3a3', '#c33']);
+  day('2026-11-19').click();
+  await settle();
+  expect(range(root)).toBe('Nov 16 – 22');
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+});
+
 test('Shift+N/P move four weeks with the focus in the week grid; the arrows stay the grid\'s', async () => {
   const { root, settle } = await show({
     'GET /api/events': (call) => days(new URL(call.url, 'http://x').searchParams.get('start')!, {

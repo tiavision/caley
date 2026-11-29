@@ -2,7 +2,7 @@
 <!-- view: 'week' or 'month', remembered across visits by the week/month switcher (data-sn-persist on its radios; `calendar-mode`, since
      `calendar-view` held the old page's whole <html> state).
      weekStart: Monday of the week shown (YYYY-MM-DD); gridMonth: the month grid's month (YYYY-MM), which the
-     week view's picker browses too; pickerAt: the month the month view's picker browses; focusDate: the day new
+     heading's picker (<alloy-day>) goes to; pickerAt: the month the picker shows (its dots); focusDate: the day new
      events go to; flippedDays: days whose collapsed state was toggled; focusPos: the week grid's focused chip;
      dayDate: the day of #day-events; fit: what <month-fit> measured; tx, ty: where a touch started.
      detail: the event <event-detail> shows; threadRef: the mail thread <thread-dialog> shows.
@@ -15,7 +15,6 @@
               weekStart: mondayOf(todayIso($now)),
               gridMonth: monthOf(mondayOf(todayIso($now))),
               pickerAt: '',
-              pickerOpen: false,
               focusDate: '',
               flippedDays: /** @type {string[]} */ ([]),
               focusPos: '0:0',
@@ -42,7 +41,7 @@
                src="/email/thread?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
   <sn-resource name="threadEventGroups" when="threadRef"
                src="/email/thread-events?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
-  <sn-resource name="pickerGrid" when="view === 'month' && pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
+  <sn-resource name="pickerGrid" when="pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
   <!-- The page's server events (shares the rail's connection). A changed event can move between
        days, so the day lists reload rather than patch one item. -->
   <sn-sync src="/events/stream">
@@ -78,12 +77,18 @@
                week/month switch into a menu showing the current view. -->
           <div class="cal-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
             <nav-toggle></nav-toggle>
-            <template data-sn-if="view === 'month'">
-              <button type="button" class="cal-range" data-tm-variant="ghost" popovertarget="month-picker"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></button>
-            </template>
-            <template data-sn-else>
-              <button type="button" class="cal-range" data-tm-variant="ghost" popovertarget="month-picker"><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></button>
-            </template>
+            <!-- the heading opens a calendar (<alloy-day>): a day picked goes to its week (week view, the week filled) or
+                 its month (month view); each day carries a dot per calendar it has events in (pickerGrid, the month the
+                 calendar shows) -->
+            <alloy-day data-sn-with="{ value: view === 'month' ? gridMonth + '-01' : weekStart, start: view === 'week' ? weekStart : undefined, end: view === 'week' ? addDays(weekStart, 6) : undefined,
+                                       label: m.cal_pickDay(), marks: dayMarks(pickerGrid), text: dayText() }"
+                       data-sn-on-month="pickerAt = $event.detail"
+                       data-sn-on-change="gridMonth = monthOf($event.detail);
+                                          weekStart = view === 'week' ? mondayOf($event.detail) : weekStart;
+                                          focusDate = view === 'week' ? $event.detail : focusDate;
+                                          view === 'week' && $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)">
+              <button slot="button" type="button" class="cal-range" data-tm-variant="ghost"><template data-sn-if="view === 'month'"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></template><template data-sn-else><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></template></button>
+            </alloy-day>
             <div class="cal-view-controls" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
               <div class="cal-view-switch" role="radiogroup" data-tm-segmented data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_view()}">
                 <label><input type="radio" name="cal-view" value="week" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_week()"></span></label>
@@ -132,61 +137,6 @@
             <template data-sn-if="view === 'week' ? $meta.weekDays.loading && hasDay(weekDays, weekStart) : $meta.monthDays.loading && hasDay(monthDays, monthRange(gridMonth).start)">
               <progress data-sn-attr="{'aria-label': m.cal_loadingCalendar()}"></progress>
             </template>
-          </div>
-
-          <!-- Month picker (was MonthPicker.svelte): picks a week in the week view, a month in the month view. -->
-          <div popover id="month-picker" data-tm-menu
-               data-sn-on-beforetoggle="pickerOpen = pickerOpen || $event.newState === 'open'; $event.newState === 'open' && view === 'month' && (pickerAt = gridMonth)">
-            <div class="picker" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="xs"
-                 data-sn-let="{ pg: view === 'month' ? pickerGrid : monthGrid }">
-              <template data-sn-if="pickerOpen && pg">
-                <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-left" data-sn-attr="{'aria-label': m.cal_aria_prevMonth()}"
-                          data-sn-on-click="view === 'month' ? pickerAt = pg.prev_month : gridMonth = pg.prev_month"></button>
-                  <select data-tm-size="sm" data-tm-grow data-sn-attr="{'aria-label': m.cal_aria_month()}"
-                          data-sn-on-change="view === 'month' ? pickerAt = pickerMonth(pg, 'month', $el.value) : gridMonth = pickerMonth(pg, 'month', $el.value)">
-                    <template data-sn-for="(name, i) in monthNames($locale)" data-sn-key="i">
-                      <option data-sn-attr="{value: String(i + 1), selected: pg.month_number === i + 1}" data-sn-text="name"></option>
-                    </template>
-                  </select>
-                  <select data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_year()}"
-                          data-sn-on-change="view === 'month' ? pickerAt = pickerMonth(pg, 'year', $el.value) : gridMonth = pickerMonth(pg, 'year', $el.value)">
-                    <template data-sn-for="y in pickerYears(today)" data-sn-key="y">
-                      <option data-sn-attr="{value: String(y), selected: pg.year === y}" data-sn-text="String(y)"></option>
-                    </template>
-                  </select>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-right" data-sn-attr="{'aria-label': m.cal_aria_nextMonth()}"
-                          data-sn-on-click="view === 'month' ? pickerAt = pg.next_month : gridMonth = pg.next_month"></button>
-                </div>
-                <div data-tm-layout="grid" data-tm-cols="7" data-tm-gap="xs">
-                  <template data-sn-for="(name, i) in weekdayNames($locale)" data-sn-key="i">
-                    <span class="picker-dow" data-tm-caption aria-hidden="true" data-sn-text="name"></span>
-                  </template>
-                  <template data-sn-for="day in pg.days" data-sn-key="day.date_str">
-                    <template data-sn-if="day.is_current_month">
-                      <button type="button" class="picker-date" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="stack" data-tm-gap="none" data-tm-align="center"
-                              popovertarget="month-picker" popovertargetaction="hide"
-                              data-sn-attr="{'aria-pressed': view === 'week' && inWeek(day.date_str, weekStart) ? 'true' : 'false', 'data-date': day.date_str}"
-                              data-sn-on-click="gridMonth = monthOf(day.date_str);
-                                                weekStart = view === 'week' ? mondayOf(day.date_str) : weekStart;
-                                                focusDate = view === 'week' ? day.date_str : focusDate;
-                                                view === 'week' && $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)">
-                        <span data-sn-attr="{'aria-current': day.date_str === today ? 'date' : null}" data-sn-text="String(day.day_number)"></span>
-                        <span class="picker-dots" aria-hidden="true">
-                          <template data-sn-for="(color, i) in day.event_colors.slice(0, 3)" data-sn-key="i">
-                            <span class="picker-dot" data-sn-style="{'--tm-tone': color}"></span>
-                          </template>
-                        </span>
-                      </button>
-                    </template>
-                    <template data-sn-else><span></span></template>
-                  </template>
-                </div>
-              </template>
-              <template data-sn-else data-sn-if="pickerOpen">
-                <p data-tm-muted aria-busy="true" data-sn-text="m.cal_loadingCalendar()"></p>
-              </template>
-            </div>
           </div>
 
           <div class="pane" data-tm-grow data-tm-scroll="y">

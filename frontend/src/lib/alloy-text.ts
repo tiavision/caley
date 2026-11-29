@@ -1,6 +1,6 @@
 // The words of sinter-alloy's components in the page's language (their `text` prop; English is their default).
 import { m } from '@tiaforge-ui/sinter/messages';
-import type { RangeText, SortableText } from '@tiavision/sinter-alloy';
+import type { DayText, RangeText, SortableText } from '@tiavision/sinter-alloy';
 
 /** <alloy-range>'s words: its button with no range, the presets, the month buttons, the hint while picking. */
 export function rangeText(): RangeText {
@@ -30,4 +30,9 @@ export function sortableText(): SortableText {
     cancelled: (name, position) => m.sort_cancelled({ name, position }),
     failed: m.sort_failed(),
   };
+}
+
+/** <alloy-day>'s words: its default button with no day, the month buttons. */
+export function dayText(): DayText {
+  return { placeholder: m.cal_pickDay(), prev: m.cal_aria_prevMonth(), next: m.cal_aria_nextMonth() };
 }

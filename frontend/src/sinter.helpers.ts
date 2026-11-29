@@ -23,7 +23,7 @@ export { contactShare, eventShare } from './lib/share.ts';
 export { hasFiles, droppedFiles, droppedIcs } from './lib/dropped-files.ts';
 
 // the words of sinter-alloy's components (their `text` prop)
-export { rangeText, sortableText } from './lib/alloy-text.ts';
+export { rangeText, sortableText, dayText } from './lib/alloy-text.ts';
 
 export {
   addressbookKey,
@@ -114,8 +114,8 @@ export {
 // Calendar page.
 export {
   userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
-  weekPositions, weekColumnDate, farStep, inWeek, weekdayNames, monthGridHeader, monthNames, pickerYears, monthTitle,
-  pickerMonth, cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthDaysOf, weekDates, hasDay,
+  weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
+  cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthDaysOf, weekDates, hasDay,
 } from './lib/calendar.ts';
 export { threadOfEmail } from './lib/thread.ts';
 

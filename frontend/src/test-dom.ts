@@ -5,9 +5,22 @@ if (!HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function () { if (this.open) return; this.open = true; this.dispatchEvent(new Event('toggle')); };
   HTMLDialogElement.prototype.close = function () { if (!this.open) return; this.open = false; this.dispatchEvent(new Event('toggle')); this.dispatchEvent(new Event('close')); };
 }
-// Popovers: jsdom has none; showPopover() marks the element `data-popover-open` (a test reads that), hidePopover() unmarks it.
-if (!HTMLElement.prototype.showPopover) HTMLElement.prototype.showPopover = function () { this.setAttribute('data-popover-open', ''); };
-if (!HTMLElement.prototype.hidePopover) HTMLElement.prototype.hidePopover = function () { this.removeAttribute('data-popover-open'); };
+// Popovers: jsdom has none; showPopover() marks the element `data-popover-open` (a test reads that), hidePopover() unmarks it,
+// each firing `toggle` with its newState as the browser does (sinter-alloy's pickers render their calendar on it), and
+// `:popover-open` matches a marked one.
+if (!HTMLElement.prototype.showPopover) {
+  const toggle = (el: HTMLElement, open: boolean) => {
+    if (el.hasAttribute('data-popover-open') === open) return;
+    el.toggleAttribute('data-popover-open', open);
+    el.dispatchEvent(Object.assign(new Event('toggle'), { oldState: open ? 'closed' : 'open', newState: open ? 'open' : 'closed' }));
+  };
+  HTMLElement.prototype.showPopover = function () { toggle(this, true); };
+  HTMLElement.prototype.hidePopover = function () { toggle(this, false); };
+  const matches = Element.prototype.matches;
+  Element.prototype.matches = function (selector: string) {
+    return selector === ':popover-open' ? this.hasAttribute('data-popover-open') : matches.call(this, selector);
+  };
+}
 if (!Element.prototype.scrollTo) Element.prototype.scrollTo = function () {};   // jsdom lays nothing out
 
 // Command invokers: a click on a [commandfor] button runs its command after the click's handlers, as the

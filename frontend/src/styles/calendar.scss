@@ -1,4 +1,4 @@
-// Calendar page (calendar/index.html): week grid, month grid and month picker.
+// Calendar page (calendar/index.html): week grid, month grid and the heading's picker.
 
 // The page fills main: toolbar on top, the calendar scrolls in .pane below it.
 .cal { min-block-size: 0; }
@@ -10,6 +10,12 @@
   align-items: center;
 }
 // The range is the page's heading: semibold, its text aligned with the content below.
+// the heading's picker (<alloy-day>) holds the heading button: it may shrink, the button truncating its range
+.cal-toolbar > .alloy-day {
+  display: flex;
+  min-inline-size: 0;
+}
+
 .cal-range {
   min-inline-size: 0;
   padding-inline-start: var(--tm-space-xs);
@@ -401,10 +407,3 @@
   .month-cell.has-events:hover { background: var(--tm-fill); }
 }
 
-// Month picker.
-.picker { inline-size: min(18rem, 100vw - 2rem); }
-.picker-dow { text-align: center; }
-.picker-date { padding-inline: 0; }
-// Up to three calendar-colored dots under the day number.
-.picker-dots { display: flex; gap: 3px; block-size: 6px; }
-.picker-dot { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--tm-tone); }
