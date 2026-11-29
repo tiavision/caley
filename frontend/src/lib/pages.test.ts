@@ -2,7 +2,7 @@ import '../test-messages.ts';
 // The small helpers the pages' handlers apply (`x = fn(…)`): calendar, search, contacts, create-calendar dialog.
 import { describe, expect, test } from 'vitest';
 import type { DayEventsJson } from '../types/calendar.ts';
-import { farStep, hasDay, inWeek, monthCells, monthDaysOf, monthRange, swipeStep, weekDates } from './calendar.ts';
+import { farStep, hasDay, hasGrid, inWeek, monthCells, monthEnd, monthRange, nearMonths, shownDays, stepTo, swipeStep, weekDates } from './calendar.ts';
 import { calendarKey, calendarsLabel, eventByKey, eventDay, eventKey, movedEventBody, newCalendarBody, newCalendarDraft, sameEvent } from './events.ts';
 import type { EventJson } from '../types/calendar.ts';
 import { addressbooksLabel, sameContact } from './contacts.ts';
@@ -16,14 +16,26 @@ const touch = (x: number, y: number) => ({ changedTouches: [{ clientX: x, client
 describe('calendar', () => {
   // The backend's grid (list_calendar in backend/src/calendar/mod.rs): from the Monday on or before the 1st, whole
   // weeks through the week of the last day. The page builds it itself, so both must agree.
-  test("monthDaysOf: the last month's response is not the next one's, though they share a row", () => {
-    const day = (iso: string) => ({ date_iso: iso, events: [] }) as unknown as DayEventsJson;
-    const range = (start: string, end: string) => { const out = []; for (let d = new Date(`${start}T12:00`); d <= new Date(`${end}T12:00`); d.setDate(d.getDate() + 1)) out.push(day(d.toISOString().slice(0, 10))); return out; };
-    const october = range('2026-09-28', '2026-11-01');
-    const november = range('2026-10-26', '2026-12-06');
-    expect(monthDaysOf(october, '2026-11')).toEqual([]); // has Oct 26 – Nov 1, the first row of November
-    expect(monthDaysOf(november, '2026-11')).toBe(november);
-    expect(monthDaysOf(null, '2026-11')).toEqual([]);
+  test('shownDays: the near months first, else the range\'s own response; days in neither left out', () => {
+    const day = (iso: string, tag = '') => ({ date_iso: iso, day_name: tag, events: [] }) as unknown as DayEventsJson;
+    const range = (start: string, end: string, tag = '') => { const out = []; for (let d = new Date(`${start}T12:00`); d <= new Date(`${end}T12:00`); d.setDate(d.getDate() + 1)) out.push(day(d.toISOString().slice(0, 10), tag)); return out; };
+    const near = [...range('2026-11-01', '2026-11-30', 'near'), ...range('2026-12-01', '2026-12-31', 'near')];
+    const own = range('2026-10-26', '2026-12-06', 'own');
+    const shown = shownDays(near, own, '2026-10-26', '2026-12-06');
+    expect(shown.map((d) => d.date_iso)).toEqual(range('2026-10-26', '2026-12-06').map((d) => d.date_iso));
+    expect(shown[0]!.day_name).toBe('own'); // October: not near
+    expect(shown[6]!.day_name).toBe('near');
+    expect(shownDays(near, null, '2026-10-30', '2026-11-02').map((d) => d.date_iso)).toEqual(['2026-11-01', '2026-11-02']);
+    expect(hasGrid(near, '2026-11')).toBe(false); // the grid's first row is October's
+    expect(hasGrid([...range('2026-10-01', '2026-10-31'), ...near], '2026-11')).toBe(true);
+  });
+
+  test('nearMonths, monthEnd, stepTo', () => {
+    expect(nearMonths('2026-01', 'month').map((n) => n.ym)).toEqual(['2025-11', '2025-12', '2026-01', '2026-02', '2026-03']);
+    expect(nearMonths('2026-12', 'week').map((n) => n.ym)).toEqual(['2026-11', '2026-12', '2027-01']);
+    expect(monthEnd('2024-02')).toBe('2024-02-29');
+    expect(monthEnd('2026-12')).toBe('2026-12-31');
+    expect([stepTo('2026-11', '2026-12'), stepTo('2026-11', '2025-12'), stepTo('2026-11-02', '2026-11-02')]).toEqual([1, -1, 0]);
   });
 
   test('monthCells: whole weeks around the month, as /api/calendar builds them', () => {

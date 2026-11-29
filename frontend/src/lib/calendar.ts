@@ -170,16 +170,43 @@ export function hasDay(days: readonly DayEventsJson[] | null | undefined, iso: s
   return !!days?.some((d) => d.date_iso === iso);
 }
 
-const NO_DAYS: readonly DayEventsJson[] = Object.freeze([]);
+/** The last day of month `ym` (YYYY-MM-DD). */
+export function monthEnd(ym: string): string {
+  return addDays(`${addMonths(ym, 1)}-01`, -1);
+}
 
 /**
- * The /api/events response if it is the month grid's `ym` (it has the grid's first and last day), else none. While
- * the next month loads the resource still holds the last one, which shares the grid's first or last row with it:
- * those cells would show the old response's events, then lose them while <month-fit> fits the new month.
+ * The months the page keeps loaded around the one it shows (`nearDays`, one /api/events request per whole month):
+ * two either side in the month view (a step's grid, with the days it shows of its neighbours, is loaded before the
+ * step), one in the week view (a week crosses a month's edge at most once). A step loads one month more.
  */
-export function monthDaysOf(days: readonly DayEventsJson[] | null | undefined, ym: string): readonly DayEventsJson[] {
+export function nearMonths(ym: string, view: string): { ym: string }[] {
+  const n = view === 'month' ? 2 : 1;
+  // objects: a `for` resource's items are (it skips strings)
+  return Array.from({ length: 2 * n + 1 }, (_, i) => ({ ym: addMonths(ym, i - n) }));
+}
+
+/**
+ * The days `start` … `end` the page shows, in order: each from `near` (the months around, kept loaded), else from
+ * `range` (the range's own response, which may still be a previous range's: its shared days are those days too).
+ * Days in neither are left out (their cells show placeholders).
+ */
+export function shownDays(near: readonly DayEventsJson[], range: readonly DayEventsJson[] | null, start: string, end: string): DayEventsJson[] {
+  const by = new Map<string, DayEventsJson>();
+  for (const d of range ?? []) if (d.date_iso >= start && d.date_iso <= end) by.set(d.date_iso, d);
+  for (const d of near) if (d.date_iso >= start && d.date_iso <= end) by.set(d.date_iso, d);
+  return [...by.values()].sort((a, b) => (a.date_iso < b.date_iso ? -1 : 1));
+}
+
+/** Whether `days` has every day of the month grid of `ym` (then its own request is not needed). */
+export function hasGrid(days: readonly DayEventsJson[], ym: string): boolean {
   const { start, end } = monthRange(ym);
-  return days && hasDay(days, start) && hasDay(days, end) ? days : NO_DAYS;
+  return shownDays(days, null, start, end).length === monthCells(ym).length;
+}
+
+/** Which way a move from `from` to `to` (both YYYY-MM or both YYYY-MM-DD) goes: 1 forward, -1 back, 0 none. */
+export function stepTo(from: string, to: string): number {
+  return to > from ? 1 : to < from ? -1 : 0;
 }
 
 /** The events of the cells the month grid shows: those that fit (`fit`, measured by <month-fit>), the rest as "+N". */
