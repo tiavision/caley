@@ -1050,6 +1050,21 @@ test('a message and a mailbox are history entries: Back returns to the message, 
   expect(root.querySelector('.message-detail')!.classList.contains('is-open')).toBe(false);
 });
 
+test('the date filter: a range from the toolbar\'s calendar button goes into the URL (after, before), and searches', async () => {
+  const { root, settle, navigations, requests } = await show({ 'GET /api/email/search': { messages: [msg(2, 'Second')] } },
+    null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=INBOX&q=sec&after=2026-11-01&before=2026-11-15');
+  const button = root.querySelector<HTMLButtonElement>(`button[aria-label="${m.mail_filterByDate()}"]`)!;
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(requests.calls.some((c) => c.path === '/api/email/search' && c.url.includes('date_from=2026-11-01&date_to=2026-11-15'))).toBe(true);
+  button.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.alloy-range [data-al-preset="clear"]')!.click();
+  await settle();
+  const q = new URL(navigations.at(-1)!).searchParams;
+  expect([q.get('after'), q.get('before')]).toEqual([null, null]);
+});
+
 test('the search and its filters are in the URL; another mailbox drops them', async () => {
   const { root, settle, advance, url, requests } = await show({ 'GET /api/email/search': { messages: [msg(2, 'Second')] } });
   const search = root.querySelector<HTMLInputElement>('.message-list-header [data-tm-field] > input[type=search]')!;

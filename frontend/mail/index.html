@@ -368,25 +368,13 @@
                       </button>
                     </template>
                   </div>
-                  <button type="button" data-tm-variant="ghost" data-tm-icon="calendar" data-tm-tooltip popovertarget="email-filter-date"
-                          data-sn-attr="{'aria-label': m.mail_filterByDate(), 'aria-pressed': search.filter.from || search.filter.to ? 'true' : 'false'}"></button>
-                  <div popover id="email-filter-date" class="filter-popover filter-popover-date" data-tm-menu role="dialog"
-                       data-sn-attr="{'aria-label': m.mail_filterByDate()}">
-                    <div data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="xs">
-                      <label>
-                        <span data-sn-text="m.mail_filterDateFrom()"></span>
-                        <input type="date" data-sn-model="$url.after" data-sn-on-change="sel = unmarked(sel); $url.uid = null">
-                      </label>
-                      <label>
-                        <span data-sn-text="m.mail_filterDateTo()"></span>
-                        <input type="date" data-sn-model="$url.before" data-sn-on-change="sel = unmarked(sel); $url.uid = null">
-                      </label>
-                      <template data-sn-if="search.filter.from || search.filter.to">
-                        <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-self="start"
-                                data-sn-on-click="$url.after = null; $url.before = null; sel = unmarked(sel); $url.uid = null" data-sn-text="m.mail_filterClearDate()"></button>
-                      </template>
-                    </div>
-                  </div>
+                  <!-- the dates: <alloy-range> from the toolbar's own icon button, writing after/before into the URL with
+                       navigate() (a history entry); Clear is its own. The marks go, the open message stays. -->
+                  <alloy-range data-sn-with="{ params: ['after', 'before'], start: $url.after, end: $url.before, label: m.mail_filterByDate(), text: rangeText() }"
+                               data-sn-on-change="$event.target === $el && (sel = unmarked(sel))">
+                    <button slot="button" type="button" data-tm-variant="ghost" data-tm-icon="calendar" data-tm-tooltip
+                            data-sn-attr="{'aria-label': m.mail_filterByDate(), 'aria-pressed': search.filter.from || search.filter.to ? 'true' : 'false'}"></button>
+                  </alloy-range>
                   <button type="button" data-tm-variant="ghost" data-tm-icon="circle-check" data-tm-tooltip
                           data-sn-on-click="$url.unread = !search.filter.unread; sel = unmarked(sel); $url.uid = null"
                           data-sn-attr="{'aria-label': m.mail_filterUnread(), 'aria-pressed': search.filter.unread ? 'true' : 'false'}"></button>

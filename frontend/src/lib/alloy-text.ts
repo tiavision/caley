@@ -6,6 +6,8 @@ import type { RangeText, SortableText } from '@tiavision/sinter-alloy';
 export function rangeText(): RangeText {
   return {
     placeholder: m.range_any(),
+    from: m.range_from(),
+    until: m.range_until(),
     prev: m.range_prev(),
     next: m.range_next(),
     pickEnd: m.range_pickEnd(),
