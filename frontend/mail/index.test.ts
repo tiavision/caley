@@ -214,6 +214,33 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
 
+test('dragging a marked row onto a mailbox moves the marked ones in one request; another mailbox account is refused', async () => {
+  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [] } });
+  const r = rows(root);
+  expect(r[0]!.getAttribute('data-al-drag')).toBe('work INBOX 3');
+  r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  r[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  await settle();
+  // what <alloy-drop> emits for a drag of a marked row: lift (its key), then move onto a target
+  const drop = root.querySelector('.alloy-drop')!;
+  drop.dispatchEvent(new CustomEvent('lift', { detail: 'work INBOX 3', bubbles: true, cancelable: true }));
+  await settle();
+  const target = (key: string) => root.querySelector<HTMLButtonElement>(`[data-al-drop="${key}"]`)!;
+  expect(target('work|Archive').getAttribute('aria-disabled')).toBeNull();
+  expect(target('work|Archive').classList.contains('drag-target')).toBe(true);
+  expect(target('work|INBOX').getAttribute('aria-disabled')).toBe('true'); // where they are
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key: 'work INBOX 3', target: 'work|Archive' }, bubbles: true, cancelable: true }));
+  await settle();
+  const moves = () => requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/email/messages/move');
+  expect(moves().map((c) => c.body)).toEqual([{ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] }]);
+  expect(target('work|INBOX').getAttribute('aria-disabled')).toBeNull(); // the drag is over
+  // an unmarked row goes alone
+  drop.dispatchEvent(new CustomEvent('lift', { detail: 'work INBOX 2', bubbles: true, cancelable: true }));
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key: 'work INBOX 2', target: 'work|Archive' }, bubbles: true, cancelable: true }));
+  await settle();
+  expect(moves().at(-1)!.body).toEqual({ messages: [{ ...ref(2), dest_mailbox: 'Archive' }] });
+});
+
 test('a bulk delete that fails keeps every message marked, with the error', async () => {
   const { root, settle, requests } = await show({ 'POST /api/email/messages/delete': { status: 500 } });
   const r = rows(root);

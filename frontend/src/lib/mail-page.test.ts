@@ -2,7 +2,7 @@ import '../test-messages.ts';
 // The mail page's state helpers (src/lib/mail.ts "Page state", keys) and the settings helpers they sit next to.
 import { describe, expect, test } from 'vitest';
 import {
-  accountUi, addableSender, afterBulk, bodyOf, canDrop, cleared, currentView, folderView, inMailbox, mailboxView, noView, listStatus, markedRead, noReader, noSearch,
+  accountUi, addableSender, afterBulk, bodyOf, canDrop, dragOf, mailboxOfKey, messageKey, cleared, currentView, folderView, inMailbox, mailboxView, noView, listStatus, markedRead, noReader, noSearch,
   noSelection, openedAt, opensRow, pageKey, readerOn, rowClick, scrollTopFor, searchActive, senderAdded, sharedDraft,
   siblingRow, unmarked, urlRef, urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch, newAccount, editAccount, discovered,
   accountBody, needsPassword, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
@@ -134,10 +134,16 @@ describe('reader and list', () => {
     expect(bodyOf({ key: key(1) }, msg(2))).toBeNull();
     expect(bodyOf(null, msg(2))).toBeNull();
   });
-  test('canDrop to another mailbox of the same account; markedRead adds \\Seen', () => {
+  test('a drag: the row, or the marked rows with it; canDrop to a mailbox of their account none is in; markedRead adds \\Seen', () => {
     const mb = (account_id: string, name: string) => ({ account_id, name }) as never;
-    expect([canDrop(msg(1), mb('a', 'Archive')), canDrop(msg(1), mb('a', 'INBOX')), canDrop(msg(1), mb('b', 'X')), canDrop(null, mb('a', 'X'))])
+    expect([canDrop([msg(1)], mb('a', 'Archive')), canDrop([msg(1)], mb('a', 'INBOX')), canDrop([msg(1)], mb('b', 'X')), canDrop([], mb('a', 'X'))])
       .toEqual([true, false, false, false]);
+    const other = { ...msg(2), mailbox: 'Archive' };
+    expect(canDrop([msg(1), other], mb('a', 'Archive'))).toBe(false);
+    expect(canDrop([msg(1), other], mb('a', 'Trash'))).toBe(true);
+    expect(dragOf([msg(1), msg(2), msg(3)], [msg(2), msg(3)], messageKey(msg(3))).msgs).toEqual([msg(2), msg(3)]);
+    expect(dragOf([msg(1), msg(2), msg(3)], [msg(2), msg(3)], messageKey(msg(1))).msgs).toEqual([msg(1)]);
+    expect(mailboxOfKey('acc|Work/Projects|x')).toBe('Work/Projects|x');
     expect(markedRead({ flags: ['\\Flagged'] })).toEqual({ flags: ['\\Flagged', '\\Seen'], is_read: true, is_flagged: true });
   });
   test('sharedDraft: the shared subject and files, from the default identity', () => {
