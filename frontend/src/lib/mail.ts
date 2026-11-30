@@ -129,16 +129,24 @@ export function mailboxKey(account_id: string, mailbox: string): string {
   return `${account_id}|${mailbox}`;
 }
 
-/** Subscribed mailboxes per account, sorted inbox first, with unread counts; collapsed accounts keep only unread ones. */
+/** Mailboxes in the sidebar's order: inbox, drafts, sent, junk, archive, trash, the rest (the subscribed ones). */
+export function sidebarOrder(mailboxes: Mailbox[]): Mailbox[] {
+  return mailboxes
+    .filter((mb) => mb.subscribed)
+    .toSorted((a, b) => {
+      const [ap, an] = folderSortKey(a.name);
+      const [bp, bn] = folderSortKey(b.name);
+      return ap !== bp ? ap - bp : an.localeCompare(bn);
+    });
+}
+
+/**
+ * Subscribed mailboxes per account, sorted inbox first, with unread counts; collapsed accounts keep only unread ones.
+ * The server counts only the mailboxes whose unread messages are shown (`Mailbox.show_unread`): the others have none.
+ */
 export function sidebarSections(accounts: Account[], mailboxes: Mailbox[], unread: UnreadCounts | null, collapsed: string[]): SidebarSection[] {
   return accounts.map((account) => {
-    const items = mailboxes
-      .filter((mb) => mb.account_id === account.account_id && mb.subscribed)
-      .toSorted((a, b) => {
-        const [ap, an] = folderSortKey(a.name);
-        const [bp, bn] = folderSortKey(b.name);
-        return ap !== bp ? ap - bp : an.localeCompare(bn);
-      })
+    const items = sidebarOrder(mailboxes.filter((mb) => mb.account_id === account.account_id))
       .map((mailbox) => ({
         mailbox,
         key: mailboxKey(account.account_id, mailbox.name),

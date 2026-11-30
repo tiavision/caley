@@ -158,7 +158,8 @@ Email:
 - `PUT /api/email/accounts/order`, `PUT /api/email/folders/order`, `PUT /api/email/identities/order` (with `PUT /api/caldav/accounts/order`: a list's new order, `{ "order": [ids] }`, `order.rs`: `sort_order` by index in one transaction, an id not the user's a 404, a duplicate a 400, rows left out after the listed ones; answers the list as its GET; SSE `accounts_changed`, `folders_changed`, `identities_changed`, `calendars_changed` + `contacts_refetch`)
 - `GET /api/email/mailboxes`
 - `POST /api/email/sync`
-- `GET /api/email/unread-counts`
+- `GET /api/email/unread-counts` (only the mailboxes whose `show_unread` is on, in the mailboxes' and the virtual folders' counts)
+- `PUT /api/email/mailbox/unread` (a mailbox's `show_unread`; SSE `mailboxes_changed`)
 - `GET /api/email/folders`
 - `POST|DELETE /api/email/folder` (POST creates or, with `folder_id`, updates)
 - `GET /api/email/messages`
@@ -230,7 +231,7 @@ Email:
 
 - IMAP account setup with autodiscovery and SMTP settings; JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, a sign-in at the mail server (OAuth, with the server's client for Caley) or the user's OIDC sign-in.
 - Multiple email accounts and identities.
-- Mailbox browsing, unread counts, message pagination, search filters, threads, flag/read state, move/delete (also by dragging messages onto a mailbox), attachments (also files dropped on compose), export, new-mail notifications, and accounts, virtual folders and identities in the user's order.
+- Mailbox browsing, unread counts (per mailbox whether it counts: `cached_mailboxes.show_unread`, NULL the default, `email_db::shows_unread_by_default`: all but Junk and Trash by name, as `folderKind` reads it; chosen in the account menu's "Unread counts" dialog), message pagination, search filters, threads, flag/read state, move/delete (also by dragging messages onto a mailbox), attachments (also files dropped on compose), export, new-mail notifications, and accounts, virtual folders and identities in the user's order.
 - SMTP compose/send, raw MIME send, and protected MIME generation for PGP flows (`buildProtectedMime`, `src/lib/pgp/compose.ts`). Every encrypted mail protects its headers: the outer `Subject:` is `[...]`, and the encrypted payload's root (text, `multipart/alternative` or `multipart/mixed`) carries `protected-headers="v1"` and the real Subject, From, To, Cc, Date, Message-ID, In-Reply-To and References (never Bcc), which Caley's reader shows from inside; a signed mail with attachments carries them too, a signed-only mail without keeps its clear subject. The Sent copy is the same message, so its list row (outer headers) reads `[...]`.
 - Remote image privacy controls through image origin allow/block lists and same-origin image proxying.
 - PGP-aware message display: encrypted/signed detection, decryption, signature verification, public key attachment handling, Autocrypt key discovery.

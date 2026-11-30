@@ -838,6 +838,9 @@ pub struct Mailbox {
     #[schema(required)]
     pub delimiter: Option<String>,
     pub subscribed: bool,
+    /// whether its unread messages are counted (badges, the tab title, virtual folders): the user's choice, else
+    /// all but Junk and Trash
+    pub show_unread: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -875,12 +878,62 @@ pub async fn list_mailboxes(
                     name: m.name,
                     delimiter: m.delimiter,
                     subscribed: m.subscribed,
+                    show_unread: m.show_unread,
                 })
                 .collect();
             Json(MailboxesResponse { mailboxes }).into_response()
         }
         Err(e) => {
             eprintln!("[email] list_mailboxes error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
+        }
+    }
+}
+
+/// Whether a mailbox's unread messages are counted.
+#[derive(Deserialize, ToSchema)]
+pub struct MailboxUnreadBody {
+    pub account_id: String,
+    /// the mailbox's full name
+    pub mailbox: String,
+    pub show: bool,
+}
+
+/// Sets whether a mailbox's unread messages are counted in `GET /email/unread-counts` (its badge, its account's, the
+/// tab title, the virtual folders'). Sends `mailboxes_changed` to the user's pages.
+#[utoipa::path(
+    put,
+    path = "/email/mailbox/unread",
+    request_body = MailboxUnreadBody,
+    responses(
+        (status = 204, description = "saved"),
+        (status = 404, description = "account or mailbox not found (plain text)"),
+        (status = 500, description = "database error")
+    )
+)]
+pub async fn set_mailbox_unread(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<MailboxUnreadBody>,
+) -> impl IntoResponse {
+    let account = match owned_account(&state, &user.user_id, &body.account_id).await {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
+    match email_db::set_mailbox_show_unread(&state.db, account.id(), &body.mailbox, body.show).await
+    {
+        Ok(true) => {
+            state.sse_broadcaster.send(
+                &user.user_id,
+                SseMessage::MailboxesChanged {
+                    account_id: body.account_id,
+                },
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => (StatusCode::NOT_FOUND, "mailbox not found").into_response(),
+        Err(e) => {
+            eprintln!("[email] set_mailbox_unread error: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
         }
     }
@@ -1178,6 +1231,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(order_accounts))
         .routes(routes!(save_account, delete_account))
         .routes(routes!(list_mailboxes))
+        .routes(routes!(set_mailbox_unread))
         .routes(routes!(trigger_mailbox_sync))
         .routes(routes!(get_unread_counts))
         .routes(routes!(list_virtual_folders))
