@@ -11,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::api::ApiError;
+use crate::display_text::clean_opt;
 use crate::email_db::{self, jmap_db};
 use crate::email_sync::eml_path;
 use crate::imap_client;
@@ -62,7 +63,8 @@ pub struct Message {
     pub message_id: Option<String>,
     #[schema(required)]
     pub thread_id: Option<String>,
-    /// the From header, for display
+    /// the From header, for display (`Name <addr>`; without control, bidirectional and invisible format
+    /// characters, as `to`, `cc`, `reply_to` and `subject`)
     #[schema(required)]
     pub from: Option<String>,
     /// the sender's address (lowercased): the From header's single mailbox, read from the cached source; null when
@@ -70,6 +72,10 @@ pub struct Message {
     /// `from`. GET /email/message only; null in lists
     #[schema(required)]
     pub from_address: Option<String>,
+    /// what the user's own data says of `from_address` (phishing hints); null when `from_address` is. GET
+    /// /email/message only; null in lists
+    #[schema(required)]
+    pub sender: Option<super::sender::SenderFacts>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub reply_to: Vec<String>,
@@ -280,9 +286,21 @@ pub async fn get_message(
                     .unwrap_or_default();
             let mut json =
                 message_to_json_with_attachments(&msg, &attachments, render_body.as_ref());
-            json.from_address = load_eml_head(&state.data_dir, account.id(), &q.mailbox, q.uid)
-                .await
-                .and_then(|head| imap_client::single_sender(&head));
+            let head = load_eml_head(&state.data_dir, account.id(), &q.mailbox, q.uid).await;
+            let sender = head.as_deref().and_then(imap_client::single_sender_mailbox);
+            if let (Some(head), Some((address, name))) = (head.as_deref(), sender) {
+                json.sender = super::sender::sender_facts(
+                    &state,
+                    &user.user_id,
+                    &account,
+                    &msg,
+                    &address,
+                    name.as_deref(),
+                    head,
+                )
+                .await;
+                json.from_address = Some(address);
+            }
             Json(json).into_response()
         }
         Ok(None) => (StatusCode::NOT_FOUND, "message not found").into_response(),
@@ -326,9 +344,9 @@ async fn load_raw_eml(
     Some(raw)
 }
 
-/// The start of a message's cached source, enough for its header section (`imap_client::single_sender` checks that
-/// the section ends in it): decompressed only that far.
-async fn load_eml_head(
+/// The start of a message's cached source, enough for its header section (`imap_client::single_sender_mailbox`
+/// checks that the section ends in it): decompressed only that far.
+pub(super) async fn load_eml_head(
     data_dir: &std::path::Path,
     account: email_db::MailAccountId<'_>,
     mailbox: &str,
@@ -1458,6 +1476,14 @@ fn json_strings(s: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A stored list of display strings, without hidden characters (rows cached before they were cleaned at sync).
+fn display_strings(s: Option<&str>) -> Vec<String> {
+    json_strings(s)
+        .into_iter()
+        .map(crate::display_text::clean_owned)
+        .collect()
+}
+
 pub(super) fn message_to_json(m: &email_db::MessageRow) -> Message {
     message_to_json_with_attachments(m, &[], None)
 }
@@ -1475,12 +1501,13 @@ pub(super) fn message_to_json_with_attachments(
         rowid: m.rowid,
         message_id: m.message_id.clone(),
         thread_id: m.thread_id.clone(),
-        from: m.from_addr.clone(),
+        from: clean_opt(m.from_addr.as_deref()),
         from_address: None,
-        to: json_strings(m.to_addrs.as_deref()),
-        cc: json_strings(m.cc_addrs.as_deref()),
-        reply_to: json_strings(m.reply_to_addrs.as_deref()),
-        subject: m.subject.clone(),
+        sender: None,
+        to: display_strings(m.to_addrs.as_deref()),
+        cc: display_strings(m.cc_addrs.as_deref()),
+        reply_to: display_strings(m.reply_to_addrs.as_deref()),
+        subject: clean_opt(m.subject.as_deref()),
         sent_at: m.sent_at,
         has_attachments: m.has_attachments,
         body_cached: render_body.is_some(),
@@ -1513,8 +1540,8 @@ pub(super) fn thread_message_to_json(m: &email_db::MessageRow) -> ThreadNode {
         mailbox: m.mailbox.clone(),
         message_id: m.message_id.clone(),
         parent_message_id: m.thread_id.clone(),
-        from: m.from_addr.clone(),
-        subject: m.subject.clone(),
+        from: clean_opt(m.from_addr.as_deref()),
+        subject: clean_opt(m.subject.as_deref()),
         sent_at: m.sent_at,
         is_read: flags.iter().any(|f| f == "\\Seen"),
     }
@@ -1639,6 +1666,21 @@ mod tests {
         assert!(json.get("raw_eml").is_none());
         // the sender's address only from the source (GET /email/message), present and null in lists
         assert!(json["from_address"].is_null());
+        assert!(json["sender"].is_null());
+    }
+
+    #[test]
+    fn rows_cached_before_are_sent_without_hidden_characters() {
+        let mut row = thread_row("INBOX", 1, "message", 1);
+        row.from_addr = Some("\"Bank\u{202e}\" <a@evil.example>".into());
+        row.subject = Some("invoice\u{202e}fdp.exe".into());
+        row.to_addrs = Some(r#"["Bob\u200b <bob@example.com>"]"#.into());
+        let json = serde_json::to_value(message_to_json_with_attachments(&row, &[], None)).unwrap();
+        assert_eq!(json["from"], "\"Bank\" <a@evil.example>");
+        assert_eq!(json["subject"], "invoicefdp.exe");
+        assert_eq!(json["to"][0], "Bob <bob@example.com>");
+        let node = serde_json::to_value(super::thread_message_to_json(&row)).unwrap();
+        assert_eq!(node["from"], "\"Bank\" <a@evil.example>");
     }
 
     #[tokio::test]

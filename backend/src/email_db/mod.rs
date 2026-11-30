@@ -19,9 +19,9 @@ pub use messages_db::{
     get_attachment_by_cid, get_attachment_by_filename, get_cached_message_flags, get_cached_uids,
     get_cached_uids_missing_body, get_cached_uids_sent_before, get_message,
     get_message_render_body, insert_attachment, list_attachments, list_messages,
-    list_messages_virtual, list_thread_messages, replace_message_addresses, search_messages,
-    set_message_reply_to, suggest_addrs, update_message_body, update_message_flags,
-    upsert_message_header, upsert_message_render_body,
+    list_messages_virtual, list_thread_messages, recent_uids, replace_message_addresses,
+    search_messages, set_message_reply_to, suggest_addrs, update_message_body,
+    update_message_flags, upsert_message_header, upsert_message_render_body,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────
@@ -48,6 +48,9 @@ pub struct ImapAccountRow {
     pub oauth_client_id: Option<String>,
     /// its secret; `None` for a public client
     pub oauth_client_secret: Option<String>,
+    /// the authserv-ids of the account's own mail server, space-separated: only its `Authentication-Results`
+    /// fields are read (email/sender.rs); `None`: none are
+    pub authserv_id: Option<String>,
     /// private: a row is only made here, from a query for its user, so holding one proves the user owns it
     sealed: (),
 }
@@ -96,7 +99,7 @@ impl std::fmt::Display for NotOwned {
 impl std::error::Error for NotOwned {}
 
 const ACCOUNT_COLUMNS: &str = "account_id, display_name, host, port, username, password, use_tls, smtp_host, \
-    smtp_port, sort_order, protocol, jmap_url, auth, oauth_client_id, oauth_client_secret";
+    smtp_port, sort_order, protocol, jmap_url, auth, oauth_client_id, oauth_client_secret, authserv_id";
 
 fn account_row(r: &sqlx::sqlite::SqliteRow, key: &[u8; 32]) -> Result<ImapAccountRow> {
     Ok(ImapAccountRow {
@@ -124,6 +127,7 @@ fn account_row(r: &sqlx::sqlite::SqliteRow, key: &[u8; 32]) -> Result<ImapAccoun
             .get::<Option<String>, _>(14)
             .map(|s| crypto::decrypt(&s, key))
             .transpose()?,
+        authserv_id: r.get(15),
         sealed: (),
     })
 }
@@ -237,6 +241,23 @@ pub async fn upsert_account(
     if result.rows_affected() == 0 {
         return Err(NotOwned.into());
     }
+    Ok(())
+}
+
+/// Sets the authserv-ids of the user's account `account_id` (`None`: no authentication checks); nothing for an
+/// account that is not the user's.
+pub async fn set_account_authserv_id(
+    pool: &SqlitePool,
+    user_id: &str,
+    account_id: &str,
+    authserv_id: Option<&str>,
+) -> Result<()> {
+    sqlx::query("UPDATE imap_accounts SET authserv_id = ? WHERE account_id = ? AND user_id = ?")
+        .bind(authserv_id)
+        .bind(account_id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

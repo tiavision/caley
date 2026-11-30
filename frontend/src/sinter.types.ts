@@ -49,7 +49,10 @@ export type {
 } from './lib/mail.ts';
 export type { ReaderBody } from './actions/mail.ts';
 // sinter-mail's tree (email.parse) and its options.
-export type { Body, Element, ParseOptions } from '@tiavision/sinter-mail';
+export type { Body, Element, ParseOptions, LinkInfo, FileRisk } from '@tiavision/sinter-mail';
+// What the reader warns of: the sender (GET /api/email/message's `sender`), a risky attachment (src/lib/mail-checks.ts).
+export type { SenderFacts } from './lib/MailTypes.ts';
+export type { RiskyFile } from './lib/mail-checks.ts';
 export type { ThreadNode as MailThreadNode } from './lib/mail.ts';
 
 // Calendar page and thread dialog.

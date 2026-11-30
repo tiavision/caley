@@ -670,6 +670,39 @@
         }
       }
     },
+    "/email/account/authserv": {
+      "get": {
+        "summary": "The authserv-ids the account's own mail server may write: of each of the newest 50 cached messages in INBOX,\nthe authserv-id of its topmost `Authentication-Results` field that has one, counted (ASCII case-insensitively),\nmost frequent first. What `authserv_id` of the account may be set to (POST /email/account).",
+        "operationId": "suggest_authserv",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthservSuggestions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such account (plain text)"
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
     "/email/accounts": {
       "get": {
         "summary": "The IMAP accounts.",
@@ -3469,7 +3502,8 @@
           "use_tls",
           "smtp_host",
           "smtp_port",
-          "sort_order"
+          "sort_order",
+          "authserv_id"
         ],
         "properties": {
           "account_id": {
@@ -3532,6 +3566,13 @@
           "sort_order": {
             "type": "integer",
             "format": "int64"
+          },
+          "authserv_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the authserv-ids of the account's own mail server (RFC 8601), space-separated: the `Authentication-Results`\nfields with one of them are read for a message's `sender.auth`, all others ignored; `null`: no checks"
           }
         }
       },
@@ -3660,6 +3701,13 @@
               "null"
             ],
             "description": "`oauth`: sign in at the server again (a new account, or one on another server or client, always does)"
+          },
+          "authserv_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the authserv-ids of the account's own mail server, separated by spaces or commas (GET\n/email/account/authserv suggests them); replaces the stored ones; missing, null or empty: none (no\nauthentication checks)"
           }
         }
       },
@@ -3898,6 +3946,15 @@
           }
         }
       },
+      "AuthResult": {
+        "type": "string",
+        "description": "What the server's `Authentication-Results` prove of the From address.",
+        "enum": [
+          "pass",
+          "fail",
+          "none"
+        ]
+      },
       "AuthStartBody": {
         "type": "object",
         "required": [
@@ -3914,6 +3971,45 @@
               "null"
             ],
             "description": "only this credential (base64url ID) is allowed; all the user's credentials without it"
+          }
+        }
+      },
+      "AuthservCount": {
+        "type": "object",
+        "description": "An authserv-id seen on the account's recent inbox messages.",
+        "required": [
+          "authserv_id",
+          "count"
+        ],
+        "properties": {
+          "authserv_id": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "description": "of how many of the messages read it is the topmost",
+            "minimum": 0
+          }
+        }
+      },
+      "AuthservSuggestions": {
+        "type": "object",
+        "description": "The authserv-ids on the account's recent inbox messages, most frequent first.",
+        "required": [
+          "ids",
+          "messages"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthservCount"
+            }
+          },
+          "messages": {
+            "type": "integer",
+            "description": "how many messages were read (those with a cached source, of the newest 50 in INBOX)",
+            "minimum": 0
           }
         }
       },
@@ -4968,6 +5064,32 @@
           }
         }
       },
+      "Impersonation": {
+        "type": "object",
+        "description": "Whose name a sender uses.",
+        "required": [
+          "name",
+          "own",
+          "addresses"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the name as the user has it (the contact's full name, the identity's name)"
+          },
+          "own": {
+            "type": "boolean",
+            "description": "the name is one of the user's own identities' (else a contact's)"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "up to 3 of the addresses the name is known under"
+          }
+        }
+      },
       "ImportForm": {
         "type": "object",
         "description": "An ICS file to import into a calendar: an existing one (`calendar_href`) or a new one of the\naccount (`new_calendar_name`). The `email_*` fields name the message it came from, so the\nmessage shows the events and the events their source message.",
@@ -5108,6 +5230,17 @@
           }
         }
       },
+      "Known": {
+        "type": "string",
+        "description": "How the user knows a sender's address.",
+        "enum": [
+          "self",
+          "contact",
+          "written",
+          "received",
+          "new"
+        ]
+      },
       "Mailbox": {
         "type": "object",
         "description": "An IMAP mailbox of an account.",
@@ -5189,6 +5322,7 @@
           "thread_id",
           "from",
           "from_address",
+          "sender",
           "to",
           "cc",
           "reply_to",
@@ -5236,7 +5370,7 @@
               "string",
               "null"
             ],
-            "description": "the From header, for display"
+            "description": "the From header, for display (`Name <addr>`; without control, bidirectional and invisible format\ncharacters, as `to`, `cc`, `reply_to` and `subject`)"
           },
           "from_address": {
             "type": [
@@ -5244,6 +5378,17 @@
               "null"
             ],
             "description": "the sender's address (lowercased): the From header's single mailbox, read from the cached source; null when\nFrom has no mailbox or more than one, or the source is not cached. What a sender's keys are bound to, never\n`from`. GET /email/message only; null in lists"
+          },
+          "sender": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SenderFacts",
+                "description": "what the user's own data says of `from_address` (phishing hints); null when `from_address` is. GET\n/email/message only; null in lists"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "to": {
             "type": "array",
@@ -5790,6 +5935,72 @@
             "type": "string",
             "format": "binary",
             "description": "the message (`message/rfc822`): ASCII only, no Bcc header"
+          }
+        }
+      },
+      "SenderAuth": {
+        "type": "object",
+        "description": "The account's own mail server's verdict on a message.",
+        "required": [
+          "result",
+          "domain"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/AuthResult",
+            "description": "`pass`: DMARC passed for the From address's domain (or a parent of it), or, without a DMARC pass or failure,\na DKIM signature of it passed; `fail`: DMARC failed; `none`: the server checked the message but proves\nneither (no DMARC record, SPF only, a signature of another domain)"
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`pass`: the domain the server authenticated (DMARC's `header.from`, or the DKIM signer `header.d`): the From\naddress's domain or a parent domain of it. Null otherwise"
+          }
+        }
+      },
+      "SenderFacts": {
+        "type": "object",
+        "description": "What the user's own data says of a message's sender (`from_address`): from the user's identities, mail accounts,\ncontacts and cached mail only.",
+        "required": [
+          "known",
+          "impersonates",
+          "resembles",
+          "auth"
+        ],
+        "properties": {
+          "known": {
+            "$ref": "#/components/schemas/Known",
+            "description": "how the user knows the address, the strongest that applies: `self` one of the user's own addresses (an\nidentity's, a mail account's user name); `contact` an address of a contact; `written` the user wrote to it (a\nTo/Cc recipient of a cached message from one of the user's addresses, not in Drafts, or in a Sent mailbox);\n`received` another cached message is from it (not this one or a copy of it; Junk and Trash not counted);\n`new` none of these"
+          },
+          "impersonates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Impersonation",
+                "description": "the From display name is the name of one of the user's contacts or own identities, on an address that is not\ntheirs. Only when `known` is `received` or `new`"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resembles": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "a domain the user trusts (of the user's own addresses, of contacts' addresses, of addresses the user wrote\nto) that the sender's domain looks like but is not: the same after folding lookalike characters (`paypa1`,\nCyrillic `а`, `rn` for `m`), or one character inserted, removed, replaced or two swapped in a label long\nenough to tell (`gooogle.com`, `example.co` for `example.com`); never a subdomain of it. ASCII (punycode)\nform. Only when `known` is `received` or `new`"
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SenderAuth",
+                "description": "what the account's own mail server says of the message (its `Authentication-Results`); null when the account\nhas no `authserv_id`, or the message has no field with one of them"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

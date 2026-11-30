@@ -688,8 +688,8 @@ impl EmailSyncManager {
                     account_id: account_id.to_owned(),
                     uid: h.uid as u32,
                     mailbox: mailbox.to_owned(),
-                    from_addr: h.from_addr.clone(),
-                    subject: h.subject.clone(),
+                    from_addr: crate::display_text::clean_opt(h.from_addr.as_deref()),
+                    subject: crate::display_text::clean_opt(h.subject.as_deref()),
                 },
             );
         }

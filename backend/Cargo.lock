@@ -585,6 +585,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tower-sessions",
+ "unicode-normalization",
  "url",
  "utoipa",
  "utoipa-axum",

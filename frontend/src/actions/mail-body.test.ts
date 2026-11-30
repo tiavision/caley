@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as mail from '@tiavision/sinter-mail';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { body, wipe } from './mail.ts';
+import { body, open, wipe } from './mail.ts';
 import type { Message } from '../lib/mail.ts';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -35,13 +35,15 @@ const meta = {
 } as unknown as Message;
 
 let calls: string[] = [];
+// the message the server has (message() unless a test says otherwise)
+let source: () => Uint8Array = message;
 let holesOf: (raw: Uint8Array) => Promise<{ raw: Uint8Array; holes: { start: number; end: number; size: number }[] }>;
 
 beforeEach(() => {
   calls = [];
   holesOf = async (raw) => await mail.cut(raw);
-  const whole = message();
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const whole = source();
     const range = new Headers(init?.headers).get('Range');
     calls.push(range ? `${url} ${range}` : url);
     if (url.startsWith('/api/email/message?')) return Response.json({ ...meta, uid: Number(new URL(url, 'http://x').searchParams.get('uid')) });
@@ -55,7 +57,7 @@ beforeEach(() => {
     return new Response(cut.raw, { headers: { ETag: '"e"', 'Mail-Holes': JSON.stringify(cut.holes) } });
   });
 });
-afterEach(() => { wipe(); vi.unstubAllGlobals(); });
+afterEach(() => { wipe(); vi.unstubAllGlobals(); source = message; });
 // each test reads its own message (uid): body() keeps the open message's source for a reload
 
 const ctx = () => ({ signal: new AbortController().signal, request: (url: string) => fetch(url).then((r) => r.json()) }) as unknown as CallContext;
@@ -96,4 +98,35 @@ test('a signed or encrypted message is fetched cut too: the reader decides what 
     Object.assign(meta, { is_signed: false, is_encrypted: false });
   }
   expect(calls.filter((c) => c.startsWith('/api/email/message/raw'))).toEqual(['/api/email/message/raw?account_id=work&mailbox=INBOX&uid=9&omit=65536']);
+});
+
+test('what the reader warns of: a misleading From, a text link that asks first, a risky attachment', async () => {
+  source = () => Uint8Array.from(new TextEncoder().encode([
+    'From: "billing@bank.example" <x@evil.example>', 'To: me@example.com', 'Subject: Pay', 'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8', '',
+    'Sign in at https://bank.example@evil.example/ or https://shop.example/ today.', '',
+  ].join('\r\n')));
+  const b = await body({ account_id: 'work', mailbox: 'INBOX', uid: 11 }, ctx());
+  expect(b.fromSuspicious).toBe(true);
+  // only the link that asks first, by its target and text
+  expect(Object.keys(b.linkChecks)).toEqual(['https://bank.example@evil.example/\nhttps://bank.example@evil.example/']);
+  expect(Object.values(b.linkChecks)[0]!.flags).toContain('userinfo');
+
+  // the server's attachments get what opening them may do (mail.fileRisk), the plain ones nothing
+  const atts = meta.attachments;
+  meta.attachments = [
+    { filename: 'invoice.pdf.html', content_type: 'text/html', size: 1, content_id: null },
+    { filename: 'report.pdf', content_type: 'application/pdf', size: 1, content_id: null },
+  ];
+  try {
+    const msg = await open({ account_id: 'work', mailbox: 'INBOX', uid: 12 }, ctx());
+    expect(msg.attachments.map((a) => a.risk)).toEqual(['page', null]);
+  } finally {
+    meta.attachments = atts;
+  }
+});
+
+test('an ordinary message: no misleading From, no link that asks', async () => {
+  const b = await body({ account_id: 'work', mailbox: 'INBOX', uid: 13 }, ctx());
+  expect([b.fromSuspicious, b.linkChecks]).toEqual([false, {}]);
 });

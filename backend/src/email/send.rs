@@ -414,6 +414,7 @@ mod tests {
                 oauth_client_id: None,
                 oauth_client_secret: None,
                 authorize: None,
+                authserv_id: None,
             },
         )
         .await;

@@ -397,6 +397,25 @@ pub async fn get_cached_uids(
     Ok(rows.iter().map(|r| r.get::<i64, _>(0) as u32).collect())
 }
 
+/// The UIDs of a mailbox's `limit` newest messages (by Date), newest first.
+pub async fn recent_uids(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+    mailbox: &str,
+    limit: i64,
+) -> Result<Vec<u32>> {
+    let rows = sqlx::query(
+        "SELECT uid FROM cached_messages WHERE account_id = ? AND mailbox = ?
+         ORDER BY sent_at DESC, uid DESC LIMIT ?",
+    )
+    .bind(account.as_str())
+    .bind(mailbox)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(|r| r.get::<i64, _>(0) as u32).collect())
+}
+
 pub async fn get_cached_uids_sent_before(
     pool: &SqlitePool,
     account_id: &str,

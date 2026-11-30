@@ -145,6 +145,9 @@ pub struct Pending {
     pub redirect_uri: String,
     pub verifier: String,
     pub created_at: i64,
+    /// the account's authserv-ids (normalized), saved with it
+    #[serde(default)]
+    pub authserv_id: Option<String>,
 }
 
 fn pending_key(state: &str) -> String {
@@ -347,6 +350,8 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
         &app.encryption_key,
     )
     .await?;
+    email_db::set_account_authserv_id(&app.db, user_id, &p.account_id, p.authserv_id.as_deref())
+        .await?;
     store_tokens(
         &app.db,
         &app.encryption_key,

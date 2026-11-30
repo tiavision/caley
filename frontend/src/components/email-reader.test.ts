@@ -1,0 +1,231 @@
+// What the reader warns of (src/components/email-reader.html, email-link-check.html; the wording in src/lib/mail-checks.ts),
+// on /mail/view/: the reader of /mail/ without the list. A link whose text is not where it goes asks before it opens; the
+// sender's findings stand in one warning under the sender; a Reply-To on the sender's domain is a plain line; an
+// ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { configure } from '@tiaforge-ui/sinter';
+import { render, mockRequests, mockStream } from '@tiaforge-ui/sinter/testing';
+import { m } from '@tiaforge-ui/sinter/messages';
+import { checkLink } from '@tiavision/sinter-mail';   // lazy in the build: every call awaited
+import { messages } from '../test-messages.ts';
+import * as helpers from '../sinter.helpers.ts';
+import page from '../../mail/view/index.html?raw';
+import { app } from '../test-components.ts';
+import type { Message, SenderFacts } from '../lib/mail.ts';
+import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
+
+const facts = (extra: Partial<SenderFacts> = {}): SenderFacts => ({ known: 'contact', impersonates: null, resembles: null, auth: null, ...extra });
+const message = (extra: Partial<Message> = {}): Message => ({
+  uid: 15, account_id: 'work', mailbox: 'INBOX', rowid: 15, message_id: '<15@x>', thread_id: null, from: 'Alice Brennan <alice@acme.example>',
+  from_address: 'alice@acme.example', sender: facts(), to: ['me@work.example'], cc: [], reply_to: [], subject: 'Hello', sent_at: 1_700_000_000, flags: ['\\Seen'],
+  has_attachments: false, body_cached: true, is_read: true, is_flagged: false, is_encrypted: false, is_signed: false, attachments: [], ...extra,
+});
+
+// the phishing example of the demo (backend/src/demo/email.rs, uid 15)
+const phish = message({
+  from: 'Alice Brennan <alice.brennan@acrne.example>', from_address: 'alice.brennan@acrne.example', reply_to: ['Alice Brennan <payments@settle-now.example>'],
+  sender: facts({ known: 'new', impersonates: { name: 'Alice Brennan', own: false, addresses: ['alice@acme.example'] }, resembles: 'acme.example', auth: { result: 'fail', domain: null } }),
+  has_attachments: true, attachments: [
+    { filename: 'invoice.pdf.html', content_type: 'text/html', size: 300, content_id: null, risk: 'page' },
+    { filename: 'terms.pdf', content_type: 'application/pdf', size: 300, content_id: null, risk: null },
+  ],
+});
+const PHISH_HTML = '<p>Confirm on <a href="https://acrne-payments.example/confirm">portal.acme.com</a>, '
+  + 'or sign in at <a href="https://bank.example@evil.example/">https://bank.example/login</a>. '
+  + 'See <a href="https://shop.example/x">our shop</a> and <a href="https://xn--mller-kva.de/">Müller</a>.</p>';
+
+let html = '';
+let text = 'body';
+let bodyExtra: object = {};
+
+beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; configure({ confirm: () => true }); });
+afterEach(() => configure({ confirm: null as never }));
+
+async function show(msg: Message) {
+  const requests = mockRequests({
+    'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
+    'GET /api/email/mailboxes': { mailboxes: [{ account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true }] },
+    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Demo User', email: 'me@work.example', is_default: true, sort_order: 0 }] },
+    'GET /api/email/image-origins': { origins: [] },
+    'GET /api/email/image-blacklist': { origins: [] },
+    'GET /api/email/thread': { messages: [] },
+    'GET /api/email/thread-events': [],
+    'GET /api/caldav/accounts': { accounts: [] },
+  });
+  const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
+  const actions = {
+    ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
+    share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
+    maps: { open: async () => {} },
+    notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
+    mail: {
+      open: async () => msg,
+      body: async () => {
+        const textParts = [{ ...part, kind: 'text', text }];
+        return {
+          key: `${msg.account_id} ${msg.mailbox} ${msg.uid}`, message: msg, parts: html ? [{ ...part, kind: 'html', html }] : textParts, textParts,
+          html, text, quotable: true, mode: html ? 'html' : 'text', encrypted: false, decrypted: false, signed: false, locked: false, badges: [],
+          sender: '', subject: '', fromSuspicious: false, reply: null, replyCc: null, error: '', linkChecks: {}, files: [], importable: {}, cids: null,
+          forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
+        };
+      },
+      wipe: () => {}, verify: () => {}, openPart: () => {}, unlock: async () => true, popout: () => {}, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [] }),
+      forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
+      pendingCompose: () => null,
+    },
+  };
+  const url = `http://localhost/mail/view/?account_id=${msg.account_id}&mailbox=${msg.mailbox}&uid=${msg.uid}`;
+  const r = await render(page, { ...app, messages, requests, actions, helpers, url, streams: { '/api/events/stream': mockStream() } });
+  await r.settle();
+  return r;
+}
+
+const click = (el: Element, init: MouseEventInit = {}, type = 'click') => {
+  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init });
+  el.dispatchEvent(ev);
+  return ev.defaultPrevented;
+};
+const linkTo = (root: HTMLElement, href: string) => [...root.querySelectorAll<HTMLAnchorElement>('.reader .mail a')].find((a) => a.getAttribute('href') === href)!;
+const hints = (root: HTMLElement) => [...root.querySelectorAll('.sender-hints li')].map((li) => li.textContent);
+
+test('a link whose text is not where it goes asks first: where it goes, what it claims, why; Cancel is the default', async () => {
+  html = PHISH_HTML;
+  const { root, settle } = await show(phish);
+  const dialog = root.querySelector<HTMLDialogElement>('#email-link-check')!;
+  expect(dialog.open).toBe(false);
+
+  expect(click(linkTo(root, 'https://bank.example@evil.example/'))).toBe(true);   // the link does not open
+  await settle();
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('.link-shown')!.textContent).toBe('bank.example');
+  expect(dialog.querySelector('.link-target')!.textContent).toBe('evil.example');
+  expect(dialog.querySelector('.link-url')!.textContent).toBe('https://bank.example@evil.example/');
+  expect([...dialog.querySelectorAll('.link-reasons li')].map((li) => li.textContent)).toEqual([
+    m.mail_linkHostMismatch({ shown: 'bank.example', host: 'evil.example' }),
+    m.mail_linkUserinfo({ user: 'bank.example', host: 'evil.example' }),
+  ]);
+  const go = dialog.querySelector<HTMLAnchorElement>('footer a')!;
+  expect([go.getAttribute('href'), go.getAttribute('target'), go.getAttribute('rel'), go.textContent])
+    .toEqual(['https://bank.example@evil.example/', '_blank', 'noopener noreferrer', m.mail_linkOpen()]);
+  const cancel = dialog.querySelector<HTMLButtonElement>('footer button')!;
+  expect([cancel.hasAttribute('autofocus'), cancel.textContent]).toEqual([true, m.mail_cancel()]);
+  // opening it is the link itself, which closes the dialog
+  go.click();
+  await settle();
+  expect(dialog.open).toBe(false);
+
+  // the other flagged link, with Ctrl (a new tab) and with the middle button: asks the same way
+  expect(click(linkTo(root, 'https://acrne-payments.example/confirm'), { ctrlKey: true })).toBe(true);
+  await settle();
+  expect([dialog.open, dialog.querySelector('.link-target')!.textContent]).toEqual([true, 'acrne-payments.example']);
+  cancel.click();
+  await settle();
+  expect(dialog.open).toBe(false);
+  expect(click(linkTo(root, 'https://acrne-payments.example/confirm'), { button: 1 }, 'auxclick')).toBe(true);
+  await settle();
+  expect(dialog.open).toBe(true);
+  dialog.close();
+});
+
+test('an unremarkable link and an internationalized name alone open as before, without asking', async () => {
+  html = PHISH_HTML;
+  const { root, settle } = await show(phish);
+  const dialog = root.querySelector<HTMLDialogElement>('#email-link-check')!;
+  expect(click(linkTo(root, 'https://shop.example/x'))).toBe(false);
+  expect(click(linkTo(root, 'https://xn--mller-kva.de/'))).toBe(false);
+  await settle();
+  expect(dialog.open).toBe(false);
+});
+
+test('a text body\'s link that asks first (its check from the body) asks as an HTML one does', async () => {
+  text = 'Sign in at https://bank.example@evil.example/ or https://shop.example/';
+  const check = await checkLink('https://bank.example@evil.example/', 'https://bank.example@evil.example/');
+  bodyExtra = { linkChecks: { [helpers.linkKey(check.href, check.text)]: check } };
+  const { root, settle } = await show(message());
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('.reader .body-text a')];
+  expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://bank.example@evil.example/', 'https://shop.example/']);
+  expect(click(links[1]!)).toBe(false);
+  expect(click(links[0]!)).toBe(true);
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-link-check')!;
+  expect([dialog.open, dialog.querySelector('.link-target')!.textContent]).toEqual([true, 'evil.example']);
+  expect(dialog.querySelector('.link-shown')).toBeNull();   // the text is the address itself: no mismatch to show
+});
+
+test('the sender\'s findings in one warning, each with its values; a Reply-To elsewhere among them, not twice', async () => {
+  bodyExtra = { fromSuspicious: true };
+  const { root, settle } = await show(phish);
+  expect(hints(root)).toEqual([
+    m.mail_hintAuthFail({ domain: 'acrne.example' }),
+    m.mail_hintImpersonatesContact({ name: 'Alice Brennan', address: 'alice.brennan@acrne.example', known: 'alice@acme.example' }),
+    m.mail_hintResembles({ domain: 'acrne.example', trusted: 'acme.example' }),
+    m.mail_hintSuspicious(),
+    m.mail_hintReplyTo({ address: 'payments@settle-now.example', domain: 'acrne.example' }),
+  ]);
+  expect(root.querySelector('.sender-hints')!.getAttribute('data-tm-tone')).toBe('warning');
+  expect(root.querySelector('.meta-reply-to')).toBeNull();
+  expect(root.querySelector('.meta-first')!.textContent).toBe(m.mail_firstMessage());
+  // the details list the Reply-To; a failed check is the warning's, not a details row
+  root.querySelector<HTMLButtonElement>('.meta-primary')!.click();
+  await settle();
+  const rows = [...root.querySelectorAll('.meta-details dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+  expect(rows).toContainEqual([m.mail_metaReplyTo(), 'Alice Brennan <payments@settle-now.example>']);
+  expect(rows.map(([dt]) => dt)).not.toContain(m.mail_metaSenderCheck());
+});
+
+test('an ordinary message: no warning, no box; the server\'s confirmation quietly in the details', async () => {
+  const { root, settle } = await show(message({ sender: facts({ auth: { result: 'pass', domain: 'acme.example' } }) }));
+  expect(root.querySelector('.sender-hints')).toBeNull();
+  expect(root.querySelector('.meta-first')).toBeNull();
+  expect(root.querySelector('.meta-reply-to')).toBeNull();
+  root.querySelector<HTMLButtonElement>('.meta-primary')!.click();
+  await settle();
+  const rows = [...root.querySelectorAll('.meta-details dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+  expect(rows).toContainEqual([m.mail_metaSenderCheck(), m.mail_authPass({ domain: 'acme.example' })]);
+  expect(rows.map(([dt]) => dt)).not.toContain(m.mail_metaReplyTo());
+});
+
+test('a check that proves nothing is said in the details; a first message quietly beside the address', async () => {
+  const { root, settle } = await show(message({ sender: facts({ known: 'new', auth: { result: 'none', domain: null } }) }));
+  expect(root.querySelector('.sender-hints')).toBeNull();
+  expect([...root.querySelectorAll('.meta-address-line small')].map((x) => x.textContent)).toEqual(['alice@acme.example', m.mail_firstMessage()]);
+  root.querySelector<HTMLButtonElement>('.meta-primary')!.click();
+  await settle();
+  const rows = [...root.querySelectorAll('.meta-details dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+  expect(rows).toContainEqual([m.mail_metaSenderCheck(), m.mail_authNone()]);
+});
+
+test('a Reply-To on the sender\'s domain is a plain line under the sender; none without one', async () => {
+  const { root } = await show(message({ reply_to: ['Billing <billing@mail.acme.example>'] }));
+  expect(root.querySelector('.meta-reply-to')!.textContent).toBe(m.mail_replyToLine({ address: 'billing@mail.acme.example' }));
+  expect(root.querySelector('.sender-hints')).toBeNull();
+});
+
+test('nothing of it for the user\'s own sent messages', async () => {
+  const { root } = await show({ ...phish, mailbox: 'Sent' });
+  expect(root.querySelector('.sender-hints')).toBeNull();
+  expect(root.querySelector('.meta-reply-to')).toBeNull();
+  expect(root.querySelector('.meta-first')).toBeNull();
+});
+
+test('an attachment that opens as a web page is marked, and asks before its download; a plain one is a link as before', async () => {
+  const { root, settle } = await show(phish);
+  root.querySelector<HTMLButtonElement>('.attachments > button')!.click();
+  await settle();
+  const risky = root.querySelector<HTMLButtonElement>('button.mail-attachment-chip')!;
+  expect(risky.textContent).toContain('invoice.pdf.html');
+  expect([risky.getAttribute('data-tm-icon'), risky.querySelector('[data-tm-sr-only]')!.textContent]).toEqual(['triangle-alert', m.mail_fileRiskLabel()]);
+  const plain = root.querySelector<HTMLAnchorElement>('a.mail-attachment-chip')!;
+  expect(plain.textContent).toContain('terms.pdf');
+
+  risky.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-file-check')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('.file-check-risk')!.textContent).toBe(m.mail_fileRiskPage({ name: 'invoice.pdf.html' }));
+  expect(dialog.textContent).toContain(m.mail_fileRiskExpected());
+  const download = dialog.querySelector<HTMLAnchorElement>('footer a')!;
+  expect([download.getAttribute('href'), download.getAttribute('download')])
+    .toEqual(['/api/email/attachment?account_id=work&mailbox=INBOX&uid=15&filename=invoice.pdf.html', 'invoice.pdf.html']);
+  expect(dialog.querySelector('footer button[autofocus]')!.textContent).toBe(m.mail_cancel());
+});

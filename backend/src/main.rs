@@ -8,6 +8,7 @@ mod cross_user_tests;
 mod crypto;
 mod db;
 mod demo;
+mod display_text;
 mod email;
 mod email_autodiscover;
 mod email_db;

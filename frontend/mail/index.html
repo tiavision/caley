@@ -8,7 +8,8 @@
      hidden (it is not loaded again until asked); detail, threadRef: what <event-detail> and <thread-dialog> show;
      needContacts: load the contacts (the search's sender filter).
      The dialogs with drafts (compose, image sources, import, account, folder) are components around the page's
-     content: their openers emit the draft. -->
+     content: their openers emit the draft. <email-link-check> around them asks before a mail's link opens when its
+     text is not where it goes (sinter-mail's `mail-link` event, from the reader and compose's forwarded mail). -->
 <app-layout data-sn-with="{ here: '/mail/', title: mailTitle(unread) }"
             data-sn-state="{
               wiped: '',
@@ -62,6 +63,7 @@
     <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
     <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
          data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+  <email-link-check>
   <email-compose data-sn-with="{ pending: true }">
   <email-origins>
   <import-dialog>
@@ -729,6 +731,7 @@
   </import-dialog>
   </email-origins>
   </email-compose>
+  </email-link-check>
   </div>
   </main>
   <script type="module" src="/src/main/mail.ts"></script>

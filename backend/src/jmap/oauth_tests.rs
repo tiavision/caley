@@ -31,6 +31,7 @@ fn body(fake: &FakeJmap) -> AccountBody {
         oauth_client_id: Some("caley".into()),
         oauth_client_secret: Some("client-secret".into()),
         authorize: None,
+        authserv_id: None,
     }
 }
 

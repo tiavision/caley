@@ -14,7 +14,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false };
 const msg = (uid: number, subject: string, extra: Partial<Message> = {}): Message => ({
   uid, account_id: 'work', mailbox: 'INBOX', rowid: uid, message_id: `<${uid}@x>`, thread_id: null, from: `Sender ${uid} <s${uid}@x>`,
-  from_address: `s${uid}@x`, to: ['me@x'], cc: [], subject, sent_at: 1_700_000_000 + uid, flags: ['\\Seen'], has_attachments: false, body_cached: true,
+  from_address: `s${uid}@x`, sender: null, to: ['me@x'], cc: [], subject, sent_at: 1_700_000_000 + uid, flags: ['\\Seen'], has_attachments: false, body_cached: true,
   body_text: `body ${uid}`, body_html: null, autocrypt_headers: [], is_read: true, is_flagged: false, is_encrypted: false,
   is_signed: false, attachments: [], ...extra,
 });
@@ -85,7 +85,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
         return {
           key: `${ref.account_id} ${ref.mailbox} ${ref.uid}`, message: current.find((msg) => msg.uid === ref.uid) ?? inbox[0], parts: partsOverride ?? (htmlBody ? [{ ...part, kind: 'html', html: htmlBody }] : textParts), textParts: partsOverride ?? textParts,
           html: htmlBody, text: `body ${ref.uid}`, quotable: !decrypted, mode: htmlBody ? 'html' : 'text', encrypted: decrypted, decrypted, signed: false,
-          locked: false, badges: [], subject: '', reply: decrypted ? [`Sender ${ref.uid} <s${ref.uid}@x>`] : null, replyCc: decrypted ? [] : null, error: '', files: [], importable: {}, cids: null, forwardCids: null, ...bodyExtra,
+          locked: false, badges: [], subject: '', reply: decrypted ? [`Sender ${ref.uid} <s${ref.uid}@x>`] : null, replyCc: decrypted ? [] : null, error: '', linkChecks: {}, files: [], importable: {}, cids: null, forwardCids: null, ...bodyExtra,
         };
       },
       openPart: (_ref: unknown, step: string) => { openedParts.push(step); },
@@ -1212,4 +1212,33 @@ test('a failed sign-in at the mail server comes back as an error above the mail,
   alert.querySelector<HTMLButtonElement>('button')!.click();
   await settle();
   expect(root.querySelector('.account-error')).toBeNull();
+});
+
+test('an account\'s authserv-ids: the ids seen on its recent mail offered when its settings are open, saved with the account', async () => {
+  const { root, settle, requests } = await show({
+    'GET /api/email/account/authserv': { ids: [{ authserv_id: 'mx.work.example', count: 48 }, { authserv_id: 'spam.filter.example', count: 2 }], messages: 50 },
+    'POST /api/email/account': { account_id: 'work' },
+  });
+  // nothing asked before the dialog needs it
+  expect(requests.calls.some((c) => c.path === '/api/email/account/authserv')).toBe(false);
+  root.querySelector<HTMLButtonElement>('.section-header button[data-tm-icon="ellipsis"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#account-menu button[data-tm-icon="pencil"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-account')!;
+  expect(dialog.open).toBe(true);
+  expect(requests.calls.filter((c) => c.path === '/api/email/account/authserv').map((c) => c.url)).toEqual(['/api/email/account/authserv?account_id=work']);
+  const input = dialog.querySelector<HTMLInputElement>('input[aria-describedby="email-authserv-hint"]')!;
+  expect(input.value).toBe('');
+  const choices = [...dialog.querySelectorAll<HTMLButtonElement>('.authserv-seen button')];
+  expect(choices.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+    [m.mail_authservCount({ id: 'mx.work.example', count: 48, total: 50 }), 'false'],
+    [m.mail_authservCount({ id: 'spam.filter.example', count: 2, total: 50 }), 'false'],
+  ]);
+  choices[0]!.click();
+  await settle();
+  expect([input.value, choices[0]!.getAttribute('aria-pressed')]).toEqual(['mx.work.example', 'true']);
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
 });
