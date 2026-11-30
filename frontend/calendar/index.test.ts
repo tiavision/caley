@@ -253,6 +253,40 @@ test('an event of several days: a new start date moves its end along; an end bef
   expect([body.get('date'), body.get('end_date'), body.get('is_all_day')]).toEqual(['2026-11-20', '2026-11-21', 'true']);
 });
 
+test('the form: a late start ends the next day; a start after a given end is refused; all day keeps the days', async () => {
+  const { root, settle, flush } = await show();
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const set = async (input: HTMLInputElement, value: string | boolean) => {
+    if (typeof value === 'boolean') input.checked = value; else input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  const allDay = form.querySelector<HTMLInputElement>('input[role=switch]')!;
+  await set(allDay, false);
+  const [start, end] = form.querySelectorAll<HTMLInputElement>('input[type=time]');
+  const endDate = () => form.querySelectorAll<HTMLInputElement>('input[type=date]')[1]!.value;
+  await set(start!, '23:45');
+  expect([end!.value, endDate()]).toEqual(['00:15', '2026-11-13']);
+  expect(form.querySelector('[role=alert]')).toBeNull();
+  // all day: an end just past midnight is still one day; back to times, the next day again
+  await set(allDay, true);
+  expect(endDate()).toBe('2026-11-12');
+  await set(allDay, false);
+  expect(endDate()).toBe('2026-11-13');
+  // a given end: a later start is refused, not moved to the next day
+  const [, endField] = form.querySelectorAll<HTMLInputElement>('input[type=date]');
+  await set(endField!, '2026-11-12');
+  const [start2, end2] = form.querySelectorAll<HTMLInputElement>('input[type=time]');
+  await set(start2!, '10:00');
+  await set(end2!, '11:00');
+  await set(start2!, '14:00');
+  expect([end2!.value, endDate()]).toEqual(['11:00', '2026-11-12']);
+  expect(form.querySelector('[role=alert]')!.textContent).toBe(m.event_endsBeforeStart());
+});
+
 test('an event of several days dragged by a later chip moves by as many days as the chip; that chip\'s day refuses it', async () => {
   const away = event('a1', 'Away', '2026-11-10', { dtend: '2026-11-13', start_date: '2026-11-10', end_date: '2026-11-12' });
   const { root, settle, requests } = await show({

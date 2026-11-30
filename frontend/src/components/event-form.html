@@ -59,7 +59,7 @@
                handler reads its own field's value, so it does not matter whether the model has written it yet. -->
           <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-self="start">
             <input type="checkbox" role="switch" data-sn-model="draft.is_all_day"
-                   data-sn-on-change="edited = true; draft = structuredClone(withAllDay(draft, $el.checked))">
+                   data-sn-on-change="edited = true; draft = structuredClone(withAllDay({ ...draft, is_all_day: !$el.checked }, $el.checked))">
             <span data-sn-text="m.event_allDay()"></span>
           </label>
           <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 9rem">

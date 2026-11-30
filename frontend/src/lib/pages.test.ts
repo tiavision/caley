@@ -196,6 +196,9 @@ describe('events of several days', () => {
     expect([late.start_time, late.end_time, late.end_date, late.span_days, endsBeforeStart(late)]).toEqual(['23:45', '00:15', '2026-11-13', 1, false]);
     const kept = withStartTime({ ...draft, end_time: '11:00' }, '10:00');
     expect([kept.end_time, kept.end_date]).toEqual(['11:00', '2026-11-12']);
+    // an end the user gave is not moved to the next day: a start after it is an error
+    const later = withStartTime({ ...draft, start_time: '10:00', end_time: '11:00' }, '14:00');
+    expect([later.end_time, later.end_date, endsBeforeStart(later)]).toEqual(['11:00', '2026-11-12', true]);
     const night = applySummarySuggestion({ ...draft, summary: '23:30 Train' }, { label: '', prefixLen: 5, h: 23, m: 30 });
     expect([night.summary, night.end_time, night.end_date]).toEqual(['Train', '00:00', '2026-11-13']);
   });
@@ -206,7 +209,10 @@ describe('events of several days', () => {
     expect(withAllDay({ ...timed, end_time: '02:00' }, true).end_date).toBe('2026-11-12');
     const twoDays = { ...timed, start_time: '09:00', end_time: '17:00' };
     expect(withAllDay(twoDays, true).end_date).toBe('2026-11-13');
-    expect(withAllDay({ ...timed, is_all_day: true }, false).end_date).toBe('2026-11-13');
+    // and back: the day comes back
+    expect(withAllDay(withAllDay(timed, true), false).end_date).toBe('2026-11-13');
+    expect(withAllDay(withAllDay({ ...timed, end_time: '02:00' }, true), false).end_date).toBe('2026-11-13');
+    expect(withAllDay(withAllDay(twoDays, true), false).end_date).toBe('2026-11-13');
   });
 
   test('the end may not come before the start', () => {

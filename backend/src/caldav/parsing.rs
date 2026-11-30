@@ -1170,16 +1170,21 @@ fn expand_events(
         if master.rrule.is_some() || !master.rdates.is_empty() {
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
             // an occurrence that starts before the window and is still on when it opens is in it too
-            // (a multi-day event): look back by the longest of the master and its overrides (whole days,
-            // rounded up, at most a year); those that end before the window opens are left out below
-            let longest = overrides
-                .iter()
-                .map(|o| o.duration)
-                .fold(master.duration, TimeDelta::max);
-            let lookback = (longest.num_seconds().max(0) as u64)
-                .div_ceil(86_400)
-                .min(366);
+            // (a multi-day event): look back by the master's length (whole days, rounded up), and as far as the
+            // original start of an override that is still on when the window opens (one occurrence made longer),
+            // at most a year; those that end before the window opens are left out below
             let window_opens = start.and_time(chrono::NaiveTime::MIN);
+            let master_days = (master.duration.num_seconds().max(0) as u64).div_ceil(86_400);
+            let override_days = overrides
+                .iter()
+                .filter(|o| {
+                    o.dtstart < window_opens && end_of(o.dtstart, o.duration) > window_opens
+                })
+                .filter_map(|o| o.recurrence_id)
+                .map(|rid| (start - rid.date()).num_days().max(0) as u64)
+                .max()
+                .unwrap_or(0);
+            let lookback = master_days.max(override_days).min(366);
             let from = start.checked_sub_days(Days::new(lookback)).unwrap_or(start);
             let expanded = expand_recurring(master, tz, from, end);
 

@@ -301,13 +301,14 @@ export function movedEventBody(chip: MovingChip | null, date: string): Record<st
 }
 
 /**
- * The draft with the start time `start` (HH:MM): an empty end time becomes half an hour later, and an end that would
- * come before the start on the same day (23:45 to 00:15) ends the next day.
+ * The draft with the start time `start` (HH:MM): an empty end time becomes half an hour later, on the next day when
+ * that is past midnight (23:45 to 00:15). An end time the user gave stays as it is: one before the start is shown
+ * as an error (endsBeforeStart()), never moved to another day unasked.
  */
 export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time'>>(d: D, start: string): D {
   const next = { ...d, start_time: start };
-  if (!start) return next;
-  if (!next.end_time) next.end_time = halfHourAfter(start);
+  if (!start || next.end_time) return next;
+  next.end_time = halfHourAfter(start);
   if ((!next.end_date || next.end_date === next.date) && next.end_time < start) {
     next.end_date = shiftIso(next.date, 1);
     next.span_days = 1;
@@ -316,15 +317,17 @@ export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | '
 }
 
 /**
- * The draft switched to all day (`on`) or to times: an all-day event covers the days the timed one was on, so an end
- * at midnight, or a night shorter than a day (22:00 to 02:00), leaves out the day it ends.
+ * The draft `d` (as it was before the switch) switched to all day (`on`) or to times. An all-day event covers the
+ * days the timed one was on, so an end at midnight, or a night shorter than a day (22:00 to 02:00), leaves out the
+ * day it ends; switched back to times, an end time before the start time gets that day back.
  */
 export function withAllDay(d: EventDraft, on: boolean): EventDraft {
   const next = { ...d, is_all_day: on };
-  if (on && !d.is_all_day && d.span_days > 0 && (d.end_time === '00:00' || (d.span_days === 1 && !!d.end_time && d.end_time < d.start_time))) {
-    next.span_days = d.span_days - 1;
-    next.end_date = shiftIso(d.date, next.span_days);
-  }
+  if (on === d.is_all_day) return next;
+  const overnight = !!d.start_time && !!d.end_time && d.end_time < d.start_time;
+  if (on && d.span_days > 0 && (d.end_time === '00:00' || (d.span_days === 1 && overnight))) next.span_days = d.span_days - 1;
+  else if (!on && overnight) next.span_days = d.span_days + 1;
+  next.end_date = shiftIso(d.date, next.span_days);
   return next;
 }
 
