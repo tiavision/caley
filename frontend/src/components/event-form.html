@@ -58,7 +58,8 @@
                moves the end along (span_days, the event's length in days); a new end date sets the length. Each
                handler reads its own field's value, so it does not matter whether the model has written it yet. -->
           <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-self="start">
-            <input type="checkbox" role="switch" data-sn-model="draft.is_all_day">
+            <input type="checkbox" role="switch" data-sn-model="draft.is_all_day"
+                   data-sn-on-change="edited = true; draft = structuredClone(withAllDay(draft, $el.checked))">
             <span data-sn-text="m.event_allDay()"></span>
           </label>
           <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 9rem">
@@ -78,7 +79,7 @@
               <label>
                 <span data-sn-text="m.event_startTime()"></span>
                 <input type="time" data-sn-model="draft.start_time"
-                       data-sn-on-change="edited = true; !draft.end_time && $el.value && (draft.end_time = halfHourAfter($el.value))">
+                       data-sn-on-change="edited = true; draft = structuredClone(withStartTime(draft, $el.value))">
               </label>
               <label>
                 <span data-sn-text="m.event_endTime()"></span>

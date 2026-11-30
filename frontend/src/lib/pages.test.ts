@@ -5,9 +5,9 @@ import type { DayEventsJson } from '../types/calendar.ts';
 import { farStep, hasDay, hasGrid, inWeek, monthCells, monthEnd, monthRange, nearMonths, shownDays, stepTo, swipeStep, weekDates } from './calendar.ts';
 import {
   applySummarySuggestion, calendarKey, calendarsLabel, daysBetween, editEventDraft, endsBeforeStart, eventByKey, eventDay, eventFormBody, eventKey,
-  movedEventBody, newCalendarBody, newCalendarDraft, newEventDraft, sameEvent, shiftIso,
+  chipByKey, chipKey, movedEventBody, newCalendarBody, newCalendarDraft, newEventDraft, sameEvent, shiftIso, withAllDay, withStartTime,
 } from './events.ts';
-import { chipKey, weekPositions } from './calendar.ts';
+import { weekPositions } from './calendar.ts';
 import { eventTimeLabel, formatEventTimes } from './format.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { EventJson } from '../types/calendar.ts';
@@ -127,18 +127,27 @@ describe('an event moved to another day', () => {
     expect(eventDay(ev())).toBe('2026-11-29');
   });
   test('the save keeps everything but the date; an occurrence moves alone, named by its original start even once moved', () => {
-    const plain = movedEventBody(ev(), '2026-11-24');
+    const plain = movedEventBody({ event: ev(), day: '2026-11-29' }, '2026-11-24');
     expect([plain.date, plain.summary, plain.location, plain.scope, plain.uid]).toEqual(['2026-11-24', 'Groceries', 'Market', 'series', 'u1']);
     // an occurrence an override already moved from the 29th to the 23rd
     const moved = ev({ is_recurring: true, dtstart: '2026-11-23', master_dtstart: '2026-11-01', recurrence_id: '2026-11-29', recurrence_tz: '' });
-    const body = movedEventBody(moved, '2026-11-24');
+    const body = movedEventBody({ event: moved, day: '2026-11-23' }, '2026-11-24');
     expect([body.date, body.scope, body.original_dtstart, body.original_tz]).toEqual(['2026-11-24', 'this_instance', '2026-11-29', '']);
     expect(movedEventBody(null, '2026-11-24')).toEqual({});
   });
-  test('an event of several days keeps its length', () => {
+  test('an event of several days keeps its length, and moves by as many days as the chip dragged', () => {
     const away = ev({ dtstart: '2026-11-28', dtend: '2026-12-01', start_date: '2026-11-28', end_date: '2026-11-30' });
-    const body = movedEventBody(away, '2026-12-05');
+    const body = movedEventBody({ event: away, day: '2026-11-28' }, '2026-12-05');
     expect([body.date, body.end_date]).toEqual(['2026-12-05', '2026-12-07']);
+    // its last day's chip one day on: the event one day on
+    const last = movedEventBody({ event: away, day: '2026-11-30' }, '2026-12-01');
+    expect([last.date, last.end_date]).toEqual(['2026-11-29', '2026-12-01']);
+  });
+  test('a chip is found by its key with its day', () => {
+    const e = ev();
+    const days = [{ date_iso: '2026-11-29', day_name: '', is_today: false, events: [e] }] as DayEventsJson[];
+    expect(chipByKey(days, chipKey('2026-11-29', e))).toEqual({ event: e, day: '2026-11-29' });
+    expect(chipByKey(days, chipKey('2026-11-30', e))).toBeNull();
   });
 });
 
@@ -181,6 +190,25 @@ describe('events of several days', () => {
     expect([next.summary, next.date, next.end_date]).toEqual(['Trip', '2026-11-13', '2026-11-15']);
   });
 
+  test('a late start time ends the next day, not before the start', () => {
+    const draft = { ...newEventDraft([], '2026-11-12', ''), is_all_day: false };
+    const late = withStartTime(draft, '23:45');
+    expect([late.start_time, late.end_time, late.end_date, late.span_days, endsBeforeStart(late)]).toEqual(['23:45', '00:15', '2026-11-13', 1, false]);
+    const kept = withStartTime({ ...draft, end_time: '11:00' }, '10:00');
+    expect([kept.end_time, kept.end_date]).toEqual(['11:00', '2026-11-12']);
+    const night = applySummarySuggestion({ ...draft, summary: '23:30 Train' }, { label: '', prefixLen: 5, h: 23, m: 30 });
+    expect([night.summary, night.end_time, night.end_date]).toEqual(['Train', '00:00', '2026-11-13']);
+  });
+
+  test('switched to all day, an event keeps the days it was on: an end at midnight or a short night leaves out the next day', () => {
+    const timed = { ...newEventDraft([], '2026-11-12', ''), is_all_day: false, start_time: '20:00', end_time: '00:00', end_date: '2026-11-13', span_days: 1 };
+    expect(withAllDay(timed, true).end_date).toBe('2026-11-12');
+    expect(withAllDay({ ...timed, end_time: '02:00' }, true).end_date).toBe('2026-11-12');
+    const twoDays = { ...timed, start_time: '09:00', end_time: '17:00' };
+    expect(withAllDay(twoDays, true).end_date).toBe('2026-11-13');
+    expect(withAllDay({ ...timed, is_all_day: true }, false).end_date).toBe('2026-11-13');
+  });
+
   test('the end may not come before the start', () => {
     const base = { date: '2026-11-12', end_date: '2026-11-12', is_all_day: false, start_time: '10:00', end_time: '09:00' };
     expect(endsBeforeStart(base)).toBe(true);
@@ -198,6 +226,9 @@ describe('events of several days', () => {
     expect(eventTimeLabel(timed, '2026-11-28')).toBe(m.event_fromTime({ time: time(14) }));
     expect(eventTimeLabel(timed, '2026-11-29')).toBe(m.event_dayOf({ n: '2', total: '3' }));
     expect(eventTimeLabel(timed, '2026-11-30')).toBe(m.event_untilTime({ time: time(12) }));
+    // an end at midnight: its last day (the day before) says until when
+    const toMidnight = ev({ is_all_day: false, dtstart: '2026-11-28T14:00:00', dtend: '2026-11-30T00:00:00', end_date: '2026-11-29' });
+    expect(eventTimeLabel(toMidnight, '2026-11-29')).toBe(m.event_untilTime({ time: time(0) }));
   });
 
   test('the detail shows an all-day event\'s days as a range', () => {
@@ -208,7 +239,7 @@ describe('events of several days', () => {
   test('the week grid has a position for each of its chips, by day', () => {
     const e = ev();
     const days = ['2026-11-28', '2026-11-29'].map((iso) => ({ date_iso: iso, day_name: '', is_today: false, events: [e] }));
-    expect(weekPositions(days)).toEqual({ [chipKey('2026-11-28', e)]: '0:0', [chipKey('2026-11-29', e)]: '1:0' });
+    expect(weekPositions(days as DayEventsJson[])).toEqual({ [chipKey('2026-11-28', e)]: '0:0', [chipKey('2026-11-29', e)]: '1:0' });
   });
 });
 

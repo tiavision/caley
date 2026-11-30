@@ -1170,8 +1170,16 @@ fn expand_events(
         if master.rrule.is_some() || !master.rdates.is_empty() {
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
             // an occurrence that starts before the window and is still on when it opens is in it too
-            // (a multi-day event): look back by the event's length, at most a year
-            let lookback = master.duration.num_days().clamp(0, 366) as u64;
+            // (a multi-day event): look back by the longest of the master and its overrides (whole days,
+            // rounded up, at most a year); those that end before the window opens are left out below
+            let longest = overrides
+                .iter()
+                .map(|o| o.duration)
+                .fold(master.duration, TimeDelta::max);
+            let lookback = (longest.num_seconds().max(0) as u64)
+                .div_ceil(86_400)
+                .min(366);
+            let window_opens = start.and_time(chrono::NaiveTime::MIN);
             let from = start.checked_sub_days(Days::new(lookback)).unwrap_or(start);
             let expanded = expand_recurring(master, tz, from, end);
 
@@ -1202,6 +1210,16 @@ fn expand_events(
                 } else {
                     (format_datetime_with_tz(dt, &dt_tz), dt_tz.display_tz())
                 };
+                // looked back at: only one still on when the window opens (an end is exclusive)
+                if dt.date() < start {
+                    let ends = match matched_override {
+                        Some(o) => end_of(o.dtstart, o.duration),
+                        None => end_of(dt, master.duration),
+                    };
+                    if ends <= window_opens {
+                        continue;
+                    }
+                }
                 let mut occurrence = if let Some(override_event) = matched_override {
                     create_event(
                         &override_event.uid,
@@ -2309,6 +2327,38 @@ END:VCALENDAR\r\n";
             .collect();
         assert!(starts.contains(&"2026-11-14".to_string()), "{starts:?}");
         assert!(starts.contains(&"2026-11-21".to_string()), "{starts:?}");
+    }
+
+    #[test]
+    fn an_occurrence_an_override_lengthened_is_in_the_window_it_runs_into() {
+        // a one-day event every Saturday; the one of the 14th runs to Monday the 16th
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:sat\r\n\
+DTSTART;VALUE=DATE:20261107\r\n\
+DTEND;VALUE=DATE:20261108\r\n\
+RRULE:FREQ=WEEKLY\r\n\
+SUMMARY:Market\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:sat\r\n\
+RECURRENCE-ID;VALUE=DATE:20261114\r\n\
+DTSTART;VALUE=DATE:20261114\r\n\
+DTEND;VALUE=DATE:20261117\r\n\
+SUMMARY:Market weekend\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let start = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let events = parse_and_expand_events(ical, start, end);
+        assert!(
+            events.iter().any(|e| e.summary == "Market weekend"),
+            "{:?}",
+            events.iter().map(|e| &e.dtstart).collect::<Vec<_>>()
+        );
     }
 
     #[test]

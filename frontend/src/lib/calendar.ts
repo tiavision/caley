@@ -4,7 +4,7 @@ import { memo } from '@tiaforge-ui/sinter/memo';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { DayEventsJson, EventJson, MonthGridJson } from '../types/calendar.ts';
 import { localDateIso } from './format.ts';
-import { eventKey } from './events.ts';
+import { chipKey } from './events.ts';
 import { shortcutKey } from './contacts.ts';
 import { browserTimeZone, dateFormat } from './date-format.ts';
 
@@ -82,11 +82,6 @@ export function weekNeighbor(days: readonly DayEventsJson[], pos: string, key: s
 /** The chip an arrow key in the week grid moves the focus to ("column:row", see weekNeighbor()), or null. */
 export function weekMove(e: KeyboardEvent, days: readonly DayEventsJson[]): string | null {
   return weekNeighbor(days, posOf(e), e.key);
-}
-
-/** A chip of the week grid: an event of several days has one on each of its days. */
-export function chipKey(iso: string, ev: EventJson): string {
-  return `${iso}\0${eventKey(ev)}`;
 }
 
 /** The "column:row" of every chip in the week grid (columns count only days with events), by chipKey. */

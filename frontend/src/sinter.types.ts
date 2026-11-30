@@ -27,6 +27,7 @@ export interface ContactRemovedEvent {
 }
 
 // Event components, search and calendar pages.
+export type { MovingChip } from './lib/events.ts';
 export type { EventJson, CalendarJson, CalDavAccountJson, SourceEmailJson, MessageEventGroupJson } from './types/calendar.ts';
 export type { EventDraft } from './lib/events.ts';
 export type { ThreadRef, ThreadResponse } from './lib/thread.ts';

@@ -259,6 +259,20 @@ export function newAttendee(): AttendeeFields {
 
 // ── Moving an event to another day (dragged in the week or month grid) ──────────────────────────────────────
 
+/** A chip of the week or month grid: an event of several days has one on each of its days. */
+export function chipKey(iso: string, ev: Pick<EventJson, 'account_id' | 'calendar_href' | 'uid' | 'dtstart'>): string {
+  return `${iso}\0${eventKey(ev)}`;
+}
+
+/** The chip being dragged: its event and the day it is on. */
+export interface MovingChip { event: EventJson; day: string }
+
+/** The chip of `key` (chipKey()) in the days shown, or null. */
+export function chipByKey(days: readonly DayEventsJson[], key: string): MovingChip | null {
+  for (const day of days) for (const ev of day.events) if (chipKey(day.date_iso, ev) === key) return { event: ev, day: day.date_iso };
+  return null;
+}
+
 /** The event of `key` (eventKey()) in the days shown, or null. */
 export function eventByKey(days: readonly DayEventsJson[], key: string): EventJson | null {
   for (const day of days) for (const ev of day.events) if (eventKey(ev) === key) return ev;
@@ -273,14 +287,45 @@ export function eventDay(ev: EventJson): string {
 }
 
 /**
- * The save of an event moved to `date` (POST /event, the form's fields): it starts that day, its times, length in
- * days and everything else kept.
+ * The save of an event whose chip on `chip.day` was dropped on `date` (POST /event, the form's fields): the event
+ * moves by as many days as the chip did (an event of several days dragged by its second day's chip onto the next
+ * day moves one day), its times, length in days and everything else kept.
  * An occurrence of a recurring event moves alone (`this_instance`); the series is changed in the form.
  */
-export function movedEventBody(ev: EventJson | null, date: string): Record<string, string | string[]> {
-  if (!ev) return {};
+export function movedEventBody(chip: MovingChip | null, date: string): Record<string, string | string[]> {
+  if (!chip) return {};
+  const ev = chip.event;
   const draft = editEventDraft(ev, ev.is_recurring ? 'this_instance' : 'series');
-  return eventFormBody({ ...draft, date, end_date: shiftIso(date, draft.span_days) });
+  const start = shiftIso(draft.date, daysBetween(chip.day, date));
+  return eventFormBody({ ...draft, date: start, end_date: shiftIso(start, draft.span_days) });
+}
+
+/**
+ * The draft with the start time `start` (HH:MM): an empty end time becomes half an hour later, and an end that would
+ * come before the start on the same day (23:45 to 00:15) ends the next day.
+ */
+export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time'>>(d: D, start: string): D {
+  const next = { ...d, start_time: start };
+  if (!start) return next;
+  if (!next.end_time) next.end_time = halfHourAfter(start);
+  if ((!next.end_date || next.end_date === next.date) && next.end_time < start) {
+    next.end_date = shiftIso(next.date, 1);
+    next.span_days = 1;
+  }
+  return next;
+}
+
+/**
+ * The draft switched to all day (`on`) or to times: an all-day event covers the days the timed one was on, so an end
+ * at midnight, or a night shorter than a day (22:00 to 02:00), leaves out the day it ends.
+ */
+export function withAllDay(d: EventDraft, on: boolean): EventDraft {
+  const next = { ...d, is_all_day: on };
+  if (on && !d.is_all_day && d.span_days > 0 && (d.end_time === '00:00' || (d.span_days === 1 && !!d.end_time && d.end_time < d.start_time))) {
+    next.span_days = d.span_days - 1;
+    next.end_date = shiftIso(d.date, next.span_days);
+  }
+  return next;
 }
 
 /** HH:MM thirty minutes after `start` (HH:MM), wrapping at midnight. */
@@ -432,8 +477,8 @@ export function applySummarySuggestion(d: EventDraft, s: SummarySuggestion): Eve
   if (s.h != null) {
     const pad = (n: number) => String(n).padStart(2, '0');
     next.is_all_day = false;
-    next.start_time = pad(s.h) + ':' + pad(s.m ?? 0);
-    next.end_time = halfHourAfter(next.start_time);
+    next.end_time = '';
+    return withStartTime(next, pad(s.h) + ':' + pad(s.m ?? 0));
   }
   return next;
 }

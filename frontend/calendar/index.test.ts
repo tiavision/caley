@@ -253,6 +253,28 @@ test('an event of several days: a new start date moves its end along; an end bef
   expect([body.get('date'), body.get('end_date'), body.get('is_all_day')]).toEqual(['2026-11-20', '2026-11-21', 'true']);
 });
 
+test('an event of several days dragged by a later chip moves by as many days as the chip; that chip\'s day refuses it', async () => {
+  const away = event('a1', 'Away', '2026-11-10', { dtend: '2026-11-13', start_date: '2026-11-10', end_date: '2026-11-12' });
+  const { root, settle, requests } = await show({
+    'POST /api/event': '',
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-10': [away], '2026-11-11': [away], '2026-11-12': [away] }, n);
+    },
+  });
+  const key = root.querySelector('.day[data-date="2026-11-12"] .event-trigger')!.getAttribute('data-al-drag')!;
+  const drop = root.querySelector('.alloy-drop')!;
+  drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+  await settle();
+  expect(root.querySelector('.day[data-date="2026-11-12"]')!.getAttribute('aria-disabled')).toBe('true');
+  expect(root.querySelector('.day[data-date="2026-11-10"]')!.getAttribute('aria-disabled')).toBeNull();
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key, target: '2026-11-13' }, bubbles: true, cancelable: true }));
+  await settle();
+  const body = new URLSearchParams(String(requests.calls.find((c) => c.method === 'POST')!.body));
+  expect([body.get('date'), body.get('end_date')]).toEqual(['2026-11-11', '2026-11-13']);
+});
+
 test('an event of several days has a chip on each of its days, marked as going on', async () => {
   const away = event('a1', 'Away', '2026-11-10', { dtend: '2026-11-13', start_date: '2026-11-10', end_date: '2026-11-12' });
   const { root } = await show({

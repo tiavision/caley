@@ -74,7 +74,8 @@ export function eventTimeLabel(ev: EventJson, day?: string): string {
     const s = eventStartDate(ev);
     const e = ev.dtend ? dateFromEventValue(ev.dtend) : null;
     if (day === ev.start_date && s) return m.event_fromTime({ time: time(s) });
-    if (e && day === localDateIso(e)) return m.event_untilTime({ time: time(e) });
+    // the last day: the end's own day, or the day before an end at midnight (the server's end_date)
+    if (e && (day === localDateIso(e) || day === ev.end_date)) return m.event_untilTime({ time: time(e) });
     return dayOf;
   }
   if (ev.is_all_day) return m.event_allDay();

@@ -290,10 +290,12 @@ pub(super) fn viewer_local_span(
 ) -> (NaiveDate, NaiveDate) {
     use chrono::TimeZone as _;
     let (first, _, _) = viewer_local_parts(event, viewer_tz);
-    let end = match (viewer_tz, event.start_ts, event.end_ts) {
-        (Some(tz), Some(_), Some(end_ts)) if !event.is_all_day => {
-            Some(tz.timestamp_opt(end_ts, 0).unwrap().naive_local())
-        }
+    let end = match (viewer_tz, event.start_ts) {
+        // anchored, seen from the viewer's zone: the end in that zone too (none without one), never the event's
+        // own wall clock, which may be on another day
+        (Some(tz), Some(_)) if !event.is_all_day => event
+            .end_ts
+            .map(|ts| tz.timestamp_opt(ts, 0).unwrap().naive_local()),
         _ => event.dtend.as_deref().and_then(|v| {
             let date = NaiveDate::parse_from_str(v.get(..10)?, "%Y-%m-%d").ok()?;
             let time = v
