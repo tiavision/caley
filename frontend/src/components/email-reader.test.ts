@@ -197,7 +197,7 @@ test('a check that proves nothing is said in the details; a first message quietl
 
 test('a Reply-To on the sender\'s domain is a plain line under the sender; none without one', async () => {
   const { root } = await show(message({ reply_to: ['Billing <billing@mail.acme.example>'] }));
-  expect(root.querySelector('.meta-reply-to')!.textContent).toBe(m.mail_replyToLine({ address: 'billing@mail.acme.example' }));
+  expect(root.querySelector('.meta-reply-to')!.textContent!.trim()).toBe(m.mail_replyToLine({ address: 'billing@mail.acme.example' }));
   expect(root.querySelector('.sender-hints')).toBeNull();
 });
 

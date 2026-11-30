@@ -200,7 +200,11 @@
             </div>
             <!-- Replies go elsewhere: on the sender's domain a plain line; on another domain it is one of the sender hints. -->
             <template data-sn-if="replyTo && !replyTo.otherDomain">
-              <small class="meta-reply-to" data-tm-icon="reply" data-sn-text="m.mail_replyToLine({ address: replyTo.addresses })"></small>
+              <!-- the icon in a span of its own: data-tm-icon on a text element makes the element the icon, its text not shown -->
+              <small class="meta-reply-to" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                <span data-tm-icon="reply" aria-hidden="true"></span>
+                <span data-sn-text="m.mail_replyToLine({ address: replyTo.addresses })"></span>
+              </small>
             </template>
             <!-- What is wrong with the sender, each finding one sentence with its values; nothing for an ordinary message. -->
             <template data-sn-if="hints.length > 0">
