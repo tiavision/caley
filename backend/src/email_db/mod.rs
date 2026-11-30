@@ -413,6 +413,48 @@ pub struct MailboxRow {
     #[allow(dead_code)]
     pub uidvalidity: Option<i64>,
     pub subscribed: bool,
+    /// whether its unread messages are counted: the user's choice, else `shows_unread_by_default`
+    pub show_unread: bool,
+}
+
+/// Whether a mailbox's unread messages are counted when the user has not chosen: not in Junk and Trash, by the
+/// mailbox's name as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part; inbox, sent and drafts
+/// first, so "Sent (deleted)" stays counted).
+pub fn shows_unread_by_default(name: &str) -> bool {
+    let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
+    let leaf = if leaf.is_empty() { name } else { leaf };
+    let leaf = leaf.trim().to_lowercase();
+    if leaf == "inbox" || leaf.contains("sent") || leaf.contains("draft") {
+        return true;
+    }
+    !(leaf.contains("trash")
+        || leaf.contains("deleted")
+        || leaf.contains("bin")
+        || leaf.contains("junk")
+        || leaf.contains("spam"))
+}
+
+/// The stored choice (`cached_mailboxes.show_unread`), else the default.
+fn shows_unread(name: &str, stored: Option<i64>) -> bool {
+    stored.map_or_else(|| shows_unread_by_default(name), |v| v != 0)
+}
+
+/// Sets whether a mailbox's unread messages are counted. `false` when the account has no such mailbox.
+pub async fn set_mailbox_show_unread(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+    name: &str,
+    show: bool,
+) -> Result<bool> {
+    let done = sqlx::query(
+        "UPDATE cached_mailboxes SET show_unread = ? WHERE account_id = ? AND name = ?",
+    )
+    .bind(show as i64)
+    .bind(account.as_str())
+    .bind(name)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 pub async fn list_mailboxes(
@@ -421,7 +463,7 @@ pub async fn list_mailboxes(
 ) -> Result<Vec<MailboxRow>> {
     let account_id = account.as_str();
     let rows = sqlx::query(
-        "SELECT account_id, name, delimiter, uidvalidity, subscribed
+        "SELECT account_id, name, delimiter, uidvalidity, subscribed, show_unread
          FROM cached_mailboxes WHERE account_id = ? ORDER BY name",
     )
     .bind(account_id)
@@ -430,12 +472,17 @@ pub async fn list_mailboxes(
 
     Ok(rows
         .iter()
-        .map(|r| MailboxRow {
-            account_id: r.get(0),
-            name: r.get(1),
-            delimiter: r.get(2),
-            uidvalidity: r.get(3),
-            subscribed: r.get::<i64, _>(4) != 0,
+        .map(|r| {
+            let name: String = r.get(1);
+            let show_unread = shows_unread(&name, r.get(5));
+            MailboxRow {
+                account_id: r.get(0),
+                name,
+                delimiter: r.get(2),
+                uidvalidity: r.get(3),
+                subscribed: r.get::<i64, _>(4) != 0,
+                show_unread,
+            }
         })
         .collect())
 }
@@ -498,14 +545,16 @@ pub async fn delete_messages_for_mailbox(
 
 // ── Unread counts ─────────────────────────────────────────────────────────────
 
-/// Returns (account_id, mailbox, unread_count) for all mailboxes with at least
-/// one unread message.
+/// Returns (account_id, mailbox, unread_count) for the mailboxes with at least one unread message whose unread
+/// messages are counted (`show_unread`).
 pub async fn get_unread_counts(
     pool: &SqlitePool,
     user_id: &str,
 ) -> Result<Vec<(String, String, i64)>> {
     let rows = sqlx::query(
-        "SELECT m.account_id, m.mailbox, COUNT(*) as cnt
+        "SELECT m.account_id, m.mailbox, COUNT(*) as cnt,
+                (SELECT cm.show_unread FROM cached_mailboxes cm
+                  WHERE cm.account_id = m.account_id AND cm.name = m.mailbox)
          FROM cached_messages m
          JOIN imap_accounts a ON a.account_id = m.account_id
          WHERE a.user_id = ?
@@ -517,18 +566,22 @@ pub async fn get_unread_counts(
     .await?;
     Ok(rows
         .iter()
+        .filter(|r| shows_unread(&r.get::<String, _>(1), r.get(3)))
         .map(|r| (r.get(0), r.get(1), r.get(2)))
         .collect())
 }
 
-/// Returns (folder_id, unread_count) for all virtual folders with at least one
-/// unread message.
+/// Returns (folder_id, unread_count) for all virtual folders with at least one unread message, counting only the
+/// mailboxes whose unread messages are counted (`show_unread`).
 pub async fn get_unread_counts_virtual(
     pool: &SqlitePool,
     user_id: &str,
 ) -> Result<Vec<(String, i64)>> {
     let rows = sqlx::query(
-        "SELECT sub.folder_id, COUNT(*) FROM (
+        "SELECT sub.folder_id, sub.mailbox, COUNT(*),
+                (SELECT cm.show_unread FROM cached_mailboxes cm
+                  WHERE cm.account_id = sub.account_id AND cm.name = sub.mailbox)
+         FROM (
              SELECT DISTINCT r.folder_id, m.account_id, m.mailbox, m.uid
              FROM cached_messages m
              JOIN imap_accounts a ON a.account_id = m.account_id
@@ -540,10 +593,19 @@ pub async fn get_unread_counts_virtual(
                AND m.is_unread = 1
                AND (vf.only_flagged = 0 OR EXISTS (SELECT 1 FROM json_each(m.flags) WHERE value = '\\Flagged'))
                AND (vf.only_attachments = 0 OR m.has_attachments = 1)
-         ) sub GROUP BY sub.folder_id",
+         ) sub GROUP BY sub.folder_id, sub.account_id, sub.mailbox",
     )
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for r in &rows {
+        if shows_unread(&r.get::<String, _>(1), r.get(3)) {
+            *counts.entry(r.get(0)).or_default() += r.get::<i64, _>(2);
+        }
+    }
+    Ok(counts.into_iter().collect())
 }
+
+#[cfg(test)]
+mod unread_tests;

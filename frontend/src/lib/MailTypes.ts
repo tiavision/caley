@@ -31,6 +31,8 @@ export interface Mailbox {
   name: string;
   delimiter: string | null;
   subscribed: boolean;
+  /** whether its unread messages are counted (badges, the tab title): the user's choice, else all but Junk and Trash */
+  show_unread: boolean;
 }
 
 export interface SidebarMailbox {

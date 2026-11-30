@@ -53,9 +53,9 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     'GET /api/user': user,
     'GET /api/email/accounts': { accounts: [{ account_id: 'work', display_name: 'Work', host: 'imap', port: 993, username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null }] },
     'GET /api/email/mailboxes': { mailboxes: [
-      { account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true },
-      { account_id: 'work', name: 'Archive', delimiter: '/', subscribed: true },
-      { account_id: 'work', name: 'Trash', delimiter: '/', subscribed: true },
+      { account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true },
+      { account_id: 'work', name: 'Archive', delimiter: '/', subscribed: true, show_unread: true },
+      { account_id: 'work', name: 'Trash', delimiter: '/', subscribed: true, show_unread: false },
     ] },
     'GET /api/email/folders': { folders: [] },
     'GET /api/email/unread-counts': { mailboxes: { work: { INBOX: 1 } }, folders: {} },
@@ -135,6 +135,29 @@ test('shows the first inbox with its unread count, then opens a message in the r
   rows(root)[1].click();                                          // a read message is not marked
   await settle();
   expect(marks()).toHaveLength(1);
+});
+
+test('the account menu chooses which mailboxes count their unread messages; each switch saves at once', async () => {
+  const { root, settle, requests } = await show({ 'PUT /api/email/mailbox/unread': null });
+  root.querySelector<HTMLButtonElement>('.section-header button[data-tm-icon="ellipsis"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#account-menu button[data-tm-icon="bell-dot"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-unread-counts')!;
+  expect(dialog.open).toBe(true);
+  const switches = () => [...dialog.querySelectorAll('label')].map((l) => [l.textContent!.trim(), l.querySelector('input')!.checked]);
+  // the sidebar's order; Trash as the server says (not counted)
+  expect(switches()).toEqual([['Inbox', true], ['Archive', true], ['Trash', false]]);
+
+  const counted = () => requests.calls.filter((c) => c.path === '/api/email/unread-counts').length;
+  const before = counted();
+  dialog.querySelectorAll('input')[2]!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'PUT')).toMatchObject({
+    path: '/api/email/mailbox/unread', body: { account_id: 'work', mailbox: 'Trash', show: true },
+  });
+  expect(switches()[2]).toEqual(['Trash', true]);
+  expect(counted()).toBeGreaterThan(before);
 });
 
 test('searches the folder with filters, and pages by cursor', async () => {

@@ -216,6 +216,11 @@ fn cases() -> Vec<Case> {
             Payload::None,
         ),
         case(
+            "PUT",
+            "/api/email/mailbox/unread",
+            Payload::Json(json!({ "account_id": A_MAIL, "mailbox": "INBOX", "show": false })),
+        ),
+        case(
             "POST",
             format!("/api/email/sync?account_id={A_MAIL}&mailbox=INBOX"),
             Payload::None,

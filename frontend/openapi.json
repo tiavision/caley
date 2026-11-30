@@ -1358,6 +1358,33 @@
         }
       }
     },
+    "/email/mailbox/unread": {
+      "put": {
+        "summary": "Sets whether a mailbox's unread messages are counted in `GET /email/unread-counts` (its badge, its account's, the\ntab title, the virtual folders'). Sends `mailboxes_changed` to the user's pages.",
+        "operationId": "set_mailbox_unread",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxUnreadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "saved"
+          },
+          "404": {
+            "description": "account or mailbox not found (plain text)"
+          },
+          "500": {
+            "description": "database error"
+          }
+        }
+      }
+    },
     "/email/mailboxes": {
       "get": {
         "summary": "The cached mailboxes of an account.",
@@ -5088,7 +5115,8 @@
           "account_id",
           "name",
           "delimiter",
-          "subscribed"
+          "subscribed",
+          "show_unread"
         ],
         "properties": {
           "account_id": {
@@ -5106,6 +5134,31 @@
             "description": "the hierarchy delimiter (`/`, `.`), `null` for a flat namespace"
           },
           "subscribed": {
+            "type": "boolean"
+          },
+          "show_unread": {
+            "type": "boolean",
+            "description": "whether its unread messages are counted (badges, the tab title, virtual folders): the user's choice, else\nall but Junk and Trash"
+          }
+        }
+      },
+      "MailboxUnreadBody": {
+        "type": "object",
+        "description": "Whether a mailbox's unread messages are counted.",
+        "required": [
+          "account_id",
+          "mailbox",
+          "show"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "mailbox": {
+            "type": "string",
+            "description": "the mailbox's full name"
+          },
+          "show": {
             "type": "boolean"
           }
         }

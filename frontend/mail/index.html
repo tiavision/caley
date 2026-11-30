@@ -158,6 +158,7 @@
         <sn-event name="accounts_changed" resource="mailboxes" op="refresh"></sn-event>
         <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
         <sn-event name="mailboxes_changed" resource="mailboxes" op="refresh" type="AccountEvent"></sn-event>
+        <sn-event name="mailboxes_changed" resource="unread" op="refresh"></sn-event>
         <sn-event name="sync_started" type="MailboxEvent" then="syncing = [...syncing, mailboxKey($event.account_id, $event.mailbox)]"></sn-event>
         <sn-event name="sync_completed" resource="unread" op="refresh" type="MailboxEvent"
                   then="syncing = syncing.filter(k => k !== mailboxKey($event.account_id, $event.mailbox))"></sn-event>
@@ -191,7 +192,7 @@
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
         <aside slot="start" class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
-               data-sn-state="{ menuAcc: /** @type {Account|null} */ (null) }"
+               data-sn-state="{ menuAcc: /** @type {Account|null} */ (null), countsAcc: /** @type {Account|null} */ (null), countsError: '' }"
                data-sn-class="{open: sidebarOpen}" data-sn-attr="{'aria-label': m.mail_aria_folders()}">
           <!-- Wide screens: writing a message starts here, a labelled button at the top of the folders (phones: the
                floating button). -->
@@ -286,6 +287,9 @@
               <button type="button" role="menuitem" data-tm-icon="pencil"
                       data-sn-on-click="closePopover(); sidebarOpen = false; emit('account-edit', {acct: editAccount(menuAcc, identities), ui: accountUi('details')})"
                       data-sn-text="m.mail_editAccountHeading()"></button>
+              <button type="button" role="menuitem" data-tm-icon="bell-dot"
+                      data-sn-on-click="closePopover(); countsAcc = menuAcc; countsError = ''; openDialog('email-unread-counts')"
+                      data-sn-text="m.mail_unreadCounts()"></button>
               <hr>
               <button type="button" role="menuitem" data-tm-icon="trash-2" data-tm-tone="danger"
                       data-sn-let="{ acc: menuAcc }"
@@ -296,6 +300,35 @@
                       data-sn-text="m.mail_removeAccount()"></button>
             </template>
           </div>
+
+          <!-- Which mailboxes of countsAcc count their unread messages (the badges, the account's, the tab title, the
+               virtual folders'): Junk and Trash do not until the user says so (the server's default). Each switch saves
+               at once; the server's mailboxes_changed brings the change to the user's other pages. -->
+          <dialog id="email-unread-counts" closedby="any">
+            <template data-sn-if="countsAcc">
+              <header>
+                <h2 data-sn-text="m.mail_unreadCounts()"></h2>
+                <button type="button" commandfor="email-unread-counts" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+              </header>
+              <p data-tm-muted data-sn-text="m.mail_unreadCountsPrompt({name: countsAcc.display_name})"></p>
+              <div data-tm-list data-sn-let="{ accId: countsAcc.account_id }">
+                <template data-sn-for="mb in sidebarOrder(mailboxes.filter((x) => x.account_id === accId))" data-sn-key="mb.name">
+                  <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                    <email-folder-icon data-sn-with="{ kind: folderKind(mb.name) }"></email-folder-icon>
+                    <span data-tm-grow data-tm-truncate data-sn-text="folderName(mb.name)"></span>
+                    <input type="checkbox" role="switch" data-sn-attr="{checked: mb.show_unread}"
+                           data-sn-put="/email/mailbox/unread"
+                           data-sn-body="{ account_id: mb.account_id, mailbox: mb.name, show: $el.checked }"
+                           data-sn-on-change="countsError = ''"
+                           data-sn-optimistic="merge(mb, { ...mb, show_unread: $el.checked })"
+                           data-sn-then="refresh(unread)"
+                           data-sn-catch="countsError = m.mail_unreadCountsError()">
+                  </label>
+                </template>
+              </div>
+              <template data-sn-if="countsError"><p data-tm-tone="danger" role="alert" data-sn-text="countsError"></p></template>
+            </template>
+          </dialog>
 
           <div class="sidebar-add" data-tm-layout="stack" data-tm-gap="none">
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
