@@ -52,6 +52,7 @@ mail-parser = "1"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 infer = "0.22.0"
 idna = "1"
+unicode-normalization = "0.1"
 tar = "0.4"
 flate2 = "1"
 zstd = "0.14"

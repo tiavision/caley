@@ -20,6 +20,7 @@ pub(crate) mod attachments;
 pub(crate) mod cut;
 pub(crate) mod messages;
 pub(crate) mod send;
+pub(crate) mod sender;
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
 
@@ -80,6 +81,10 @@ pub struct Account {
     #[schema(required)]
     pub smtp_port: Option<i64>,
     pub sort_order: i64,
+    /// the authserv-ids of the account's own mail server (RFC 8601), space-separated: the `Authentication-Results`
+    /// fields with one of them are read for a message's `sender.auth`, all others ignored; `null`: no checks
+    #[schema(required)]
+    pub authserv_id: Option<String>,
 }
 
 /// A mail account's protocol.
@@ -155,6 +160,7 @@ pub async fn list_accounts(State(state): State<AppState>, user: CurrentUser) -> 
                     smtp_host: a.smtp_host,
                     smtp_port: a.smtp_port,
                     sort_order: a.sort_order,
+                    authserv_id: a.authserv_id,
                 })
                 .collect();
             Json(AccountsResponse { accounts }).into_response()
@@ -234,6 +240,11 @@ pub struct AccountBody {
     /// `oauth`: sign in at the server again (a new account, or one on another server or client, always does)
     #[serde(default)]
     pub authorize: Option<bool>,
+    /// the authserv-ids of the account's own mail server, separated by spaces or commas (GET
+    /// /email/account/authserv suggests them); replaces the stored ones; missing, null or empty: none (no
+    /// authentication checks)
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    pub authserv_id: Option<String>,
 }
 
 /// Adds (no `account_id`) or updates a mail account; PUT is the same. A JMAP account is saved only once its server
@@ -384,6 +395,20 @@ pub async fn save_account(
     {
         return save_error("save_account", e);
     }
+    let authserv_id = body
+        .authserv_id
+        .as_deref()
+        .and_then(sender::normalize_authserv_ids);
+    if let Err(e) = email_db::set_account_authserv_id(
+        &state.db,
+        &user.user_id,
+        &account_id,
+        authserv_id.as_deref(),
+    )
+    .await
+    {
+        return save_error("save_account", e);
+    }
 
     if is_new {
         if let (Some(name), Ok(account)) = (
@@ -511,6 +536,10 @@ async fn save_oauth_account(
             redirect_uri: format!("{origin}/auth/jmap"),
             verifier: String::new(),
             created_at: 0,
+            authserv_id: body
+                .authserv_id
+                .as_deref()
+                .and_then(sender::normalize_authserv_ids),
         };
         return match oauth::begin(session, pending).await {
             Ok(link) => Json(AccountSaved {
@@ -547,6 +576,16 @@ async fn save_oauth_account(
         &state.encryption_key,
     )
     .await
+    {
+        return save_error("save_account", e);
+    }
+    let authserv_id = body
+        .authserv_id
+        .as_deref()
+        .and_then(sender::normalize_authserv_ids);
+    if let Err(e) =
+        email_db::set_account_authserv_id(&state.db, user_id, &account_id, authserv_id.as_deref())
+            .await
     {
         return save_error("save_account", e);
     }
@@ -1243,4 +1282,5 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(messages::routes())
         .merge(attachments::routes())
         .merge(send::routes())
+        .merge(sender::routes())
 }

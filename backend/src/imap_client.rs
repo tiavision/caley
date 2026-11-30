@@ -536,17 +536,23 @@ fn parse_header_bytes(
     // referenced ancestor for messages without In-Reply-To.
     let thread_id = first_id(msg.in_reply_to()).or_else(|| last_id(msg.references()));
 
+    // `from_addr` as written: it is part of what makes rows one message (thread dedupe, imported events), so it is
+    // cleaned where it is sent (`display_text::clean`), not here. The display strings without that role are cleaned
+    // here.
     let from_addr = msg.from().map(|a| {
         let addrs = address_to_strings(a);
         addrs.into_iter().next().unwrap_or_default()
     });
-    let to_addrs = msg.to().map(address_to_strings);
-    let cc_addrs = msg.cc().map(address_to_strings);
-    let reply_to_addrs = msg.reply_to().map(address_to_strings).unwrap_or_default();
+    let to_addrs = msg.to().map(address_to_clean_strings);
+    let cc_addrs = msg.cc().map(address_to_clean_strings);
+    let reply_to_addrs = msg
+        .reply_to()
+        .map(address_to_clean_strings)
+        .unwrap_or_default();
     let from_emails = msg.from().map(address_to_emails).unwrap_or_default();
     let to_emails = msg.to().map(address_to_emails).unwrap_or_default();
     let cc_emails = msg.cc().map(address_to_emails).unwrap_or_default();
-    let subject = msg.subject().map(str::to_owned);
+    let subject = crate::display_text::clean_opt(msg.subject());
     let sent_at = msg.date().map(|dt| dt.to_timestamp());
 
     (
@@ -568,7 +574,7 @@ fn parse_header_bytes(
 pub fn parse_reply_to(bytes: &[u8]) -> Vec<String> {
     mail_parser::MessageParser::default()
         .parse_headers(bytes)
-        .and_then(|msg| msg.reply_to().map(address_to_strings))
+        .and_then(|msg| msg.reply_to().map(address_to_clean_strings))
         .unwrap_or_default()
 }
 
@@ -584,6 +590,14 @@ fn last_id(list: Option<mail_parser::TextList<'_>>) -> Option<String> {
 
 fn address_to_strings(addrs: mail_parser::AddressList<'_>) -> Vec<String> {
     addrs.mailboxes().map(format_addr).collect()
+}
+
+/// [`address_to_strings`] without hidden characters (`display_text::clean`).
+fn address_to_clean_strings(addrs: mail_parser::AddressList<'_>) -> Vec<String> {
+    addrs
+        .mailboxes()
+        .map(|a| crate::display_text::clean_owned(format_addr(a)))
+        .collect()
 }
 
 /// Extracts the bare email addresses (lowercased, display name dropped) from an
@@ -625,6 +639,11 @@ fn format_addr(a: mail_parser::Mailbox<'_>) -> String {
 /// the header section does not end within `header_bytes`. What a sender's keys are bound to, never the display
 /// string `format_addr` makes.
 pub fn single_sender(header_bytes: &[u8]) -> Option<String> {
+    single_sender_mailbox(header_bytes).map(|(addr, _)| addr)
+}
+
+/// [`single_sender`] with the mailbox's display name (decoded, as the sender wrote it; `None` without one).
+pub fn single_sender_mailbox(header_bytes: &[u8]) -> Option<(String, Option<String>)> {
     use mail_parser::{Address, HeaderName, MessageParser};
     let crlf = header_bytes.windows(4).position(|w| w == b"\r\n\r\n");
     let lf = header_bytes.windows(2).position(|w| w == b"\n\n");
@@ -641,7 +660,8 @@ pub fn single_sender(header_bytes: &[u8]) -> Option<String> {
     let addr = mailbox.address()?.trim().to_lowercase();
     let plain = addr.matches('@').count() == 1
         && !addr.contains(|c: char| c.is_whitespace() || c.is_control() || "<>\",;".contains(c));
-    plain.then_some(addr)
+    let name = mailbox.name().map(|n| n.to_string());
+    plain.then_some((addr, name))
 }
 
 pub(crate) fn parse_body_bytes(
@@ -978,6 +998,25 @@ pub(crate) mod tests {
         assert_eq!(reply_to, expected);
         assert_eq!(parse_reply_to(raw), expected);
         assert!(parse_reply_to(b"From: a@example.test\r\n\r\nbody").is_empty());
+    }
+
+    #[test]
+    fn display_strings_lose_hidden_characters_but_from_is_kept_as_written() {
+        let raw = "From: \"Pay\u{202e}laP\" <a@evil.example>\r\nTo: \"Bob\u{200b}\" <bob@example.com>\r\n\
+                   Reply-To: \"R\u{2066}x\" <r@example.com>\r\nSubject: invoice\u{202e}fdp.exe\r\n\r\nbody";
+        let (_, _, from, to, _, reply_to, subject, ..) = parse_header_bytes(raw.as_bytes());
+        // the stored sender is one of the values that make rows one message: cleaned where it is sent
+        assert_eq!(from.as_deref(), Some("Pay\u{202e}laP <a@evil.example>"));
+        assert_eq!(to, Some(vec!["Bob <bob@example.com>".to_owned()]));
+        assert_eq!(reply_to, vec!["Rx <r@example.com>".to_owned()]);
+        assert_eq!(subject.as_deref(), Some("invoicefdp.exe"));
+        assert_eq!(
+            single_sender_mailbox(raw.as_bytes()),
+            Some((
+                "a@evil.example".to_owned(),
+                Some("Pay\u{202e}laP".to_owned())
+            ))
+        );
     }
 
     fn from_of(raw: &[u8]) -> (Option<String>, Option<String>) {

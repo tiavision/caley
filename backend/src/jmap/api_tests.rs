@@ -101,6 +101,7 @@ fn body(fake: &FakeJmap, auth: AccountAuth, username: &str, password: &str) -> A
         oauth_client_id: None,
         oauth_client_secret: None,
         authorize: None,
+        authserv_id: None,
     }
 }
 

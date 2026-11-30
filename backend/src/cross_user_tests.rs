@@ -186,6 +186,11 @@ fn cases() -> Vec<Case> {
         case("POST", "/api/email/account", account_body(json!({}))),
         case("PUT", "/api/email/account", account_body(json!({}))),
         case(
+            "PUT",
+            "/api/email/account",
+            account_body(json!({ "authserv_id": "mx.mallory.example" })),
+        ),
+        case(
             "POST",
             "/api/email/account",
             account_body(json!({
@@ -231,6 +236,11 @@ fn cases() -> Vec<Case> {
             Payload::None,
         ),
         case("GET", "/api/email/unread-counts", Payload::None),
+        case(
+            "GET",
+            format!("/api/email/account/authserv?account_id={A_MAIL}"),
+            Payload::None,
+        ),
         // ── messages ──
         case(
             "GET",
@@ -744,6 +754,10 @@ async fn seed(state: &AppState) {
         .await
         .unwrap();
     }
+    // what the authserv-id suggestion and a message's verdict read
+    email_db::set_account_authserv_id(pool, ALICE, A_MAIL, Some("mx.alicesecret.example"))
+        .await
+        .unwrap();
     // Mallory's display name is not Alice's secret
     sqlx::query("UPDATE imap_accounts SET display_name = 'Mallory' WHERE account_id = ?")
         .bind(M_MAIL)
@@ -784,7 +798,8 @@ async fn seed(state: &AppState) {
         .await
         .unwrap();
         let raw = format!(
-            "From: alice@example.com\r\nSubject: {SECRET}\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+            "Authentication-Results: mx.alicesecret.example; dmarc=pass header.from=example.com\r\n\
+             From: alice@example.com\r\nSubject: {SECRET}\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
              --b\r\nContent-Type: text/plain\r\n\r\n{SECRET} body\r\n--b\r\nContent-Type: image/png\r\n\
              Content-ID: <cid1>\r\nContent-Disposition: attachment; filename=secret.txt\r\n\r\n{SECRET}\r\n--b--\r\n"
         );
@@ -1218,6 +1233,7 @@ fn handlers_never_skip_the_check() {
         "email/messages.rs",
         "email/attachments.rs",
         "email/send.rs",
+        "email/sender.rs",
         "calendar/mod.rs",
         "calendar/events.rs",
         "calendar/import.rs",

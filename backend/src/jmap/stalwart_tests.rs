@@ -749,6 +749,7 @@ async fn stalwart_an_account_signs_in_at_the_server() {
         oauth_client_id: Some(client_id),
         oauth_client_secret: Some(client_secret),
         authorize: None,
+        authserv_id: None,
     };
     let r = save_from(&app, &sess, "http://127.0.0.1:3000", body).await;
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();

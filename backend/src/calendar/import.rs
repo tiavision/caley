@@ -874,8 +874,8 @@ async fn query_event_source_emails(
             account_id: r.get(0),
             mailbox: r.get(1),
             uid: r.get(2),
-            from: r.get(3),
-            subject: r.get(4),
+            from: crate::display_text::clean_opt(r.get::<Option<String>, _>(3).as_deref()),
+            subject: crate::display_text::clean_opt(r.get::<Option<String>, _>(4).as_deref()),
             sent_at: r.get(5),
         })
         .collect())
