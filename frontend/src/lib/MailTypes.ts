@@ -1,3 +1,5 @@
+import type { FileRisk } from '@tiavision/sinter-mail';
+
 export interface Account {
   account_id: string;
   display_name: string;
@@ -15,6 +17,9 @@ export interface Account {
   use_tls: boolean;
   smtp_host: string | null;
   smtp_port: number | null;
+  /** the authserv-ids of the account's own mail server, space-separated: whose `Authentication-Results` count
+   * (Message.sender.auth); null: none */
+  authserv_id: string | null;
 }
 
 export interface Identity {
@@ -61,6 +66,28 @@ export interface Attachment {
   content_type: string;
   size: number;
   content_id: string | null;
+  /** what opening it may do, by its name (sinter-mail's mail.fileRisk): put on by the reader's actions (mail.open,
+   * mail.body), never by the server; missing elsewhere */
+  risk?: FileRisk | null;
+}
+
+/** How the user knows a sender's address (SenderFacts.known), the strongest that applies. */
+export type KnownSender = 'self' | 'contact' | 'written' | 'received' | 'new';
+
+/**
+ * What the user's own data says of a message's sender (GET /api/email/message's `sender`; null in lists and when
+ * `from_address` is): from the user's identities, accounts, contacts and cached mail, and the account's own mail
+ * server's `Authentication-Results` (`auth`, null without the account's `authserv_id` or a result from it).
+ */
+export interface SenderFacts {
+  known: KnownSender;
+  /** the From name is a contact's (or, `own`, one of the user's identities') on an address that is not theirs;
+   * `addresses`: up to 3 the name is known under. Only for `received` and `new` */
+  impersonates: { name: string; own: boolean; addresses: string[] } | null;
+  /** a domain the user trusts that the sender's looks like but is not (ASCII form). Only for `received` and `new` */
+  resembles: string | null;
+  /** `pass` with the domain the server authenticated; `fail`: DMARC failed; `none`: nothing proven */
+  auth: { result: 'pass' | 'fail' | 'none'; domain: string | null } | null;
 }
 
 export interface Message {
@@ -75,6 +102,8 @@ export interface Message {
   /** the sender's address (lowercase), the From header's single mailbox as the server parsed it: what a sender's keys
    * are bound to, never `from`; null without one (or in lists) */
   from_address: string | null;
+  /** what the user's own data says of `from_address` (phishing hints); null in lists, search and threads */
+  sender: SenderFacts | null;
   to: string[];
   cc: string[];
   reply_to?: string[];

@@ -4,7 +4,8 @@
     <app-head data-sn-with="{ title: 'Caley - Mail' }"></app-head>
   </head>
   <!-- One message in its own window (?account_id=&mailbox=&uid=, from the reader's pop-out button and new-mail
-       notifications): the reader of /mail/ (<email-reader>) without the list. -->
+       notifications): the reader of /mail/ (<email-reader>) without the list, with the same dialogs around it
+       (<email-link-check>: a mail's link that asks before it opens). -->
   <body data-tm-shell="fixed"
         data-sn-state="{
           reader: { ref: urlRef($url.account_id, $url.mailbox, $url.uid), shown: false },
@@ -52,6 +53,7 @@
       <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
       <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
            data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+      <email-link-check>
       <email-compose>
       <email-origins>
       <import-dialog>
@@ -75,6 +77,7 @@
       </import-dialog>
       </email-origins>
       </email-compose>
+      </email-link-check>
       </div>
     </main>
     <script type="module" src="/src/main/mail-view.ts"></script>

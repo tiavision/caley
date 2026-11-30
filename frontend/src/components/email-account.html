@@ -8,7 +8,9 @@
      user's own OIDC sign-in). An account is IMAP (with SMTP) or JMAP (its server, signed in with a password, an API
      token, the OIDC sign-in, or a sign-in at the server itself with the OAuth client the server has for Caley: saving
      such an account goes to the server's sign-in page (the answer's `authorize` link), and the account is saved when
-     it comes back); autodiscovery takes a JMAP server it finds over IMAP. -->
+     it comes back); autodiscovery takes a JMAP server it finds over IMAP. Its advanced settings hold the authserv-ids
+     whose Authentication-Results the server reads for the reader's sender check (`authserv_id`); for an existing
+     account, the ids seen on its recent inbox messages are offered (authservIds, loaded while those settings are open). -->
 <template data-sn-props="" data-sn-emits="{ 'account-edit': { acct: AccountForm; ui: AccountUi }; 'identities-open': string }">
   <div data-sn-state="{
          acct: newAccount(),
@@ -20,6 +22,8 @@
        data-sn-on-account-edit="acct = $event.detail.acct; acctUi = $event.detail.ui; openDialog('email-account')"
        data-sn-on-identities-open="idAccount = $event.detail; idForm = null; idError = ''; openDialog('email-identities')">
     <slot></slot>
+    <sn-resource name="authservIds" src="/email/account/authserv?account_id={acct.account_id}"
+                 when="acct.account_id && acctUi.step === 'details' && acctUi.advanced"></sn-resource>
     <dialog id="email-identities" closedby="any">
       <header>
         <h2 data-sn-text="m.mail_identities()"></h2>
@@ -211,6 +215,32 @@
                   </label>
                 </div>
               </template>
+              <!-- The account's own mail server's name in its Authentication-Results (RFC 8601): only those results are
+                   read for the reader's sender check, every other one ignored (anyone can write one). -->
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <label>
+                  <span data-sn-text="m.mail_authservLabel()"></span>
+                  <input autocomplete="off" spellcheck="false" aria-describedby="email-authserv-hint" placeholder="mx.example.com"
+                         data-sn-model="acct.authserv_id">
+                </label>
+                <small id="email-authserv-hint" data-tm-muted data-sn-text="m.mail_authservHint()"></small>
+                <template data-sn-if="acct.account_id && authservIds && !$meta.authservIds.loading">
+                  <template data-sn-if="authservIds.ids.length > 0">
+                    <div class="authserv-seen" role="group" aria-labelledby="email-authserv-seen" data-tm-layout="row" data-tm-gap="xs">
+                      <span id="email-authserv-seen" data-tm-caption data-sn-text="m.mail_authservSeen()"></span>
+                      <template data-sn-for="seen in authservIds.ids" data-sn-key="seen.authserv_id">
+                        <button type="button" data-tm-variant="outline" data-tm-size="sm"
+                                data-sn-attr="{'aria-pressed': hasAuthserv(acct.authserv_id, seen.authserv_id) ? 'true' : 'false'}"
+                                data-sn-on-click="acct.authserv_id = toggledAuthserv(acct.authserv_id, seen.authserv_id)"
+                                data-sn-text="m.mail_authservCount({ id: seen.authserv_id, count: seen.count, total: authservIds.messages })"></button>
+                      </template>
+                    </div>
+                  </template>
+                  <template data-sn-else data-sn-if="authservIds.messages > 0">
+                    <small data-tm-muted data-sn-text="m.mail_authservNoneSeen({ total: authservIds.messages })"></small>
+                  </template>
+                </template>
+              </div>
             </div>
           </details>
           <template data-sn-if="acctUi.error"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="acctUi.error"></p></template>

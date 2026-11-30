@@ -988,6 +988,8 @@ export interface AccountForm {
   host: string; port: number | null; username: string; password: string; use_tls: boolean; smtp_host: string; smtp_port: number | null;
   /** `oauth`: the server's OAuth client for Caley, and whether an existing account signs in at the server again */
   oauth_client_id: string; oauth_client_secret: string; authorize: boolean;
+  /** the authserv-ids of the account's own mail server (spaces between them): whose Authentication-Results count */
+  authserv_id: string;
 }
 
 /**
@@ -1003,6 +1005,7 @@ export function newAccount(): AccountForm {
   return {
     account_id: null, display_name: '', sender_name: '', protocol: 'imap', jmap_url: '', auth: 'password', host: '', port: 993,
     username: '', password: '', use_tls: true, smtp_host: '', smtp_port: 587, oauth_client_id: '', oauth_client_secret: '', authorize: false,
+    authserv_id: '',
   };
 }
 
@@ -1013,7 +1016,7 @@ export function editAccount(acc: Account, identities: Identity[]): AccountForm {
     protocol: acc.protocol, jmap_url: acc.jmap_url ?? '', auth: acc.auth,
     host: acc.host, port: acc.port, username: acc.username, password: '', use_tls: acc.use_tls,
     smtp_host: acc.smtp_host || '', smtp_port: acc.smtp_port || 587,
-    oauth_client_id: acc.oauth_client_id ?? '', oauth_client_secret: '', authorize: false,
+    oauth_client_id: acc.oauth_client_id ?? '', oauth_client_secret: '', authorize: false, authserv_id: acc.authserv_id ?? '',
   };
 }
 
@@ -1068,7 +1071,10 @@ export function jmapRedirectUri(): string {
   return `${globalThis.location?.origin ?? ''}/auth/jmap`;
 }
 
-/** The account form's body (POST /api/email/account); the port field is `required`, so it is set when the form submits. */
+/**
+ * The account form's body (POST /api/email/account); the port field is `required`, so it is set when the form submits.
+ * `authserv_id` is always sent: the server replaces the stored ids with it.
+ */
 export function accountBody(f: AccountForm) {
   const jmap = f.protocol === 'jmap';
   return {
@@ -1076,6 +1082,7 @@ export function accountBody(f: AccountForm) {
     jmap_url: jmap ? f.jmap_url : null, auth: jmap ? f.auth : 'password' as const, host: jmap ? '' : f.host, port: jmap ? 443 : f.port ?? 0,
     username: f.username, password: needsPassword(f) ? f.password : '', use_tls: f.use_tls,
     smtp_host: jmap ? null : f.smtp_host || null, smtp_port: jmap ? null : f.smtp_port || null,
+    authserv_id: f.authserv_id.trim() || null,
     ...(signsInAtServer(f) ? { oauth_client_id: f.oauth_client_id, oauth_client_secret: f.oauth_client_secret || null, authorize: f.authorize } : {}),
   };
 }

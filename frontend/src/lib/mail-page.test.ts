@@ -196,8 +196,10 @@ describe('dialogs', () => {
     const imap = { ...newAccount(), display_name: 'Work', username: 'me@x', password: 'pw', host: 'imap.x', smtp_host: 'smtp.x' };
     expect(accountBody(imap)).toEqual({
       account_id: null, display_name: 'Work', sender_name: null, protocol: 'imap', jmap_url: null, auth: 'password', host: 'imap.x', port: 993,
-      username: 'me@x', password: 'pw', use_tls: true, smtp_host: 'smtp.x', smtp_port: 587,
+      username: 'me@x', password: 'pw', use_tls: true, smtp_host: 'smtp.x', smtp_port: 587, authserv_id: null,
     });
+    // the authserv-ids are always sent (the server replaces the stored ones): trimmed, empty as none
+    expect(accountBody({ ...imap, authserv_id: ' mx.x  mx2.x ' }).authserv_id).toBe('mx.x  mx2.x');
     const jmap = { ...imap, protocol: 'jmap' as const, jmap_url: 'mail.x', auth: 'oidc' as const };
     expect(needsPassword(jmap)).toBe(false);
     expect(accountBody(jmap)).toMatchObject({ protocol: 'jmap', jmap_url: 'mail.x', auth: 'oidc', password: '', host: '', port: 443, smtp_host: null, smtp_port: null });
@@ -214,8 +216,9 @@ describe('dialogs', () => {
   });
   test('editing an account keeps its protocol, URL and sign-in', () => {
     const acc = { account_id: 'a', display_name: 'Stalwart', protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'oidc', host: 'mail.x',
-      port: 443, username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null, oauth_client_id: null } as Account;
-    expect(editAccount(acc, [])).toMatchObject({ protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'oidc', password: '' });
+      port: 443, username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null, oauth_client_id: null, authserv_id: 'mx.x' } as Account;
+    expect(editAccount(acc, [])).toMatchObject({ protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'oidc', password: '', authserv_id: 'mx.x' });
+    expect(editAccount({ ...acc, authserv_id: null }, []).authserv_id).toBe('');
   });
   test('the CalDAV account draft and body, the calendar toggle, the import summary and the PGP errors', () => {
     const account = { account_id: 'x', display_name: 'Work', caldav_base_url: 'https://dav', caldav_username: 'me', has_password: true, sort_order: 0, calendars: [

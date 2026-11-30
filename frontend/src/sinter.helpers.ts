@@ -117,6 +117,12 @@ export {
   urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch,
 } from './lib/mail.ts';
 
+// What the reader warns of (src/components/email-reader.html, email-link-check.html, email-account.html): links whose
+// text is not where they go, the sender, a Reply-To elsewhere, risky attachments, the account's authserv-ids.
+export {
+  linkFacts, promptedLink, linkPrompts, linkKey, replyToNote, senderHints, authDetail, fileRiskText, hasAuthserv, toggledAuthserv,
+} from './lib/mail-checks.ts';
+
 // Calendar page.
 export {
   userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,

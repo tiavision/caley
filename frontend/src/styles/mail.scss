@@ -536,6 +536,56 @@ $phone: 639px;
   color: var(--tm-text-muted);
 }
 
+// The address and, quietly, "first message from this address" after it (wrapping below it on a narrow reader).
+.meta-address-line {
+  min-inline-size: 0;
+  row-gap: 0;
+}
+
+.meta-address-line > .meta-address {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+.meta-first {
+  color: var(--tm-text-muted);
+  white-space: nowrap;
+}
+
+.meta-address + .meta-first::before {
+  content: '·' / '';
+  padding-inline-end: var(--tm-space-xs);
+}
+
+// A phone: the note on a line of its own under the address, without the separator.
+@media (max-width: $phone) {
+  .meta-first {
+    flex-basis: 100%;
+  }
+
+  .meta-address + .meta-first::before {
+    content: none;
+  }
+}
+
+// A Reply-To on the sender's own domain: plain information under the sender.
+.meta-reply-to {
+  color: var(--tm-text-muted);
+  overflow-wrap: anywhere;
+}
+
+// What is wrong with the sender (src/lib/mail-checks.ts senderHints): one finding per line, under the sender.
+.sender-hints {
+  font-size: var(--tm-text-sm);
+  color: var(--tm-text);
+  overflow-wrap: anywhere;
+}
+
+.sender-hint-list {
+  padding-inline-start: var(--tm-space-md);
+  list-style: disc;
+}
+
 .meta-date {
   white-space: nowrap;
 }
@@ -551,6 +601,30 @@ $phone: 639px;
 
 .attachments-list {
   max-block-size: 10rem;
+}
+
+// An attachment that runs code, opens as a web page or holds macros (mail.fileRisk): a button in the warning tone, which
+// asks before the download (#email-file-check). The chip's look is app.scss's, over temper's button.
+button.mail-attachment-chip {
+  block-size: auto;
+  font-weight: 400;
+  font-size: var(--tm-text-xs);
+}
+
+.mail-attachment-chip.risky {
+  --tm-tone: var(--tm-warning);
+  border-color: var(--tm-tone-ink);
+  background: var(--tm-tone-soft);
+
+  &::before {
+    background: var(--tm-tone-ink);
+  }
+
+  &:hover {
+    border-color: var(--tm-tone-ink);
+    background: var(--tm-tone-soft);
+    color: var(--tm-text);
+  }
 }
 
 .detail-body {
@@ -617,6 +691,32 @@ $phone: 639px;
 
 .server-fields {
   --tm-min: 9rem;
+}
+
+// The link check (src/components/email-link-check.html): where the link goes, prominent, and its whole URL, which may be
+// very long: it wraps anywhere and scrolls inside the dialog past a few lines.
+.link-target {
+  font-size: var(--tm-text-lg);
+  overflow-wrap: anywhere;
+}
+
+.link-shown {
+  overflow-wrap: anywhere;
+}
+
+.link-url {
+  display: block;
+  max-block-size: 7.5rem;
+  overflow-y: auto;
+  padding: var(--tm-space-xs) var(--tm-space-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--tm-text-sm);
+}
+
+.link-reasons {
+  padding-inline-start: var(--tm-space-md);
+  list-style: disc;
 }
 
 .compose-dialog {

@@ -5,15 +5,16 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef,
 } from '../lib/mail.ts';
 import { cidReferencesFromHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
+import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
 import {
   addressText, checkedSender, messageBadges, protectedSubject, quotable, readerParts, replyAddresses, replyAllAddresses, senderDiffers, type ReaderPart,
 } from '../lib/mail-reader.ts';
 import * as mail from '@tiavision/sinter-mail';
-import type { ImageType, Message as MimeMessage, MimeOptions, Ref } from '@tiavision/sinter-mail';
+import type { FileRisk, LinkCheck, ImageType, Message as MimeMessage, MimeOptions, Ref } from '@tiavision/sinter-mail';
 // openpgp is a lazy package (sinter({ lazy }) in vite.config.ts): these modules import it as usual, sinter loads it
 // on the first call, and a failed load is a SinterError (stale when a deploy removed it).
 import { getKeys, isUnlocked, onLock, openVault } from '../lib/pgp/session.ts';
@@ -51,10 +52,20 @@ const messageUrl = (path: 'message' | 'message/raw' | 'proxy-image', ref: Messag
 // The last message fetched, shared by open() and body(), which load together when a message is opened.
 let lastFetch: { key: string; message: Promise<Message> } | null = null;
 
+/**
+ * The message with what opening each attachment may do (sinter-mail's mail.fileRisk of its name): the reader asks
+ * before it downloads one that runs code, opens as a web page or holds macros. Here, not in the markup: sinter-mail is
+ * a lazy package, so the markup could only call it in a let, which is empty until the package has loaded.
+ */
+async function withRisks(msg: Message): Promise<Message> {
+  const attachments = await Promise.all(msg.attachments.map(async (a) => ({ ...a, risk: await mail.fileRisk(a.filename) })));
+  return { ...msg, attachments };
+}
+
 function fetchMessage(ref: MessageRef, ctx: CallContext, fresh: boolean): Promise<Message> {
   const key = messageKey(ref);
   if (fresh || lastFetch?.key !== key) {
-    lastFetch = { key, message: ctx.request(messageUrl('message', ref)) as Promise<Message> };
+    lastFetch = { key, message: (ctx.request(messageUrl('message', ref)) as Promise<Message>).then(withRisks) };
     lastFetch.message.catch(() => { if (lastFetch?.key === key) lastFetch = null; });
   }
   return lastFetch.message;
@@ -65,7 +76,7 @@ export function open(ref: MessageRef, ctx: CallContext): Promise<Message> {
   return fetchMessage(ref, ctx, true);
 }
 
-export interface DecryptedFile { filename: string; content_type: string; size: number; content_id: null; url: string }
+export interface DecryptedFile { filename: string; content_type: string; size: number; content_id: null; url: string; risk: FileRisk | null }
 
 /** What the reader shows for a message body (plain, signed or encrypted). */
 export interface ReaderBody {
@@ -93,12 +104,18 @@ export interface ReaderBody {
   sender: string;
   /** the protected subject of a decrypted message */
   subject: string;
+  /** the From is written in a form that can mislead (sinter-mail's `suspicious`: a name holding another address, an
+   * address other software reads differently): a sender hint (src/lib/mail-checks.ts) */
+  fromSuspicious: boolean;
   /** whom a reply goes to: for decrypted content only whom the protected message names (maybe none), else protected
    * headers when they say so; null: the server's From and Reply-To */
   reply: string[] | null;
   /** for decrypted content, the others a reply all adds: the protected To and Cc only; null: the server's To and Cc */
   replyCc: string[] | null;
   error: string;
+  /** the links of the text blocks (`parts`, `textParts`) that ask before they open (mail.checkLink; linkPrompts), by
+   * linkKey(href, text); an HTML block's links are checked by <mail-body> itself (its `mail-link` event) */
+  linkChecks: Record<string, LinkCheck>;
   /** decrypted attachments, as blob: URLs */
   files: DecryptedFile[];
   /** the attached public keys not trusted yet, by the name of the attachment that holds them: shown (fingerprint,
@@ -286,6 +303,7 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   out.badges = [...new Set(out.badges)].filter((x) => !out.locked || (x !== 'decrypt_failed' && x !== 'from_unknown'));
   if (out.pending) out.badges.push('signed');
   out.subject = protectedSubject(mime);
+  out.fromSuspicious = mime.outer.from.some((a) => a.suspicious);
   out.reply = replyAddresses(mime);
   out.replyCc = replyAllAddresses(mime);
   out.quotable = quotable(mime);
@@ -294,6 +312,7 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   out.html = out.parts.find((p) => p.kind === 'html' && p.depth === 0 && !p.opened)?.html ?? '';
   out.text = out.textParts.filter((p) => p.kind === 'text' && p.depth === 0 && !p.opened).map((p) => p.text).join('\n\n');
   out.mode = out.parts.some((p) => p.kind === 'html' && htmlAddsValue(p.html)) ? 'html' : 'text';
+  out.linkChecks = await textLinkChecks([...out.parts, ...out.textParts]);
 
   // inline images: a decrypted one as a data: URL of its bytes' own image type (the CSP's img-src allows 'self' and
   // data:), per HTML part, and for a forward; any other the server serves by content id (bodyImages), so the body
@@ -324,7 +343,7 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
     const { bytes: data, type } = await image(src, a.ref, r);
     decryptedData.set(a.filename, data);
     const shownType = type ? `image/${type}` : 'application/octet-stream';
-    out.files.push({ filename: a.filename, content_type: shownType, size: a.size, content_id: null, url: blobUrl(data, shownType) });
+    out.files.push({ filename: a.filename, content_type: shownType, size: a.size, content_id: null, url: blobUrl(data, shownType), risk: a.risk });
   }
   const declared = mime.attachments.filter((a) => a.protection.encrypted && a.kind !== 'related')
     .map((a) => ({ filename: a.filename, content_type: a.kind === 'pgp-keys' ? 'application/pgp-keys' : a.contentType }));
@@ -333,11 +352,29 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   return out;
 }
 
+/**
+ * The links of text blocks that ask before they open (sinter-mail's mail.checkLink; a URL written out with a user name
+ * before its host, a numeric host, mixed alphabets), by linkKey(): the markup could call mail.checkLink only in a let,
+ * which is empty until the lazy package has loaded, so the reader's text links read these.
+ */
+async function textLinkChecks(parts: ReaderPart[]): Promise<Record<string, LinkCheck>> {
+  const out: Record<string, LinkCheck> = {};
+  for (const p of parts) {
+    if (p.kind !== 'text') continue;
+    for (const seg of textSegments(p.text)) {
+      if (!seg.href) continue;
+      const check = await mail.checkLink(seg.href, seg.text);
+      if (linkPrompts(check)) out[linkKey(seg.href, seg.text)] = check;
+    }
+  }
+  return out;
+}
+
 function blank(msg: Message): ReaderBody {
   return {
     key: messageKey(msg), message: msg, parts: [], textParts: [], html: '', text: '', quotable: true, mode: 'text',
-    encrypted: msg.is_encrypted, decrypted: false, signed: msg.is_signed, locked: false, badges: [], sender: '', subject: '', reply: null, replyCc: null, error: '',
-    files: [], importable: {}, cids: null, forwardCids: null, pending: false, wholeSize: 0,
+    encrypted: msg.is_encrypted, decrypted: false, signed: msg.is_signed, locked: false, badges: [], sender: '', subject: '', fromSuspicious: false, reply: null, replyCc: null, error: '',
+    linkChecks: {}, files: [], importable: {}, cids: null, forwardCids: null, pending: false, wholeSize: 0,
   };
 }
 

@@ -9,16 +9,24 @@
        `ics-import` (ImportDraft): a calendar attachment (<import-dialog>);
        `thread-open` (ThreadRef): the thread button (<thread-dialog>);
        `mail-removed` (MessageRef): moved or deleted, the reader closes;
-       `decrypt`: decrypt again a message whose content was dropped.
+       `decrypt`: decrypt again a message whose content was dropped;
+       `mail-link` (LinkInfo): a link of a text body that asks before it opens (ReaderBody.linkChecks; <email-link-check>
+       around the reader takes it; an HTML body's links are reported by sinter-mail's <mail-body> itself).
+     What it warns of (src/lib/mail-checks.ts), for received messages only: the sender (the server's Message.sender and
+     sinter-mail's `suspicious` From, ReaderBody.fromSuspicious) and a Reply-To on another domain in one warning under
+     the sender, one sentence per finding; a Reply-To on the sender's domain as a plain line; a first message from the
+     address, the server's confirmation (or none) in the details, quietly. An attachment whose name mail.fileRisk flags
+     is a button that asks first (#email-file-check), with a real download link to go on.
      Slots for what is the page's: `back` (before the subject: /mail/'s overlay back button), `popout` (after the
      controls: /mail/'s pop-out button), `idle` (the text while no message is shown; "Select a message" by default). /mail/view/ fills only `idle`.
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
      Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does). -->
 <template data-sn-props="{ open: MessageRef | null; defaultCal: string }"
-          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void }">
-  <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored -->
+          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo }">
+  <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
+       risky: the attachment #email-file-check asks about -->
   <div class="reader-root" data-sn-import="@tiavision/sinter-mail" data-sn-preload="openpgp"
-       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '' }"
+       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '', risky: /** @type {RiskyFile|null} */ (null) }"
        data-sn-on-media="media = $event.detail">
     <!-- One switch per message: the reader keeps the last message read in full (busy) until the open one's body is in
          (shownMessages), instead of emptying for the message and again for its body. -->
@@ -43,6 +51,8 @@
                archive: archiveMailbox(msg, mailboxes),
                shown: shownAttachments(msg, encrypted),
                read: withFlag(msg, '\\Seen', !msg.is_read),
+               hints: senderHints(msg, sent, !!b?.fromSuspicious),
+               replyTo: replyToNote(msg, sent),
                star: withFlag(msg, '\\Flagged', !msg.is_flagged),
              }">
           <div class="detail-header" data-tm-pad="sm">
@@ -151,11 +161,19 @@
               <!-- The name and address are plain text, selectable and copyable; only the date and the caret toggle the
                    details (the headers' list below). -->
               <span class="meta-who" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
-                    data-sn-let="{ address: sent ? '' : bareMailbox(display) }">
+                    data-sn-let="{ address: sent ? '' : bareMailbox(display), first: !sent && msg.sender?.known === 'new' }">
                 <span class="meta-name" data-tm-truncate
                       data-sn-text="sent ? `${m.mail_metaTo()}: ${msg.to.map(t => senderName(t)).join(', ')}` : (who || display)"></span>
-                <template data-sn-if="address && address !== who.toLowerCase()">
-                  <small class="meta-address" data-tm-truncate data-sn-text="address"></small>
+                <!-- the address under the name, and quietly whether it never wrote before (Message.sender.known) -->
+                <template data-sn-if="(address && address !== who.toLowerCase()) || first">
+                  <span class="meta-address-line" data-tm-layout="row" data-tm-gap="xs">
+                    <template data-sn-if="address && address !== who.toLowerCase()">
+                      <small class="meta-address" data-tm-truncate data-sn-text="address"></small>
+                    </template>
+                    <template data-sn-if="first">
+                      <small class="meta-first" data-sn-text="m.mail_firstMessage()"></small>
+                    </template>
+                  </span>
                 </template>
               </span>
               <button type="button" class="meta-primary" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none"
@@ -180,6 +198,21 @@
                         data-sn-text="m.mail_threads()"></button>
               </template>
             </div>
+            <!-- Replies go elsewhere: on the sender's domain a plain line; on another domain it is one of the sender hints. -->
+            <template data-sn-if="replyTo && !replyTo.otherDomain">
+              <small class="meta-reply-to" data-tm-icon="reply" data-sn-text="m.mail_replyToLine({ address: replyTo.addresses })"></small>
+            </template>
+            <!-- What is wrong with the sender, each finding one sentence with its values; nothing for an ordinary message. -->
+            <template data-sn-if="hints.length > 0">
+              <div class="sender-hints" data-tm-callout data-tm-tone="warning">
+                <strong data-sn-text="m.mail_senderWarnings()"></strong>
+                <ul class="sender-hint-list" data-tm-layout="stack" data-tm-gap="xs">
+                  <template data-sn-for="hint in hints" data-sn-key="hint.kind">
+                    <li data-sn-text="hint.text"></li>
+                  </template>
+                </ul>
+              </div>
+            </template>
             <template data-sn-if="meta">
               <dl class="meta-details" data-tm-pairs>
                 <template data-sn-if="sent"><dt data-sn-text="m.mail_metaFrom()"></dt><dd data-sn-text="msg.from || ''"></dd></template>
@@ -188,7 +221,9 @@
                   <dt data-sn-text="m.mail_metaTo()"></dt><dd data-sn-text="msg.to.join(', ')"></dd>
                 </template>
                 <template data-sn-if="msg.cc.length > 0"><dt data-sn-text="m.mail_metaCc()"></dt><dd data-sn-text="msg.cc.join(', ')"></dd></template>
+                <template data-sn-if="!sent && (msg.reply_to ?? []).length > 0"><dt data-sn-text="m.mail_metaReplyTo()"></dt><dd data-sn-text="(msg.reply_to ?? []).join(', ')"></dd></template>
                 <dt data-sn-text="m.mail_metaDate()"></dt><dd data-sn-text="messageDateTime(msg.sent_at)"></dd>
+                <template data-sn-if="!sent && authDetail(msg)"><dt data-sn-text="m.mail_metaSenderCheck()"></dt><dd data-sn-text="authDetail(msg)"></dd></template>
               </dl>
             </template>
           </div>
@@ -203,17 +238,32 @@
               <template data-sn-if="attsOpen">
                 <div class="attachments-list" data-tm-layout="row" data-tm-gap="xs" data-tm-scroll="y">
                   <template data-sn-for="att in group.files" data-sn-key="att.filename">
-                    <span data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none">
-                      <a class="mail-attachment-chip" data-tm-icon="paperclip"
-                         data-sn-attr="{
-                           href: group.server ? attachmentUrl(msg, att.filename) : att.url,
-                           download: canPreviewAttachment(att) ? null : att.filename,
-                           target: canPreviewAttachment(att) ? '_blank' : null,
-                           rel: canPreviewAttachment(att) ? 'noopener' : null,
-                         }">
-                        <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{title: att.filename}" data-sn-text="att.filename"></span>
-                        <span data-tm-muted data-sn-text="humanSize(att.size)"></span>
-                      </a>
+                    <span data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none"
+                          data-sn-let="{ risk: att.risk ?? null, href: (group.server ? attachmentUrl(msg, att.filename) : att.url) ?? '' }">
+                      <!-- A file that runs code, opens as a web page or holds macros (sinter-mail's mail.fileRisk of its name,
+                           which the actions put on each attachment): a button that asks first (#email-file-check), never a
+                           link to it. -->
+                      <template data-sn-if="risk">
+                        <button type="button" class="mail-attachment-chip risky" data-tm-icon="triangle-alert"
+                                data-sn-attr="{title: m.mail_fileRiskLabel()}"
+                                data-sn-on-click="risky = { name: att.filename, href, risk }; openDialog('email-file-check')">
+                          <span class="mail-attachment-name" data-tm-truncate data-sn-text="att.filename"></span>
+                          <span data-tm-muted data-sn-text="humanSize(att.size)"></span>
+                          <span data-tm-sr-only data-sn-text="m.mail_fileRiskLabel()"></span>
+                        </button>
+                      </template>
+                      <template data-sn-else>
+                        <a class="mail-attachment-chip" data-tm-icon="paperclip"
+                           data-sn-attr="{
+                             href,
+                             download: canPreviewAttachment(att) ? null : att.filename,
+                             target: canPreviewAttachment(att) ? '_blank' : null,
+                             rel: canPreviewAttachment(att) ? 'noopener' : null,
+                           }">
+                          <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{title: att.filename}" data-sn-text="att.filename"></span>
+                          <span data-tm-muted data-sn-text="humanSize(att.size)"></span>
+                        </a>
+                      </template>
                       <template data-sn-if="b && b.importable[att.filename]" data-sn-let="{ cand: b?.importable[att.filename] ?? null }">
                         <template data-sn-if="cand">
                           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
@@ -310,7 +360,7 @@
                     <div class="mail-html mail-scroll"><mail-body data-sn-with="{ body: v.tree }"></mail-body></div>
                   </template>
                   <template data-sn-else data-sn-if="v.part.kind === 'text'">
-                    <pre class="body-text"><template data-sn-for="seg in textSegments(v.part.text)"><template data-sn-if="seg.href"><a target="_blank" rel="noopener noreferrer" data-sn-attr="{href: seg.href}" data-sn-text="seg.text"></a></template><template data-sn-else><template data-sn-text="seg.text"></template></template></template></pre>
+                    <pre class="body-text"><template data-sn-for="seg in textSegments(v.part.text)"><template data-sn-if="seg.href"><a target="_blank" rel="noopener noreferrer" data-sn-attr="{href: seg.href}" data-sn-let="{ check: b.linkChecks[linkKey(seg.href, seg.text)] ?? null }" data-sn-on-click="check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-on-auxclick="$event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); $event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-text="seg.text"></a></template><template data-sn-else><template data-sn-text="seg.text"></template></template></template></pre>
                   </template>
                   <template data-sn-else data-sn-if="v.part.kind === 'forwarded'">
                     <p class="mail-forwarded" data-tm-muted data-tm-icon="forward" data-sn-text="m.mail_forwardedMessage({from: v.part.text})"></p>
@@ -427,6 +477,30 @@
           </footer>
         </div>
       </template>
+    </dialog>
+    <!-- A risky attachment (mail.fileRisk): what its kind can do, Cancel first; the download link goes on. -->
+    <dialog id="email-file-check" class="file-check" closedby="any" aria-labelledby="email-file-check-title">
+      <header>
+        <h2 id="email-file-check-title" data-sn-text="m.mail_fileCheckTitle()"></h2>
+        <button type="button" commandfor="email-file-check" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="risky">
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
+            <p class="file-check-risk" data-sn-text="fileRiskText(risky.risk, risky.name)"></p>
+            <p data-sn-text="m.mail_fileRiskExpected()"></p>
+          </div>
+        </div>
+      </template>
+      <!-- outside the template, so Cancel is there to take the focus when the dialog opens -->
+      <footer>
+        <template data-sn-if="risky">
+          <a role="button" data-tm-variant="ghost" data-tm-icon="download"
+             data-sn-attr="{ href: risky.href, download: risky.name }" data-sn-on-click="closeDialog('email-file-check')"
+             data-sn-text="m.mail_fileDownload()"></a>
+        </template>
+        <button type="button" autofocus commandfor="email-file-check" command="close" data-sn-text="m.mail_cancel()"></button>
+      </footer>
     </dialog>
   </div>
 </template>
