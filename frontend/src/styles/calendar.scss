@@ -112,6 +112,14 @@
 
   // the time: a step quieter than the title, but readable on the wash
   > small[data-tm-muted] { color: color-mix(in oklab, var(--tm-text) 72%, transparent); }
+
+  // An event of several days has a chip on each of its days (span-before, span-after: calendar/index.html): one that goes on to the next day is square
+  // at its end, one that began on an earlier day has a dashed bar, so the days read as one event.
+  &.span-after {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+  &.span-before { border-inline-start-style: dashed; }
 }
 
 // Days before today and the other months' days in the month grid: dimmed by color, not opacity, so their text keeps

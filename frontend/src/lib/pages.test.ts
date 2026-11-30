@@ -3,7 +3,13 @@ import '../test-messages.ts';
 import { describe, expect, test } from 'vitest';
 import type { DayEventsJson } from '../types/calendar.ts';
 import { farStep, hasDay, hasGrid, inWeek, monthCells, monthEnd, monthRange, nearMonths, shownDays, stepTo, swipeStep, weekDates } from './calendar.ts';
-import { calendarKey, calendarsLabel, eventByKey, eventDay, eventKey, movedEventBody, newCalendarBody, newCalendarDraft, sameEvent } from './events.ts';
+import {
+  applySummarySuggestion, calendarKey, calendarsLabel, daysBetween, editEventDraft, endsBeforeStart, eventByKey, eventDay, eventFormBody, eventKey,
+  movedEventBody, newCalendarBody, newCalendarDraft, newEventDraft, sameEvent, shiftIso,
+} from './events.ts';
+import { chipKey, weekPositions } from './calendar.ts';
+import { eventTimeLabel, formatEventTimes } from './format.ts';
+import { m } from '@tiaforge-ui/sinter/messages';
 import type { EventJson } from '../types/calendar.ts';
 import { addressbooksLabel, sameContact } from './contacts.ts';
 import { elementIn } from './dom.ts';
@@ -112,7 +118,7 @@ describe('an event moved to another day', () => {
   const ev = (extra: Partial<EventJson> = {}): EventJson => ({
     account_id: 'acc', uid: 'u1', time_range: '', summary: 'Groceries', color: '', dtstart: '2026-11-29', dtend: '', is_all_day: true,
     tz: '', location: 'Market', description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/', master_dtstart: '',
-    recurrence_id: '', recurrence_tz: '', alarms: [], attendees: [], ...extra,
+    recurrence_id: '', recurrence_tz: '', alarms: [], attendees: [], start_date: '2026-11-29', end_date: '2026-11-29', ...extra,
   });
   test('found by its key in the days shown; its day', () => {
     const days = [{ date_iso: '2026-11-29', day_name: '', is_today: false, events: [ev()] }] as DayEventsJson[];
@@ -128,6 +134,81 @@ describe('an event moved to another day', () => {
     const body = movedEventBody(moved, '2026-11-24');
     expect([body.date, body.scope, body.original_dtstart, body.original_tz]).toEqual(['2026-11-24', 'this_instance', '2026-11-29', '']);
     expect(movedEventBody(null, '2026-11-24')).toEqual({});
+  });
+  test('an event of several days keeps its length', () => {
+    const away = ev({ dtstart: '2026-11-28', dtend: '2026-12-01', start_date: '2026-11-28', end_date: '2026-11-30' });
+    const body = movedEventBody(away, '2026-12-05');
+    expect([body.date, body.end_date]).toEqual(['2026-12-05', '2026-12-07']);
+  });
+});
+
+describe('events of several days', () => {
+  const ev = (extra: Partial<EventJson> = {}): EventJson => ({
+    account_id: 'acc', uid: 'u1', time_range: '', summary: 'Offsite', color: '', dtstart: '2026-11-28', dtend: '2026-12-01', is_all_day: true,
+    tz: '', location: '', description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/', master_dtstart: '',
+    recurrence_id: '', recurrence_tz: '', alarms: [], attendees: [], start_date: '2026-11-28', end_date: '2026-11-30', ...extra,
+  });
+  // floating times: parsed as the browser's wall clock, whatever zone the tests run in
+  const timed = ev({ is_all_day: false, dtstart: '2026-11-28T14:00:00', dtend: '2026-11-30T12:00:00' });
+
+  test('calendar days: shifted and counted across months and DST', () => {
+    expect(shiftIso('2026-11-30', 2)).toBe('2026-12-02');
+    expect(shiftIso('2026-03-28', 2)).toBe('2026-03-30');
+    expect(daysBetween('2026-11-28', '2026-12-01')).toBe(3);
+    expect(daysBetween('2026-10-24', '2026-10-26')).toBe(2);
+    expect(daysBetween('', '2026-10-26')).toBe(0);
+  });
+
+  test('a new draft is one day; the form sends its end date', () => {
+    const draft = newEventDraft([], '2026-11-12', '');
+    expect([draft.date, draft.end_date, draft.span_days]).toEqual(['2026-11-12', '2026-11-12', 0]);
+    expect(eventFormBody({ ...draft, end_date: '2026-11-14' }).end_date).toBe('2026-11-14');
+    expect(eventFormBody({ ...draft, end_date: '' }).end_date).toBe('2026-11-12');
+  });
+
+  test('editing reads the last day: an all-day DTEND is the day after it, a timed event ends on its end\'s day', () => {
+    const allDay = editEventDraft(ev(), 'series');
+    expect([allDay.date, allDay.end_date, allDay.span_days]).toEqual(['2026-11-28', '2026-11-30', 2]);
+    const oneDay = editEventDraft(ev({ dtend: '2026-11-29', end_date: '2026-11-28' }), 'series');
+    expect([oneDay.end_date, oneDay.span_days]).toEqual(['2026-11-28', 0]);
+    const t = editEventDraft(timed, 'series');
+    expect([t.date, t.end_date, t.start_time, t.end_time, t.span_days]).toEqual(['2026-11-28', '2026-11-30', '14:00', '12:00', 2]);
+  });
+
+  test('a day picked from the summary moves the end along', () => {
+    const draft = { ...newEventDraft([], '2026-11-12', ''), summary: 'fri Trip', end_date: '2026-11-14', span_days: 2 };
+    const next = applySummarySuggestion(draft, { label: '', prefixLen: 3, date: '2026-11-13' });
+    expect([next.summary, next.date, next.end_date]).toEqual(['Trip', '2026-11-13', '2026-11-15']);
+  });
+
+  test('the end may not come before the start', () => {
+    const base = { date: '2026-11-12', end_date: '2026-11-12', is_all_day: false, start_time: '10:00', end_time: '09:00' };
+    expect(endsBeforeStart(base)).toBe(true);
+    expect(endsBeforeStart({ ...base, end_date: '2026-11-13' })).toBe(false);   // until 9 the next morning
+    expect(endsBeforeStart({ ...base, end_time: '11:00' })).toBe(false);
+    expect(endsBeforeStart({ ...base, is_all_day: true, end_date: '2026-11-11' })).toBe(true);
+    expect(endsBeforeStart({ ...base, is_all_day: true })).toBe(false);
+  });
+
+  test('chips: "Day n of N" for an all-day event, from and until for a timed one; one day as before', () => {
+    expect(eventTimeLabel(ev(), '2026-11-29')).toBe(m.event_dayOf({ n: '2', total: '3' }));
+    expect(eventTimeLabel(ev())).toBe(m.event_allDay());
+    expect(eventTimeLabel(ev({ end_date: '2026-11-28' }), '2026-11-28')).toBe(m.event_allDay());
+    const time = (h: number) => new Intl.DateTimeFormat(navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(new Date(2026, 10, 1, h));
+    expect(eventTimeLabel(timed, '2026-11-28')).toBe(m.event_fromTime({ time: time(14) }));
+    expect(eventTimeLabel(timed, '2026-11-29')).toBe(m.event_dayOf({ n: '2', total: '3' }));
+    expect(eventTimeLabel(timed, '2026-11-30')).toBe(m.event_untilTime({ time: time(12) }));
+  });
+
+  test('the detail shows an all-day event\'s days as a range', () => {
+    expect(formatEventTimes(ev()).localText).toContain('30');
+    expect(formatEventTimes(ev({ dtend: '2026-11-29' })).localText).not.toContain('–');
+  });
+
+  test('the week grid has a position for each of its chips, by day', () => {
+    const e = ev();
+    const days = ['2026-11-28', '2026-11-29'].map((iso) => ({ date_iso: iso, day_name: '', is_today: false, events: [e] }));
+    expect(weekPositions(days)).toEqual({ [chipKey('2026-11-28', e)]: '0:0', [chipKey('2026-11-29', e)]: '1:0' });
   });
 });
 

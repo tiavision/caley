@@ -1,4 +1,4 @@
-<!-- New/edit event dialog #event-form with the recurrence builder. It wraps the part of the page that opens it,
+<!-- New/edit event dialog #event-form with the recurrence builder; an event may span several days (start and end date). It wraps the part of the page that opens it,
      and takes its draft (EventDraft, src/lib/events.ts) from the events its content emits:
        - `event-new` (EventDraft): emit('event-new', newEventDraft(calendars, date, defaultCal));
        - `event-edit` {event, scope} from <event-detail>.
@@ -54,14 +54,23 @@
             </div>
           </label>
 
-          <div data-tm-layout="row" data-tm-gap="md" data-tm-align="end">
-            <label data-tm-grow>
-              <span data-sn-text="m.event_date()"></span>
-              <input type="date" required data-sn-model="draft.date">
+          <!-- The first and the last day (an all-day event's last day, the day a timed one ends). A new start date
+               moves the end along (span_days, the event's length in days); a new end date sets the length. Each
+               handler reads its own field's value, so it does not matter whether the model has written it yet. -->
+          <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-self="start">
+            <input type="checkbox" role="switch" data-sn-model="draft.is_all_day">
+            <span data-sn-text="m.event_allDay()"></span>
+          </label>
+          <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 9rem">
+            <label>
+              <span data-sn-text="m.event_startDate()"></span>
+              <input type="date" required data-sn-model="draft.date"
+                     data-sn-on-change="edited = true; $el.value && (draft.end_date = shiftIso($el.value, draft.span_days))">
             </label>
-            <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-              <input type="checkbox" role="switch" data-sn-model="draft.is_all_day">
-              <span data-sn-text="m.event_allDay()"></span>
+            <label>
+              <span data-sn-text="m.event_endDate()"></span>
+              <input type="date" required data-sn-model="draft.end_date" data-sn-attr="{min: draft.date}"
+                     data-sn-on-change="edited = true; $el.value && (draft.span_days = Math.max(0, daysBetween(draft.date, $el.value)))">
             </label>
           </div>
           <template data-sn-if="!draft.is_all_day">
@@ -76,6 +85,10 @@
                 <input type="time" data-sn-model="draft.end_time">
               </label>
             </div>
+          </template>
+
+          <template data-sn-if="endsBeforeStart(draft)">
+            <p role="alert" data-tm-tone="danger" data-sn-text="m.event_endsBeforeStart()"></p>
           </template>
 
           <label>
@@ -273,7 +286,7 @@
               <span data-tm-grow></span>
             </template>
             <button type="button" data-tm-variant="ghost" commandfor="event-form" command="close" data-sn-text="m.event_cancel()"></button>
-            <button type="submit" data-sn-text="m.event_save()"></button>
+            <button type="submit" data-sn-attr="{disabled: endsBeforeStart(draft)}" data-sn-text="m.event_save()"></button>
           </footer>
         </form>
       </template>

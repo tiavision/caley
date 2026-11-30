@@ -1169,7 +1169,11 @@ fn expand_events(
 
         if master.rrule.is_some() || !master.rdates.is_empty() {
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
-            let expanded = expand_recurring(master, tz, start, end);
+            // an occurrence that starts before the window and is still on when it opens is in it too
+            // (a multi-day event): look back by the event's length, at most a year
+            let lookback = master.duration.num_days().clamp(0, 366) as u64;
+            let from = start.checked_sub_days(Days::new(lookback)).unwrap_or(start);
+            let expanded = expand_recurring(master, tz, from, end);
 
             let master_dtstart_str = if master.dtstart_is_date {
                 format_datetime_with_tz(master.dtstart, &ResolvedTz::Floating)
@@ -2279,6 +2283,32 @@ END:VCALENDAR\r\n";
 
         assert_eq!(events.len(), 5);
         assert_eq!(events[0].tz, "Europe/Paris");
+    }
+
+    #[test]
+    fn an_occurrence_that_began_before_the_window_is_in_it() {
+        // a three-day all-day event every week, from Saturday to Monday
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekend\r\n\
+DTSTART;VALUE=DATE:20261107\r\n\
+DTEND;VALUE=DATE:20261110\r\n\
+RRULE:FREQ=WEEKLY\r\n\
+SUMMARY:Away\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        // Monday 16 to Sunday 22: the weekend from the 14th is still on on the 16th
+        let start = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let starts: Vec<String> = parse_and_expand_events(ical, start, end)
+            .into_iter()
+            .map(|e| e.dtstart)
+            .collect();
+        assert!(starts.contains(&"2026-11-14".to_string()), "{starts:?}");
+        assert!(starts.contains(&"2026-11-21".to_string()), "{starts:?}");
     }
 
     #[test]

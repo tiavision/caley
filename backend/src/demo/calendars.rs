@@ -162,6 +162,18 @@ pub(super) async fn seed_events(pool: &SqlitePool) -> anyhow::Result<()> {
             rrule: None,
         },
         EventSeed {
+            uid: "demo-offsite",
+            calendar_href: DEMO_WORK_CAL,
+            summary: "Team Offsite",
+            description: "Planning days with the whole team. Bus leaves at 13:00.",
+            location: "Alpine Lodge",
+            dtstart_expr: "strftime('%Y%m%dT140000', datetime('now','+1 day'))",
+            dtend_expr: "strftime('%Y%m%dT120000', datetime('now','+3 days'))",
+            is_all_day: false,
+            is_recurring: false,
+            rrule: None,
+        },
+        EventSeed {
             uid: "demo-birthday-mom",
             calendar_href: DEMO_PERSONAL_CAL,
             summary: "Mom's Birthday",

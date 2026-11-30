@@ -18,6 +18,37 @@ use crate::oidc::{AppState, CurrentUser};
 use crate::sync::SyncTrigger;
 use utoipa::{IntoParams, ToSchema};
 
+/// An event's days and times as the form sends them: the end not before the start (`date` and `end_date`
+/// `YYYY-MM-DD`, the times `HH:MM`). Without `end_date` anything goes (a timed end before the start runs
+/// past midnight, `caldav::event_bounds`).
+fn check_event_span(
+    date: &str,
+    end_date: Option<&str>,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+    is_all_day: bool,
+) -> Result<(), &'static str> {
+    let Some(end_date) = end_date else {
+        return Ok(());
+    };
+    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    let (Some(start), Some(end)) = (day(date), day(end_date)) else {
+        return Err("Invalid date");
+    };
+    if end < start {
+        return Err("The event ends before it starts");
+    }
+    if !is_all_day && end == start {
+        if let (Some(s), Some(e)) = (start_time, end_time) {
+            // HH:MM compares as text
+            if e < s {
+                return Err("The event ends before it starts");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What an event write applies to.
 #[derive(Clone, Copy, PartialEq, Eq, ToSchema)]
 #[schema(rename_all = "snake_case")]
@@ -66,8 +97,12 @@ pub(crate) struct EventForm {
     description: String,
     #[serde(default)]
     location: String,
-    /// `YYYY-MM-DD`
+    /// `YYYY-MM-DD`: the first day
     date: String,
+    /// `YYYY-MM-DD`: the last day of an all-day event, the day a timed one ends on (default `date`; a timed
+    /// event whose `end_time` is before its `start_time` then ends the next day). Not before `date`.
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    end_date: Option<String>,
     /// `HH:MM` (default `00:00`)
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     start_time: Option<String>,
@@ -170,6 +205,7 @@ pub async fn save_event(
         description,
         location,
         date,
+        end_date,
         start_time,
         end_time,
         tz,
@@ -195,6 +231,7 @@ pub async fn save_event(
     let uid = uid.unwrap_or_else(generate_new_uid);
     let start_time = start_time.as_deref();
     let end_time = end_time.as_deref();
+    let end_date = end_date.as_deref();
     let tz = tz.unwrap_or_else(|| "UTC".to_string());
     let is_all_day = is_all_day.unwrap_or(false);
     if account_id.is_empty() {
@@ -242,6 +279,9 @@ pub async fn save_event(
     if date.is_empty() {
         return (StatusCode::BAD_REQUEST, "Missing date").into_response();
     }
+    if let Err(e) = check_event_span(&date, end_date, start_time, end_time, is_all_day) {
+        return (StatusCode::BAD_REQUEST, e).into_response();
+    }
 
     let (account, client) = match require_account_client(&state, &user, &account_id).await {
         Ok(c) => c,
@@ -272,6 +312,7 @@ pub async fn save_event(
             &description,
             &location,
             &date,
+            end_date,
             start_time,
             end_time,
             &tz,
@@ -289,6 +330,7 @@ pub async fn save_event(
                     &description,
                     &location,
                     &date,
+                    end_date,
                     start_time,
                     end_time,
                     &tz,
@@ -362,6 +404,7 @@ pub async fn save_event(
                         &description,
                         &location,
                         &date,
+                        end_date,
                         start_time,
                         end_time,
                         &tz,
@@ -382,6 +425,7 @@ pub async fn save_event(
                                 &description,
                                 &location,
                                 &date,
+                                end_date,
                                 start_time,
                                 end_time,
                                 &tz,
@@ -404,6 +448,7 @@ pub async fn save_event(
                         &description,
                         &location,
                         &date,
+                        end_date,
                         start_time,
                         end_time,
                         &tz,
@@ -422,6 +467,7 @@ pub async fn save_event(
                 &description,
                 &location,
                 &date,
+                end_date,
                 start_time,
                 end_time,
                 &tz,
@@ -774,5 +820,48 @@ pub(super) async fn create_calendar(
             eprintln!("MKCALENDAR failed: {e}");
             Err((StatusCode::BAD_GATEWAY, format!("{e}")).into_response())
         }
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::check_event_span;
+
+    #[test]
+    fn the_end_is_not_before_the_start() {
+        assert!(check_event_span("2026-12-01", None, Some("10:00"), Some("09:00"), false).is_ok());
+        assert!(check_event_span("2026-12-01", Some("2026-12-03"), None, None, true).is_ok());
+        assert!(
+            check_event_span(
+                "2026-12-01",
+                Some("2026-12-02"),
+                Some("22:00"),
+                Some("02:00"),
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            check_event_span(
+                "2026-12-01",
+                Some("2026-12-01"),
+                Some("10:00"),
+                Some("10:00"),
+                false
+            )
+            .is_ok()
+        );
+        assert!(check_event_span("2026-12-03", Some("2026-12-01"), None, None, true).is_err());
+        assert!(
+            check_event_span(
+                "2026-12-01",
+                Some("2026-12-01"),
+                Some("10:00"),
+                Some("09:00"),
+                false
+            )
+            .is_err()
+        );
+        assert!(check_event_span("2026-12-01", Some("soon"), None, None, true).is_err());
     }
 }

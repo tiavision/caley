@@ -106,7 +106,12 @@ export interface EventDraft {
   scope: 'series' | 'this_instance';
   uid: string;
   summary: string;
+  /** the first day (YYYY-MM-DD) */
   date: string;
+  /** the last day of an all-day event, the day a timed one ends on (YYYY-MM-DD, not before `date`) */
+  end_date: string;
+  /** days from `date` to `end_date`, kept when the start date changes (the event moves, its length stays) */
+  span_days: number;
   is_all_day: boolean;
   start_time: string;
   end_time: string;
@@ -137,6 +142,26 @@ export function weekdays(): Array<{ code: string; label: string }> {
 
 function userTz(): string {
   return browserTimeZone() || 'UTC';
+}
+
+/** YYYY-MM-DD `n` days after `iso` (calendar days: no time of day, no DST). */
+export function shiftIso(iso: string, n: number): string {
+  const [y, mo, d] = iso.split('-').map(Number);
+  if (!y || !mo || !d) return iso;
+  return new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** Calendar days from `a` to `b` (both YYYY-MM-DD); 0 when either is not a date. */
+export function daysBetween(a: string, b: string): number {
+  const t = (iso: string) => { const [y, mo, d] = iso.split('-').map(Number); return y && mo && d ? Date.UTC(y, mo - 1, d) : NaN; };
+  const days = Math.round((t(b) - t(a)) / 86400000);
+  return Number.isFinite(days) ? days : 0;
+}
+
+/** The form's end before its start: the end date before the start date, or on the same day an end time before the start time. */
+export function endsBeforeStart(d: Pick<EventDraft, 'date' | 'end_date' | 'is_all_day' | 'start_time' | 'end_time'>): boolean {
+  if (d.end_date && d.end_date < d.date) return true;
+  return !d.is_all_day && (!d.end_date || d.end_date === d.date) && !!d.start_time && !!d.end_time && d.end_time < d.start_time;
 }
 
 function emptyRecurrence(): RecurrenceDraft {
@@ -178,7 +203,7 @@ export function newEventDraft(calendars: readonly CalendarJson[], date: string, 
   const stored = defaultCal ? calendars.find((c) => calendarKey(c) === defaultCal && c.is_active) : undefined;
   const selected = stored ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {
-    mode: 'create', scope: 'series', uid: '', summary: '', date, is_all_day: true, start_time: '', end_time: '',
+    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, is_all_day: true, start_time: '', end_time: '',
     location: '', description: '', tz: userTz(), original_tz: '', original_dtstart: '', original_calendar_href: '',
     original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], rec: emptyRecurrence(),
   };
@@ -196,15 +221,24 @@ export function todayIso(now: Date): string {
 export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance'): EventDraft {
   const dtstart = scope === 'series' && ev.is_recurring && ev.master_dtstart ? ev.master_dtstart : ev.dtstart;
   let date = dtstart.split('T')[0] || '', start = '', end = '';
-  if (!ev.is_all_day) {
+  // the length in days, from this occurrence (a series' master has the same): DTEND of an all-day event is the day
+  // after its last, a timed one ends on the day of its end
+  let span = 0;
+  if (ev.is_all_day) {
+    const endDay = ev.dtend.split('T')[0] ?? '';
+    if (endDay) span = Math.max(0, daysBetween(ev.dtstart.split('T')[0] ?? '', endDay) - 1);
+  } else {
     const hm = (d: Date) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const s = dateFromEventValue(dtstart);
     const e = ev.dtend ? dateFromEventValue(ev.dtend) : null;
+    const occStart = dateFromEventValue(ev.dtstart);
     if (s) { date = localDateIso(s); start = hm(s); }
     if (e) end = hm(e);
+    if (e && occStart) span = Math.max(0, daysBetween(localDateIso(occStart), localDateIso(e)));
   }
   return {
-    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, is_all_day: ev.is_all_day, start_time: start, end_time: end,
+    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span,
+    is_all_day: ev.is_all_day, start_time: start, end_time: end,
     // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
     location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
     original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
@@ -239,13 +273,14 @@ export function eventDay(ev: EventJson): string {
 }
 
 /**
- * The save of an event moved to `date` (POST /event, the form's fields): its times, length and everything else kept.
+ * The save of an event moved to `date` (POST /event, the form's fields): it starts that day, its times, length in
+ * days and everything else kept.
  * An occurrence of a recurring event moves alone (`this_instance`); the series is changed in the form.
  */
 export function movedEventBody(ev: EventJson | null, date: string): Record<string, string | string[]> {
   if (!ev) return {};
   const draft = editEventDraft(ev, ev.is_recurring ? 'this_instance' : 'series');
-  return eventFormBody({ ...draft, date });
+  return eventFormBody({ ...draft, date, end_date: shiftIso(date, draft.span_days) });
 }
 
 /** HH:MM thirty minutes after `start` (HH:MM), wrapping at midnight. */
@@ -275,7 +310,7 @@ export function recurrenceJson(r: RecurrenceDraft): string {
 export function eventFormBody(d: EventDraft): Record<string, string | string[]> {
   const [account_id = '', calendar_href = ''] = d.cal.split('\0');
   return {
-    uid: d.uid, summary: d.summary, date: d.date, is_all_day: d.is_all_day ? 'true' : '',
+    uid: d.uid, summary: d.summary, date: d.date, end_date: d.end_date || d.date, is_all_day: d.is_all_day ? 'true' : '',
     start_time: d.start_time, end_time: d.end_time, location: d.location, description: d.description,
     tz: d.tz, original_tz: d.original_tz, scope: d.scope, original_dtstart: d.original_dtstart,
     original_calendar_href: d.original_calendar_href, original_account_id: d.original_account_id,
@@ -393,7 +428,7 @@ export function summarySuggestions(summary: string, locale: string, now: Date): 
 /** The draft with the suggestion applied: the prefix leaves the summary and sets the time or the day. */
 export function applySummarySuggestion(d: EventDraft, s: SummarySuggestion): EventDraft {
   const next = { ...d, summary: d.summary.slice(s.prefixLen).trimStart() };
-  if (s.date) next.date = s.date;
+  if (s.date) { next.date = s.date; next.end_date = shiftIso(s.date, d.span_days); }
   if (s.h != null) {
     const pad = (n: number) => String(n).padStart(2, '0');
     next.is_all_day = false;

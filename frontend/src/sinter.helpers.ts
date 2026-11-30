@@ -67,6 +67,9 @@ export {
   newAlarm,
   newAttendee,
   halfHourAfter,
+  shiftIso,
+  daysBetween,
+  endsBeforeStart,
   eventFormBody,
   eventByKey,
   eventDay,
@@ -126,7 +129,7 @@ export {
 // Calendar page.
 export {
   userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
-  weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
+  weekPositions, chipKey, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
   cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthEnd, nearMonths, shownDays, hasGrid, stepTo, weekDates, hasDay,
 } from './lib/calendar.ts';
 export { threadOfEmail } from './lib/thread.ts';

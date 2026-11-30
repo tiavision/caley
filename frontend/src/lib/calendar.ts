@@ -84,10 +84,15 @@ export function weekMove(e: KeyboardEvent, days: readonly DayEventsJson[]): stri
   return weekNeighbor(days, posOf(e), e.key);
 }
 
-/** The "column:row" of every event in the week grid (columns count only days with events), by eventKey. */
+/** A chip of the week grid: an event of several days has one on each of its days. */
+export function chipKey(iso: string, ev: EventJson): string {
+  return `${iso}\0${eventKey(ev)}`;
+}
+
+/** The "column:row" of every chip in the week grid (columns count only days with events), by chipKey. */
 export function weekPositions(days: readonly DayEventsJson[]): Record<string, string> {
   const out: Record<string, string> = {};
-  days.filter((d) => d.events.length > 0).forEach((d, c) => d.events.forEach((ev, r) => { out[eventKey(ev)] = `${c}:${r}`; }));
+  days.filter((d) => d.events.length > 0).forEach((d, c) => d.events.forEach((ev, r) => { out[chipKey(d.date_iso, ev)] = `${c}:${r}`; }));
   return out;
 }
 

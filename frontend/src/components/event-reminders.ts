@@ -1,5 +1,6 @@
 // The script of <event-reminders>: timers for the week's event alarms.
 import { dateFromEventValue, formatEventTime } from '../lib/format.ts';
+import { eventKey } from '../lib/events.ts';
 import type { DayEventsJson } from '../types/calendar.ts';
 import { EventRemindersComponent } from './event-reminders.html';
 
@@ -29,8 +30,12 @@ export class EventReminders extends EventRemindersComponent {
   #schedule(days: readonly DayEventsJson[]) {
     const now = Date.now(), horizon = now + 86400000;
     const ms = (s: string) => { const d = s ? dateFromEventValue(s) : null; return d ? d.getTime() : NaN; };
+    // an event of several days is in each of its days' lists: its alarms once
+    const seen = new Set<string>();
     for (const day of days) {
       for (const ev of day.events) {
+        if (seen.has(eventKey(ev))) continue;
+        seen.add(eventKey(ev));
         for (const alarm of ev.alarms) {
           let fire: number;
           if (alarm.direction === 'absolute') {

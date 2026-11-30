@@ -16,7 +16,8 @@ const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, 
 const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true }];
 const event = (uid: string, summary: string, dtstart: string, extra: object = {}) => ({
   account_id: 'acc', uid, time_range: '', summary, color: '#3a3', dtstart, dtend: '', is_all_day: true, tz: '', location: '',
-  description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [], ...extra,
+  description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [],
+  start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), ...extra,
 });
 const days = (start: string, events: Record<string, ReturnType<typeof event>[]>, n = 7) => Array.from({ length: n }, (_, i) => {
   const d = new Date(start + 'T00:00:00');
@@ -220,6 +221,54 @@ test('a new event goes to the day of its + button; saving reloads the week', asy
   expect([body.get('summary'), body.get('date'), body.get('is_all_day'), body.get('calendar_href')]).toEqual(['Dentist', '2026-11-12', 'true', '/cal/work/']);
   expect(form.open).toBe(false);
   expect(requests.calls.slice(before).some((c) => c.path === '/api/events')).toBe(true);
+});
+
+test('an event of several days: a new start date moves its end along; an end before the start is refused', async () => {
+  const { root, settle, flush, requests } = await show({ 'POST /api/event': '' });
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const [start, end] = form.querySelectorAll<HTMLInputElement>('input[type=date]');
+  const set = async (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  expect([start!.value, end!.value]).toEqual(['2026-11-12', '2026-11-12']);
+  await set(end!, '2026-11-14');
+  await set(start!, '2026-11-20');
+  expect(end!.value).toBe('2026-11-22');
+  await set(end!, '2026-11-19');
+  expect(form.querySelector('[role=alert]')!.textContent).toBe(m.event_endsBeforeStart());
+  expect(form.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  await set(end!, '2026-11-21');
+  expect(form.querySelector('[role=alert]')).toBeNull();
+  const summary = form.querySelector<HTMLInputElement>('input[type=text]')!;
+  summary.value = 'Trip';
+  summary.dispatchEvent(new Event('input', { bubbles: true }));
+  form.querySelector('form')!.requestSubmit();
+  await settle();
+  const body = new URLSearchParams(String(requests.calls.find((c) => c.method === 'POST')!.body));
+  expect([body.get('date'), body.get('end_date'), body.get('is_all_day')]).toEqual(['2026-11-20', '2026-11-21', 'true']);
+});
+
+test('an event of several days has a chip on each of its days, marked as going on', async () => {
+  const away = event('a1', 'Away', '2026-11-10', { dtend: '2026-11-13', start_date: '2026-11-10', end_date: '2026-11-12' });
+  const { root } = await show({
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-10': [away], '2026-11-11': [away], '2026-11-12': [away] }, n);
+    },
+  });
+  const chip = (iso: string) => root.querySelector<HTMLButtonElement>(`.day[data-date="${iso}"] .event-trigger`)!;
+  expect([chip('2026-11-10').className.includes('span-before'), chip('2026-11-10').className.includes('span-after')]).toEqual([false, true]);
+  expect([chip('2026-11-11').className.includes('span-before'), chip('2026-11-11').className.includes('span-after')]).toEqual([true, true]);
+  expect([chip('2026-11-12').className.includes('span-before'), chip('2026-11-12').className.includes('span-after')]).toEqual([true, false]);
+  expect(chip('2026-11-11').querySelector('small')!.textContent).toBe(m.event_dayOf({ n: '2', total: '3' }));
+  // each chip its own place for the arrow keys
+  expect(new Set(['2026-11-10', '2026-11-11', '2026-11-12'].map((iso) => chip(iso).dataset.pos)).size).toBe(3);
 });
 
 test('leaving the page is refused while the open event form has been edited, with a note; closed, it goes', async () => {

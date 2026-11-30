@@ -4406,7 +4406,7 @@
       },
       "DayEventsJson": {
         "type": "object",
-        "description": "A day of the week view with its events, all-day ones first.",
+        "description": "A day of the week view with its events: all-day ones and those that began on an earlier day first. An event of\nseveral days is on each of them.",
         "required": [
           "date_iso",
           "day_name",
@@ -4643,7 +4643,14 @@
           },
           "date": {
             "type": "string",
-            "description": "`YYYY-MM-DD`"
+            "description": "`YYYY-MM-DD`: the first day"
+          },
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`: the last day of an all-day event, the day a timed one ends on (default `date`; a timed\nevent whose `end_time` is before its `start_time` then ends the next day). Not before `date`."
           },
           "start_time": {
             "type": [
@@ -4786,6 +4793,8 @@
           "color",
           "dtstart",
           "dtend",
+          "start_date",
+          "end_date",
           "is_all_day",
           "tz",
           "location",
@@ -4822,6 +4831,14 @@
           },
           "dtend": {
             "type": "string"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in the viewer's timezone: the first day the event is on"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in the viewer's timezone: the last day the event is on (`start_date` for a one-day event;\nan event ending at midnight is not on the day it ends)"
           },
           "is_all_day": {
             "type": "boolean"

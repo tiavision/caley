@@ -32,6 +32,10 @@ export interface EventJson {
   color: string;
   dtstart: string;
   dtend: string;
+  /** the first and last day (YYYY-MM-DD, inclusive) the event is on, in the viewer's zone: a multi-day event is in
+   * every day's list of /api/events between them */
+  start_date: string;
+  end_date: string;
   is_all_day: boolean;
   /** IANA name or raw TZID label; '' means floating time (naive dtstart). */
   tz: string;
