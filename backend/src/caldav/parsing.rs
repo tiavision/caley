@@ -1169,7 +1169,24 @@ fn expand_events(
 
         if master.rrule.is_some() || !master.rdates.is_empty() {
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
-            let expanded = expand_recurring(master, tz, start, end);
+            // an occurrence that starts before the window and is still on when it opens is in it too
+            // (a multi-day event): look back by the master's length (whole days, rounded up), and as far as the
+            // original start of an override that is still on when the window opens (one occurrence made longer;
+            // a day more, as its RECURRENCE-ID may be in another zone than the master's wall clock), at most a year; those that end before the window opens are left out below
+            let window_opens = start.and_time(chrono::NaiveTime::MIN);
+            let master_days = (master.duration.num_seconds().max(0) as u64).div_ceil(86_400);
+            let override_days = overrides
+                .iter()
+                .filter(|o| {
+                    o.dtstart < window_opens && end_of(o.dtstart, o.duration) > window_opens
+                })
+                .filter_map(|o| o.recurrence_id)
+                .map(|rid| (start - rid.date()).num_days().max(0) as u64 + 1)
+                .max()
+                .unwrap_or(0);
+            let lookback = master_days.max(override_days).min(366);
+            let from = start.checked_sub_days(Days::new(lookback)).unwrap_or(start);
+            let expanded = expand_recurring(master, tz, from, end);
 
             let master_dtstart_str = if master.dtstart_is_date {
                 format_datetime_with_tz(master.dtstart, &ResolvedTz::Floating)
@@ -1198,6 +1215,16 @@ fn expand_events(
                 } else {
                     (format_datetime_with_tz(dt, &dt_tz), dt_tz.display_tz())
                 };
+                // looked back at: only one still on when the window opens (an end is exclusive)
+                if dt.date() < start {
+                    let ends = match matched_override {
+                        Some(o) => end_of(o.dtstart, o.duration),
+                        None => end_of(dt, master.duration),
+                    };
+                    if ends <= window_opens {
+                        continue;
+                    }
+                }
                 let mut occurrence = if let Some(override_event) = matched_override {
                     create_event(
                         &override_event.uid,
@@ -2279,6 +2306,64 @@ END:VCALENDAR\r\n";
 
         assert_eq!(events.len(), 5);
         assert_eq!(events[0].tz, "Europe/Paris");
+    }
+
+    #[test]
+    fn an_occurrence_that_began_before_the_window_is_in_it() {
+        // a three-day all-day event every week, from Saturday to Monday
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekend\r\n\
+DTSTART;VALUE=DATE:20261107\r\n\
+DTEND;VALUE=DATE:20261110\r\n\
+RRULE:FREQ=WEEKLY\r\n\
+SUMMARY:Away\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        // Monday 16 to Sunday 22: the weekend from the 14th is still on on the 16th
+        let start = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let starts: Vec<String> = parse_and_expand_events(ical, start, end)
+            .into_iter()
+            .map(|e| e.dtstart)
+            .collect();
+        assert!(starts.contains(&"2026-11-14".to_string()), "{starts:?}");
+        assert!(starts.contains(&"2026-11-21".to_string()), "{starts:?}");
+    }
+
+    #[test]
+    fn an_occurrence_an_override_lengthened_is_in_the_window_it_runs_into() {
+        // a one-day event every Saturday; the one of the 14th runs to Monday the 16th
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:sat\r\n\
+DTSTART;VALUE=DATE:20261107\r\n\
+DTEND;VALUE=DATE:20261108\r\n\
+RRULE:FREQ=WEEKLY\r\n\
+SUMMARY:Market\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:sat\r\n\
+RECURRENCE-ID;VALUE=DATE:20261114\r\n\
+DTSTART;VALUE=DATE:20261114\r\n\
+DTEND;VALUE=DATE:20261117\r\n\
+SUMMARY:Market weekend\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let start = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let events = parse_and_expand_events(ical, start, end);
+        assert!(
+            events.iter().any(|e| e.summary == "Market weekend"),
+            "{:?}",
+            events.iter().map(|e| &e.dtstart).collect::<Vec<_>>()
+        );
     }
 
     #[test]

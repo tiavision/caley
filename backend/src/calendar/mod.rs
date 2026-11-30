@@ -63,6 +63,11 @@ pub struct EventJson {
     pub color: String,
     pub dtstart: String,
     pub dtend: String,
+    /// `YYYY-MM-DD`, in the viewer's timezone: the first day the event is on
+    pub start_date: String,
+    /// `YYYY-MM-DD`, in the viewer's timezone: the last day the event is on (`start_date` for a one-day event;
+    /// an event ending at midnight is not on the day it ends)
+    pub end_date: String,
     pub is_all_day: bool,
     pub tz: String,
     pub location: String,
@@ -80,7 +85,8 @@ pub struct EventJson {
     pub attendees: Vec<AttendeeFields>,
 }
 
-/// A day of the week view with its events, all-day ones first.
+/// A day of the week view with its events: all-day ones and those that began on an earlier day first. An event of
+/// several days is on each of them.
 #[derive(Serialize, ToSchema)]
 pub struct DayEventsJson {
     /// `YYYY-MM-DD`
@@ -275,6 +281,39 @@ pub(super) fn viewer_local_parts(
     )
 }
 
+/// The first and last day (inclusive) an event is on, in the viewer's timezone as `viewer_local_parts`
+/// reads it. An all-day event's DTEND is the day after its last; a timed one that ends at midnight is not on
+/// the day it ends; an end before the start is the start's day.
+pub(super) fn viewer_local_span(
+    event: &crate::caldav::Event,
+    viewer_tz: Option<chrono_tz::Tz>,
+) -> (NaiveDate, NaiveDate) {
+    use chrono::TimeZone as _;
+    let (first, _, _) = viewer_local_parts(event, viewer_tz);
+    let end = match (viewer_tz, event.start_ts) {
+        // anchored, seen from the viewer's zone: the end in that zone too (none without one), never the event's
+        // own wall clock, which may be on another day
+        (Some(tz), Some(_)) if !event.is_all_day => event
+            .end_ts
+            .map(|ts| tz.timestamp_opt(ts, 0).unwrap().naive_local()),
+        _ => event.dtend.as_deref().and_then(|v| {
+            let date = NaiveDate::parse_from_str(v.get(..10)?, "%Y-%m-%d").ok()?;
+            let time = v
+                .get(11..19)
+                .and_then(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M:%S").ok())
+                .unwrap_or(chrono::NaiveTime::MIN);
+            Some(date.and_time(time))
+        }),
+    };
+    let last = match end {
+        // exclusive: the day before (all-day DTEND, or a timed end at 00:00)
+        Some(end) if end.time() == chrono::NaiveTime::MIN => end.date().pred_opt().unwrap_or(first),
+        Some(end) => end.date(),
+        None => first,
+    };
+    (first, last.max(first))
+}
+
 pub(super) fn build_event_json(
     event: &crate::caldav::Event,
     account_id: &str,
@@ -283,6 +322,7 @@ pub(super) fn build_event_json(
     viewer_tz: Option<chrono_tz::Tz>,
 ) -> EventJson {
     let (_, start_time, end_time) = viewer_local_parts(event, viewer_tz);
+    let (first_day, last_day) = viewer_local_span(event, viewer_tz);
     let time_range = match (start_time, end_time) {
         (Some(s), Some(e)) => format!("{}-{}", s, e),
         (Some(s), None) => s,
@@ -311,6 +351,8 @@ pub(super) fn build_event_json(
         color: dot_color,
         dtstart: event.dtstart.clone(),
         dtend: event.dtend.clone().unwrap_or_default(),
+        start_date: first_day.format("%Y-%m-%d").to_string(),
+        end_date: last_day.format("%Y-%m-%d").to_string(),
         is_all_day: event.is_all_day,
         tz: event.tz.clone(),
         location: event.location.clone(),
@@ -475,16 +517,20 @@ pub async fn list_events(
         .await
         .unwrap_or_default();
 
-    let mut all_events: Vec<(NaiveDate, EventJson)> = Vec::new();
+    // each event with the first and last day it is on
+    let mut all_events: Vec<(NaiveDate, NaiveDate, EventJson)> = Vec::new();
     for (account_id, calendar_href, raw_ical) in raw_pairs {
         let color = color_map
             .get(&format!("{}\0{}", account_id, calendar_href))
             .map(|s| s.as_str())
             .unwrap_or("");
         for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
-            let (local_date, _, _) = viewer_local_parts(&event, viewer_tz);
+            let (first, last) = viewer_local_span(&event, viewer_tz);
+            if last < start || first > end {
+                continue;
+            }
             let json = build_event_json(&event, &account_id, color, &calendar_href, viewer_tz);
-            all_events.push((local_date, json));
+            all_events.push((first, last, json));
         }
     }
 
@@ -492,20 +538,22 @@ pub async fn list_events(
     let days: Vec<DayEventsJson> = (0..num_days)
         .map(|i| {
             let day = start + chrono::TimeDelta::days(i);
-            let mut events: Vec<EventJson> = all_events
+            let mut events: Vec<(NaiveDate, &EventJson)> = all_events
                 .iter()
-                .filter(|(d, _)| *d == day)
-                .map(|(_, ev)| ev.clone())
+                .filter(|(first, last, _)| *first <= day && day <= *last)
+                .map(|(first, _, ev)| (*first, ev))
                 .collect();
-            events.sort_by(|a, b| {
-                let a_all_day = a.time_range == "All day";
-                let b_all_day = b.time_range == "All day";
-                if a_all_day != b_all_day {
-                    b_all_day.cmp(&a_all_day)
-                } else {
-                    a.time_range.cmp(&b.time_range)
-                }
+            // all-day events and those that began earlier (on all of this day, or until a time) first,
+            // the longest-running first; then by start time
+            events.sort_by(|(a_first, a), (b_first, b)| {
+                let a_top = a.is_all_day || *a_first < day;
+                let b_top = b.is_all_day || *b_first < day;
+                b_top
+                    .cmp(&a_top)
+                    .then_with(|| a_first.cmp(b_first))
+                    .then_with(|| a.time_range.cmp(&b.time_range))
             });
+            let events: Vec<EventJson> = events.into_iter().map(|(_, ev)| ev.clone()).collect();
             DayEventsJson {
                 date_iso: day.format("%Y-%m-%d").to_string(),
                 day_name: day.format("%A").to_string(),
@@ -596,9 +644,11 @@ pub async fn list_calendar(
             color.to_string()
         };
         for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
-            let (date, _, _) = viewer_local_parts(&event, viewer_tz);
-            if date >= first_day && date <= last_day {
+            let (first, last) = viewer_local_span(&event, viewer_tz);
+            let mut date = first.max(first_day);
+            while date <= last.min(last_day) {
                 colors_map.entry(date).or_default().push(dot_color.clone());
+                date = date + chrono::TimeDelta::days(1);
             }
         }
     }
@@ -781,6 +831,43 @@ mod viewer_local_tests {
         assert_eq!(date.to_string(), "2026-01-15");
         assert_eq!(start, None);
         assert_eq!(end, None);
+    }
+
+    #[test]
+    fn spans_cover_every_day_an_event_is_on() {
+        let berlin: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+        let mut all_day = timed_event("2026-01-15", "00:00", None, None);
+        all_day.is_all_day = true;
+        all_day.start_time = None;
+        all_day.dtend = Some("2026-01-18".into());
+        let (first, last) = viewer_local_span(&all_day, Some(berlin));
+        assert_eq!(
+            (first.to_string(), last.to_string()),
+            ("2026-01-15".into(), "2026-01-17".into())
+        );
+
+        // 2026-01-15T09:00Z to 2026-01-17T09:00Z, seen from Berlin
+        let mut timed = timed_event("2026-01-15", "09:00", Some(1768467600), Some(1768640400));
+        timed.dtend = Some("2026-01-17T09:00:00+00:00".into());
+        let (first, last) = viewer_local_span(&timed, Some(berlin));
+        assert_eq!(
+            (first.to_string(), last.to_string()),
+            ("2026-01-15".into(), "2026-01-17".into())
+        );
+
+        // a floating event that ends at midnight is not on the day it ends
+        let mut night = timed_event("2026-01-15", "20:00", None, None);
+        night.dtend = Some("2026-01-16T00:00:00".into());
+        let (first, last) = viewer_local_span(&night, Some(berlin));
+        assert_eq!(
+            (first.to_string(), last.to_string()),
+            ("2026-01-15".into(), "2026-01-15".into())
+        );
+
+        // no end: the start's day
+        let (first, last) =
+            viewer_local_span(&timed_event("2026-01-15", "09:00", None, None), None);
+        assert_eq!(first, last);
     }
 
     #[test]

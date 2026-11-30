@@ -55,12 +55,32 @@ export function localDateIso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/// Short browser-local start-time label for calendar grid chips.
-export function eventTimeLabel(ev: EventJson): string {
+/** Calendar days from `a` to `b` (YYYY-MM-DD). */
+function dayCount(a: string, b: string): number {
+  const t = (iso: string) => { const [y, mo, d] = iso.split('-').map(Number); return Date.UTC(y ?? 0, (mo ?? 1) - 1, d ?? 1); };
+  return Math.round((t(b) - t(a)) / 86400000);
+}
+
+/**
+ * Short browser-local label for a calendar grid chip: the start time, or "All day". An event of several days shown
+ * on `day` (YYYY-MM-DD): "from 14:00" on its first day, "until 12:00" on the day it ends, else "Day 2 of 3".
+ */
+export function eventTimeLabel(ev: EventJson, day?: string): string {
+  const time = (d: Date) => dateFormat(navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(d);
+  const multi = !!day && !!ev.start_date && !!ev.end_date && ev.end_date > ev.start_date;
+  if (multi && day) {
+    const dayOf = m.event_dayOf({ n: String(dayCount(ev.start_date, day) + 1), total: String(dayCount(ev.start_date, ev.end_date) + 1) });
+    if (ev.is_all_day) return dayOf;
+    const s = eventStartDate(ev);
+    const e = ev.dtend ? dateFromEventValue(ev.dtend) : null;
+    if (day === ev.start_date && s) return m.event_fromTime({ time: time(s) });
+    // the last day: the end's own day, or the day before an end at midnight (the server's end_date)
+    if (e && (day === localDateIso(e) || day === ev.end_date)) return m.event_untilTime({ time: time(e) });
+    return dayOf;
+  }
   if (ev.is_all_day) return m.event_allDay();
   const d = eventStartDate(ev);
-  if (!d) return '';
-  return dateFormat(navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(d);
+  return d ? time(d) : '';
 }
 
 function formatDatePart(date: Date, loc: string, timeZone?: string): string {
@@ -88,8 +108,13 @@ export function formatEventTimes(ev: EventJson): EventTimeText {
   if (ev.is_all_day) {
     if (ev.dtstart) {
       const [y, monthNum, d] = ev.dtstart.split('T')[0].split('-').map(Number);
+      const first = new Date(y, monthNum - 1, d);
+      // DTEND is the day after the last
+      const [ey, em, ed] = (ev.dtend || '').split('T')[0].split('-').map(Number);
+      const last = ey && em && ed ? new Date(ey, em - 1, ed - 1) : first;
+      const fmt = dateFormat(loc, { dateStyle: 'long' });
       return {
-        localText: m.event_allDay() + ' · ' + dateFormat(loc, { dateStyle: 'long' }).format(new Date(y, monthNum - 1, d)),
+        localText: m.event_allDay() + ' · ' + (last > first ? fmt.formatRange(first, last) : fmt.format(first)),
         sourceText: '',
       };
     }

@@ -6,7 +6,7 @@
      events go to; flippedDays: days whose collapsed state was toggled; focusPos: the week grid's focused chip;
      dayDate: the day of #day-events; fit: what <month-fit> measured; tx, ty: where a touch started.
      detail: the event <event-detail> shows; threadRef: the mail thread <thread-dialog> shows; moving: the event
-     dragged to another day (<alloy-drop>), moveError: its save failed. step: which way the last move went (1 forward,
+     chip dragged to another day (<alloy-drop>: its event and its day, MovingChip), moveError: its save failed. step: which way the last move went (1 forward,
      -1 back, 0 none yet: stepTo()), so the new week or month slides in from that side (calendar.scss).
      Shortcuts: c new event, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
      <event-detail>); Shift+N/P four weeks or three months (key filters below, farStep()), swipes (swipeStep()):
@@ -26,7 +26,7 @@
               ty: 0,
               detail: /** @type {EventJson|null} */ (null),
               threadRef: /** @type {ThreadRef|null} */ (null),
-              moving: /** @type {EventJson|null} */ (null),
+              moving: /** @type {MovingChip|null} */ (null),
               moveError: false,
               step: 0,
             }"
@@ -156,11 +156,12 @@
           </div>
 
           <!-- An event dragged onto another day (a mouse, or a held touch): <alloy-drop> around both grids. A chip is an
-               item (data-al-drag: its eventKey), a day of the week or a cell of the month a target (data-al-drop: the
-               date; its own day refuses it). The event keeps its times and everything else; an occurrence of a recurring event moves alone
+               item (data-al-drag: its chipKey, the event on that day), a day of the week or a cell of the month a target
+               (data-al-drop: the date; the chip's own day refuses it). The event moves by as many days as its chip did (an
+               event of several days dragged by any of its chips) and keeps its times, length and everything else; an occurrence of a recurring event moves alone
                (movedEventBody). The keyboard's way is the event form's date. -->
           <template data-sn-if="moveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_moveError()"></p></template>
-          <alloy-drop data-sn-on-lift="moving = eventByKey(view === 'week' ? weekShown : monthShown, $event.detail); moveError = false"
+          <alloy-drop data-sn-on-lift="moving = chipByKey(view === 'week' ? weekShown : monthShown, $event.detail); moveError = false"
                       data-sn-on-cancel="moving = null"
                       data-sn-post="/event" data-sn-encoding="form" data-sn-trigger="move"
                       data-sn-body="movedEventBody(moving, $event.detail.target)"
@@ -182,7 +183,7 @@
                   <div class="day" data-tm-layout="stack" data-tm-gap="xs"
                        data-sn-let="{ events: eventsOn(weekShown, iso), past: iso < today, collapsed: dayCollapsed(iso, today, flippedDays) }"
                        data-sn-class="{past: past, 'past-empty': past && hasDay(weekShown, iso) && events.length === 0, collapsed: collapsed && events.length > 0}"
-                       data-sn-attr="{'data-date': iso, 'data-al-drop': iso, 'aria-disabled': moving && eventDay(moving) === iso ? 'true' : null}">
+                       data-sn-attr="{'data-date': iso, 'data-al-drop': iso, 'aria-disabled': moving && moving.day === iso ? 'true' : null}">
                     <div class="day-head" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                       <button type="button" class="day-heading" data-tm-variant="ghost" data-tm-grow data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-justify="start"
                               data-sn-attr="{'aria-current': iso === today ? 'date' : null, title: dayLabel(iso, $locale, {dateStyle: 'long'})}"
@@ -209,10 +210,11 @@
                       <div class="events" data-tm-layout="stack" data-tm-gap="xs">
                         <template data-sn-for="event in events" data-sn-key="eventKey(event)">
                           <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar
+                                  data-sn-class="{'span-before': event.start_date < iso, 'span-after': event.end_date > iso}"
                                   data-sn-style="{'--tm-tone': event.color || null}"
-                                  data-sn-attr="{tabindex: pos[eventKey(event)] === tabPos ? '0' : '-1', 'data-pos': pos[eventKey(event)], 'data-al-drag': eventKey(event)}"
+                                  data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': chipKey(iso, event)}"
                                   data-sn-on-click="detail = event; openDialog('event-detail')">
-                            <small data-tm-muted data-sn-text="eventTimeLabel(event)"></small>
+                            <small data-tm-muted data-sn-text="eventTimeLabel(event, iso)"></small>
                             <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                           </button>
                         </template>
@@ -242,7 +244,7 @@
                       <div class="month-cell" data-tm-layout="stack" data-tm-gap="none"
                            data-sn-let="{ ce: cellEvents(days, cell.date_str, fit.counts) }"
                            data-sn-class="{'other-month': !cell.is_current_month, 'has-events': ce.all.length > 0, flow: !!fit.flow[cell.date_str]}"
-                           data-sn-attr="{'data-date': cell.date_str, 'data-al-drop': cell.date_str, 'aria-disabled': moving && eventDay(moving) === cell.date_str ? 'true' : null}"
+                           data-sn-attr="{'data-date': cell.date_str, 'data-al-drop': cell.date_str, 'aria-disabled': moving && moving.day === cell.date_str ? 'true' : null}"
                            data-sn-style="{'--lines': String(fit.lines[cell.date_str] ?? 1)}"
                            data-sn-on-click="dayDate = cell.date_str; fit.narrow && ce.all.length > 0 && openDialog('day-events')">
                         <!-- The day number floats in the cell's top corner: only the first chip wraps around it, the
@@ -256,7 +258,8 @@
                             <div class="chips">
                               <template data-sn-for="event in ce.shown" data-sn-key="eventKey(event)">
                                 <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar tabindex="-1"
-                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': eventKey(event)}"
+                                        data-sn-class="{'span-before': event.start_date < cell.date_str, 'span-after': event.end_date > cell.date_str}"
+                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': chipKey(cell.date_str, event)}"
                                         data-sn-on-click="$event.stopPropagation(); detail = event; openDialog('event-detail')">
                                   <span class="chip-text" data-sn-attr="{'data-day': String(cell.day_number), 'data-today': cell.date_str === today ? '' : null}" data-sn-text="event.summary"></span>
                                 </button>
@@ -311,7 +314,7 @@
               <template data-sn-for="event in eventsOn(monthShown, dayDate)" data-sn-key="eventKey(event)">
                 <button type="button" data-tm-variant="item" data-tm-bar data-sn-style="{'--tm-tone': event.color || null}"
                         data-sn-on-click="closeDialog(); detail = event; openDialog('event-detail')">
-                  <small data-tm-muted data-sn-text="eventTimeLabel(event)"></small>
+                  <small data-tm-muted data-sn-text="eventTimeLabel(event, dayDate)"></small>
                   <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                 </button>
               </template>

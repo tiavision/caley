@@ -221,6 +221,7 @@ pub fn generate_ical_event(
     description: &str,
     location: &str,
     date: &str,
+    end_date: Option<&str>,
     start_time: Option<&str>,
     end_time: Option<&str>,
     tz: &str,
@@ -230,31 +231,7 @@ pub fn generate_ical_event(
     alarms: &[Alarm],
     attendees: &[Attendee],
 ) -> String {
-    let dtstart = if is_all_day {
-        date.replace('-', "")
-    } else {
-        let (d, t) = parse_datetime(date, start_time.unwrap_or("00:00"));
-        if tz.is_empty() || tz == "UTC" {
-            format!("{}T{}00Z", d, t)
-        } else {
-            format!("{}T{}00", d, t)
-        }
-    };
-
-    let dtend = if is_all_day {
-        // exclusive end: next day
-        let d = NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .unwrap_or_else(|_| chrono::Local::now().date_naive());
-        let next = d + TimeDelta::days(1);
-        next.format("%Y%m%d").to_string()
-    } else {
-        let (d, t) = parse_datetime(date, end_time.unwrap_or(start_time.unwrap_or("01:00")));
-        if tz.is_empty() || tz == "UTC" {
-            format!("{}T{}00Z", d, t)
-        } else {
-            format!("{}T{}00", d, t)
-        }
-    };
+    let (dtstart, dtend) = event_bounds(date, end_date, start_time, end_time, tz, is_all_day);
 
     let mut ical = String::from(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Caley//Caley//EN\r\nBEGIN:VEVENT\r\n",
@@ -439,14 +416,54 @@ fn format_until(until: &str, _tz: &str, is_all_day: bool) -> String {
     }
 }
 
-fn parse_datetime(date: &str, time: &str) -> (String, String) {
-    let d = date.replace('-', "");
-    if time.is_empty() {
-        (d, "0000".to_string())
-    } else {
-        let t = time.replace(':', "");
-        (d, t)
+/// DTSTART and DTEND values of an event from the form's fields. `end_date` is the last day of an all-day event
+/// (inclusive; DTEND is the day after it) or the day a timed event ends on; missing, the event ends on `date`,
+/// a timed one on the next day when its end time is before its start time (it runs past midnight). An end
+/// before the start is the start's day (all-day) or the start itself (timed): the handler refuses those first.
+pub(crate) fn event_bounds(
+    date: &str,
+    end_date: Option<&str>,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+    tz: &str,
+    is_all_day: bool,
+) -> (String, String) {
+    let start_day = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let end_day = end_date.and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    if is_all_day {
+        let last = end_day.filter(|d| *d > start_day).unwrap_or(start_day);
+        // exclusive end: the day after the last
+        return (
+            start_day.format("%Y%m%d").to_string(),
+            (last + TimeDelta::days(1)).format("%Y%m%d").to_string(),
+        );
     }
+    let time = |t: &str| {
+        chrono::NaiveTime::parse_from_str(t, "%H:%M")
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%H:%M:%S"))
+            .ok()
+    };
+    let start_t = start_time.and_then(time).unwrap_or(chrono::NaiveTime::MIN);
+    let end_t = end_time
+        .and_then(time)
+        .or_else(|| start_time.and_then(time))
+        .unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(1, 0, 0).unwrap());
+    let start = start_day.and_time(start_t);
+    let end = match end_day {
+        Some(d) => d.and_time(end_t),
+        None if end_t < start_t => (start_day + TimeDelta::days(1)).and_time(end_t),
+        None => start_day.and_time(end_t),
+    };
+    let end = end.max(start);
+    let fmt = |dt: NaiveDateTime| {
+        if tz.is_empty() || tz == "UTC" {
+            dt.format("%Y%m%dT%H%M00Z").to_string()
+        } else {
+            dt.format("%Y%m%dT%H%M00").to_string()
+        }
+    };
+    (fmt(start), fmt(end))
 }
 
 /// Inject or replace a RECURRENCE-ID override VEVENT into an existing iCal string.
@@ -778,6 +795,7 @@ fn rebuild_vevent(
     description: &str,
     location: &str,
     date: &str,
+    end_date: Option<&str>,
     start_time: Option<&str>,
     end_time: Option<&str>,
     tz: &str,
@@ -788,29 +806,7 @@ fn rebuild_vevent(
     alarms: &[Alarm],
     attendees: &[Attendee],
 ) -> String {
-    let dtstart = if is_all_day {
-        date.replace('-', "")
-    } else {
-        let (d, t) = parse_datetime(date, start_time.unwrap_or("00:00"));
-        if tz.is_empty() || tz == "UTC" {
-            format!("{}T{}00Z", d, t)
-        } else {
-            format!("{}T{}00", d, t)
-        }
-    };
-
-    let dtend = if is_all_day {
-        let d = NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .unwrap_or_else(|_| chrono::Local::now().date_naive());
-        (d + TimeDelta::days(1)).format("%Y%m%d").to_string()
-    } else {
-        let (d, t) = parse_datetime(date, end_time.unwrap_or(start_time.unwrap_or("01:00")));
-        if tz.is_empty() || tz == "UTC" {
-            format!("{}T{}00Z", d, t)
-        } else {
-            format!("{}T{}00", d, t)
-        }
-    };
+    let (dtstart, dtend) = event_bounds(date, end_date, start_time, end_time, tz, is_all_day);
 
     let mut kept = String::new();
     let mut original_attendee_lines: Vec<String> = Vec::new();
@@ -1003,6 +999,7 @@ pub fn update_vcalendar_event(
     description: &str,
     location: &str,
     date: &str,
+    end_date: Option<&str>,
     start_time: Option<&str>,
     end_time: Option<&str>,
     tz: &str,
@@ -1065,6 +1062,7 @@ pub fn update_vcalendar_event(
                 description,
                 location,
                 date,
+                end_date,
                 start_time,
                 end_time,
                 tz,
@@ -1266,5 +1264,59 @@ mod split_tests {
             "BEGIN:VEVENT\nUID:one-more\nEND:VEVENT\nEND:VCALENDAR\n",
         );
         assert!(split_vcalendar_into_events(&more).too_many);
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::event_bounds;
+
+    #[test]
+    fn an_all_day_event_ends_the_day_after_its_last() {
+        let one = event_bounds("2026-12-01", None, None, None, "Europe/Berlin", true);
+        assert_eq!(one, ("20261201".into(), "20261202".into()));
+        let three = event_bounds(
+            "2026-12-01",
+            Some("2026-12-03"),
+            None,
+            None,
+            "Europe/Berlin",
+            true,
+        );
+        assert_eq!(three, ("20261201".into(), "20261204".into()));
+        // an end before the start is the start's day
+        let back = event_bounds("2026-12-05", Some("2026-12-01"), None, None, "", true);
+        assert_eq!(back, ("20261205".into(), "20261206".into()));
+    }
+
+    #[test]
+    fn a_timed_event_ends_on_its_end_date() {
+        let span = event_bounds(
+            "2026-12-01",
+            Some("2026-12-03"),
+            Some("09:00"),
+            Some("17:30"),
+            "Europe/Berlin",
+            false,
+        );
+        assert_eq!(span, ("20261201T090000".into(), "20261203T173000".into()));
+        let utc = event_bounds(
+            "2026-12-01",
+            None,
+            Some("09:00"),
+            Some("10:00"),
+            "UTC",
+            false,
+        );
+        assert_eq!(utc, ("20261201T090000Z".into(), "20261201T100000Z".into()));
+    }
+
+    #[test]
+    fn without_an_end_date_a_night_runs_into_the_next_day() {
+        let night = event_bounds("2026-12-01", None, Some("22:00"), Some("02:00"), "", false);
+        assert_eq!(
+            night,
+            ("20261201T220000Z".into(), "20261202T020000Z".into())
+        );
     }
 }
