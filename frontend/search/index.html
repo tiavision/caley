@@ -67,12 +67,12 @@
         <template data-sn-if="$meta.results.error && !$meta.results.loading">
           <p data-tm-tone="danger" role="alert" data-sn-text="m.search_error()"></p>
         </template>
-        <ul data-tm-list data-sn-show="results.length > 0 && !($meta.results.error && !$meta.results.loading)"
+        <!-- rows on rules inside the page's card (no box of their own); each row's calendar is its colour dot and name -->
+        <ul class="search-results" role="list" data-sn-show="results.length > 0 && !($meta.results.error && !$meta.results.loading)"
             data-sn-attr="{'aria-busy': $meta.results.loading ? 'true' : null}">
           <template data-sn-for="item in results">
             <li data-tm-pad="none">
               <button type="button" class="search-result" data-tm-variant="item" data-tm-layout="stack" data-tm-gap="none"
-                      data-sn-attr="{'data-tm-bar': item.color ? '' : null}" data-sn-style="{'--tm-tone': item.color || null}"
                       data-sn-on-click="detail = item; openDialog('event-detail')">
                 <strong data-sn-text="item.summary"></strong>
                 <small data-tm-muted data-sn-text="eventDateLong(item.dtstart, $locale) + (item.location ? ` · ${item.location}` : '')"></small>
@@ -80,7 +80,10 @@
                   <small data-tm-muted data-tm-truncate data-sn-text="item.description"></small>
                 </template>
                 <template data-sn-if="calendarName(calendars, item)">
-                  <small data-tm-caption data-sn-text="calendarName(calendars, item)"></small>
+                  <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                    <span class="event-color-dot" data-sn-show="item.color" data-sn-style="{'--tm-tone': item.color}"></span>
+                    <small data-tm-caption data-sn-text="calendarName(calendars, item)"></small>
+                  </span>
                 </template>
               </button>
             </li>

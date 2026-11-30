@@ -27,7 +27,7 @@
     <sn-event name="contacts_refetch" resource="contacts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="addressbooks" op="refresh"></sn-event>
   </sn-sync>
-  <main data-tm-gutter data-tm-surface="wash" data-sn-on-contact-saved="sel = $event.detail; openDialog('contact-detail')">
+  <main data-tm-gutter data-sn-on-contact-saved="sel = $event.detail; openDialog('contact-detail')">
     <div data-tm-density="compact"
          data-sn-let="{
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
@@ -45,6 +45,11 @@
             <input type="search" data-sn-model="q"
                    data-sn-attr="{placeholder: m.contacts_filterplaceholder(), 'aria-label': m.contacts_filterplaceholder()}">
           </div>
+          <!-- Wide screens: a labelled New contact button (phones: the floating one). -->
+          <button type="button" data-tm-show="wide" data-tm-icon="plus" data-shortcut="c"
+                  commandfor="contact-form" command="show-modal"
+                  data-sn-on-click="draft = newDraft(addressbooks); formError = ''"
+                  data-sn-text="m.contacts_new()"></button>
           <template data-sn-if="addressbooks.length > 1">
             <button type="button" popovertarget="ab-menu" data-tm-variant="outline"
                     data-sn-text="addressbooksLabel(nBooks, addressbooks.length)"></button>
@@ -70,42 +75,46 @@
         <template data-sn-else>
           <!-- Nothing to show yet (first visit in this tab): cards of a contact's size. -->
           <template data-sn-if="!$meta.contacts.loadedAt && !contacts.length">
-            <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 10rem" aria-busy="true" data-sn-attr="{'aria-label': m.contacts_loading()}">
+            <div class="contact-list" aria-busy="true" data-sn-attr="{'aria-label': m.contacts_loading()}">
               <template data-sn-for="w in [70, 55, 80, 60, 65, 50, 75, 58]" data-sn-key="w">
-                <div class="contact-placeholder" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="center" aria-hidden="true">
+                <div class="contact-row contact-placeholder" aria-hidden="true">
                   <span class="placeholder-avatar"></span>
                   <span class="placeholder-bar" data-sn-style="{'--w': w + '%'}"></span>
-                  <span class="placeholder-bar" data-sn-style="{'--w': (w - 15) + '%'}"></span>
+                  <span class="placeholder-bar" data-sn-style="{'--w': (w - 10) + '%'}"></span>
                 </div>
               </template>
             </div>
           </template>
         </template>
 
+        <!-- A list, one row per contact (avatar, name with organisation and address book, email, phone), under its
+             letter; rows on rules, no cards. The name opens the contact (data-tm-stretch: the whole row). -->
         <template data-sn-for="g in groupByLetter(shown)" data-sn-key="g.letter">
-          <section data-tm-layout="stack" data-tm-gap="sm">
-            <h2 data-tm-caption data-sn-text="g.letter"></h2>
-            <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 10rem">
+          <section class="contact-group" data-tm-layout="stack" data-tm-gap="none">
+            <h2 class="contact-letter" data-tm-caption data-sn-text="g.letter"></h2>
+            <div class="contact-list">
               <template data-sn-for="c in g.items" data-sn-key="contactKey(c)">
-                <article data-tm-layout="stack" data-tm-gap="xs" data-tm-align="center">
-                  <span data-tm-avatar data-sn-attr="{'data-tm-seed': contactSeed(c)}">
+                <article class="contact-row">
+                  <span data-tm-avatar data-sn-attr="{'data-hue': contactSeed(c)}">
                     <template data-sn-if="c.has_photo"><img alt="" loading="lazy" decoding="async" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
                     <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
                   </span>
-                  <button type="button" data-tm-stretch data-tm-variant="link" data-tm-truncate
-                          commandfor="contact-detail" command="show-modal" data-sn-on-click="sel = c"><strong data-sn-text="c.fn_name || '—'"></strong></button>
-                  <template data-sn-if="c.emails[0]">
-                    <small data-tm-truncate><a data-sn-attr="{href: mailtoHref(c.emails[0].value)}" data-sn-text="c.emails[0].value"></a></small>
-                  </template>
-                  <template data-sn-if="c.phones[0]">
-                    <small data-tm-truncate><a data-sn-attr="{href: telHref(c.phones[0].value)}" data-sn-text="c.phones[0].value"></a></small>
-                  </template>
-                  <template data-sn-if="c.org">
-                    <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
-                  </template>
-                  <template data-sn-if="addressbooks.length > 1">
-                    <small data-tm-muted data-tm-truncate data-sn-text="addressbookName(addressbooks, c)"></small>
-                  </template>
+                  <span class="contact-who" data-tm-layout="stack" data-tm-gap="none">
+                    <button type="button" data-tm-stretch data-tm-variant="link" data-tm-truncate
+                            commandfor="contact-detail" command="show-modal" data-sn-on-click="sel = c"><strong data-sn-text="c.fn_name || '—'"></strong></button>
+                    <template data-sn-if="c.org">
+                      <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
+                    </template>
+                    <template data-sn-if="addressbooks.length > 1">
+                      <small data-tm-muted data-tm-truncate data-sn-text="addressbookName(addressbooks, c)"></small>
+                    </template>
+                  </span>
+                  <span class="contact-email" data-tm-truncate>
+                    <template data-sn-if="c.emails[0]"><a data-sn-attr="{href: mailtoHref(c.emails[0].value)}" data-sn-text="c.emails[0].value"></a></template>
+                  </span>
+                  <span class="contact-phone" data-tm-truncate>
+                    <template data-sn-if="c.phones[0]"><a data-sn-attr="{href: telHref(c.phones[0].value)}" data-sn-text="c.phones[0].value"></a></template>
+                  </span>
                 </article>
               </template>
             </div>
@@ -117,7 +126,7 @@
         </template>
       </div>
 
-      <button type="button" data-tm-fab data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.contacts_new()}"
+      <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.contacts_new()}"
               commandfor="contact-form" command="show-modal"
               data-sn-on-click="draft = newDraft(addressbooks); formError = ''"></button>
 
@@ -137,7 +146,7 @@
         </header>
 
         <template data-sn-if="c">
-          <span data-tm-avatar data-tm-self="center" style="--tm-avatar-size: 4rem" data-sn-attr="{'data-tm-seed': contactSeed(c)}">
+          <span data-tm-avatar data-tm-self="center" style="--tm-avatar-size: 4rem" data-sn-attr="{'data-hue': contactSeed(c)}">
             <template data-sn-if="c.has_photo"><img alt="" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
             <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
           </span>

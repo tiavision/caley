@@ -9,6 +9,22 @@ $ui-font: 'Figtree Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Not
   --tm-hue: 280;
   --tm-primary: var(--tm-accent);
   --tm-font-sans: #{$ui-font};
+  --tm-radius: 0.625rem;
+  --tm-badge-radius: var(--tm-radius-full);
+
+  // Layered greys that lean toward the logo's violet: the ground (the rail, the mail folders, the space between panes)
+  // is a step darker than the panes and cards on it, so in dark mode the page reads as surfaces on a deep indigo
+  // ground instead of one flat black, and in light mode the white panes stand off a faint lilac grey. temper's own
+  // greys are near-neutral (tint 0.01) and its dark ground almost black (L 0.145); these are temper's tokens,
+  // redefined with the same light-dark() shape.
+  --app-n: 0.022 var(--tm-hue);
+  --tm-neutral-tint: 0.022;
+  --tm-bg: light-dark(oklch(0.968 0.006 var(--tm-hue)), oklch(0.185 var(--app-n)));
+  --tm-surface: light-dark(oklch(0.997 0.002 var(--tm-hue)), oklch(0.235 var(--app-n)));
+  --tm-surface-raised: light-dark(oklch(1 0 0), oklch(0.265 var(--app-n)));
+  --tm-fill: light-dark(oklch(0.94 0.008 var(--tm-hue)), oklch(0.3 var(--app-n)));
+  --tm-border: light-dark(oklch(0.9 0.01 var(--tm-hue)), oklch(0.31 var(--app-n)));
+  --tm-border-strong: light-dark(oklch(0.82 0.012 var(--tm-hue)), oklch(0.41 var(--app-n)));
 }
 
 body {
@@ -65,6 +81,27 @@ body[data-tm-shell] > nav[data-tm-rail] {
 
 body[data-tm-shell] > main {
   view-transition-name: page;
+}
+
+// One idea on every app page: the rail and the space around the content are the ground (--tm-bg), the content floats on
+// it as a card. Mail draws its own cards (the list and the reader, mail.scss), so its <main> stays ground; every other
+// page's <main> is the card. The card's edge separates it from the rail, so the rail drops its border there; on mail the
+// folders sit on the ground right beside the rail, so it keeps the border as their divider. The margin is
+// the shell's layout (temper's shell has no inset), not a component's outer space. Below 48rem the rail is a drawer
+// and the content takes the whole screen, as before.
+@media (width >= 48rem) {
+  body[data-tm-shell]:not(:has(.mail-layout)) > nav[data-tm-rail] {
+    border-inline-end-color: transparent;
+  }
+
+  body[data-tm-shell] > main:not(:has(.mail-layout)) {
+    margin: var(--tm-space-sm);
+    margin-inline-start: 0;
+    border: 1px solid var(--tm-border);
+    border-radius: var(--tm-radius-lg);
+    background: var(--tm-surface);
+    box-shadow: var(--tm-shadow-sm);
+  }
 }
 
 ::view-transition-group(*) {
@@ -139,6 +176,18 @@ body[data-tm-shell] > main {
       padding-inline: 0;
     }
   }
+}
+
+// Avatars (contacts, mail senders, mail accounts): a flat fill in one of twelve hues spread round the whole wheel,
+// `data-hue` from a hash of the name (nameSeed()/contactSeed()). temper's data-tm-seed avatars are gradients around
+// the brand hue (±50°), so every person came out violet, pink or blue; these tell people apart. The fill is a tint
+// of the hue on the surface, the letter a dark (light mode) or pale (dark mode) shade of it, both AA on each other.
+[data-hue] {
+  --tm-tone: oklch(0.62 0.15 var(--_h));
+}
+
+@for $i from 0 through 11 {
+  [data-hue='#{$i}'] { --_h: #{$i * 30 + 15}; }
 }
 
 // Calendar color dot (was EventColorDot.svelte); temper has no color swatch. Pure CSS, no partial:

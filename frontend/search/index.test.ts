@@ -116,10 +116,10 @@ test('a new search keeps the last results, dimmed, with a bar, until its own arr
   root.querySelector<HTMLFormElement>('main form')!.requestSubmit();
   await flush();
   expect(titles(root)).toEqual(['Dinner', 'Standup']);
-  expect(root.querySelector('main ul[data-tm-list]')!.getAttribute('aria-busy')).toBe('true');
+  expect(root.querySelector('main ul.search-results')!.getAttribute('aria-busy')).toBe('true');
   expect(root.querySelector('.search-progress progress')).not.toBeNull();
   await settle();
-  expect(root.querySelector('main ul[data-tm-list]')!.getAttribute('aria-busy')).toBe(null);
+  expect(root.querySelector('main ul.search-results')!.getAttribute('aria-busy')).toBe(null);
   expect(root.querySelector('.search-progress progress')).toBeNull();
 });
 

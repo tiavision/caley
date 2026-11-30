@@ -140,6 +140,10 @@
                           data-sn-on-click="step = 1; weekStart = addDays(weekStart, 7); gridMonth = monthOf(weekStart); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
                 </template>
               </div>
+              <!-- Wide screens: a labelled New event button (phones: the floating one). -->
+              <button type="button" data-tm-show="wide" data-tm-size="sm" data-tm-icon="plus" data-shortcut="c"
+                      data-sn-on-click="emit('event-new', newEventDraft(calendars, focusDate || today, defaultCal))"
+                      data-sn-text="m.event_new()"></button>
             </div>
           </div>
 
@@ -290,7 +294,7 @@
           </alloy-drop>
         </div>
 
-        <button type="button" class="cal-new" data-tm-fab data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.event_new()}"
+        <button type="button" class="cal-new" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.event_new()}"
                 data-sn-on-click="emit('event-new', newEventDraft(calendars, focusDate || today, defaultCal))"></button>
 
         <!-- Day events dialog (month view; was DayEventsDialog.svelte) -->

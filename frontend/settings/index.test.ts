@@ -155,7 +155,7 @@ test('lists the CalDAV accounts with their calendars and address books', async (
   expect(dots[0]!.style.getPropertyValue('--tm-tone')).toBe('#ff0000');
   expect(dots[1]!.hidden).toBe(true);
   expect(article.querySelector('li')!.textContent).toBe('Contacts');
-  expect(root.querySelector('[role=tab][aria-selected=true]')!.textContent).toBe('Settings');
+  expect(root.querySelector('[role=tab][aria-selected=true]')!.textContent).toBe('General');
 });
 
 test('the accounts are reordered with a handle\'s keys; the order is saved', async () => {
@@ -439,7 +439,7 @@ test('encryption tab: switching away and back keeps its data (no new load, no em
   const keyLoads = () => requests.calls.filter((c) => c.path === '/api/pgp/keys').length;
   const loads = keyLoads();
   expect(pgp.calls.filter(([name]) => name === 'status')).toHaveLength(1);
-  button(root, m.nav_settings()).click();
+  button(root, m.settings_tabGeneral()).click();
   await settle();
   button(root, m.pgp_tabEncryption()).click();
   await settle();

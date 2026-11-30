@@ -252,9 +252,10 @@ test('the detail dialog closes when another client removes its contact', async (
 test('keyboard: c opens a new contact, e edits the open one', async () => {
   const r = await show();
   const form = r.root.querySelector<HTMLDialogElement>('#contact-form')!;
-  const fab = r.root.querySelector<HTMLButtonElement>('button[data-tm-fab]')!;
+  // the first shown control with the shortcut: the labelled New contact button (wide screens; jsdom shows both)
+  const button = r.root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!;
   let clicked = 0;
-  fab.addEventListener('click', () => clicked++);
+  button.addEventListener('click', () => clicked++);
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
   expect(clicked).toBe(1);                  // the shortcut clicks the button (src/islands/common.ts)
   await opened(form, r.flush);

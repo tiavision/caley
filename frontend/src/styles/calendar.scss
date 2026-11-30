@@ -99,12 +99,19 @@
 // Compact rows in the seven columns, with a little more room than the sm item size.
 .day .event-trigger { padding-block: var(--tm-space-sm); }
 
-// Event chips (week and month): no box around each one, the calendar's color as the bar and a faint wash of it.
+// Event chips (week and month): the calendar's colour as the bar on the chip's start edge (square there, so the bar is
+// the chip's edge, not a stripe on a rounded card) and a wash of it. In dark mode the wash is a light tint over the
+// neutral fill: mixed into the violet-leaning surface, green and orange went olive and brown.
 .day .event-trigger,
 .month-cell .event-trigger {
-  background: color-mix(in oklch, var(--tm-tone) 9%, transparent);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  background: light-dark(color-mix(in oklab, var(--tm-tone) 14%, var(--tm-surface)), color-mix(in oklab, var(--tm-tone) 14%, var(--tm-fill)));
 
-  &:hover { background: color-mix(in oklch, var(--tm-tone) 18%, transparent); }
+  &:hover { background: light-dark(color-mix(in oklab, var(--tm-tone) 24%, var(--tm-surface)), color-mix(in oklab, var(--tm-tone) 24%, var(--tm-fill))); }
+
+  // the time: a step quieter than the title, but readable on the wash
+  > small[data-tm-muted] { color: color-mix(in oklab, var(--tm-text) 72%, transparent); }
 }
 
 // Days before today and the other months' days in the month grid: dimmed by color, not opacity, so their text keeps
@@ -140,10 +147,9 @@
     @include dimmed-events;
     .day-heading { color: var(--tm-text-muted); }
   }
-  // Today's column: a tinted band behind the day (the shadow widens it into the gap without moving the chips). It
-  // ends with the day's events (align-self), not with the week's longest day.
+  // Today's column: a tinted band behind the day (the shadow widens it into the gap without moving the chips), from
+  // its heading to the bottom of the week.
   .day:has(> .day-head [aria-current='date']) {
-    align-self: start;
     border-radius: var(--tm-radius);
     background: color-mix(in oklch, var(--tm-accent) 6%, transparent);
     box-shadow: 0 0 0 var(--tm-space-xs) color-mix(in oklch, var(--tm-accent) 6%, transparent);

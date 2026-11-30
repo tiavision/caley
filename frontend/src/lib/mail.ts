@@ -26,6 +26,7 @@ export {
   formatDate,
   humanSize,
   senderName,
+  bareMailbox,
 } from './mailUtils.ts';
 
 // ── Types ─────────────────────────────────────────────────────────────────────

@@ -1,7 +1,24 @@
 // Search page (search/index.html).
 
+// The results: rows on rules, no box around them (the page's card is the box).
+.search-results {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  > li + li { border-block-start: 1px solid var(--tm-border); }
+}
+
 // A little more room per result than a plain item row.
 .search-result { padding-block: calc(var(--tm-space-sm) + var(--tm-space-xs)); }
+
+// The field and its button joined: the focused field's ring is drawn over the button's edge, not under it.
+form[data-tm-join] > input:focus-visible {
+  position: relative;
+  z-index: 1;
+}
 
 // The bar while a new search loads over the last results: no height of its own, so nothing moves.
 .search-progress {
