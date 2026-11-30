@@ -636,20 +636,18 @@ export function bodyOrigins(all: string[], allowed: string[], ignored: string[])
 
 /**
  * How email.parse reads a body (sinter-mail's ParseOptions): its @media rules for the reader's width, `media` (a phone's
- * below 640px, as sinter-mail's <mail-width> reports it, else a wide screen's), its dark rules' other changes than colours
- * (a logo swapped, a row hidden) for `scheme`, the page's (<email-scheme>; colours follow the page either way); remote images through the image proxy, which
+ * below 640px, as sinter-mail's <mail-width> reports it, else a wide screen's); remote images through the image proxy, which
  * fetches only the origins the user allowed (a transparent pixel otherwise; `version` changes the URLs after an origin
  * is allowed, so the browser does not keep the pixel), inline ones (`cid:`) from the message's parts, or from `cids`
  * (a decrypted message's parts, as data: URLs).
  */
 export function bodyImages(
   msg: MessageRef, cids: Record<string, string> | null, version: number, media: 'wide' | 'narrow' = 'wide',
-  encrypted = false, consent = false, scheme: 'light' | 'dark' = 'light',
+  encrypted = false, consent = false,
 ): ParseOptions {
   const ref = `account_id=${encodeURIComponent(msg.account_id)}&mailbox=${encodeURIComponent(msg.mailbox)}&uid=${msg.uid}`;
   return {
     media,
-    scheme,
     // a decrypted body: no remote image until the reader consents for this message (origins are still listed)
     encrypted,
     consent: encrypted && consent,
@@ -660,19 +658,19 @@ export function bodyImages(
 }
 
 /**
- * The parse options of each of the reader's blocks (null: not HTML, or `media` or `scheme` not known yet): a decrypted part's
+ * The parse options of each of the reader's blocks (null: not HTML, or `media` not known yet): a decrypted part's
  * remote images blocked until `consent`, the sender's legacy header copy left out, its inline images (`cids`, by part
  * id: a decrypted part's as data: URLs; a part without an entry, or no `cids`: the server serves them by content id). The markup parses
  * with email.parse: this module never imports the parser, since every page imports the helpers.
  */
 export function partOptions(
   parts: ReaderPart[] | null | undefined, msg: MessageRef, cids: Record<string, Record<string, string>> | null,
-  version: number, media: 'wide' | 'narrow' | null, scheme: 'light' | 'dark' | null, consent: boolean,
+  version: number, media: 'wide' | 'narrow' | null, consent: boolean,
 ): { part: ReaderPart; options: ParseOptions | null }[] {
   return (parts ?? []).map((part) => ({
     part,
-    options: part.kind === 'html' && media && scheme
-      ? { ...bodyImages(msg, cids?.[part.id] ?? null, version, media, part.encrypted, consent, scheme), legacyDisplay: part.legacyDisplay }
+    options: part.kind === 'html' && media
+      ? { ...bodyImages(msg, cids?.[part.id] ?? null, version, media, part.encrypted, consent), legacyDisplay: part.legacyDisplay }
       : null,
   }));
 }

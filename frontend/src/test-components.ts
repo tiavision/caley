@@ -43,5 +43,5 @@ const lazyHelpers = {
 
 export const app = {
   components, layouts: layoutFiles, apis: apis(spec), lazyHelpers,
-  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide'), 'email-scheme': scripts['email-scheme'] },
+  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide') },
 };
