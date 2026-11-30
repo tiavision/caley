@@ -197,6 +197,9 @@ describe('events of several days', () => {
     const kept = withStartTime({ ...draft, end_time: '11:00' }, '10:00');
     expect([kept.end_time, kept.end_date]).toEqual(['11:00', '2026-11-12']);
     // an end the user gave is not moved to the next day: a start after it is an error
+    // the end the form filled in follows a corrected start, back to the start's day
+    const corrected = withStartTime(late, '10:00');
+    expect([corrected.end_time, corrected.end_date, corrected.span_days]).toEqual(['10:30', '2026-11-12', 0]);
     const later = withStartTime({ ...draft, start_time: '10:00', end_time: '11:00' }, '14:00');
     expect([later.end_time, later.end_date, endsBeforeStart(later)]).toEqual(['11:00', '2026-11-12', true]);
     const night = applySummarySuggestion({ ...draft, summary: '23:30 Train' }, { label: '', prefixLen: 5, h: 23, m: 30 });

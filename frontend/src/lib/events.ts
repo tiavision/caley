@@ -112,6 +112,8 @@ export interface EventDraft {
   end_date: string;
   /** days from `date` to `end_date`, kept when the start date changes (the event moves, its length stays) */
   span_days: number;
+  /** the end time was filled in by the form (withStartTime()), not given: a new start time fills it in again */
+  auto_end: boolean;
   is_all_day: boolean;
   start_time: string;
   end_time: string;
@@ -203,7 +205,7 @@ export function newEventDraft(calendars: readonly CalendarJson[], date: string, 
   const stored = defaultCal ? calendars.find((c) => calendarKey(c) === defaultCal && c.is_active) : undefined;
   const selected = stored ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {
-    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, is_all_day: true, start_time: '', end_time: '',
+    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, is_all_day: true, start_time: '', end_time: '',
     location: '', description: '', tz: userTz(), original_tz: '', original_dtstart: '', original_calendar_href: '',
     original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], rec: emptyRecurrence(),
   };
@@ -237,7 +239,7 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
     if (e && occStart) span = Math.max(0, daysBetween(localDateIso(occStart), localDateIso(e)));
   }
   return {
-    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span,
+    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false,
     is_all_day: ev.is_all_day, start_time: start, end_time: end,
     // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
     location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
@@ -301,18 +303,18 @@ export function movedEventBody(chip: MovingChip | null, date: string): Record<st
 }
 
 /**
- * The draft with the start time `start` (HH:MM): an empty end time becomes half an hour later, on the next day when
- * that is past midnight (23:45 to 00:15). An end time the user gave stays as it is: one before the start is shown
- * as an error (endsBeforeStart()), never moved to another day unasked.
+ * The draft with the start time `start` (HH:MM): an empty end time, or one the form filled in itself (`auto_end`),
+ * becomes half an hour later, on the next day when that is past midnight (23:45 to 00:15) and on the start's day
+ * otherwise. An end time the user gave stays as it is: one before the start is shown as an error
+ * (endsBeforeStart()), never moved to another day unasked.
  */
-export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time'>>(d: D, start: string): D {
+export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time' | 'auto_end'>>(d: D, start: string): D {
   const next = { ...d, start_time: start };
-  if (!start || next.end_time) return next;
+  if (!start || (next.end_time && !next.auto_end)) return next;
   next.end_time = halfHourAfter(start);
-  if ((!next.end_date || next.end_date === next.date) && next.end_time < start) {
-    next.end_date = shiftIso(next.date, 1);
-    next.span_days = 1;
-  }
+  next.auto_end = true;
+  next.span_days = next.end_time < start ? 1 : 0;
+  next.end_date = shiftIso(next.date, next.span_days);
   return next;
 }
 

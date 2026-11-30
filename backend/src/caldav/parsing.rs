@@ -1171,8 +1171,8 @@ fn expand_events(
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
             // an occurrence that starts before the window and is still on when it opens is in it too
             // (a multi-day event): look back by the master's length (whole days, rounded up), and as far as the
-            // original start of an override that is still on when the window opens (one occurrence made longer),
-            // at most a year; those that end before the window opens are left out below
+            // original start of an override that is still on when the window opens (one occurrence made longer;
+            // a day more, as its RECURRENCE-ID may be in another zone than the master's wall clock), at most a year; those that end before the window opens are left out below
             let window_opens = start.and_time(chrono::NaiveTime::MIN);
             let master_days = (master.duration.num_seconds().max(0) as u64).div_ceil(86_400);
             let override_days = overrides
@@ -1181,7 +1181,7 @@ fn expand_events(
                     o.dtstart < window_opens && end_of(o.dtstart, o.duration) > window_opens
                 })
                 .filter_map(|o| o.recurrence_id)
-                .map(|rid| (start - rid.date()).num_days().max(0) as u64)
+                .map(|rid| (start - rid.date()).num_days().max(0) as u64 + 1)
                 .max()
                 .unwrap_or(0);
             let lookback = master_days.max(override_days).min(366);

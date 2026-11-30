@@ -271,6 +271,10 @@ test('the form: a late start ends the next day; a start after a given end is ref
   await set(start!, '23:45');
   expect([end!.value, endDate()]).toEqual(['00:15', '2026-11-13']);
   expect(form.querySelector('[role=alert]')).toBeNull();
+  // corrected: the end the form filled in follows
+  await set(start!, '10:00');
+  expect([end!.value, endDate()]).toEqual(['10:30', '2026-11-12']);
+  await set(start!, '23:45');
   // all day: an end just past midnight is still one day; back to times, the next day again
   await set(allDay, true);
   expect(endDate()).toBe('2026-11-12');

@@ -71,7 +71,7 @@
             <label>
               <span data-sn-text="m.event_endDate()"></span>
               <input type="date" required data-sn-model="draft.end_date" data-sn-attr="{min: draft.date}"
-                     data-sn-on-change="edited = true; $el.value && (draft.span_days = Math.max(0, daysBetween(draft.date, $el.value)))">
+                     data-sn-on-change="edited = true; draft.auto_end = false; $el.value && (draft.span_days = Math.max(0, daysBetween(draft.date, $el.value)))">
             </label>
           </div>
           <template data-sn-if="!draft.is_all_day">
@@ -83,7 +83,7 @@
               </label>
               <label>
                 <span data-sn-text="m.event_endTime()"></span>
-                <input type="time" data-sn-model="draft.end_time">
+                <input type="time" data-sn-model="draft.end_time" data-sn-on-change="edited = true; draft.auto_end = false">
               </label>
             </div>
           </template>
