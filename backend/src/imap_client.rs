@@ -634,15 +634,16 @@ fn format_addr(a: mail_parser::Mailbox<'_>) -> String {
     }
 }
 
-/// The bare address (trimmed, lowercased, as keys are stored) of a message's sender: the From header's single
-/// mailbox. None for no From, more than one From field, a group, not exactly one mailbox, or no address; also when
-/// the header section does not end within `header_bytes`. What a sender's keys are bound to, never the display
-/// string `format_addr` makes.
+/// The address of [`single_sender_mailbox`] alone.
+#[cfg(test)]
 pub fn single_sender(header_bytes: &[u8]) -> Option<String> {
     single_sender_mailbox(header_bytes).map(|(addr, _)| addr)
 }
 
-/// [`single_sender`] with the mailbox's display name (decoded, as the sender wrote it; `None` without one).
+/// The bare address (trimmed, lowercased, as keys are stored) of a message's sender: the From header's single
+/// mailbox, with its display name (decoded, as the sender wrote it; `None` without one). None for no From, more
+/// than one From field, a group, not exactly one mailbox, or no address; also when the header section does not end
+/// within `header_bytes`. What a sender's keys are bound to, never the display string `format_addr` makes.
 pub fn single_sender_mailbox(header_bytes: &[u8]) -> Option<(String, Option<String>)> {
     use mail_parser::{Address, HeaderName, MessageParser};
     let crlf = header_bytes.windows(4).position(|w| w == b"\r\n\r\n");

@@ -5947,7 +5947,8 @@
         ],
         "properties": {
           "result": {
-            "$ref": "#/components/schemas/AuthResult"
+            "$ref": "#/components/schemas/AuthResult",
+            "description": "`pass`: DMARC passed for the From address's domain (or a parent of it), or, without a DMARC pass or failure,\na DKIM signature of it passed; `fail`: DMARC failed; `none`: the server checked the message but proves\nneither (no DMARC record, SPF only, a signature of another domain)"
           },
           "domain": {
             "type": [
@@ -5970,7 +5971,7 @@
         "properties": {
           "known": {
             "$ref": "#/components/schemas/Known",
-            "description": "how the user knows the address: the strongest that applies"
+            "description": "how the user knows the address, the strongest that applies: `self` one of the user's own addresses (an\nidentity's, a mail account's user name); `contact` an address of a contact; `written` the user wrote to it (a\nTo/Cc recipient of a cached message from one of the user's addresses, not in Drafts, or in a Sent mailbox);\n`received` another cached message is from it (not this one or a copy of it; Junk and Trash not counted);\n`new` none of these"
           },
           "impersonates": {
             "oneOf": [

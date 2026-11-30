@@ -26,7 +26,11 @@ use crate::oidc::{AppState, CurrentUser};
 /// contacts and cached mail only.
 #[derive(Serialize, ToSchema, Debug, PartialEq)]
 pub struct SenderFacts {
-    /// how the user knows the address: the strongest that applies
+    /// how the user knows the address, the strongest that applies: `self` one of the user's own addresses (an
+    /// identity's, a mail account's user name); `contact` an address of a contact; `written` the user wrote to it (a
+    /// To/Cc recipient of a cached message from one of the user's addresses, not in Drafts, or in a Sent mailbox);
+    /// `received` another cached message is from it (not this one or a copy of it; Junk and Trash not counted);
+    /// `new` none of these
     pub known: Known,
     /// the From display name is the name of one of the user's contacts or own identities, on an address that is not
     /// theirs. Only when `known` is `received` or `new`
@@ -77,6 +81,9 @@ pub struct Impersonation {
 /// The account's own mail server's verdict on a message.
 #[derive(Serialize, ToSchema, Debug, PartialEq)]
 pub struct SenderAuth {
+    /// `pass`: DMARC passed for the From address's domain (or a parent of it), or, without a DMARC pass or failure,
+    /// a DKIM signature of it passed; `fail`: DMARC failed; `none`: the server checked the message but proves
+    /// neither (no DMARC record, SPF only, a signature of another domain)
     pub result: AuthResult,
     /// `pass`: the domain the server authenticated (DMARC's `header.from`, or the DKIM signer `header.d`): the From
     /// address's domain or a parent domain of it. Null otherwise
@@ -213,15 +220,17 @@ impl Book {
         Ok(book)
     }
 
-    /// The domains of the user's own and the contacts' addresses (ASCII form).
+    /// The domains of the user's own and the contacts' addresses (ASCII form), sorted.
     fn domains(&self) -> Vec<String> {
-        let mut seen = HashSet::new();
-        self.own
+        let mut domains: Vec<String> = self
+            .own
             .iter()
             .chain(self.contact_addrs.iter())
             .filter_map(|a| ascii_domain(a.rsplit_once('@')?.1))
-            .filter(|d| seen.insert(d.clone()))
-            .collect()
+            .collect();
+        domains.sort_unstable();
+        domains.dedup();
+        domains
     }
 }
 
@@ -246,7 +255,7 @@ fn mailbox_leaf(name: &str) -> String {
 }
 
 /// `IN (…)` of `values`, `IN (NULL)` (nothing) for none.
-fn push_in<'a>(qb: &mut QueryBuilder<Sqlite>, values: &'a HashSet<String>) {
+fn push_in(qb: &mut QueryBuilder<Sqlite>, values: &HashSet<String>) {
     qb.push(" IN (");
     if values.is_empty() {
         qb.push("NULL");
