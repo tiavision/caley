@@ -18,8 +18,8 @@
           data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored -->
   <div class="reader-root" data-sn-import="@tiavision/sinter-mail" data-sn-preload="openpgp"
-       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '' }"
-       data-sn-on-media="media = $event.detail">
+       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), scheme: /** @type {'light' | 'dark' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '' }"
+       data-sn-on-media="media = $event.detail" data-sn-on-scheme="scheme = $event.detail">
     <!-- One switch per message: the reader keeps the last message read in full (busy) until the open one's body is in
          (shownMessages), instead of emptying for the message and again for its body. -->
     <template data-sn-if="shownMessages(message, body, open).length > 0">
@@ -35,7 +35,7 @@
                viewMode: mode || (b?.mode ?? 'text'),
                /* the parse in a let of its own: sinter-mail is lazy, and a let that calls it is undefined until it has
                   loaded (data-sn-import loads it with the reader), so the parts render without it, their trees after */
-               opts: partOptions(viewMode === 'text' ? b?.textParts : b?.parts, msg, b?.cids ?? null, imageVersion, media, consent),
+               opts: partOptions(viewMode === 'text' ? b?.textParts : b?.parts, msg, b?.cids ?? null, imageVersion, media, scheme, consent),
                trees: opts.map(v => (v.options && email.parse(v.part.html, v.options)) ?? null),
                views: opts.map((v, i) => ({ part: v.part, tree: trees?.[i] ?? null })),
                encImgs: !consent && viewOrigins(views, true).length > 0,
@@ -295,6 +295,7 @@
                    sinter-mail (email.parse in the let above, options from partOptions) and built by its script builder, a text part with its links, a forwarded
                    message's line, an encrypted part. A part decrypted from inside the message (opened) is shown apart. -->
               <mail-width></mail-width>
+              <email-scheme></email-scheme>
               <template data-sn-for="v in views" data-sn-key="v.part.id">
                 <div class="mail-part" data-tm-layout="stack" data-tm-gap="xs"
                      data-sn-class="{ 'mail-part-opened': v.part.opened }" data-sn-style="{ '--depth': v.part.depth }">
