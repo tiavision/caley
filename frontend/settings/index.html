@@ -17,7 +17,7 @@
   <main data-tm-gutter data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
     <import-dialog data-tm-density="compact">
-    <div class="settings" data-tm-layout="center" data-tm-gap="lg" data-tm-pad="sm" style="--tm-measure: 40rem">
+    <div class="settings" data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="sm" style="--tm-measure: 40rem">
       <!-- The tabs take the heading's place (it stays for screen readers). -->
       <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
         <nav-toggle></nav-toggle>
@@ -25,7 +25,7 @@
         <div role="tablist" data-tm-grow data-sn-attr="{'aria-label': m.settings_heading()}">
           <button type="button" role="tab" id="settings-tab-general" aria-controls="settings-panel-general"
                   data-sn-attr="{'aria-selected': tab === 'settings' ? 'true' : 'false'}"
-                  data-sn-on-click="tab = 'settings'" data-sn-text="m.nav_settings()"></button>
+                  data-sn-on-click="tab = 'settings'" data-sn-text="m.settings_tabGeneral()"></button>
           <button type="button" role="tab" id="settings-tab-encryption" aria-controls="settings-panel-encryption"
                   data-sn-attr="{'aria-selected': tab === 'encryption' ? 'true' : 'false'}"
                   data-sn-on-click="tab = 'encryption'; encOpened = true" data-sn-text="m.pgp_tabEncryption()"></button>
@@ -54,19 +54,19 @@
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general"
              data-tm-layout="stack" data-tm-gap="lg" data-sn-show="tab === 'settings'">
           <!-- The accounts' actions sit on their heading row, like the Encryption tab's sections. -->
-          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+          <div data-tm-layout="row" data-tm-gap="sm">
             <h3 data-tm-grow data-sn-text="m.settings_accountsHeading()"></h3>
-            <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus" data-tm-tooltip
+            <div data-tm-layout="row" data-tm-gap="xs">
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus"
                       commandfor="caldav-account-dialog" command="show-modal"
                       data-sn-on-click="draft = caldavDraft(null); draftError = ''"
-                      data-sn-attr="{'aria-label': m.mail_addAccount()}"></button>
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="calendar-plus" data-tm-tooltip
+                      data-sn-text="m.mail_addAccount()"></button>
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="calendar-plus"
                       commandfor="create-calendar-dialog" command="show-modal"
-                      data-sn-attr="{'aria-label': m.cal_createCalendar()}"></button>
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="upload" data-tm-tooltip
+                      data-sn-text="m.cal_createCalendar()"></button>
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="upload"
                       data-sn-on-click="emit('ics-import', importDraft(caldavAccounts, defaultCal, null, null))"
-                      data-sn-attr="{'aria-label': m.cal_import()}"></button>
+                      data-sn-text="m.cal_import()"></button>
             </div>
           </div>
 
@@ -74,7 +74,7 @@
                the order of their calendars and address books on the other pages -->
           <alloy-sortable data-sn-with="{ items: caldavAccounts, keyOf: (a) => a.account_id, nameOf: (a) => a.display_name, label: m.settings_accountsHeading(),
                                           resource: 'caldavAccounts', save: '/api/caldav/accounts/order', text: sortableText() }">
-            <article slot="item" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
+            <article slot="item" class="settings-account" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
               <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
                 <div data-tm-layout="stack" data-tm-gap="none">
                   <h4 data-sn-text="account.display_name"></h4>
@@ -107,7 +107,7 @@
               </div>
               <template data-sn-if="account.addressbooks.length > 0">
                 <h4 data-tm-caption data-sn-text="m.contacts_addressbooks()"></h4>
-                <ul role="list" data-tm-layout="stack" data-tm-gap="xs">
+                <ul role="list" class="settings-addressbooks" data-tm-layout="stack" data-tm-gap="xs">
                   <template data-sn-for="ab in account.addressbooks" data-sn-key="ab.account_id + ab.href">
                     <li data-sn-text="ab.name"></li>
                   </template>

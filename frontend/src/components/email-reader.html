@@ -140,18 +140,29 @@
           </div>
 
           <div class="detail-meta" data-tm-layout="stack" data-tm-gap="xs" data-tm-pad="sm">
-            <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-              <button type="button" class="meta-primary" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-justify="start" data-tm-grow
-                      data-sn-attr="{'aria-expanded': meta ? 'true' : 'false'}" data-sn-on-click="meta = !meta">
-                <strong data-sn-text="`${sent ? m.mail_metaTo() : m.mail_metaFrom()}:`"></strong>
-                <!-- The date follows the address only while both fit on the line: otherwise it wraps onto a second line
-                     that .meta-line cuts off, and the address keeps the room (src/styles/mail.scss). -->
-                <!-- A verified message whose signature was checked for another sender than the server's From shows
-                     that sender (b.sender), with the from_differs warning: never "verified" beside another From. -->
-                <span class="meta-line" data-tm-grow>
-                  <span data-tm-truncate data-sn-text="sent ? msg.to.join(', ') : (b?.sender || msg.from || '')"></span>
-                  <span class="meta-date" data-sn-attr="{title: messageDateTime(msg.sent_at)}" data-sn-text="formatDate(msg.sent_at)"></span>
-                </span>
+            <!-- The sender as a person: avatar, name, the address under it (both always shown: a name alone is anyone's to
+                 write), the date at the end. A sent message shows its recipients instead. A verified message whose
+                 signature was checked for another sender than the server's From shows that sender (b.sender), with the
+                 from_differs warning: never "verified" beside another From. -->
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none"
+                 data-sn-let="{ display: sent ? msg.to.join(', ') : (b?.sender || msg.from || ''),
+                                who: sent ? senderName(msg.to[0] ?? '') : senderName(b?.sender || msg.from || '') }">
+              <span class="meta-avatar" data-tm-avatar aria-hidden="true" data-sn-attr="{'data-hue': nameSeed(who)}" data-sn-text="nameInitial(who)"></span>
+              <!-- The name and address are plain text, selectable and copyable; only the date and the caret toggle the
+                   details (the headers' list below). -->
+              <span class="meta-who" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
+                    data-sn-let="{ address: sent ? '' : bareMailbox(display) }">
+                <span class="meta-name" data-tm-truncate
+                      data-sn-text="sent ? `${m.mail_metaTo()}: ${msg.to.map(t => senderName(t)).join(', ')}` : (who || display)"></span>
+                <template data-sn-if="address && address !== who.toLowerCase()">
+                  <small class="meta-address" data-tm-truncate data-sn-text="address"></small>
+                </template>
+              </span>
+              <button type="button" class="meta-primary" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none"
+                      data-sn-attr="{'aria-expanded': meta ? 'true' : 'false', title: messageDateTime(msg.sent_at),
+                                     'aria-label': `${formatDate(msg.sent_at)}, ${m.mail_messageDetails()}`}"
+                      data-sn-on-click="meta = !meta">
+                <span class="meta-date" data-sn-text="formatDate(msg.sent_at)"></span>
                 <span class="caret" data-tm-icon="chevron-down" aria-hidden="true"></span>
               </button>
               <template data-sn-if="b && b.badges.some(x => isIconBadge(x))">
@@ -164,9 +175,9 @@
                 </span>
               </template>
               <template data-sn-if="(thread?.length ?? 0) > 1 || (threadEvents ?? []).some(g => g.events.length > 0)">
-                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-tree" data-tm-tooltip
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-tree"
                         data-sn-on-click="emit('thread-open', {account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid, current: true})"
-                        data-sn-attr="{'aria-label': m.mail_threads()}"></button>
+                        data-sn-text="m.mail_threads()"></button>
               </template>
             </div>
             <template data-sn-if="meta">
@@ -360,7 +371,12 @@
         <p class="detail-status" data-tm-muted aria-busy="true" data-sn-text="m.mail_loading()"></p>
       </template>
       <template data-sn-else>
-        <slot name="idle"><p class="detail-status" data-tm-muted data-sn-text="m.mail_selectMessage()"></p></slot>
+        <slot name="idle">
+          <div class="reader-empty" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="center" data-tm-justify="center" data-tm-grow>
+            <span class="reader-empty-icon" aria-hidden="true"><span data-tm-icon="mail-open"></span></span>
+            <p data-tm-muted data-sn-text="m.mail_selectMessage()"></p>
+          </div>
+        </slot>
       </template>
     </template>
     <!-- Importing an attached public key: its full fingerprint and user IDs are shown first; it is stored

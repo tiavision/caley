@@ -11,9 +11,64 @@
   border-radius: 0;
 }
 
-// A contact card before the list has loaded: avatar and two lines (.placeholder-bar, app.scss; both pulse and wait
-// as app.scss's placeholders do).
-.contact-placeholder { padding-block: var(--tm-space-xs); }
+// The list: one row per contact on rules (no cards), columns for the name (with organisation and address book), the
+// email and the phone; below 40rem the email and phone columns go (the contact's dialog has them). The name's button
+// stretches over the row (temper's data-tm-stretch on an article); the links stay above it.
+.contact-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.contact-row {
+  display: grid;
+  grid-template-columns: auto minmax(10rem, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--tm-space-md);
+  padding: var(--tm-space-sm);
+  border: 0;
+  border-block-end: 1px solid var(--tm-border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+
+  &:hover { background: var(--tm-fill); }
+
+  a {
+    position: relative;
+    color: var(--tm-text-muted);
+    text-decoration: none;
+
+    &:hover { color: var(--tm-accent); text-decoration: underline; }
+  }
+}
+
+.contact-who {
+  min-inline-size: 0;
+
+  // the name: a link-style button, at the start of its column like the text under it
+  > button {
+    justify-content: start;
+    min-block-size: 0;
+    padding: 0;
+    text-align: start;
+
+    strong { font-weight: 600; }
+  }
+}
+
+.contact-letter {
+  padding: var(--tm-space-sm) var(--tm-space-sm) var(--tm-space-xs);
+}
+
+.contact-group:first-child .contact-letter { padding-block-start: 0; }
+
+@media (width < 40rem) {
+  .contact-row { grid-template-columns: auto minmax(0, 1fr); }
+  .contact-email, .contact-phone { display: none; }
+}
+
+.contact-placeholder:hover { background: none; }
+
 .placeholder-avatar {
   display: block;
   inline-size: var(--tm-avatar-size, 2.5rem);

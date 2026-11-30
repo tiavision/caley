@@ -115,7 +115,7 @@ test('shows the first inbox with its unread count, then opens a message in the r
   const marks = () => requests.calls.filter((c) => c.method === 'PATCH').map((c) => c.body);
   expect(subjects(root)).toEqual(['Third', 'Second', 'First']);
   expect(root.querySelector('.message-list-header h2')!.textContent).toBe('Inbox');
-  expect(root.querySelector('.sidebar-item[aria-current] [data-tm-badge]')!.textContent).toBe('1');
+  expect(root.querySelector('.sidebar-item[aria-current] .unread-count')!.textContent).toBe('1');
   expect(rows(root)[0].classList.contains('unread')).toBe(true);
 
   rows(root)[0].click();
@@ -476,7 +476,7 @@ test('the folder dialog creates a folder and saves an edited one, each with one 
     await settle();
     return requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/email/folder').at(-1)!.body;
   };
-  root.querySelector<HTMLButtonElement>('.sidebar-add button:last-child')!.click();
+  [...root.querySelectorAll<HTMLButtonElement>('.sidebar-add button')].find((b) => b.textContent === m.mail_addVirtualFolder())!.click();
   await settle();
   expect(await save('followup-New')).toEqual({ folder_id: null, display_name: 'followup-New', rules: [{ account_id: null, mailbox_pattern: null }], only_flagged: false, only_attachments: false });
   expect(root.querySelector<HTMLDialogElement>('#email-folder')!.open).toBe(false);
@@ -492,7 +492,7 @@ test('allowing an ignored image origin is one POST to the allow list (the server
     'GET /api/email/image-blacklist': { origins: ['https://ads.example'] },
     'POST /api/email/image-origins': null,
   });
-  root.querySelector<HTMLButtonElement>('.origins-trigger')!.click();
+  root.querySelector<HTMLButtonElement>('.sidebar-origins')!.click();
   await settle();
   const allow = [...root.querySelectorAll<HTMLButtonElement>('#email-origins button')].find((b) => b.textContent === m.mail_originsAllow())!;
   const loads = () => requests.calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/email/image-')).length;
@@ -701,7 +701,8 @@ test('a message verified for another sender than the server\'s From shows the ch
   rows(root)[2].click();
   await settle();
   const meta = root.querySelector('.detail-meta')!;
-  expect(meta.querySelector('.meta-line [data-tm-truncate]')!.textContent).toBe('Alice <alice@x>');
+  expect(meta.querySelector('.meta-name')!.textContent).toBe('Alice');
+  expect(meta.querySelector('.meta-address')!.textContent).toBe('alice@x');
   expect(root.querySelector('.detail-body')!.textContent).toContain(m.pgp_badgeFromDiffers());
   meta.querySelector<HTMLButtonElement>('.meta-primary')!.click();
   await settle();

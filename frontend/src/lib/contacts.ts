@@ -60,11 +60,21 @@ export function addressbookName(addressbooks: readonly AddressbookJson[], c: Con
   return addressbooks.find((ab) => ab.account_id === c.account_id && ab.href === c.addressbook_href)?.name ?? '';
 }
 
-/** The avatar's colour, temper's `data-tm-seed` (0–11): from a hash of the name, so a person keeps their colour. */
+/** The avatar's colour, `data-hue` (0–11, app.scss): from a hash of the name, so a person keeps their colour. */
 export function contactSeed(c: ContactJson): string {
+  return nameSeed(c.fn_name);
+}
+
+/** An avatar's `data-hue` (0–11, app.scss) for any name (a contact's, a mail's sender): the same name, the same colour. */
+export function nameSeed(name: string): string {
   let h = 0;
-  for (const ch of c.fn_name) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
   return String(h % 12);
+}
+
+/** An avatar's letter for any name: its first letter or digit, `?` for none. */
+export function nameInitial(name: string): string {
+  return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase();
 }
 
 /** Avatar letter. */

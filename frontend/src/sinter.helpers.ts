@@ -34,6 +34,8 @@ export {
   addressbookName,
   contactInitial,
   contactSeed,
+  nameSeed,
+  nameInitial,
   contactPhotoUrl,
   addressQuery,
   addressLines,
@@ -106,7 +108,7 @@ export {
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
   recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, signsInAtServer, jmapRedirectUri,
   identityBody, folderDraft, folderBody, subscribed, canPreviewAttachment, folderKind, htmlAddsValue,
-  isIcsAttachment, formatDate, humanSize, textSegments, messageKey, senderName,
+  isIcsAttachment, formatDate, humanSize, textSegments, messageKey, senderName, bareMailbox,
   // page state (src/lib/mail.ts "Page state") and the keys without a control of their own
   bodyOf, readerOn, noReader, inMailbox, noSelection, unmarked, cleared, selecting, allMarked, bulkBack, openedAt, rowClick, opensRow, afterBulk,
   noSearch, searchActive, addableSender, senderAdded, listStatus, noView, noDrag, dragOf, canDrop, mailboxOfKey, markedRead, sharedDraft,

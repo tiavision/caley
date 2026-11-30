@@ -13,6 +13,10 @@ $phone: 639px;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-block-size: 0;
   overflow: hidden;
+  // The folders sit on the page's ground beside the rail; the list and the reader float on it as two cards (below).
+  padding: var(--tm-space-sm);
+  padding-inline-start: 0;
+  background: var(--tm-bg);
 
   &.standalone {
     display: flex;
@@ -41,16 +45,145 @@ $phone: 639px;
   block-size: 100%;
 }
 
-// No border of its own beside the columns: the split's separator is the line; the drawer (phones, below) has one.
+// On the ground, like the rail: no box of its own. The drawer (phones, below) has one.
 .mail-sidebar {
-  background: var(--tm-bg);
+  background: transparent;
 }
 
+// The splits' separators: the gap between the columns, no line until hovered or dragged (sinter-alloy draws the accent
+// line then). Between the two cards the separator is the gap itself instead of a line over their edges.
+:is(.mail-columns, .mail-panes):not(.dragging) > [role='separator']:not(:hover, :focus-visible)::before {
+  background: transparent;
+}
+
+// temper's drag.css draws its own resizer on every focusable separator (a 1px border on the start edge, an outline on
+// hover): off-centre in the gap and beside the cards' borders. sinter-alloy's accent line (centred) is the only mark.
+:is(.mail-columns, .mail-panes) > [role='separator'] {
+  border: 0;
+  outline: none;
+}
+
+.mail-panes > [role='separator'] {
+  inline-size: var(--tm-space-sm);
+  margin-inline: 0;
+}
+
+// The accent line in the middle of the gap between the cards.
+.mail-panes > [role='separator']::before {
+  inset-inline-start: calc(50% - 1px);
+  inline-size: 2px;
+}
+
+// The list and the reader: two cards on the ground.
+.message-list,
+.message-detail:not(.standalone) {
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius-lg);
+  box-shadow: var(--tm-shadow-sm);
+}
+
+// The avatars beside a row's two lines and beside the reader's sender (seeded from the name, as contacts' are).
+.row-avatar {
+  --tm-avatar-size: 2.25rem;
+  font-size: var(--tm-text-sm);
+}
+
+.row-lines {
+  min-inline-size: 0;
+}
+
+.meta-avatar {
+  --tm-avatar-size: 2.5rem;
+  flex-shrink: 0;
+}
+
+// Nothing open: a quiet sign in the middle of the reader's card.
+.reader-empty {
+  flex: 1;
+  padding: var(--tm-space-xl);
+  text-align: center;
+}
+
+.reader-empty-icon {
+  color: var(--tm-text-muted);
+  font-size: 2rem;
+}
+
+// An account's heading in the folders: its seeded mark and name, a step stronger than a caption, so each account
+// reads as a group.
+.account-mark {
+  --tm-avatar-size: 1.375rem;
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+}
+
+// Each account a group of its own: space above every account after the first (its handle moves down with it).
+.mail-sidebar .alloy-sortable li:has(> * > .section-header) + li {
+  padding-block-start: var(--tm-space-md);
+
+  > .al-handle { inset-block-start: var(--tm-space-md); }
+}
+
+// Unread counts in the folders: one style everywhere, the number in the accent (no badge fill, which on the open
+// mailbox's own fill read as a different style).
+.unread-count {
+  flex-shrink: 0;
+  padding-inline: var(--tm-space-xs);
+  color: var(--tm-accent);
+  font-size: var(--tm-text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+// The folders' New message button: the column's one main action, full width at its top.
+.sidebar-compose {
+  flex-shrink: 0;
+}
+
+.account-name {
+  font-size: var(--tm-text-sm);
+  font-weight: 600;
+  color: var(--tm-text);
+}
+
+// One left edge for the whole folder column: the headings, the account marks and the folder icons start where the
+// mailbox rows' icons do (an sm item's padding), 8px in from the column's edge like the rail's items.
 .section-header {
-  padding-inline-start: var(--tm-space-xs);
+  padding-inline-start: var(--tm-space-sm);
 }
 
-.account-collapse-btn {
+// The reorder handles (<alloy-sortable>, quiet) take no room: each one lies over the start of its row, on the account's
+// mark or the virtual folder's icon, which give way while it shows (on hover and focus; on touch screens, where the
+// handle always shows, always). Without this the hidden handle kept an empty column before every group.
+.mail-sidebar .alloy-sortable li > .al-handle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+
+@media (hover: hover) {
+  .mail-sidebar .alloy-sortable li:is(:hover, :focus-within, [data-al-lifted]) :is(.account-mark, .vfolder-icon) {
+    visibility: hidden;
+  }
+}
+
+@media (hover: none) {
+  .mail-sidebar .alloy-sortable li :is(.account-mark, .vfolder-icon) {
+    visibility: hidden;
+  }
+}
+
+// The name starts where the mailboxes' names do (the row's xs gap plus this padding); its hover fill keeps the gap
+// to the unread count after it.
+.account-toggle {
+  min-inline-size: 0;
+  padding-inline: var(--tm-space-xs) var(--tm-space-sm);
+}
+
+.account-caret {
+  flex-shrink: 0;
+  color: var(--tm-text-muted);
   transition: rotate var(--tm-duration) var(--tm-ease);
 
   &.collapsed {
@@ -159,7 +292,6 @@ $phone: 639px;
 
 .placeholder-row {
   flex-shrink: 0;
-  border-block-end: 1px solid var(--tm-border);
   padding-inline-start: var(--tm-space-md);
 
   .placeholder-bar + .placeholder-bar {
@@ -172,24 +304,26 @@ $phone: 639px;
   text-align: center;
 }
 
+// Rows are rounded tiles inside the card, a little apart, instead of full-width rows between hairlines.
+.message-list-scroll {
+  padding: var(--tm-space-xs);
+  gap: 2px;
+}
+
 .message-row {
   flex-shrink: 0;
-  border-radius: 0;
-  border-block-end: 1px solid var(--tm-border);
-  padding-inline-start: calc(var(--tm-space-md) - 3px);
-
-  // The data-tm-bar marks only the selected and the marked rows (below); unread rows have their dot and bold text.
-  &:not([aria-current], [aria-pressed='true']) {
-    border-inline-start-color: transparent;
-  }
+  block-size: auto;
+  padding-block: var(--tm-space-sm);
+  padding-inline: var(--tm-space-sm);
+  border-radius: var(--tm-radius);
 
   &.cursor:not([aria-pressed='true'], [aria-current]) {
     background: var(--tm-fill);
   }
 
-  // The selected and the marked rows show their data-tm-bar in the accent color.
+  // The open and the marked rows: a soft wash of the accent.
   &:is([aria-current], [aria-pressed='true']) {
-    border-inline-start-color: var(--tm-accent);
+    background: color-mix(in oklch, var(--tm-accent) 16%, transparent);
   }
 
   .date {
@@ -380,35 +514,29 @@ $phone: 639px;
 }
 
 .meta-primary {
-  min-inline-size: 0;
+  flex-shrink: 0;
+  align-self: start;
   color: var(--tm-text-muted);
   font-weight: 400;
-
-  strong {
-    font-weight: 600;
-  }
 }
 
-// The From/To line: the address, then the date at the end when there is room for both (src/components/email-reader.html).
-// The line wraps, and only its first row shows: a date that does not fit beside the address drops to the hidden row.
-.meta-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--tm-space-md);
+// The sender: the name over the address, the date at the end of the name's line.
+.meta-who {
   min-inline-size: 0;
-  block-size: 1.5em;
-  line-height: 1.5;
-  overflow: hidden;
+  align-self: center;
+}
 
-  > [data-tm-truncate] {
-    flex: 0 1 auto;
-    min-inline-size: 0;
-  }
+.meta-name {
+  font-size: var(--tm-text-md);
+  font-weight: 600;
+  color: var(--tm-text);
+}
+
+.meta-address {
+  color: var(--tm-text-muted);
 }
 
 .meta-date {
-  margin-inline-start: auto;
   white-space: nowrap;
 }
 
@@ -473,15 +601,6 @@ $phone: 639px;
 .detail-status {
   padding: var(--tm-space-xl) var(--tm-space-md);
   text-align: center;
-}
-
-// Next to the FAB, vertically centered on it: the FAB is 1.4 control heights tall, --tm-space-lg from the edges.
-.origins-trigger {
-  position: fixed;
-  inset-block-end: calc(var(--tm-space-lg) + var(--tm-control-h) * 0.2);
-  inset-inline-end: calc(var(--tm-space-lg) + var(--tm-control-h) * 1.4 + var(--tm-space-md));
-  z-index: 50;
-  box-shadow: var(--tm-shadow-lg);
 }
 
 .trash-days {
@@ -632,9 +751,12 @@ $phone: 639px;
       inset: 0;
       z-index: 101;
       overflow-y: auto;
+      border: 0;
+      border-radius: 0;
 
+      // One surface from the toolbar down (a raised toolbar read as a third band above the header and the body).
       .detail-header {
-        background: var(--tm-surface-raised);
+        background: var(--tm-surface);
       }
     }
 
@@ -678,7 +800,19 @@ $phone: 639px;
     display: inline-flex;
   }
 
+  // the cards take the whole width: no ground around them on a phone
+  .mail-layout {
+    padding: 0;
+  }
+
+  .message-list {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
   .mail-sidebar {
+    background: var(--tm-bg);
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
@@ -720,4 +854,15 @@ $phone: 639px;
   border: 1px dashed var(--tm-border-strong);
   border-radius: var(--tm-radius);
   padding: var(--tm-space-sm);
+}
+
+// Phones: the floating New message button sits above the pagination bar, and the list scrolls its last row clear of it.
+@media (width < 48rem) {
+  main:has(.mail-layout) [data-tm-fab] {
+    inset-block-end: calc(var(--tm-space-lg) + var(--tm-control-h) + var(--tm-space-sm));
+  }
+
+  .message-list-scroll {
+    padding-block-end: calc(var(--tm-control-h) * 1.4 + 2 * var(--tm-space-lg));
+  }
 }

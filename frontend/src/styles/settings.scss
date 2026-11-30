@@ -1,8 +1,39 @@
 // Settings page (settings/index.html).
 
-// temper's data-tm-layout="center" keeps at least md side padding; match the sm page padding of the other
-// pages so the nav toggle sits in the same place on phones.
+// The column at the card's start (not centred in it), as wide as its measure. temper's layouts keep at least md side
+// padding; sm matches the other pages, so the nav toggle sits in the same place on phones.
 .settings {
   max-inline-size: calc(var(--tm-measure) + 2 * var(--tm-space-sm));
   padding-inline: var(--tm-space-sm);
+}
+
+// The calendar accounts: rows on rules inside the page's card, not cards of their own. Wide screens hang each row's
+// reorder handle outside the column's edge, so the accounts line up with the headings above them.
+.settings-account {
+  padding: var(--tm-space-md) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.settings .alloy-sortable li + li {
+  border-block-start: 1px solid var(--tm-border);
+}
+
+@media (width >= 48rem) {
+  .settings .alloy-sortable li > .al-handle {
+    position: absolute;
+    inset-block-start: var(--tm-space-md);
+    inset-inline-end: 100%;
+  }
+
+  .settings {
+    padding-inline-start: var(--tm-space-xl);
+  }
+}
+
+// The address books: the size of the calendars' labels above them.
+.settings-addressbooks {
+  font-size: var(--tm-control-font);
 }
