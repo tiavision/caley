@@ -433,7 +433,7 @@ pub(super) async fn seed_messages(
             days_ago: 0,
             flags: r#"[]"#,
             body_text: "Hi,\n\nOur bank details have changed. Please confirm the new account on portal.acme.example before paying invoice #2405 today, or the payment will bounce:\n\nhttps://acrne-payments.example/confirm\n\nIf the link does not open, sign in at https://bank.example@evil.example/\n\nThe updated invoice is attached.\n\nThanks,\nAlice",
-            body_html: r##"<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#222"><p>Hi,</p><p>Our bank details have changed. Please confirm the new account on <a href="https://acrne-payments.example/confirm">portal.acme.example</a> before paying invoice #2405 today, or the payment will bounce.</p><p>If the link does not open, sign in at <a href="https://bank.example@evil.example/">https://bank.example/login</a>.</p><p>The updated invoice is attached.</p><p>Thanks,<br>Alice</p></div>"##,
+            body_html: r##"<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#222"><p>Hi,</p><p>Our bank details have changed. Please confirm the new account on <a href="https://acrne-payments.example/confirm">https://portal.acme.example</a> before paying invoice #2405 today, or the payment will bounce.</p><p>If the link does not open, sign in at <a href="https://bank.example@evil.example/">https://bank.example/login</a>.</p><p>The updated invoice is attached.</p><p>Thanks,<br>Alice</p></div>"##,
             headers: concat!(
                 "Authentication-Results: mx.work.example;\r\n",
                 "\tspf=pass smtp.mailfrom=acrne.example;\r\n",
@@ -682,7 +682,8 @@ pub(super) async fn seed_messages(
         .bind(m.message_id)
         .bind(m.thread_id)
         .bind(m.from_addr)
-        .bind(m.to_addrs)
+        // recipients are kept as a JSON array of display strings, as the sync writes them
+        .bind(serde_json::to_string(&[m.to_addrs]).unwrap_or_default())
         .bind(m.subject)
         .bind(sent_at)
         .bind(m.flags)
