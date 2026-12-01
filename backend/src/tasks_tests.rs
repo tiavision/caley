@@ -121,6 +121,7 @@ async fn list(state: &AppState, smart: Option<SmartList>, list: Option<String>) 
                 list,
                 smart,
                 completed: None,
+                mid: None,
                 tz: Some(chrono_tz::UTC),
             }),
         )
@@ -417,6 +418,7 @@ async fn smart_lists() {
                 list: Some(key),
                 smart: None,
                 completed: Some(true),
+                mid: None,
                 tz: None,
             }),
         )
@@ -434,6 +436,7 @@ async fn smart_lists() {
             list: Some("someone|/tasks/".into()),
             smart: None,
             completed: None,
+            mid: None,
             tz: None,
         }),
     )
@@ -968,4 +971,158 @@ fn sent_times_keep_the_stored_zone() {
         ..TaskEdit::default()
     };
     assert_eq!(in_stored_zones(&other, &raw, berlin).due, other.due);
+}
+
+// ── tasks from mail ───────────────────────────────────────────────────────────
+
+async fn by_mid(state: &AppState, mid: &str) -> Value {
+    json(
+        list_tasks(
+            State(state.clone()),
+            user(),
+            Query(TasksQuery {
+                list: None,
+                smart: None,
+                completed: None,
+                mid: Some(mid.into()),
+                tz: Some(chrono_tz::UTC),
+            }),
+        )
+        .await,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn tasks_from_a_mail_and_the_from_mail_list() {
+    let (state, account) = demo_state().await;
+    put(
+        &state,
+        &account,
+        "a",
+        &[
+            "SUMMARY:Answer Bob",
+            "URL:https://caley.example/de/mail/?mid=bob%40example.org",
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "b",
+        &[
+            "SUMMARY:Pay invoice",
+            "STATUS:COMPLETED",
+            "COMPLETED:20261130T100000Z",
+            "URL:http://localhost:3000/mail/?mid=%3Cbob%40example.org%3E",
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "c",
+        &[
+            "SUMMARY:Elsewhere",
+            "URL:https://example.org/mail/x?mid=bob",
+        ],
+    )
+    .await;
+    put(&state, &account, "d", &["SUMMARY:Plain"]).await;
+
+    // the mail's tasks, open and done, with or without <>
+    for mid in ["bob@example.org", "<bob@example.org>"] {
+        let tasks = by_mid(&state, mid).await;
+        assert_eq!(summaries(&tasks), ["Answer Bob", "Pay invoice"]);
+        assert_eq!(tasks[0]["mail_mid"], "bob@example.org");
+        assert_eq!(
+            tasks[0]["url"],
+            "https://caley.example/de/mail/?mid=bob%40example.org"
+        );
+    }
+    assert!(
+        by_mid(&state, "other@x")
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // From mail: the open ones with a mail link
+    let mail = list(&state, Some(SmartList::Mail), None).await;
+    assert_eq!(summaries(&mail), ["Answer Bob"]);
+    let plain = list(&state, None, None).await;
+    let c = plain
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["summary"] == "Elsewhere")
+        .unwrap();
+    assert_eq!(c["mail_mid"], Value::Null);
+    assert_eq!(c["url"], "https://example.org/mail/x?mid=bob");
+
+    // mid with list or smart is a 400
+    let resp = list_tasks(
+        State(state.clone()),
+        user(),
+        Query(TasksQuery {
+            list: None,
+            smart: Some(SmartList::Mail),
+            completed: None,
+            mid: Some("bob@example.org".into()),
+            tz: None,
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_task_made_from_a_mail_keeps_its_link() {
+    let (state, account) = demo_state().await;
+    let url = "https://caley.example/mail/?mid=x%40y.example";
+    let task = json(
+        save(
+            &state,
+            serde_json::json!({
+                "account_id": account, "calendar_href": LIST, "summary": "From mail",
+                "description": "From: Bob <bob@y.example>", "url": url,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["url"], url);
+    assert_eq!(task["mail_mid"], "x@y.example");
+    let row = db::task_db::get_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        task["href"].as_str().unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(row.raw_ical.contains(&format!("URL:{url}\r\n")));
+
+    // removed with null
+    let changed = json(
+        save(
+            &state,
+            serde_json::json!({ "account_id": account, "href": task["href"], "url": null }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(changed["url"], Value::Null);
+    assert_eq!(changed["mail_mid"], Value::Null);
+
+    // only http(s)
+    for bad in ["javascript:alert(1)", "not a url"] {
+        let resp = save(
+            &state,
+            serde_json::json!({ "account_id": account, "href": task["href"], "url": bad }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
 }

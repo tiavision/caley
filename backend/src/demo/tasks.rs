@@ -49,7 +49,14 @@ fn date(d: NaiveDate) -> String {
     d.format("%Y%m%d").to_string()
 }
 
-fn tasks(today: NaiveDate) -> Vec<TaskSeed> {
+/// The URL of a task made from the demo mail with this Message-ID (`src/demo/email.rs`), as the reader writes it.
+fn mail_link(origin: &str, mid: &str) -> String {
+    let mid = mid.trim_start_matches('<').trim_end_matches('>');
+    let mid: String = url::form_urlencoded::byte_serialize(mid.as_bytes()).collect();
+    format!("URL:{}/mail/?mid={mid}", origin.trim_end_matches('/'))
+}
+
+fn tasks(today: NaiveDate, origin: &str) -> Vec<TaskSeed> {
     let day = |n: i64| today + TimeDelta::days(n);
     let stamp = |d: NaiveDate, hms: &str| format!("{}T{hms}Z", date(d));
     let next_friday = day((4 - today.weekday().num_days_from_monday() as i64).rem_euclid(7));
@@ -154,6 +161,35 @@ fn tasks(today: NaiveDate) -> Vec<TaskSeed> {
                 s("X-APPLE-SORT-ORDER:8192"),
             ],
         },
+        // made from mails (INBOX uids 4 and 10 of demo-work)
+        TaskSeed {
+            uid: "demo-task-invoice",
+            list: DEMO_WORK_CAL,
+            lines: vec![
+                s("SUMMARY:Pay invoice #2405"),
+                s(
+                    "DESCRIPTION:From: Accounts <billing@acme.example>\\nSubject: Invoice #2405 — May Services",
+                ),
+                format!("DUE;VALUE=DATE:{}", date(day(4))),
+                s("STATUS:NEEDS-ACTION"),
+                s("X-APPLE-SORT-ORDER:9216"),
+                mail_link(origin, "<invoice-may@work.example>"),
+            ],
+        },
+        TaskSeed {
+            uid: "demo-task-webhooks",
+            list: DEMO_WORK_CAL,
+            lines: vec![
+                s("SUMMARY:Answer James about webhook signatures"),
+                s(
+                    "DESCRIPTION:From: James Wilson <james.wilson@citybank.example>\\nSubject: Integration question — webhook signatures",
+                ),
+                s("PRIORITY:5"),
+                s("STATUS:NEEDS-ACTION"),
+                s("X-APPLE-SORT-ORDER:10240"),
+                mail_link(origin, "<customer-inquiry@work.example>"),
+            ],
+        },
         // ── Home ──
         TaskSeed {
             uid: "demo-task-groceries",
@@ -243,11 +279,11 @@ fn tasks(today: NaiveDate) -> Vec<TaskSeed> {
     ]
 }
 
-pub(super) async fn seed_tasks(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_tasks(pool: &SqlitePool, origin: &str) -> anyhow::Result<()> {
     let now = Utc::now();
     let today = now.date_naive();
     let created = now.format("%Y%m%dT%H%M%SZ").to_string();
-    for t in tasks(today) {
+    for t in tasks(today, origin) {
         let href = format!("{}/{}.ics", t.list.trim_end_matches('/'), t.uid);
         let exists: Option<i64> =
             sqlx::query_scalar("SELECT 1 FROM cached_tasks WHERE account_id = ? AND href = ?")
@@ -285,7 +321,7 @@ mod tests {
     #[test]
     fn every_seed_is_a_task() {
         let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        for t in tasks(today) {
+        for t in tasks(today, "http://localhost:3000") {
             let raw = format!(
                 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:{}\r\n{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
                 t.uid,
@@ -295,5 +331,20 @@ mod tests {
             assert_eq!(task.uid, t.uid);
             assert!(!task.summary.is_empty(), "{}", t.uid);
         }
+        let linked: Vec<_> = tasks(today, "http://localhost:3000/")
+            .into_iter()
+            .filter_map(|t| {
+                t.lines
+                    .iter()
+                    .find_map(|l| l.strip_prefix("URL:").map(str::to_owned))
+            })
+            .collect();
+        assert_eq!(
+            linked,
+            [
+                "http://localhost:3000/mail/?mid=invoice-may%40work.example",
+                "http://localhost:3000/mail/?mid=customer-inquiry%40work.example",
+            ]
+        );
     }
 }

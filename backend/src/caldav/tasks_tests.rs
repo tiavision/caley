@@ -395,8 +395,10 @@ fn every_field_written_and_read_back() {
         rrule: Some(Some("RRULE:FREQ=WEEKLY;COUNT=5".into())),
         hide_subtasks: Some(false),
         status: None,
+        url: Some(Some("https://example.org/x".into())),
     };
     let out = apply_edit(&raw, &edit, now()).unwrap();
+    assert!(out.contains("URL:https://example.org/x\r\n"));
     assert!(out.contains("DUE;TZID=Europe/Berlin:20261210T170000\r\n"));
     assert!(out.contains("DTSTART:20261209T080000Z\r\n"));
     assert!(out.contains("RELATED-TO;RELTYPE=PARENT:new-parent\r\n"));
@@ -1196,4 +1198,128 @@ fn deep_nesting_and_unclosed_components() {
     .unwrap();
     assert!(out.contains("SUMMARY:inner\r\n"));
     assert_eq!(parse_task(&out).unwrap().summary, "changed");
+}
+
+// ── URL: the link to a task's mail ───────────────────────────────────────────
+
+#[test]
+fn reads_and_writes_the_url_in_place() {
+    let raw = tasks_org();
+    assert_eq!(parse_task(&raw).unwrap().url, None);
+    let long = format!(
+        "https://caley.example/de/mail/?mid={}%40mail.example.org",
+        "a".repeat(80)
+    );
+    let edit = TaskEdit {
+        url: Some(Some(long.clone())),
+        ..TaskEdit::default()
+    };
+    let out = apply_edit(&raw, &edit, now()).unwrap();
+    let (gone, added) = changed(&raw, &out);
+    // only the URL is new (and the stamps, SEQUENCE); folded at 75 octets
+    assert!(
+        added
+            .iter()
+            .any(|l| l.starts_with("URL:https://caley.example/de/mail/"))
+    );
+    assert!(added.iter().any(|l| l.contains("\r\n ")), "{added:?}");
+    assert!(gone.iter().all(|l| l.starts_with("DTSTAMP")
+        || l.starts_with("LAST-MODIFIED")
+        || l.starts_with("SEQUENCE")));
+    assert_eq!(
+        parse_task(&out).unwrap().url.as_deref(),
+        Some(long.as_str())
+    );
+
+    // another URL replaces it; removing it removes the line
+    let other = apply_edit(
+        &out,
+        &TaskEdit {
+            url: Some(Some("https://example.org/x".into())),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert_eq!(other.matches("URL:").count(), 1);
+    assert_eq!(
+        parse_task(&other).unwrap().url.as_deref(),
+        Some("https://example.org/x")
+    );
+    let removed = apply_edit(
+        &other,
+        &TaskEdit {
+            url: Some(None),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert!(!removed.contains("URL:"));
+    assert_eq!(parse_task(&removed).unwrap().url, None);
+}
+
+#[test]
+fn a_new_task_carries_its_url() {
+    let raw = new_task(
+        "u1",
+        &TaskEdit {
+            summary: Some("Answer Bob".into()),
+            url: Some(Some("https://caley.example/mail/?mid=x%40y \r\n".into())),
+            ..TaskEdit::default()
+        },
+        now(),
+    );
+    assert!(raw.contains("URL:https://caley.example/mail/?mid=x%40y\r\n"));
+    assert_eq!(
+        parse_task(&raw).unwrap().url.as_deref(),
+        Some("https://caley.example/mail/?mid=x%40y")
+    );
+}
+
+#[test]
+fn a_url_escaped_as_text_is_read_as_written() {
+    let raw = crlf(&[
+        "BEGIN:VCALENDAR",
+        "BEGIN:VTODO",
+        "UID:u",
+        "SUMMARY:x",
+        "URL:https://example.org/a\\,b",
+        "END:VTODO",
+        "END:VCALENDAR",
+    ]);
+    assert_eq!(
+        parse_task(&raw).unwrap().url.as_deref(),
+        Some("https://example.org/a,b")
+    );
+}
+
+#[test]
+fn mail_mid_reads_caley_mail_links_only() {
+    assert_eq!(
+        mail_mid("https://caley.example/mail/?mid=abc%40example.org").as_deref(),
+        Some("abc@example.org")
+    );
+    // a language prefix, another origin, a port, other parameters
+    assert_eq!(
+        mail_mid("http://localhost:3000/de/mail/?x=1&mid=a%2Bb%40c.d").as_deref(),
+        Some("a+b@c.d")
+    );
+    // angle brackets are not part of it
+    assert_eq!(
+        mail_mid("https://c.example/mail/?mid=%3Cabc%40d%3E").as_deref(),
+        Some("abc@d")
+    );
+    for other in [
+        "https://c.example/mail/?uid=3",
+        "https://c.example/mail/?mid=",
+        "https://c.example/mail/view/?mid=abc",
+        "https://c.example/tasks/?mid=abc",
+        "https://c.example/mailbox/?mid=abc",
+        "mailto:x@y?mid=abc",
+        "ftp://c.example/mail/?mid=abc",
+        "not a url",
+    ] {
+        assert_eq!(mail_mid(other), None, "{other}");
+    }
 }

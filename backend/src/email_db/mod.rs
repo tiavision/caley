@@ -15,13 +15,13 @@ pub use folders_db::{
 pub use messages_db::{
     AttachmentRow, MessageBodyRow, MessageHeader, MessageRow, PageCursor, PageDirection,
     SearchFilters, SearchScope, delete_attachments_by_uids, delete_attachments_for_mailbox,
-    delete_attachments_for_message, delete_message, delete_messages_by_uids, find_trash_mailbox,
-    get_attachment_by_cid, get_attachment_by_filename, get_cached_message_flags, get_cached_uids,
-    get_cached_uids_missing_body, get_cached_uids_sent_before, get_message,
-    get_message_render_body, insert_attachment, list_attachments, list_messages,
-    list_messages_virtual, list_thread_messages, recent_uids, replace_message_addresses,
-    search_messages, set_message_reply_to, suggest_addrs, update_message_body,
-    update_message_flags, upsert_message_header, upsert_message_render_body,
+    delete_attachments_for_message, delete_message, delete_messages_by_uids, find_by_message_id,
+    find_trash_mailbox, get_attachment_by_cid, get_attachment_by_filename,
+    get_cached_message_flags, get_cached_uids, get_cached_uids_missing_body,
+    get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
+    list_attachments, list_messages, list_messages_virtual, list_thread_messages, recent_uids,
+    replace_message_addresses, search_messages, set_message_reply_to, suggest_addrs,
+    update_message_body, update_message_flags, upsert_message_header, upsert_message_render_body,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use super::CalDavAccountId;
-use crate::caldav::tasks::{TaskInfo, TaskStatus, TaskTime, TaskZone, parse_task};
+use crate::caldav::tasks::{TaskInfo, TaskStatus, TaskTime, TaskZone, mail_mid, parse_task};
 
 /// A cached task as stored.
 #[derive(FromRow, Clone, Debug)]
@@ -40,6 +40,10 @@ pub struct TaskRow {
     pub has_alarm: bool,
     pub hide_subtasks: bool,
     pub created_utc: Option<i64>,
+    /// the URL property
+    pub url: Option<String>,
+    /// the Message-ID (without `<>`) of the mail `url` links to (`caldav::tasks::mail_mid`)
+    pub mail_mid: Option<String>,
 }
 
 impl TaskRow {
@@ -67,7 +71,7 @@ impl TaskRow {
 
 const COLUMNS: &str = "account_id, calendar_href, href, uid, etag, raw_ical, summary, description, location, status, \
     priority, percent, due_date, due_time, due_tz, start_date, start_time, start_tz, completed_utc, parent_uid, \
-    sort_order, categories, rrule, has_alarm != 0 AS has_alarm, hide_subtasks != 0 AS hide_subtasks, created_utc";
+    sort_order, categories, rrule, has_alarm != 0 AS has_alarm, hide_subtasks != 0 AS hide_subtasks, created_utc, url, mail_mid";
 
 fn task_time(
     date: &Option<String>,
@@ -147,8 +151,8 @@ async fn write_row(
              (account_id, calendar_href, href, uid, etag, raw_ical, summary, description, location, status,
               priority, percent, due_date, due_time, due_tz, due_utc, start_date, start_time, start_tz, start_utc,
               completed_utc, parent_uid, sort_order, categories, rrule, is_recurring, has_alarm, hide_subtasks,
-              created_utc, last_modified_utc)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              created_utc, last_modified_utc, url, mail_mid)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, calendar_href, href) DO UPDATE SET
              uid = excluded.uid, etag = excluded.etag, raw_ical = excluded.raw_ical, summary = excluded.summary,
              description = excluded.description, location = excluded.location, status = excluded.status,
@@ -159,7 +163,7 @@ async fn write_row(
              parent_uid = excluded.parent_uid, sort_order = excluded.sort_order, categories = excluded.categories,
              rrule = excluded.rrule, is_recurring = excluded.is_recurring, has_alarm = excluded.has_alarm,
              hide_subtasks = excluded.hide_subtasks, created_utc = excluded.created_utc,
-             last_modified_utc = excluded.last_modified_utc",
+             last_modified_utc = excluded.last_modified_utc, url = excluded.url, mail_mid = excluded.mail_mid",
     )
     .bind(account_id)
     .bind(calendar_href)
@@ -191,6 +195,8 @@ async fn write_row(
     .bind(task.hide_subtasks)
     .bind(task.created.map(|c| c.timestamp()))
     .bind(task.last_modified.map(|c| c.timestamp()))
+    .bind(&task.url)
+    .bind(task.url.as_deref().and_then(mail_mid))
     .execute(conn)
     .await?;
     Ok(())

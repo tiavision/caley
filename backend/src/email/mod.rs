@@ -18,6 +18,7 @@ use crate::sse::SseMessage;
 
 pub(crate) mod attachments;
 pub(crate) mod cut;
+pub(crate) mod locate;
 pub(crate) mod messages;
 pub(crate) mod send;
 pub(crate) mod sender;
@@ -1283,4 +1284,5 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(attachments::routes())
         .merge(send::routes())
         .merge(sender::routes())
+        .merge(locate::routes())
 }

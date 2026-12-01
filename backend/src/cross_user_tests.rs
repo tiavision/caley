@@ -488,6 +488,15 @@ fn cases() -> Vec<Case> {
         case("GET", "/api/tasks", Payload::None),
         case("GET", "/api/tasks?smart=today", Payload::None),
         case("GET", "/api/tasks?smart=completed", Payload::None),
+        case("GET", "/api/tasks?smart=mail", Payload::None),
+        // Alice's task links to her mail <1@alice>
+        case("GET", "/api/tasks?mid=1%40alice", Payload::None),
+        case(
+            "GET",
+            "/api/email/locate?mid=%3C1%40alice%3E",
+            Payload::None,
+        ),
+        case("GET", "/api/email/locate?mid=2%40alice", Payload::None),
         case(
             "GET",
             format!("/api/tasks?list={A_CAL}%7C%2Fcal%2F&completed=true"),
@@ -956,7 +965,7 @@ async fn seed(state: &AppState) {
         "1",
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:{SECRET} task\r\n\
-             DUE;VALUE=DATE:20260105\r\nPRIORITY:1\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+             DUE;VALUE=DATE:20260105\r\nPRIORITY:1\r\nURL:https://caley.example/mail/?mid=1%40alice\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
         ),
     )
     .await

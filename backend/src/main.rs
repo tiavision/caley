@@ -162,7 +162,7 @@ async fn main() -> anyhow::Result<()> {
 
     if args.demo_mode {
         println!("Demo mode: seeding demo database");
-        demo::seed(&db, &encryption_key, &data_dir).await?;
+        demo::seed(&db, &encryption_key, &data_dir, &args.app_base_url).await?;
     }
 
     let sse_broadcaster = Arc::new(sse::SseBroadcaster::new());

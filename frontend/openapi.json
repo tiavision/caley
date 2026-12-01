@@ -1391,6 +1391,57 @@
         }
       }
     },
+    "/email/locate": {
+      "get": {
+        "summary": "The caller's cached message with this Message-ID, in any of the caller's mail accounts; of several copies the one\nnot in Junk or Trash, then the newest.",
+        "operationId": "locate_message",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "query",
+            "description": "the Message-ID, with or without `<>`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageLocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an empty `mid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no message of the caller's has this Message-ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
     "/email/mailbox/unread": {
       "put": {
         "summary": "Sets whether a mailbox's unread messages are counted in `GET /email/unread-counts` (its badge, its account's, the\ntab title, the virtual folders'). Sends `mailboxes_changed` to the user's pages.",
@@ -3477,7 +3528,8 @@
                 "today",
                 "scheduled",
                 "important",
-                "completed"
+                "completed",
+                "mail"
               ]
             }
           },
@@ -3488,6 +3540,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "query",
+            "description": "only the tasks made from the mail of this Message-ID (`mail_mid`; with or without `<>`), open and done\n(`completed` is implied), in every active task list (not with `list` or `smart`)",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -3514,7 +3575,7 @@
             }
           },
           "400": {
-            "description": "`list` and `smart` together",
+            "description": "two of `list`, `smart` and `mid` together",
             "content": {
               "application/json": {
                 "schema": {
@@ -5998,6 +6059,27 @@
           }
         }
       },
+      "MessageLocation": {
+        "type": "object",
+        "description": "Where a message is: open it with `/mail/?account_id=&mailbox=&uid=`.",
+        "required": [
+          "account_id",
+          "mailbox",
+          "uid"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "mailbox": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MessageRef": {
         "type": "object",
         "description": "A message: its account, mailbox and UID.",
@@ -6729,7 +6811,9 @@
           "hide_subtasks",
           "color",
           "list_name",
-          "days_late"
+          "days_late",
+          "url",
+          "mail_mid"
         ],
         "properties": {
           "key": {
@@ -6859,6 +6943,20 @@
             "type": "integer",
             "format": "int64",
             "description": "an open task whose date (DUE, else DTSTART) is before the viewer's today: by how many days; else 0"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the URL property (where the task came from: a mail in Caley is `{origin}/mail/?mid=<Message-ID>`)"
+          },
+          "mail_mid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the Message-ID (without `<>`) of the mail `url` links to: a Caley mail link (any origin, with or without a\nlanguage prefix); else null"
           }
         }
       },
@@ -7013,6 +7111,13 @@
                 "type": "null"
               }
             ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the URL property: an http(s) URL (a task made from a mail: `{origin}/mail/?mid=<Message-ID>`); null or empty\nremoves it"
           }
         }
       },

@@ -41,6 +41,8 @@ use crate::sync::SyncTrigger;
 const MAX_COMPLETED: usize = 200;
 /// At most this many days in one `/tasks/days` request.
 const MAX_DAYS: i64 = 366;
+/// The longest URL a task may be given.
+const MAX_URL: usize = 4096;
 /// The colour of a list without one (as the calendars').
 const NEUTRAL_COLOR: &str = "var(--tm-text-muted)";
 
@@ -157,6 +159,13 @@ pub struct Task {
     pub list_name: String,
     /// an open task whose date (DUE, else DTSTART) is before the viewer's today: by how many days; else 0
     pub days_late: i64,
+    /// the URL property (where the task came from: a mail in Caley is `{origin}/mail/?mid=<Message-ID>`)
+    #[schema(required)]
+    pub url: Option<String>,
+    /// the Message-ID (without `<>`) of the mail `url` links to: a Caley mail link (any origin, with or without a
+    /// language prefix); else null
+    #[schema(required)]
+    pub mail_mid: Option<String>,
 }
 
 /// A day of `/tasks/days` with its tasks: open ones first (dates before times, then by time), completed ones
@@ -341,6 +350,8 @@ fn task_json(row: &TaskRow, list: Option<&ListInfo>, viewer: Viewer) -> Task {
         color: list.map_or(NEUTRAL_COLOR.to_owned(), |l| l.color.clone()),
         list_name: list.map(|l| l.name.clone()).unwrap_or_default(),
         days_late,
+        url: row.url.clone(),
+        mail_mid: row.mail_mid.clone(),
     }
 }
 
@@ -402,6 +413,13 @@ async fn visible_tasks(
     Ok((rows, lists))
 }
 
+/// A Message-ID as a mail link names it: without `<>`.
+pub(crate) fn bare_message_id(mid: &str) -> String {
+    let mid = mid.trim();
+    let mid = mid.strip_prefix('<').unwrap_or(mid);
+    mid.strip_suffix('>').unwrap_or(mid).trim().to_owned()
+}
+
 fn list_of<'a>(lists: &'a HashMap<ListKey, ListInfo>, row: &TaskRow) -> Option<&'a ListInfo> {
     lists.get(&(row.account_id.clone(), row.calendar_href.clone()))
 }
@@ -431,6 +449,8 @@ pub enum SmartList {
     Important,
     /// completed tasks, the latest first, at most 200
     Completed,
+    /// open tasks made from a mail (`mail_mid`)
+    Mail,
 }
 
 impl std::str::FromStr for SmartList {
@@ -441,9 +461,10 @@ impl std::str::FromStr for SmartList {
             "scheduled" => SmartList::Scheduled,
             "important" => SmartList::Important,
             "completed" => SmartList::Completed,
+            "mail" => SmartList::Mail,
             _ => {
                 return Err(format!(
-                    "invalid smart list `{s}` (today, scheduled, important or completed)"
+                    "invalid smart list `{s}` (today, scheduled, important, mail or completed)"
                 ));
             }
         })
@@ -463,6 +484,10 @@ pub(crate) struct TasksQuery {
     /// `true`: also the completed and cancelled tasks, after the open ones, the latest first (not for `smart`)
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     completed: Option<bool>,
+    /// only the tasks made from the mail of this Message-ID (`mail_mid`; with or without `<>`), open and done
+    /// (`completed` is implied), in every active task list (not with `list` or `smart`)
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    mid: Option<String>,
     /// the viewer's IANA timezone (default, also for an unknown one: UTC)
     #[serde(default, deserialize_with = "crate::calendar::viewer_tz")]
     #[param(value_type = Option<String>)]
@@ -511,7 +536,7 @@ fn by_completion(a: &TaskRow, b: &TaskRow) -> std::cmp::Ordering {
     params(TasksQuery),
     responses(
         (status = 200, body = Vec<Task>),
-        (status = 400, body = ApiError, description = "`list` and `smart` together"),
+        (status = 400, body = ApiError, description = "two of `list`, `smart` and `mid` together"),
         (status = 404, body = ApiError, description = "`list` is none of the caller's task lists")
     )
 )]
@@ -522,12 +547,20 @@ pub async fn list_tasks(
         list,
         smart,
         completed,
+        mid,
         tz,
     }): Query<TasksQuery>,
 ) -> Response {
-    if list.is_some() && smart.is_some() {
-        return bad_request("`list` and `smart` together");
+    let mid = mid.as_deref().map(bare_message_id);
+    if [list.is_some(), smart.is_some(), mid.is_some()]
+        .iter()
+        .filter(|x| **x)
+        .count()
+        > 1
+    {
+        return bad_request("two of `list`, `smart` and `mid` together");
     }
+    let completed = if mid.is_some() { Some(true) } else { completed };
     let viewer = Viewer::new(tz);
     let (rows, lists) = match visible_tasks(&state, &user.user_id).await {
         Ok(r) => r,
@@ -545,6 +578,9 @@ pub async fn list_tasks(
         .filter(|r| {
             list.as_ref()
                 .is_none_or(|(a, h)| r.account_id == *a && r.calendar_href == *h)
+                && mid
+                    .as_deref()
+                    .is_none_or(|m| r.mail_mid.as_deref() == Some(m))
         })
         .partition(|r| !r.status().is_done());
     let tz = viewer.tz;
@@ -559,6 +595,7 @@ pub async fn list_tasks(
             open.retain(|r| match smart {
                 SmartList::Today => task_date(r, tz).is_some_and(|d| d <= viewer.today),
                 SmartList::Scheduled => task_date(r, tz).is_some(),
+                SmartList::Mail => r.mail_mid.is_some(),
                 _ => (1..=4).contains(&r.priority),
             });
             open.sort_by(|a, b| by_date(a, b, tz));
@@ -946,6 +983,11 @@ pub struct TaskBody {
     /// `completed` completes it (a repeating task moves on to its next occurrence)
     #[serde(default)]
     pub status: Option<TaskStatusJson>,
+    /// the URL property: an http(s) URL (a task made from a mail: `{origin}/mail/?mid=<Message-ID>`); null or empty
+    /// removes it
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub url: Option<Option<String>>,
 }
 
 impl TaskBody {
@@ -974,6 +1016,13 @@ impl TaskBody {
         if self.percent.is_some_and(|p| p > 100) {
             return Err("percent is 0–100".into());
         }
+        let url = text(&self.url);
+        if let Some(Some(u)) = &url
+            && (u.len() > MAX_URL
+                || !url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
+        {
+            return Err("the URL is not an http(s) URL".into());
+        }
         Ok(TaskEdit {
             summary: self.summary.as_ref().map(|s| s.trim().to_owned()),
             description: self.description.clone(),
@@ -988,6 +1037,7 @@ impl TaskBody {
             rrule: text(&self.rrule),
             hide_subtasks: self.hide_subtasks,
             status: self.status.map(Into::into),
+            url,
         })
     }
 }

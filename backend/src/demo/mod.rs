@@ -28,6 +28,7 @@ pub async fn seed(
     pool: &SqlitePool,
     encryption_key: &[u8; 32],
     data_dir: &std::path::Path,
+    app_base_url: &str,
 ) -> anyhow::Result<()> {
     println!("[demo] seeding demo database for user {DEMO_USER_ID}");
     seed_user(pool).await?;
@@ -35,7 +36,7 @@ pub async fn seed(
     calendars::seed_calendars(pool).await?;
     calendars::seed_events(pool).await?;
     tasks::seed_task_lists(pool).await?;
-    tasks::seed_tasks(pool).await?;
+    tasks::seed_tasks(pool, app_base_url).await?;
     contacts::seed_addressbook(pool).await?;
     contacts::seed_contacts(pool).await?;
     email::seed_imap_accounts(pool, encryption_key).await?;

@@ -185,6 +185,8 @@ pub struct TaskInfo {
     pub hide_subtasks: bool,
     pub created: Option<DateTime<Utc>>,
     pub last_modified: Option<DateTime<Utc>>,
+    /// The master's URL (a link to where the task came from, e.g. its mail in Caley).
+    pub url: Option<String>,
 }
 
 /// None = unchanged; Some(None) = remove.
@@ -207,6 +209,8 @@ pub struct TaskEdit {
     pub rrule: Option<Option<String>>,
     pub hide_subtasks: Option<bool>,
     pub status: Option<TaskStatus>,
+    /// The master's URL (a URI: control characters and spaces dropped; empty removes it).
+    pub url: Option<Option<String>>,
 }
 
 // ── Lines ────────────────────────────────────────────────────────────────────
@@ -633,6 +637,16 @@ fn plain_value(s: &str) -> String {
         .to_string()
 }
 
+/// A URI value as read or written: no control characters or whitespace (a URI has none; a TEXT-style `\,` or `\;`
+/// some apps write is read as the character).
+fn url_value(s: &str) -> String {
+    s.replace("\\,", ",")
+        .replace("\\;", ";")
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .collect()
+}
+
 fn time_line(name: &str, t: &TaskTime) -> String {
     let Some(time) = t.time else {
         return format!("{name};VALUE=DATE:{}", t.date.format("%Y%m%d"));
@@ -691,6 +705,7 @@ struct Todo {
     rrule: Option<String>,
     exdates: Vec<RawTime>,
     hide_subtasks: bool,
+    url: Option<String>,
 }
 
 impl Todo {
@@ -716,6 +731,7 @@ impl Todo {
             rrule: None,
             exdates: Vec::new(),
             hide_subtasks: false,
+            url: None,
         };
         let mut related = 0;
         let mut category_count = 0;
@@ -773,6 +789,10 @@ impl Todo {
                     }
                 }
                 "RRULE" if t.rrule.is_none() => t.rrule = Some(v.trim().to_string()),
+                "URL" if t.url.is_none() => {
+                    let url = url_value(v);
+                    t.url = (!url.is_empty()).then_some(url);
+                }
                 "EXDATE" if t.exdates.len() < MAX_EXDATES => {
                     for value in v.split(',').take(MAX_EXDATES - t.exdates.len()) {
                         let one = Prop {
@@ -1008,6 +1028,7 @@ fn info(s: &Series, zones: &Zones, plan: &Plan) -> TaskInfo {
         hide_subtasks: m.hide_subtasks,
         created: m.created,
         last_modified: m.last_modified,
+        url: m.url.clone(),
     };
     let (delta, over) = match plan {
         Plan::Overrides(Current::Open { at, over }) => {
@@ -1407,6 +1428,14 @@ impl<'a> Edit<'a> {
         if let Some(rule) = rule {
             self.set(ord, "RRULE", rule.map(|r| format!("RRULE:{r}")));
         }
+        if let Some(url) = &e.url {
+            let line = url
+                .as_deref()
+                .map(url_value)
+                .filter(|u| !u.is_empty())
+                .map(|u| format!("URL:{u}"));
+            self.set(ord, "URL", line);
+        }
         if let Some(hide) = e.hide_subtasks {
             self.set(
                 ord,
@@ -1524,6 +1553,21 @@ pub fn new_task(uid: &str, edit: &TaskEdit, now: DateTime<Utc>) -> String {
             apply_edit(&skeleton, &without_rule, now)
         })
         .unwrap_or(skeleton)
+}
+
+/// The Message-ID (without `<>`) of the mail a task's URL links to: a Caley mail page link, any origin, with or without
+/// a language prefix (`https://caley.example/de/mail/?mid=abc%40example.org`): an http(s) URL whose path ends in
+/// `/mail/` and has a non-empty `mid` query parameter. None for any other URL.
+pub fn mail_mid(url: &str) -> Option<String> {
+    let url = url::Url::parse(url.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.path().ends_with("/mail/") {
+        return None;
+    }
+    let (_, mid) = url.query_pairs().find(|(k, _)| k == "mid")?;
+    let mid = mid.trim();
+    let mid = mid.strip_prefix('<').unwrap_or(mid);
+    let mid = mid.strip_suffix('>').unwrap_or(mid).trim();
+    (!mid.is_empty() && !mid.chars().any(char::is_control)).then(|| mid.to_owned())
 }
 
 /// A sort value between two neighbours (None = list edge); None when there is no integer gap.
