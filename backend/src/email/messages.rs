@@ -96,6 +96,23 @@ pub struct Message {
     pub is_signed: bool,
     /// GET /email/message only; empty in lists
     pub attachments: Vec<Attachment>,
+    /// what editing a draft needs beyond the rest: for a draft (`\\Draft`, or in a drafts mailbox) in GET
+    /// /email/message; null otherwise and in lists
+    #[schema(required)]
+    pub draft: Option<DraftFields>,
+}
+
+/// A draft's fields that only its source has.
+#[derive(serde::Serialize, ToSchema)]
+pub struct DraftFields {
+    /// the Bcc a draft keeps (a sent message never has one), `Name <addr>` as `to`
+    pub bcc: Vec<String>,
+    /// the message it answers, `<id>`
+    #[schema(required)]
+    pub in_reply_to: Option<String>,
+    /// `<id>` list, space-separated
+    #[schema(required)]
+    pub references: Option<String>,
 }
 
 /// An attachment of a message (GET /email/attachment downloads it).
@@ -287,6 +304,16 @@ pub async fn get_message(
             let mut json =
                 message_to_json_with_attachments(&msg, &attachments, render_body.as_ref());
             let head = load_eml_head(&state.data_dir, account.id(), &q.mailbox, q.uid).await;
+            let is_draft = json.flags.iter().any(|f| f.eq_ignore_ascii_case("\\Draft"))
+                || email_db::mailbox_kind(&q.mailbox) == "drafts";
+            if let (true, Some(head)) = (is_draft, head.as_deref()) {
+                let f = imap_client::draft_fields(head);
+                json.draft = Some(DraftFields {
+                    bcc: f.bcc,
+                    in_reply_to: f.in_reply_to,
+                    references: f.references,
+                });
+            }
             let sender = head.as_deref().and_then(imap_client::single_sender_mailbox);
             if let (Some(head), Some((address, name))) = (head.as_deref(), sender) {
                 json.sender = super::sender::sender_facts(
@@ -608,6 +635,24 @@ enum Change {
     },
     /// to the account's trash; deleted outright in a trash mailbox or without one
     Delete,
+    /// reported as spam (`$Junk`, to the junk mailbox) or as not spam (`$NotJunk`, to the inbox): the keywords RFC 5788
+    /// registers for this, which servers' spam filters learn from, as from the move itself
+    Report {
+        spam: bool,
+        dest: String,
+    },
+}
+
+impl Change {
+    /// The keywords a report sets and the one it clears.
+    fn report_keywords(spam: bool) -> ([String; 1], [String; 1]) {
+        let (junk, not_junk) = ("$Junk".to_owned(), "$NotJunk".to_owned());
+        if spam {
+            ([junk], [not_junk])
+        } else {
+            ([not_junk], [junk])
+        }
+    }
 }
 
 /// The messages' accounts, each looked up once, with the indices of its messages. The messages of an account that
@@ -714,6 +759,19 @@ async fn apply(
                             imap_client::move_message_on_server(&mut session, m.uid, dest).await
                         }
                         Change::Delete => imap_client::delete_on_server(&mut session, m.uid).await,
+                        Change::Report { spam, dest } => {
+                            let (set, clear) = Change::report_keywords(*spam);
+                            // a server that keeps no keywords still learns from the move
+                            for (flags, on) in [(&set, true), (&clear, false)] {
+                                let flags: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
+                                if let Err(e) =
+                                    imap_client::set_flags(&mut session, m.uid, &flags, on).await
+                                {
+                                    eprintln!("[email] keywords of {} {}: {e}", m.mailbox, m.uid);
+                                }
+                            }
+                            imap_client::move_message_on_server(&mut session, m.uid, dest).await
+                        }
                     };
                     if let Err(e) = result {
                         eprintln!("[email] change of {} {}: {e}", m.mailbox, m.uid);
@@ -731,7 +789,7 @@ async fn apply(
             Change::Flags { flags, set } => {
                 cache_flags(state, user_id, account.id(), m, &flags, set).await
             }
-            Change::Move { dest } => {
+            Change::Move { dest } | Change::Report { dest, .. } => {
                 cache_remove(state, user_id, account.id(), m).await;
                 if !refetch.contains(&dest) {
                     refetch.push(dest);
@@ -766,15 +824,37 @@ async fn apply_on_jmap(
             return;
         }
     };
+    let keywords: Vec<([String; 1], [String; 1])> = changes
+        .iter()
+        .map(|(_, c)| match c {
+            Change::Report { spam, .. } => Change::report_keywords(*spam),
+            _ => Default::default(),
+        })
+        .collect();
+    // a report is its keywords and the move, one patch of the email (apply_changes merges them)
     let ops: Vec<(&str, u32, jmap::ops::Change)> = changes
         .iter()
-        .map(|(m, c)| {
-            let op = match c {
-                Change::Flags { flags, set } => jmap::ops::Change::Flags { flags, set: *set },
-                Change::Move { dest } => jmap::ops::Change::Move { dest },
-                Change::Delete => jmap::ops::Change::Delete,
+        .zip(&keywords)
+        .flat_map(|((m, c), (set, clear))| {
+            let ops = match c {
+                Change::Flags { flags, set } => {
+                    vec![jmap::ops::Change::Flags { flags, set: *set }]
+                }
+                Change::Move { dest } => vec![jmap::ops::Change::Move { dest }],
+                Change::Delete => vec![jmap::ops::Change::Delete],
+                Change::Report { dest, .. } => vec![
+                    jmap::ops::Change::Flags {
+                        flags: set,
+                        set: true,
+                    },
+                    jmap::ops::Change::Flags {
+                        flags: clear,
+                        set: false,
+                    },
+                    jmap::ops::Change::Move { dest },
+                ],
             };
-            (m.mailbox.as_str(), m.uid, op)
+            ops.into_iter().map(|op| (m.mailbox.as_str(), m.uid, op))
         })
         .collect();
     match jmap::ops::apply_changes(&client, &state.db, &account.account_id, &ops).await {
@@ -788,7 +868,7 @@ async fn apply_on_jmap(
     // the moved messages' UIDs in their destinations come with the account's next sync
     if changes
         .iter()
-        .any(|(_, c)| matches!(c, Change::Move { .. }))
+        .any(|(_, c)| matches!(c, Change::Move { .. } | Change::Report { .. }))
     {
         state.email_sync_manager.trigger(
             &account.account_id,
@@ -857,6 +937,24 @@ async fn cache_remove(
             mailbox: m.mailbox,
         },
     );
+}
+
+/// Drops messages of a mailbox from the cache (as `cache_remove`): those the server no longer has.
+pub(super) async fn remove_cached(
+    state: &AppState,
+    user_id: &str,
+    account: email_db::MailAccountId<'_>,
+    mailbox: &str,
+    uids: &[u32],
+) {
+    for &uid in uids {
+        let m = MessageRef {
+            account_id: account.as_str().to_owned(),
+            mailbox: mailbox.to_owned(),
+            uid,
+        };
+        cache_remove(state, user_id, account, m).await;
+    }
 }
 
 /// Runs one change per message, grouped by account; the messages whose account is unknown failed.
@@ -1099,6 +1197,101 @@ pub async fn bulk_delete(
     Json(apply_bulk(&state, &user.user_id, items).await)
 }
 
+/// Reports several messages as spam or as not spam.
+#[derive(Deserialize, ToSchema)]
+pub struct ReportSpamBody {
+    pub messages: Vec<MessageRef>,
+    /// true: spam (to the account's junk mailbox, `$Junk`); false: not spam (to the inbox, `$NotJunk`)
+    pub spam: bool,
+}
+
+/// Reports messages as spam (moved to their account's junk mailbox, keyword `$Junk` set and `$NotJunk` cleared) or as
+/// not spam (moved to the inbox, the other way round), which teaches the server's spam filter. A message already
+/// there gets the keywords alone. `failed`: the messages whose account does not exist or has no junk mailbox.
+/// `email_removed` and `emails_refetch` (of the destination) report the moves.
+#[utoipa::path(
+    post,
+    path = "/email/messages/spam",
+    request_body = ReportSpamBody,
+    responses((status = 200, body = BulkResult))
+)]
+pub async fn report_spam(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<ReportSpamBody>,
+) -> impl IntoResponse {
+    let mut failed = Vec::new();
+    let refs: Vec<&MessageRef> = body.messages.iter().collect();
+    let groups = accounts_of(&state, &user.user_id, &refs, &mut failed).await;
+    let mut items: Vec<Option<MessageRef>> = body.messages.into_iter().map(Some).collect();
+    for (account, idx) in groups {
+        let messages: Vec<MessageRef> = idx.iter().filter_map(|&i| items[i].take()).collect();
+        let Some(dest) = report_destination(&state, &account, body.spam).await else {
+            failed.extend(messages);
+            continue;
+        };
+        let changes = messages
+            .into_iter()
+            .map(|m| {
+                if m.mailbox == dest {
+                    let (set, clear) = Change::report_keywords(body.spam);
+                    vec![
+                        (
+                            m.clone(),
+                            Change::Flags {
+                                flags: set.to_vec(),
+                                set: true,
+                            },
+                        ),
+                        (
+                            m,
+                            Change::Flags {
+                                flags: clear.to_vec(),
+                                set: false,
+                            },
+                        ),
+                    ]
+                } else {
+                    let change = Change::Report {
+                        spam: body.spam,
+                        dest: dest.clone(),
+                    };
+                    vec![(m, change)]
+                }
+            })
+            .flatten()
+            .collect();
+        apply(&state, &user.user_id, &account, changes).await;
+    }
+    Json(BulkResult { failed })
+}
+
+/// Where a report moves an account's messages: its junk mailbox (JMAP: the `junk` role) for spam, its inbox for not
+/// spam. `None` when it has no junk mailbox.
+async fn report_destination(
+    state: &AppState,
+    account: &email_db::ImapAccountRow,
+    spam: bool,
+) -> Option<String> {
+    let kind = if spam { "junk" } else { "inbox" };
+    let found = if account.is_jmap() {
+        jmap_db::jmap_mailbox_by_role(&state.db, &account.account_id, kind)
+            .await
+            .map(|m| m.map(|(_, name)| name))
+    } else {
+        email_db::find_mailbox_of_kind(&state.db, account.id(), kind).await
+    };
+    match found {
+        Ok(Some(name)) => Some(name),
+        Ok(None) if !spam => Some("INBOX".to_owned()),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("[email] report destination: {e}");
+            None
+        }
+    }
+}
+
 /// Deletes the messages of a trash mailbox put there more than `days` ago.
 #[derive(Deserialize, ToSchema)]
 pub struct EmptyTrashBody {
@@ -1233,14 +1426,7 @@ pub async fn empty_trash(
 }
 
 fn is_trash_mailbox_name(mailbox: &str) -> bool {
-    let mailbox_leaf = mailbox
-        .rsplit(|c| c == '/' || c == '.')
-        .next()
-        .unwrap_or(mailbox)
-        .to_ascii_lowercase();
-    mailbox_leaf.contains("trash")
-        || mailbox_leaf.contains("deleted")
-        || mailbox_leaf.contains("bin")
+    email_db::mailbox_kind(mailbox) == "trash"
 }
 
 fn imap_savedbefore_date(days: i64) -> String {
@@ -1528,6 +1714,7 @@ pub(super) fn message_to_json_with_attachments(
                 content_id: a.content_id.clone(),
             })
             .collect(),
+        draft: None,
         flags,
     }
 }
@@ -1559,6 +1746,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(bulk_flags))
         .routes(routes!(bulk_move))
         .routes(routes!(bulk_delete))
+        .routes(routes!(report_spam))
         .routes(routes!(empty_trash))
         .routes(routes!(search))
         .routes(routes!(suggest_addrs))

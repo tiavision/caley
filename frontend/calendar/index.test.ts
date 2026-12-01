@@ -39,7 +39,7 @@ const grid = (month: string) => ({
 beforeEach(() => configure({ confirm: () => true, urlSchemes: ['geo:'] }));
 afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
-async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
+async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), url?: string) {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
@@ -63,7 +63,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
   };
   const r = await render(page, { ...app,
-    messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream },
+    messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream }, url,
   });
   await r.settle();
   return { ...r, requests, stream, storage };
@@ -387,6 +387,48 @@ test('a removed event closes its detail; server changes reload the week', async 
   expect(requests.calls.slice(before).some((c) => c.path === '/api/events')).toBe(true);
 });
 
+test('the open event is in the URL: Back closes its detail, a reload opens it again, closing it clears the URL', async () => {
+  const { root, flush, settle, url, history, back } = await show();
+  root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
+  await flush();
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(detail.open).toBe(true);
+  const param = new URL(url()).searchParams.get('event');
+  expect(param).toBe('2026-11-11|acc|/cal/work/|l1|2026-11-11');
+  expect(history()).toHaveLength(2);
+  await back();
+  await settle();
+  expect(detail.open).toBe(false);
+
+  // a reload of that URL: the event's day is asked for and its detail opens
+  const again = await show({}, memoryStorage(), `/calendar/?event=${encodeURIComponent(param!)}`);
+  const reopened = again.root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(again.requests.calls.some((c) => c.path === '/api/events' && /start=2026-11-11&end=2026-11-11&/.test(c.url))).toBe(true);
+  expect(reopened.open).toBe(true);
+  expect(reopened.querySelector('h2')!.textContent).toBe('Lunch');
+  // closed (no entry of this page before it to go back to): the parameter goes, in this entry
+  reopened.close();
+  await again.settle();
+  expect(new URL(again.url()).searchParams.has('event')).toBe(false);
+  expect(again.history()).toHaveLength(1);
+});
+
+test('a reload with the day list and an event in the URL opens both; closing the event keeps the day', async () => {
+  const param = '2026-11-11|acc|/cal/work/|l1|2026-11-11';
+  const { root, settle, url, requests } = await show({}, memoryStorage(), `/calendar/?day=2026-11-11&event=${encodeURIComponent(param)}`);
+  const day = root.querySelector<HTMLDialogElement>('#day-events')!, detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(day.open).toBe(true);
+  expect(detail.open).toBe(true);
+  expect([...day.querySelectorAll('[data-tm-list] button span')].map((s) => s.textContent)).toEqual(['Lunch']);
+  expect(requests.calls.some((c) => c.path === '/api/events' && /start=2026-11-11&end=2026-11-11&/.test(c.url))).toBe(true);
+  // closed by the user (no entry of this page before it): its parameter goes in place, the day list stays
+  detail.close();
+  await settle();
+  expect(day.open).toBe(true);
+  expect(new URL(url()).searchParams.has('event')).toBe(false);
+  expect(new URL(url()).searchParams.get('day')).toBe('2026-11-11');
+});
+
 test('an event from a mail opens its conversation', async () => {
   const email = { account_id: 'm', mailbox: 'INBOX', uid: 7, from: 'Ada <ada@example.com>', subject: 'Invite', sent_at: 1 };
   const msg = (uid: number, message_id: string, parent: string | null, from: string) =>
@@ -575,9 +617,9 @@ test('the month grid lists tasks after the events of each cell, over the grid\'s
   ]);
   expect(root.querySelector('.month-cell[data-date="2026-11-10"] .cal-task.done')).not.toBeNull();
   // the day's list has them too
-  root.querySelector<HTMLElement>('.month-cell[data-date="2026-11-11"]')!.click();
-  root.querySelector<HTMLDialogElement>('#day-events')!.showModal();
+  root.querySelector<HTMLElement>('.month-cell[data-date="2026-11-11"] .cell-dots')!.click(); // the URL's `day`
   await settle();
+  expect(root.querySelector<HTMLDialogElement>('#day-events')!.open).toBe(true);
   expect(rows(root.querySelector('#day-events')!)).toEqual(['Renew badge · 3 days late', expect.stringMatching(/Send report$/)]);
 });
 
@@ -616,6 +658,7 @@ test('a read-only calendar: its chips and task rows are not dragged, its event s
   const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
   expect(detail.open).toBe(true);
   expect(detail.querySelector('.event-edit')).toBeNull();
+  expect(detail.querySelector('.event-delete')).toBeNull();                     // nor Delete, though the page offers it
   expect(detail.querySelector('.read-only-note')!.textContent).toBe('This calendar is read-only.');
   detail.close();
 
@@ -625,4 +668,52 @@ test('a read-only calendar: its chips and task rows are not dragged, its event s
   const options = [...form.querySelectorAll('select option')].map((o) => o.textContent);
   expect(options).toContain('Work');
   expect(options).not.toContain('Partner');
+});
+
+test('the detail deletes an event; a recurring one asks: this occurrence or the whole series', async () => {
+  const gym = event('g1', 'Gym', '2026-11-11T06:30:00', {
+    is_all_day: false, is_recurring: true, recurrence_id: '2026-11-11T06:30:00', recurrence_tz: '', master_dtstart: '2026-11-09T06:30:00',
+    recurrence: { freq: 'DAILY', interval: 1, until: null, count: null, by_day: [], by_month_day: [], by_month: [], by_set_pos: [] },
+  });
+  const { root, settle, flush, requests } = await show({
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-11': [lunch, gym] }, n);
+    },
+    'DELETE /api/event': '',
+  });
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  const open = async (summary: string) => {
+    [...root.querySelectorAll<HTMLElement>('.week .event-trigger')].find((t) => t.textContent!.includes(summary))!.click();
+    await flush();
+    expect(detail.open).toBe(true);
+  };
+  const deletes = () => requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
+
+  // one occurrence
+  await open('Gym');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await flush();
+  const menu = root.querySelector<HTMLElement>('#event-delete-choice')!;
+  expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual([m.event_deleteInstance(), m.event_deleteSeries()]);
+  menu.querySelectorAll<HTMLButtonElement>('button')[0]!.click();
+  await settle();
+  expect(deletes()).toEqual(['/api/event?account_id=acc&uid=g1&calendar_href=%2Fcal%2Fwork%2F&scope=this_instance&original_dtstart=2026-11-11T06%3A30%3A00&tz=']);
+  expect(detail.open).toBe(false);
+
+  // the whole series
+  await open('Gym');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await flush();
+  menu.querySelectorAll<HTMLButtonElement>('button')[1]!.click();
+  await settle();
+  expect(deletes()[1]).toBe('/api/event?account_id=acc&uid=g1&calendar_href=%2Fcal%2Fwork%2F');
+
+  // a single event: no menu
+  await open('Lunch');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await settle();
+  expect(deletes()[2]).toBe('/api/event?account_id=acc&uid=l1&calendar_href=%2Fcal%2Fwork%2F');
+  expect(detail.open).toBe(false);
 });

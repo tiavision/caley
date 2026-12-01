@@ -605,6 +605,43 @@ pub async fn find_trash_mailbox(
     Ok(None)
 }
 
+/// The account's mailbox of a kind (`mailbox_kind`: `junk`, `drafts`, …) by its cached name: a subscribed one first,
+/// then by name.
+pub async fn find_mailbox_of_kind(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+    kind: &str,
+) -> Result<Option<String>> {
+    let rows = sqlx::query(
+        "SELECT name FROM cached_mailboxes WHERE account_id = ? ORDER BY subscribed DESC, name",
+    )
+    .bind(account.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| row.get::<String, _>(0))
+        .find(|name| super::mailbox_kind(name) == kind))
+}
+
+/// The UIDs of a mailbox's cached messages with this Message-ID (bare, as the cache keeps it).
+pub async fn uids_with_message_id(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+    mailbox: &str,
+    message_id: &str,
+) -> Result<Vec<u32>> {
+    let rows = sqlx::query(
+        "SELECT uid FROM cached_messages WHERE account_id = ? AND mailbox = ? AND message_id = ?",
+    )
+    .bind(account.as_str())
+    .bind(mailbox)
+    .bind(message_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(|r| r.get::<i64, _>(0) as u32).collect())
+}
+
 pub async fn delete_attachments_for_message(
     pool: &SqlitePool,
     account_id: &str,

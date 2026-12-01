@@ -11,9 +11,9 @@ use super::{
     require_account_client, require_writable,
 };
 use crate::caldav::{
-    Alarm, Attendee, CalDavClient, Components, PartStat, Precondition, RecurrenceInfo, add_exdate,
-    add_recurrence_override, generate_ical_event, generate_new_uid, is_precondition_failed,
-    update_vcalendar_event,
+    Alarm, Attendee, CalDavClient, Components, PartStat, Precondition, RecurrenceInfo, StartForm,
+    add_exdate, add_recurrence_override, generate_ical_event, generate_new_uid,
+    is_precondition_failed, master_start_form, update_vcalendar_event,
 };
 use crate::db;
 use crate::oidc::{AppState, CurrentUser};
@@ -40,13 +40,18 @@ fn check_event_span(
     if end < start {
         return Err("The event ends before it starts");
     }
-    if !is_all_day && end == start {
-        if let (Some(s), Some(e)) = (start_time, end_time) {
-            // HH:MM compares as text
-            if e < s {
-                return Err("The event ends before it starts");
-            }
-        }
+    // the times as `event_bounds` reads them (HH:MM or HH:MM:SS, unpadded too), not as text ("10:00" < "9:00")
+    let time = |t: &str| {
+        chrono::NaiveTime::parse_from_str(t, "%H:%M")
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%H:%M:%S"))
+            .ok()
+    };
+    if !is_all_day
+        && end == start
+        && let (Some(s), Some(e)) = (start_time.and_then(time), end_time.and_then(time))
+        && e < s
+    {
+        return Err("The event ends before it starts");
     }
     Ok(())
 }
@@ -173,7 +178,8 @@ pub(crate) struct DeleteEventQuery {
     /// the occurrence's original start (`this_instance`)
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     original_dtstart: Option<String>,
-    /// the occurrence's timezone (default `UTC`)
+    /// the occurrence's timezone, used only for an object without its series' master (default `UTC`):
+    /// the EXDATE takes the master's DTSTART form
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     tz: Option<String>,
 }
@@ -342,48 +348,50 @@ pub async fn save_event(
                 return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read event").into_response();
             }
         };
-        let orig_dt = original_dtstart.unwrap_or("");
-        let rid_value = if is_all_day {
-            orig_dt.split('T').next().unwrap_or(orig_dt)
-        } else {
-            orig_dt
-        };
-        let edit = |raw_ical: &str| match update_vcalendar_event(
-            raw_ical,
-            &summary,
-            &description,
-            &location,
-            &date,
-            end_date,
-            start_time,
-            end_time,
-            &tz,
-            is_all_day,
-            Some((rid_value, &original_tz)),
-            None,
-            &alarms,
-            &attendees,
-        ) {
-            Some(updated) => updated,
-            None => {
-                let override_ical = generate_ical_event(
-                    &uid,
-                    &summary,
-                    &description,
-                    &location,
-                    &date,
-                    end_date,
-                    start_time,
-                    end_time,
-                    &tz,
-                    is_all_day,
-                    Some((rid_value, &original_tz)),
-                    None,
-                    &alarms,
-                    &attendees,
-                );
-                let override_vevent = extract_vevent(&override_ical);
-                add_recurrence_override(raw_ical, &override_vevent, rid_value)
+        // the occurrence is named in the form of the master's DTSTART (a floating series' in
+        // floating time), whatever zone the override is saved in; read from the copy the edit
+        // applies to (a fresh one after a 412)
+        let rid_value = original_dtstart.unwrap_or("");
+        let edit = |raw_ical: &str| {
+            let rid_form = master_start_form(raw_ical)
+                .unwrap_or_else(|| StartForm::from_client(rid_value, &original_tz));
+            match update_vcalendar_event(
+                raw_ical,
+                &summary,
+                &description,
+                &location,
+                &date,
+                end_date,
+                start_time,
+                end_time,
+                &tz,
+                is_all_day,
+                Some((rid_value, &rid_form)),
+                None,
+                &alarms,
+                &attendees,
+            ) {
+                Some(updated) => updated,
+                None => {
+                    let override_ical = generate_ical_event(
+                        &uid,
+                        &summary,
+                        &description,
+                        &location,
+                        &date,
+                        end_date,
+                        start_time,
+                        end_time,
+                        &tz,
+                        is_all_day,
+                        Some((rid_value, &rid_form)),
+                        None,
+                        &alarms,
+                        &attendees,
+                    );
+                    let override_vevent = extract_vevent(&override_ical);
+                    add_recurrence_override(raw_ical, &override_vevent, rid_value)
+                }
             }
         };
 
@@ -1110,6 +1118,12 @@ mod span_tests {
             .is_err()
         );
         assert!(check_event_span("2026-12-01", Some("soon"), None, None, true).is_err());
+        // times compare as times, not as text
+        let same_day =
+            |s, e| check_event_span("2026-12-01", Some("2026-12-01"), Some(s), Some(e), false);
+        assert!(same_day("9:00", "10:00").is_ok());
+        assert!(same_day("09:00:00", "10:00").is_ok());
+        assert!(same_day("10:00", "9:30").is_err());
     }
 }
 

@@ -80,7 +80,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
         };
       },
       wipe: () => {}, verify: () => {}, openPart: () => {}, unlock: async () => true, popout: () => {}, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [] }),
-      forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
+      forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },
   };

@@ -452,3 +452,86 @@ async fn logout_ends_the_session_only_with_its_token() {
     assert!(logout(format!("?t={token}"), "cross-site").await);
     assert!(!logout(format!("?t={token}"), "same-origin").await);
 }
+
+async fn cached_uid(state: &AppState, id: &str, mailbox: &str) -> u32 {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT uid FROM cached_messages WHERE account_id = ? AND mailbox = ?",
+    )
+    .bind(id)
+    .bind(mailbox)
+    .fetch_one(&state.db)
+    .await
+    .unwrap() as u32
+}
+
+async fn report(state: &AppState, id: &str, mailbox: &str, uid: u32, spam: bool) -> String {
+    let r = crate::email::messages::report_spam(
+        State(state.clone()),
+        user(),
+        Json(crate::email::messages::ReportSpamBody {
+            messages: vec![crate::email::messages::MessageRef {
+                account_id: id.to_owned(),
+                mailbox: mailbox.to_owned(),
+                uid,
+            }],
+            spam,
+        }),
+    )
+    .await
+    .into_response();
+    let (status, body) = text(r).await;
+    assert_eq!(status, StatusCode::OK);
+    body
+}
+
+#[tokio::test]
+async fn reporting_spam_moves_to_junk_and_sets_the_keywords() {
+    let fake = FakeJmap::start().await;
+    let junk = fake.mailbox_id("junk");
+    let inbox = fake.mailbox_id("inbox");
+    let email = fake.deliver(
+        &[&inbox],
+        &mail("Cheap pills", "a@example.org"),
+        &["$notjunk"],
+    );
+    let (state, id) = synced(&fake).await;
+
+    let uid = cached_uid(&state, &id, "INBOX").await;
+    assert_eq!(
+        report(&state, &id, "INBOX", uid, true).await,
+        r#"{"failed":[]}"#
+    );
+    let e = fake.email(&email).unwrap();
+    assert_eq!(e.mailbox_ids, [junk.clone()].into_iter().collect());
+    assert!(e.keywords.contains("$junk"));
+    assert!(!e.keywords.contains("$notjunk"));
+
+    // not spam: back to the inbox
+    let (account, _) = state.email_sync_manager.load_account(&id).await.unwrap();
+    state
+        .email_sync_manager
+        .jmap_sync(&account, USER, None)
+        .await
+        .unwrap();
+    let uid = cached_uid(&state, &id, "Junk Mail").await;
+    report(&state, &id, "Junk Mail", uid, false).await;
+    let e = fake.email(&email).unwrap();
+    assert_eq!(e.mailbox_ids, [inbox].into_iter().collect());
+    assert!(e.keywords.contains("$notjunk"));
+    assert!(!e.keywords.contains("$junk"));
+}
+
+#[tokio::test]
+async fn reporting_spam_without_a_junk_mailbox_fails_and_changes_nothing() {
+    let fake = FakeJmap::start().await;
+    fake.destroy_mailbox(&fake.mailbox_id("junk"));
+    let inbox = fake.mailbox_id("inbox");
+    let email = fake.deliver(&[&inbox], &mail("Hello", "a@example.org"), &[]);
+    let (state, id) = synced(&fake).await;
+    let uid = cached_uid(&state, &id, "INBOX").await;
+    let body = report(&state, &id, "INBOX", uid, true).await;
+    assert!(body.contains(r#""uid":"#), "{body}");
+    let e = fake.email(&email).unwrap();
+    assert_eq!(e.mailbox_ids, [inbox].into_iter().collect());
+    assert!(e.keywords.is_empty());
+}

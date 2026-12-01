@@ -28,7 +28,7 @@ let confirmAnswer = true;
 beforeEach(() => { confirmAnswer = true; configure({ confirm: () => confirmAnswer, urlSchemes: ['geo:'] }); });
 afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
-async function show(routes: Record<string, RouteResponse> = {}, books = [book('/ab/personal/', 'Personal')]) {
+async function show(routes: Record<string, RouteResponse> = {}, books = [book('/ab/personal/', 'Personal')], url?: string) {
   const calls: Array<[string, unknown[]]> = [];
   const requests = mockRequests({
     'GET /api/user': user,
@@ -42,7 +42,7 @@ async function show(routes: Record<string, RouteResponse> = {}, books = [book('/
     maps: { open: async (...args: unknown[]) => { calls.push(['maps.open', args.slice(0, 2)]); } },
   };
   const r = await render(page, { ...app,
-    messages, requests, actions, helpers, streams: { '/api/events/stream': stream },
+    messages, requests, actions, helpers, streams: { '/api/events/stream': stream }, url,
   });
   await r.settle();
   return { ...r, requests, stream, calls };
@@ -135,6 +135,21 @@ test('the detail dialog shows the contact; an address opens the map', async () =
   await r.settle();
   expect(r.calls).toEqual([['maps.open', ['1 Main St, London, N1, UK', 'https://maps.example/?q={q}']]]);
   expect(dialog.querySelector('button[popovertarget="share-menu"]')).not.toBeNull();
+});
+
+test('the open contact is in the URL: Back closes its detail, a reload opens it again', async () => {
+  const r = await show();
+  const dialog = await openDetail(r, 'Alan Turing');
+  expect(new URL(r.url()).searchParams.get('contact')).toBe('acc|/ab/personal/|2');
+  expect(r.history()).toHaveLength(2);
+  await r.back();
+  await r.settle();
+  expect(dialog.open).toBe(false);
+
+  const again = await show({}, undefined, '/contacts/?contact=' + encodeURIComponent('acc|/ab/personal/|2'));
+  const reopened = again.root.querySelector<HTMLDialogElement>('#contact-detail')!;
+  expect(reopened.open).toBe(true);
+  expect(reopened.querySelector('h2')!.textContent).toBe('Alan Turing');
 });
 
 test('creates a contact: empty rows are left out, then the new contact is shown', async () => {

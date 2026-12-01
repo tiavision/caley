@@ -23,8 +23,8 @@ mod limits_tests;
 mod pin_tests;
 
 pub use generation::{
-    add_exdate, add_recurrence_override, generate_ical_event, generate_new_uid,
-    split_vcalendar_into_events, update_vcalendar_event,
+    StartForm, add_exdate, add_recurrence_override, generate_ical_event, generate_new_uid,
+    master_start_form, split_vcalendar_into_events, update_vcalendar_event,
 };
 pub use parsing::preview_events_from_raw_ical;
 pub(crate) use parsing::{extract_ctag_and_token, extract_hrefs, unescape_ical_text};

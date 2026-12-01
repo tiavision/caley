@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::api::JsonField;
+use crate::api::{ApiError, JsonField};
 
 use crate::email_autodiscover;
 use crate::email_db;
@@ -40,6 +40,9 @@ pub struct SendRawForm {
     /// the message (`message/rfc822`): ASCII only, no Bcc header
     #[schema(value_type = String, format = Binary)]
     raw_mime: Bytes,
+    /// the Message-ID (bare, without `<>`) of the draft this message was written as: once it is sent, the draft's
+    /// copies are deleted from the drafts mailbox
+    draft_message_id: Option<String>,
 }
 
 /// Sends a MIME message the client built (signed, encrypted) through the identity's SMTP server to
@@ -66,8 +69,11 @@ pub async fn send_raw_email(
         envelope_cc,
         envelope_bcc,
         raw_mime,
+        draft_message_id,
     }): TypedMultipart<SendRawForm>,
 ) -> impl IntoResponse {
+    // a draft id no draft could have been saved under names nothing to delete: the message is sent all the same
+    let draft_message_id = draft_message_id.as_deref().and_then(bare_message_id);
     let addresses = |field: Option<JsonField<Vec<String>>>| field.map(|f| f.0).unwrap_or_default();
     let (envelope_to, envelope_cc, envelope_bcc) = (
         addresses(envelope_to),
@@ -75,75 +81,19 @@ pub async fn send_raw_email(
         addresses(envelope_bcc),
     );
 
-    if identity_id.is_empty() || raw_mime.is_empty() {
-        return (StatusCode::BAD_REQUEST, "missing identity_id or raw_mime").into_response();
-    }
-
-    let identity = match email_db::get_identity(&state.db, &identity_id, &user.user_id).await {
-        Ok(Some(identity)) => identity,
-        Ok(None) => return (StatusCode::NOT_FOUND, "identity not found").into_response(),
-        Err(e) => {
-            eprintln!("[email] send_raw identity lookup: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
-        }
+    let Checked {
+        identity,
+        account,
+        smtp_from,
+        parsed,
+    } = match check_message(&state, &user.user_id, &identity_id, &raw_mime).await {
+        Ok(checked) => checked,
+        Err(response) => return response,
     };
-    let account = match email_db::get_account(
-        &state.db,
-        &identity.account_id,
-        &user.user_id,
-        &state.encryption_key,
-    )
-    .await
-    {
-        Ok(Some(account)) => account,
-        Ok(None) => return (StatusCode::NOT_FOUND, "account not found").into_response(),
-        Err(e) => {
-            eprintln!("[email] send_raw account lookup: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
-        }
-    };
-
-    let smtp_from = match normalize_envelope_address(&identity.email) {
-        Ok(Some(address)) => address,
-        Ok(None) | Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "selected identity address requires SMTPUTF8",
-            )
-                .into_response();
-        }
-    };
-
-    let parsed = match mail_parser::MessageParser::default().parse(&raw_mime) {
-        Some(parsed) => parsed,
-        None => return (StatusCode::BAD_REQUEST, "invalid raw mime").into_response(),
-    };
-    if !raw_mime.is_ascii() {
-        return (
-            StatusCode::BAD_REQUEST,
-            "raw MIME contains non-ASCII bytes; use MIME transfer encoding",
-        )
-            .into_response();
-    }
     if parsed.bcc().is_some() {
         return (
             StatusCode::BAD_REQUEST,
             "Bcc header is not permitted in raw MIME",
-        )
-            .into_response();
-    }
-    let from_addresses = parsed.from().map(raw_address_emails).unwrap_or_default();
-    let normalized_from = from_addresses
-        .first()
-        .and_then(|address| normalize_envelope_address(address).ok().flatten());
-    if from_addresses.len() != 1
-        || !normalized_from
-            .as_deref()
-            .is_some_and(|from| from.eq_ignore_ascii_case(&smtp_from))
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            "From does not match selected identity",
         )
             .into_response();
     }
@@ -193,11 +143,14 @@ pub async fn send_raw_email(
             "[demo] send_raw_email suppressed for identity {}",
             identity.email
         );
+        if let Some(id) = &draft_message_id {
+            delete_sent_draft(&state, &user.user_id, &account, id).await;
+        }
         return StatusCode::OK.into_response();
     }
 
     if account.is_jmap() {
-        return send_over_jmap(
+        let response = send_over_jmap(
             &state,
             &user.user_id,
             &account,
@@ -206,6 +159,10 @@ pub async fn send_raw_email(
             raw_mime,
         )
         .await;
+        if let (true, Some(id)) = (response.status().is_success(), &draft_message_id) {
+            delete_sent_draft(&state, &user.user_id, &account, id).await;
+        }
+        return response;
     }
 
     let smtp_host = account.smtp_host.as_deref().unwrap_or(&account.host);
@@ -245,8 +202,367 @@ pub async fn send_raw_email(
         ),
         Err(e) => eprintln!("[email] failed to append sent message: {e}"),
     }
+    if let Some(id) = &draft_message_id {
+        delete_sent_draft(&state, &user.user_id, &account, id).await;
+    }
 
     StatusCode::OK.into_response()
+}
+
+/// What a message to send or keep as a draft was checked for: the identity's and account's, the identity's address
+/// as the envelope sender, the message parsed (From that address alone, ASCII).
+struct Checked<'a> {
+    identity: email_db::EmailIdentityRow,
+    account: email_db::ImapAccountRow,
+    smtp_from: String,
+    parsed: mail_parser::Message<'a>,
+}
+
+async fn check_message<'a>(
+    state: &AppState,
+    user_id: &str,
+    identity_id: &str,
+    raw_mime: &'a [u8],
+) -> Result<Checked<'a>, axum::response::Response> {
+    let bad = |text: &'static str| (StatusCode::BAD_REQUEST, text).into_response();
+    if identity_id.is_empty() || raw_mime.is_empty() {
+        return Err(bad("missing identity_id or raw_mime"));
+    }
+
+    let identity = match email_db::get_identity(&state.db, identity_id, user_id).await {
+        Ok(Some(identity)) => identity,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "identity not found").into_response()),
+        Err(e) => {
+            eprintln!("[email] identity lookup: {e}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response());
+        }
+    };
+    let account = match email_db::get_account(
+        &state.db,
+        &identity.account_id,
+        user_id,
+        &state.encryption_key,
+    )
+    .await
+    {
+        Ok(Some(account)) => account,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "account not found").into_response()),
+        Err(e) => {
+            eprintln!("[email] account lookup: {e}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response());
+        }
+    };
+
+    let smtp_from = match normalize_envelope_address(&identity.email) {
+        Ok(Some(address)) => address,
+        Ok(None) | Err(_) => return Err(bad("selected identity address requires SMTPUTF8")),
+    };
+
+    let parsed = match mail_parser::MessageParser::default().parse(raw_mime) {
+        Some(parsed) => parsed,
+        None => return Err(bad("invalid raw mime")),
+    };
+    if !raw_mime.is_ascii() {
+        return Err(bad(
+            "raw MIME contains non-ASCII bytes; use MIME transfer encoding",
+        ));
+    }
+    let from_addresses = parsed.from().map(raw_address_emails).unwrap_or_default();
+    let normalized_from = from_addresses
+        .first()
+        .and_then(|address| normalize_envelope_address(address).ok().flatten());
+    if from_addresses.len() != 1
+        || !normalized_from
+            .as_deref()
+            .is_some_and(|from| from.eq_ignore_ascii_case(&smtp_from))
+    {
+        return Err(bad("From does not match selected identity"));
+    }
+    Ok(Checked {
+        identity,
+        account,
+        smtp_from,
+        parsed,
+    })
+}
+
+/// A Message-ID as the cache keeps it (without `<>`), when it is one a draft can be found by: printable ASCII without
+/// spaces, quotes or backslashes, at most 250 characters, an `@` in it.
+fn bare_message_id(id: &str) -> Option<String> {
+    let id = id.trim();
+    let id = id.strip_prefix('<').unwrap_or(id);
+    let id = id.strip_suffix('>').unwrap_or(id);
+    let ok = !id.is_empty()
+        && id.len() <= 250
+        && id.contains('@')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\' | b'<' | b'>'));
+    ok.then(|| id.to_owned())
+}
+
+// ── Drafts ───────────────────────────────────────────────────────────────────
+
+/// The multipart form of a draft.
+#[derive(TryFromMultipart, ToSchema)]
+pub struct DraftForm {
+    /// the identity it is written as (must be the draft's only From); the draft goes to that identity's account
+    identity_id: String,
+    /// the draft (`message/rfc822`): ASCII only, with a Message-ID that stays the same across its saves (the earlier
+    /// copies of it are replaced); it may have a Bcc header
+    #[schema(value_type = String, format = Binary)]
+    raw_mime: Bytes,
+}
+
+/// Where a draft was kept.
+#[derive(Serialize, ToSchema)]
+pub struct DraftSaved {
+    /// the drafts mailbox
+    pub mailbox: String,
+    /// the draft's Message-ID (bare)
+    pub message_id: String,
+}
+
+/// Keeps a draft in its account's drafts mailbox (`\\Draft`, read) and deletes its earlier copies there (the messages
+/// with its Message-ID). Sending it with `draft_message_id` deletes it. `email_removed` reports the replaced copies,
+/// the sync of the drafts mailbox the new one.
+#[utoipa::path(
+    post,
+    path = "/email/draft",
+    request_body(content = DraftForm, content_type = "multipart/form-data"),
+    responses(
+        (status = 200, body = DraftSaved),
+        (status = 400, description = "an invalid form or message, or one without a Message-ID (plain text)"),
+        (status = 404, description = "identity or account not found (plain text)"),
+        (status = 409, body = ApiError, description = "`no_drafts_mailbox`: the account has none"),
+        (status = 500, description = "database error"),
+        (status = 502, description = "the IMAP (or JMAP) server refused it (plain text)")
+    )
+)]
+pub async fn save_draft(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    TypedMultipart(DraftForm {
+        identity_id,
+        raw_mime,
+    }): TypedMultipart<DraftForm>,
+) -> impl IntoResponse {
+    let Checked {
+        account, parsed, ..
+    } = match check_message(&state, &user.user_id, &identity_id, &raw_mime).await {
+        Ok(checked) => checked,
+        Err(response) => return response,
+    };
+    let Some(message_id) = parsed.message_id().and_then(bare_message_id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the draft has no usable Message-ID",
+        )
+            .into_response();
+    };
+    let no_drafts = || {
+        (
+            StatusCode::CONFLICT,
+            Json(ApiError::new("no_drafts_mailbox")),
+        )
+            .into_response()
+    };
+
+    let mailbox = if state.demo_mode {
+        match store_demo_draft(&state, &user.user_id, &account, &raw_mime, &message_id).await {
+            Ok(Some(mailbox)) => mailbox,
+            Ok(None) => return no_drafts(),
+            Err(e) => {
+                eprintln!("[demo] storing a draft: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
+            }
+        }
+    } else if account.is_jmap() {
+        let client = match state
+            .email_sync_manager
+            .jmap_client(&account, &user.user_id)
+            .await
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[email] draft JMAP connect: {e}");
+                return (StatusCode::BAD_GATEWAY, format!("Failed to save: {e}")).into_response();
+            }
+        };
+        match crate::jmap::ops::save_draft(
+            &client,
+            &state.db,
+            &account.account_id,
+            raw_mime.to_vec(),
+            &message_id,
+        )
+        .await
+        {
+            Ok(mailbox) => mailbox,
+            Err(e)
+                if e.downcast_ref::<crate::jmap::ops::NoDraftsMailbox>()
+                    .is_some() =>
+            {
+                return no_drafts();
+            }
+            Err(e) => {
+                eprintln!("[email] draft JMAP: {e}");
+                return (StatusCode::BAD_GATEWAY, format!("Failed to save: {e}")).into_response();
+            }
+        }
+    } else {
+        match imap_client::save_draft(
+            &account.host,
+            account.port as u16,
+            &account.username,
+            &account.password,
+            &raw_mime,
+            &message_id,
+        )
+        .await
+        {
+            Ok(Some(change)) => {
+                super::messages::remove_cached(
+                    &state,
+                    &user.user_id,
+                    account.id(),
+                    &change.mailbox,
+                    &change.deleted,
+                )
+                .await;
+                change.mailbox
+            }
+            Ok(None) => return no_drafts(),
+            Err(e) => {
+                eprintln!("[email] draft IMAP: {e}");
+                return (StatusCode::BAD_GATEWAY, format!("Failed to save: {e}")).into_response();
+            }
+        }
+    };
+    if !state.demo_mode {
+        state.email_sync_manager.trigger(
+            &account.account_id,
+            EmailSyncTrigger::Mailbox(mailbox.clone()),
+        );
+    }
+    Json(DraftSaved {
+        mailbox,
+        message_id,
+    })
+    .into_response()
+}
+
+/// Deletes a sent draft's copies from the drafts mailbox; failures are logged (the message was sent).
+async fn delete_sent_draft(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    message_id: &str,
+) {
+    if state.demo_mode {
+        if let Ok(Some(mailbox)) =
+            email_db::find_mailbox_of_kind(&state.db, account.id(), "drafts").await
+        {
+            let uids =
+                email_db::uids_with_message_id(&state.db, account.id(), &mailbox, message_id)
+                    .await
+                    .unwrap_or_default();
+            super::messages::remove_cached(state, user_id, account.id(), &mailbox, &uids).await;
+        }
+        return;
+    }
+    if account.is_jmap() {
+        let result = async {
+            let client = state
+                .email_sync_manager
+                .jmap_client(account, user_id)
+                .await?;
+            crate::jmap::ops::delete_draft(&client, &state.db, &account.account_id, message_id)
+                .await
+        }
+        .await;
+        match result {
+            Ok(Some(mailbox)) => state
+                .email_sync_manager
+                .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox)),
+            Ok(None) => {}
+            Err(e) => eprintln!("[email] deleting a sent draft (JMAP): {e}"),
+        }
+        return;
+    }
+    match imap_client::delete_draft(
+        &account.host,
+        account.port as u16,
+        &account.username,
+        &account.password,
+        message_id,
+    )
+    .await
+    {
+        Ok(Some(change)) => {
+            super::messages::remove_cached(
+                state,
+                user_id,
+                account.id(),
+                &change.mailbox,
+                &change.deleted,
+            )
+            .await
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("[email] deleting a sent draft: {e}"),
+    }
+}
+
+/// Demo mode keeps a draft in the cache alone (no server): a new UID in the drafts mailbox, the earlier copies (its
+/// Message-ID) removed. `None` when the account has no drafts mailbox.
+async fn store_demo_draft(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    raw: &[u8],
+    message_id: &str,
+) -> anyhow::Result<Option<String>> {
+    let Some(mailbox) = email_db::find_mailbox_of_kind(&state.db, account.id(), "drafts").await?
+    else {
+        return Ok(None);
+    };
+    let earlier =
+        email_db::uids_with_message_id(&state.db, account.id(), &mailbox, message_id).await?;
+    let uid = email_db::get_cached_uids(&state.db, &account.account_id, &mailbox)
+        .await?
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(raw.len(), |i| i + 4);
+    let flags = ["\\Seen".to_owned(), "\\Draft".to_owned()];
+    let header =
+        imap_client::header_from_bytes(uid, &raw[..header_end], &flags, Some(raw.len() as i64));
+    let manager = &state.email_sync_manager;
+    manager
+        .store_header(&account.account_id, user_id, &mailbox, &header, false)
+        .await?;
+    let (render, has_attach, attachments) = imap_client::parse_body_bytes(raw)?;
+    manager
+        .store_bodies(
+            &account.account_id,
+            &mailbox,
+            vec![(uid, raw.to_vec(), render, has_attach, attachments)],
+        )
+        .await?;
+    super::messages::remove_cached(state, user_id, account.id(), &mailbox, &earlier).await;
+    state.sse_broadcaster.send(
+        user_id,
+        crate::sse::SseMessage::EmailsRefetch {
+            account_id: account.account_id.clone(),
+            mailbox: mailbox.clone(),
+        },
+    );
+    Ok(Some(mailbox))
 }
 
 /// Sends through a JMAP account (EmailSubmission): the server keeps the copy in its Sent mailbox, which is synced.
@@ -342,12 +658,18 @@ fn raw_address_emails(addresses: mail_parser::AddressList<'_>) -> Vec<String> {
 /// This file's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     let (schemas, paths, send_raw) = routes!(send_raw_email);
+    let (draft_schemas, draft_paths, draft) = routes!(save_draft);
     OpenApiRouter::new()
         .routes(routes!(autodiscover_handler))
         .routes((
             schemas,
             paths,
             send_raw.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
+        ))
+        .routes((
+            draft_schemas,
+            draft_paths,
+            draft.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
         ))
 }
 
@@ -477,6 +799,111 @@ mod tests {
         )
         .await;
         assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    async fn identity(state: &AppState, account: &email_db::ImapAccountRow) -> String {
+        email_db::upsert_identity(
+            &state.db,
+            "draft-identity",
+            account.id(),
+            crate::jmap::api_tests::USER,
+            "User",
+            "user@example.com",
+            true,
+        )
+        .await
+        .unwrap();
+        "draft-identity".to_owned()
+    }
+
+    fn draft(body: &str) -> Bytes {
+        Bytes::from(format!(
+            "From: user@example.com\r\nTo: b@example.org\r\nBcc: c@example.org\r\n\
+             Message-ID: <draft-1@caley.local>\r\nSubject: s\r\n\r\n{body}\r\n"
+        ))
+    }
+
+    async fn save(state: &AppState, identity_id: &str, raw: Bytes) -> axum::response::Response {
+        save_draft(
+            State(state.clone()),
+            crate::jmap::api_tests::user(),
+            TypedMultipart(DraftForm {
+                identity_id: identity_id.to_owned(),
+                raw_mime: raw,
+            }),
+        )
+        .await
+        .into_response()
+    }
+
+    /// The fake's emails in its Drafts mailbox: their bodies' last lines.
+    fn drafts(fake: &crate::jmap::fake::FakeJmap) -> Vec<String> {
+        let drafts = fake.mailbox_id("drafts");
+        let inner = fake.inner.lock().unwrap();
+        inner
+            .emails
+            .values()
+            .filter(|e| e.mailbox_ids.contains(&drafts))
+            .map(|e| {
+                assert!(e.keywords.contains("$draft"));
+                let raw = String::from_utf8_lossy(&inner.blobs[&e.blob_id]).into_owned();
+                raw.trim_end().rsplit("\r\n").next().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_draft_replaces_its_earlier_copy_and_sending_it_deletes_it() {
+        let (fake, state, account) = jmap_account().await;
+        let id = identity(&state, &account).await;
+        assert_eq!(
+            save(&state, &id, draft("first")).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(drafts(&fake), ["first"]);
+        let r = save(&state, &id, draft("second")).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(r.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(r#""message_id":"draft-1@caley.local""#));
+        assert_eq!(drafts(&fake), ["second"]);
+
+        delete_sent_draft(
+            &state,
+            crate::jmap::api_tests::USER,
+            &account,
+            "draft-1@caley.local",
+        )
+        .await;
+        assert!(drafts(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_draft_needs_its_identity_as_from_and_a_message_id() {
+        let (_fake, state, account) = jmap_account().await;
+        let id = identity(&state, &account).await;
+        let other = Bytes::from_static(
+            b"From: x@example.net\r\nMessage-ID: <d@x>\r\nSubject: s\r\n\r\nx\r\n",
+        );
+        assert_eq!(
+            save(&state, &id, other).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        let no_id = Bytes::from_static(b"From: user@example.com\r\nSubject: s\r\n\r\nx\r\n");
+        assert_eq!(
+            save(&state, &id, no_id).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn message_ids_of_drafts() {
+        assert_eq!(bare_message_id("<a@b>").as_deref(), Some("a@b"));
+        assert_eq!(bare_message_id(" a@b ").as_deref(), Some("a@b"));
+        assert_eq!(bare_message_id("no-at"), None);
+        assert_eq!(bare_message_id("a\"b@c"), None);
+        assert_eq!(bare_message_id("a b@c"), None);
     }
 
     #[test]
