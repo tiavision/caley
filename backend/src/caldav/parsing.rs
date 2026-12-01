@@ -1169,24 +1169,48 @@ fn expand_events(
 
         if master.rrule.is_some() || !master.rdates.is_empty() {
             let recurrence = master.rrule.as_ref().map(|r| parse_rrule_info(r));
-            // an occurrence that starts before the window and is still on when it opens is in it too
-            // (a multi-day event): look back by the master's length (whole days, rounded up), and as far as the
-            // original start of an override that is still on when the window opens (one occurrence made longer;
-            // a day more, as its RECURRENCE-ID may be in another zone than the master's wall clock), at most a year; those that end before the window opens are left out below
+            // an occurrence that starts before the window and is still on when it opens is in it too (a
+            // multi-day event): the rule is expanded from the master's length (whole days, rounded up) before
+            // the window; an override still on when the window opens that started further back (one occurrence
+            // made longer, at most a year) is found by expanding the rule around its original start alone (a day
+            // either side: its RECURRENCE-ID may be in another zone than the master's wall clock), so a frequent
+            // rule's occurrences before the window never take the window's share of the occurrence cap. Those
+            // looked back at that end before the window opens are left out below.
             let window_opens = start.and_time(chrono::NaiveTime::MIN);
             let master_days = (master.duration.num_seconds().max(0) as u64).div_ceil(86_400);
-            let override_days = overrides
+            let from = start
+                .checked_sub_days(Days::new(master_days.min(366)))
+                .unwrap_or(start);
+            let year_back = start.checked_sub_days(Days::new(366)).unwrap_or(start);
+            let mut expanded: Vec<NaiveDateTime> = Vec::new();
+            let mut long_overrides: Vec<NaiveDate> = overrides
                 .iter()
                 .filter(|o| {
                     o.dtstart < window_opens && end_of(o.dtstart, o.duration) > window_opens
                 })
-                .filter_map(|o| o.recurrence_id)
-                .map(|rid| (start - rid.date()).num_days().max(0) as u64 + 1)
-                .max()
-                .unwrap_or(0);
-            let lookback = master_days.max(override_days).min(366);
-            let from = start.checked_sub_days(Days::new(lookback)).unwrap_or(start);
-            let expanded = expand_recurring(master, tz, from, end);
+                .filter_map(|o| o.recurrence_id.map(|rid| rid.date()))
+                .filter(|d| *d >= year_back && *d <= from)
+                .collect();
+            long_overrides.sort();
+            long_overrides.dedup();
+            for day in long_overrides {
+                let around = expand_recurring(
+                    master,
+                    tz,
+                    day.pred_opt().unwrap_or(day),
+                    day.succ_opt().unwrap_or(day),
+                );
+                // before `from` only: the main expansion has the rest
+                for dt in around {
+                    if dt.date() < from && !expanded.contains(&dt) {
+                        expanded.push(dt);
+                    }
+                }
+            }
+            expanded.extend(expand_recurring(master, tz, from, end));
+            // each expansion reaches a day further back than asked: an occurrence in both is one
+            expanded.sort();
+            expanded.dedup();
 
             let master_dtstart_str = if master.dtstart_is_date {
                 format_datetime_with_tz(master.dtstart, &ResolvedTz::Floating)
@@ -2364,6 +2388,42 @@ END:VCALENDAR\r\n";
             "{:?}",
             events.iter().map(|e| &e.dtstart).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_long_override_far_back_does_not_take_the_windows_occurrences() {
+        // hourly since January; the occurrence of May 1st, 09:00 runs until November 20th
+        let ical = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:hourly\r\n\
+DTSTART:20260101T000000\r\n\
+DTEND:20260101T001500\r\n\
+RRULE:FREQ=HOURLY\r\n\
+SUMMARY:Ping\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:hourly\r\n\
+RECURRENCE-ID:20260501T090000\r\n\
+DTSTART:20260501T090000\r\n\
+DTEND:20261120T090000\r\n\
+SUMMARY:Long ping\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let start = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let events = parse_and_expand_events(ical, start, end);
+        assert!(events.iter().any(|e| e.summary == "Long ping"));
+        // every hour of the three days, once
+        let pings: Vec<&String> = events
+            .iter()
+            .filter(|e| e.summary == "Ping")
+            .map(|e| &e.dtstart)
+            .collect();
+        assert_eq!(pings.len(), 72, "{:?}", pings.first());
+        assert_eq!(pings[0], "2026-11-16T00:00:00");
     }
 
     #[test]
