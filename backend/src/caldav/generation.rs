@@ -440,6 +440,44 @@ pub(crate) fn event_bounds(
     (fmt(start), fmt(end))
 }
 
+/// Whether a RECURRENCE-ID line (`RECURRENCE-ID;…:value`) names the occurrence that starts at `occurrence` (as
+/// `StartForm::property` takes it: `YYYY-MM-DD`, or its wall clock in the series' zone with any `Z`/offset): the
+/// same day and time of day, whatever form the line has (an override written in another form, an older Caley's
+/// included), or a `Z` value of the same instant as the occurrence's offset gives. A date alone matches a date. Not
+/// the day alone: a series may have several occurrences a day (`BYHOUR=9,17`), each with its own override.
+fn names_occurrence(line: &str, occurrence: &str) -> bool {
+    let Some(value) = line.rsplit(':').next().map(str::trim) else {
+        return false;
+    };
+    let digits = |s: &str| -> String { s.chars().filter(char::is_ascii_digit).collect() };
+    let (occ_date, occ_time) = occurrence.split_once('T').unwrap_or((occurrence, ""));
+    let occ_day = digits(occ_date);
+    let occ_wall: String = digits(occ_time.get(..8).unwrap_or(occ_time))
+        .chars()
+        .chain(std::iter::repeat('0'))
+        .take(6)
+        .collect();
+    let (rid_day, rid_time) = value.split_once(['T', 't']).unwrap_or((value, ""));
+    if digits(rid_day).get(..8) != occ_day.get(..8) && !value.ends_with(['Z', 'z']) {
+        return false;
+    }
+    if rid_time.is_empty() || occ_time.is_empty() {
+        return digits(rid_day).get(..8) == occ_day.get(..8);
+    }
+    let rid_wall: String = digits(rid_time).chars().take(6).collect();
+    if digits(rid_day).get(..8) == occ_day.get(..8) && rid_wall == occ_wall {
+        return true;
+    }
+    // a UTC RECURRENCE-ID on a zoned series: the occurrence's instant, from the offset it carries
+    if value.ends_with(['Z', 'z'])
+        && let Ok(at) = chrono::DateTime::parse_from_rfc3339(occurrence)
+    {
+        let utc = at.with_timezone(&Utc).format("%Y%m%d%H%M%S").to_string();
+        return format!("{}{}", digits(rid_day), rid_wall) == utc;
+    }
+    false
+}
+
 /// Inject or replace a RECURRENCE-ID override VEVENT into an existing iCal string.
 pub fn add_recurrence_override(
     ical_data: &str,
@@ -448,14 +486,6 @@ pub fn add_recurrence_override(
 ) -> String {
     let ical = ical_data.replace("\r\n", "\n");
     let override_vevent = override_vevent.replace("\r\n", "\n");
-
-    // Match overrides by the 8-digit YYYYMMDD date only, so VALUE=DATE and
-    // datetime formats (e.g. T000000Z) both hit for the same calendar date.
-    let rid_date: String = recurrence_id_value
-        .replace('-', "")
-        .chars()
-        .take(8)
-        .collect();
 
     let mut result = String::new();
     let mut found = false;
@@ -474,9 +504,7 @@ pub fn add_recurrence_override(
                 if !t.starts_with("RECURRENCE-ID:") && !t.starts_with("RECURRENCE-ID;") {
                     return false;
                 }
-                t.rsplit(':').next().map_or(false, |val| {
-                    val.chars().take(8).collect::<String>() == rid_date
-                })
+                names_occurrence(t, recurrence_id_value)
             });
 
             if needs_replace && !found {
@@ -651,12 +679,6 @@ pub fn add_exdate(ical_data: &str, occurrence_dtstart: &str, tz: &str) -> String
         master_start_form(&ical).unwrap_or_else(|| StartForm::from_client(occurrence_dtstart, tz));
     let exdate_line = form.property("EXDATE", occurrence_dtstart);
 
-    let rid_date: String = occurrence_dtstart
-        .replace('-', "")
-        .chars()
-        .take(8)
-        .collect();
-
     let mut result = String::new();
     let mut search_from = 0;
     let mut master_modified = false;
@@ -680,9 +702,7 @@ pub fn add_exdate(ical_data: &str, occurrence_dtstart: &str, tz: &str) -> String
                     if !t.starts_with("RECURRENCE-ID:") && !t.starts_with("RECURRENCE-ID;") {
                         return false;
                     }
-                    t.rsplit(':').next().map_or(false, |val| {
-                        val.chars().take(8).collect::<String>() == rid_date
-                    })
+                    names_occurrence(t, occurrence_dtstart)
                 });
                 if !is_target {
                     result.push_str(block);
@@ -1068,9 +1088,6 @@ pub fn update_vcalendar_event(
 ) -> Option<String> {
     let text = unfold_lines(original_ical);
 
-    let rid_date_prefix: Option<String> =
-        target_recurrence_id.map(|(rv, _)| rv.replace('-', "").chars().take(8).collect());
-
     let mut result = String::new();
     let mut search_from = 0;
     let mut found_target = false;
@@ -1088,17 +1105,13 @@ pub fn update_vcalendar_event(
         let block = &text[abs_start..abs_end];
 
         let is_target = if !found_target {
-            match &rid_date_prefix {
+            match target_recurrence_id {
                 None => !block
                     .lines()
                     .any(|l| l.starts_with("RECURRENCE-ID:") || l.starts_with("RECURRENCE-ID;")),
-                Some(rid_prefix) => block.lines().any(|l| {
-                    if !l.starts_with("RECURRENCE-ID:") && !l.starts_with("RECURRENCE-ID;") {
-                        return false;
-                    }
-                    l.rsplit(':').next().map_or(false, |val| {
-                        val.chars().take(8).collect::<String>() == *rid_prefix
-                    })
+                Some((rid, _)) => block.lines().any(|l| {
+                    (l.starts_with("RECURRENCE-ID:") || l.starts_with("RECURRENCE-ID;"))
+                        && names_occurrence(l, rid)
                 }),
             }
         } else {
@@ -1477,6 +1490,98 @@ mod occurrence_tests {
         let ical = add_exdate(&ical, "2026-12-09T06:30:00", "");
         assert_eq!(exdates(&ical), ["EXDATE:20261209T063000"]);
         assert_eq!(starts(&ical).len(), 2);
+    }
+
+    fn extract_vevent_block(ical: &str) -> String {
+        let start = ical.find("BEGIN:VEVENT").unwrap();
+        let end = ical.find("END:VEVENT").unwrap() + "END:VEVENT".len();
+        ical[start..end].to_string()
+    }
+}
+
+/// Two occurrences on one day: deleting or editing one leaves the other's override alone.
+#[cfg(test)]
+mod same_day_tests {
+    use super::*;
+
+    const TWICE_A_DAY: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:u\r\n\
+        DTSTART;TZID=Europe/Berlin:20261201T090000\r\nRRULE:FREQ=DAILY;BYHOUR=9,17\r\nSUMMARY:S\r\nEND:VEVENT\r\n\
+        BEGIN:VEVENT\r\nUID:u\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261203T170000\r\n\
+        DTSTART;TZID=Europe/Berlin:20261203T180000\r\nSUMMARY:Evening moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[test]
+    fn deleting_one_occurrence_keeps_the_other_overrides_of_its_day() {
+        let ical = add_exdate(TWICE_A_DAY, "2026-12-03T09:00:00+01:00", "Europe/Berlin");
+        assert!(ical.contains("Evening moved"), "{ical}");
+        // the overridden one itself goes, its override with it
+        let ical = add_exdate(TWICE_A_DAY, "2026-12-03T17:00:00+01:00", "Europe/Berlin");
+        assert!(!ical.contains("Evening moved"), "{ical}");
+    }
+
+    #[test]
+    fn editing_one_occurrence_replaces_only_its_own_override() {
+        let form = master_start_form(TWICE_A_DAY).unwrap();
+        let morning = generate_ical_event(
+            "u",
+            "Morning moved",
+            "",
+            "",
+            "2026-12-03",
+            None,
+            Some("10:00"),
+            Some("11:00"),
+            "Europe/Berlin",
+            false,
+            Some(("2026-12-03T09:00:00+01:00", &form)),
+            None,
+            &[],
+            &[],
+        );
+        let vevent = extract_vevent_block(&morning);
+        let ical = add_recurrence_override(TWICE_A_DAY, &vevent, "2026-12-03T09:00:00+01:00");
+        assert!(
+            ical.contains("Evening moved") && ical.contains("Morning moved"),
+            "{ical}"
+        );
+        // and an edit of the morning's override in place leaves the evening's
+        let edited = update_vcalendar_event(
+            &ical,
+            "Morning again",
+            "",
+            "",
+            "2026-12-03",
+            None,
+            Some("10:30"),
+            Some("11:00"),
+            "Europe/Berlin",
+            false,
+            Some(("2026-12-03T09:00:00+01:00", &form)),
+            None,
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(
+            edited.contains("Evening moved") && edited.contains("Morning again"),
+            "{edited}"
+        );
+        assert!(!edited.contains("Morning moved"), "{edited}");
+    }
+
+    #[test]
+    fn an_override_in_another_form_is_still_found() {
+        // another client's RECURRENCE-ID in UTC (16:00Z is 17:00 in Berlin in December)
+        let utc = TWICE_A_DAY.replace(
+            "RECURRENCE-ID;TZID=Europe/Berlin:20261203T170000",
+            "RECURRENCE-ID:20261203T160000Z",
+        );
+        assert!(add_exdate(&utc, "2026-12-03T09:00:00+01:00", "").contains("Evening moved"));
+        assert!(!add_exdate(&utc, "2026-12-03T17:00:00+01:00", "").contains("Evening moved"));
+        // an older Caley's override of a floating series, written with a Z: the same wall clock
+        let old = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART:20261201T063000\r\nRRULE:FREQ=DAILY\r\n\
+            END:VEVENT\r\nBEGIN:VEVENT\r\nUID:u\r\nRECURRENCE-ID:20261203T063000Z\r\nDTSTART:20261203T080000\r\n\
+            SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert!(!add_exdate(old, "2026-12-03T06:30:00", "").contains("Moved"));
     }
 
     fn extract_vevent_block(ical: &str) -> String {

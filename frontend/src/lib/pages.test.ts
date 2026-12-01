@@ -268,3 +268,18 @@ test('elementIn finds a descendant as an HTMLElement', () => {
   expect(elementIn(document.body, "[data-pos='0:1']")?.tagName).toBe('BUTTON');
   expect(elementIn(document.body, '.missing')).toBeNull();
 });
+
+test('Delete asks about the event as stored, not the recurrence as edited in the form', () => {
+  const ev = {
+    account_id: 'acc', uid: 'g1', time_range: '', summary: 'Gym', color: '', dtstart: '2026-11-11T06:30:00', dtend: '2026-11-11T07:30:00',
+    is_all_day: false, tz: '', location: '', description: '', is_recurring: true, calendar_href: '/cal/', master_dtstart: '2026-11-09T06:30:00',
+    recurrence: { freq: 'DAILY', interval: 1, until: null, count: null, by_day: [], by_month_day: [], by_month: [], by_set_pos: [] },
+    recurrence_id: '2026-11-11T06:30:00', recurrence_tz: '', alarms: [], attendees: [], start_date: '2026-11-11', end_date: '2026-11-11',
+  } as unknown as EventJson;
+  const series = editEventDraft(ev, 'series');
+  expect(series.repeats).toBe(true);
+  // the repeat cleared in the form: still the series that Delete removes
+  expect({ ...series, rec: { ...series.rec, freq: '' } }.repeats).toBe(true);
+  expect(editEventDraft({ ...ev, is_recurring: false, recurrence: null }, 'series').repeats).toBe(false);
+  expect(newEventDraft([], '2026-11-12', '').repeats).toBe(false);
+});
