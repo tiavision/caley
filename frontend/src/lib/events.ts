@@ -301,6 +301,32 @@ export function eventDay(ev: EventJson): string {
 }
 
 /**
+ * The URL's `event` parameter for an open event (the calendar and search pages: Back closes it, a reload opens it
+ * again): the day it starts on (eventDay(), which GET /events is asked for on a reload), then the event, as eventKey()
+ * names it.
+ */
+export function eventParam(ev: EventJson): string {
+  return `${eventDay(ev)}|${ev.account_id}|${ev.calendar_href}|${ev.uid}|${ev.dtstart}`;
+}
+
+/** The day a URL's `event` parameter (eventParam()) names, or '' (a hand-written one). */
+export function eventParamDay(param: string | undefined): string {
+  const day = (param ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : '';
+}
+
+/** The event `param` (eventParam()) names among `days`, or null. */
+export function eventByParam(days: readonly DayEventsJson[] | null, param: string | undefined): EventJson | null {
+  for (const day of days ?? []) for (const ev of day.events) if (eventParam(ev) === param) return ev;
+  return null;
+}
+
+/** Whether `ev` is the event the URL's `event` parameter names (its dialog is open). */
+export function isOpenEvent(ev: EventJson | null, param: string | undefined): boolean {
+  return !!ev && !!param && eventParam(ev) === param;
+}
+
+/**
  * The save of an event whose chip on `chip.day` was dropped on `date` (POST /event, the form's fields): the event
  * moves by as many days as the chip did (an event of several days dragged by its second day's chip onto the next
  * day moves one day), its times, length in days and everything else kept.

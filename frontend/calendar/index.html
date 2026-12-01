@@ -5,7 +5,8 @@
      heading's picker (<alloy-day>) goes to; pickerAt: the month the picker shows (its dots); focusDate: the day new
      events go to; flippedDays: days whose collapsed state was toggled; focusPos: the week grid's focused chip;
      dayDate: the day of #day-events; fit: what <month-fit> measured; tx, ty: where a touch started.
-     detail: the event <event-detail> shows; threadRef: the mail thread <thread-dialog> shows; moving: the event
+     detail: the event <event-detail> shows, open while the URL's `event` names it (eventParam(): Back closes it, a reload
+     opens it again); threadRef: the mail thread <thread-dialog> shows; moving: the event
      chip dragged to another day (<alloy-drop>: its event and its day, MovingChip), moveError: its save failed. step: which way the last move went (1 forward,
      -1 back, 0 none yet: stepTo()), so the new week or month slides in from that side (calendar.scss).
      Shortcuts: c new event, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
@@ -50,6 +51,10 @@
                src="/email/thread?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
   <sn-resource name="threadEventGroups" when="threadRef"
                src="/email/thread-events?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}"></sn-resource>
+  <!-- the event the URL's `event` names (eventParam(): <event-detail> is open), on a reload: its day's events -->
+  <sn-resource name="openDay" when="eventParamDay($url.event) && !isOpenEvent(detail, $url.event)"
+               src="/events?start={eventParamDay($url.event)}&end={eventParamDay($url.event)}&tz={userTz()}"
+               then="detail = eventByParam($result, $url.event) ?? detail"></sn-resource>
   <sn-resource name="pickerGrid" when="pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
   <!-- The page's server events (shares the rail's connection). A changed event can move between
        days, so the day lists reload rather than patch one item. -->
@@ -61,7 +66,7 @@
     <sn-event name="event_updated" resource="monthDays" op="refresh"></sn-event>
     <sn-event name="event_updated" resource="nearDays" op="refresh"></sn-event>
     <sn-event name="event_removed" resource="weekDays" op="refresh" type="EventRemovedEvent"
-              then="detail = sameEvent(detail, $event) ? null : detail; !detail && closeDialog('event-detail')"></sn-event>
+              then="sameEvent(detail, $event) && ($url.event = null); detail = sameEvent(detail, $event) ? null : detail"></sn-event>
     <sn-event name="event_removed" resource="monthDays" op="refresh"></sn-event>
     <sn-event name="event_removed" resource="nearDays" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="calendars" op="refresh"></sn-event>
@@ -213,7 +218,7 @@
                                   data-sn-class="{'span-before': event.start_date < iso, 'span-after': event.end_date > iso}"
                                   data-sn-style="{'--tm-tone': event.color || null}"
                                   data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': chipKey(iso, event)}"
-                                  data-sn-on-click="detail = event; openDialog('event-detail')">
+                                  data-sn-on-click="detail = event; $url.event = eventParam(event)">
                             <small data-tm-muted data-sn-text="eventTimeLabel(event, iso)"></small>
                             <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                           </button>
@@ -260,7 +265,7 @@
                                 <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar tabindex="-1"
                                         data-sn-class="{'span-before': event.start_date < cell.date_str, 'span-after': event.end_date > cell.date_str}"
                                         data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': chipKey(cell.date_str, event)}"
-                                        data-sn-on-click="$event.stopPropagation(); detail = event; openDialog('event-detail')">
+                                        data-sn-on-click="$event.stopPropagation(); detail = event; $url.event = eventParam(event)">
                                   <span class="chip-text" data-sn-attr="{'data-day': String(cell.day_number), 'data-today': cell.date_str === today ? '' : null}" data-sn-text="event.summary"></span>
                                 </button>
                               </template>
@@ -313,7 +318,7 @@
             <div data-tm-list>
               <template data-sn-for="event in eventsOn(monthShown, dayDate)" data-sn-key="eventKey(event)">
                 <button type="button" data-tm-variant="item" data-tm-bar data-sn-style="{'--tm-tone': event.color || null}"
-                        data-sn-on-click="closeDialog(); detail = event; openDialog('event-detail')">
+                        data-sn-on-click="closeDialog(); detail = event; $url.event = eventParam(event)">
                   <small data-tm-muted data-sn-text="eventTimeLabel(event, dayDate)"></small>
                   <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                 </button>
@@ -324,11 +329,14 @@
 
         <event-reminders data-sn-with="{ days: weekDays }"></event-reminders>
 
+        <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
+        <dialog-shown data-sn-with="{ dialog: 'event-detail', open: isOpenEvent(detail, $url.event) }"
+                      data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
         <event-detail data-sn-with="{ event: detail, threads: true, deletable: true }"
                       data-sn-on-event-threads="threadRef = threadOfEmail($event.detail.email, $event.detail.event); openDialog('thread-dialog')"></event-detail>
         <thread-dialog data-sn-with="{ nodes: threadNodes, eventGroups: threadEventGroups, current: threadRef, links: true,
                                        loading: $meta.threadNodes.loading || $meta.threadEventGroups.loading }"
-                       data-sn-on-event-open="detail = $event.detail; openDialog('event-detail')"></thread-dialog>
+                       data-sn-on-event-open="detail = $event.detail; $url.event = eventParam($event.detail)"></thread-dialog>
       </event-form>
       </import-dialog>
     </div>
