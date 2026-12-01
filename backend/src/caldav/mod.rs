@@ -13,6 +13,7 @@ use crate::version;
 pub(crate) mod generation;
 pub(crate) mod parsing;
 pub(crate) mod pin;
+pub mod tasks;
 pub mod types;
 pub(crate) mod windows_tz;
 
@@ -78,6 +79,103 @@ fn calendar_slug(name: &str) -> String {
     } else {
         format!("{raw_slug}-{suffix}")
     }
+}
+
+/// The components a new calendar collection takes (its `supported-calendar-component-set`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Components {
+    pub events: bool,
+    pub tasks: bool,
+}
+
+impl Components {
+    /// VEVENT only: a calendar.
+    pub const EVENTS: Components = Components {
+        events: true,
+        tasks: false,
+    };
+    /// VTODO only: a task list.
+    pub const TASKS: Components = Components {
+        events: false,
+        tasks: true,
+    };
+    /// both (a collection that names no component set)
+    pub const BOTH: Components = Components {
+        events: true,
+        tasks: true,
+    };
+}
+
+/// The `<C:comp>` lines of a MKCALENDAR body (VEVENT when `components` names neither).
+fn mkcalendar_comps(components: Components) -> String {
+    let components = if components.events || components.tasks {
+        components
+    } else {
+        Components::EVENTS
+    };
+    [(components.events, "VEVENT"), (components.tasks, "VTODO")]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, comp)| format!("        <C:comp name=\"{comp}\"/>\n"))
+        .collect()
+}
+
+/// What a PUT may overwrite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precondition<'a> {
+    /// anything (no condition)
+    Any,
+    /// nothing: a new object (`If-None-Match: *`)
+    New,
+    /// the object with this ETag (as stored: without its quotes; `If-Match`)
+    Matches(&'a str),
+}
+
+impl<'a> Precondition<'a> {
+    /// `Matches` a stored ETag; `Any` without one or for a weak one (`W/…`, which `If-Match` never matches).
+    pub fn matching(etag: Option<&'a str>) -> Self {
+        match etag.map(str::trim) {
+            Some(e) if !e.is_empty() && !e.starts_with("W/") => Precondition::Matches(e),
+            _ => Precondition::Any,
+        }
+    }
+
+    fn add_to(self, headers: &mut HeaderMap) {
+        let (name, value) = match self {
+            Precondition::Any => return,
+            Precondition::New => (reqwest::header::IF_NONE_MATCH, "*".to_owned()),
+            Precondition::Matches(etag) => (reqwest::header::IF_MATCH, format!("\"{etag}\"")),
+        };
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.insert(name, value);
+        }
+    }
+}
+
+/// The server answered 412 to a conditional write: the object changed (or appeared) since its ETag was read.
+#[derive(Debug)]
+pub struct PreconditionFailed;
+
+impl std::fmt::Display for PreconditionFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the calendar object changed on the server (412 Precondition Failed)")
+    }
+}
+
+impl std::error::Error for PreconditionFailed {}
+
+/// Whether `e` is a [`PreconditionFailed`].
+pub fn is_precondition_failed(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<PreconditionFailed>().is_some()
+}
+
+/// A response's ETag as the cache stores them (quotes trimmed), if it has one.
+fn response_etag(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .filter(|v| !v.is_empty())
 }
 
 #[derive(Clone)]
@@ -318,10 +416,13 @@ impl CalDavClient {
         home_set_url: &str,
     ) -> anyhow::Result<Vec<Calendar>> {
         let body = r#"<?xml version="1.0" encoding="utf-8"?>
-<propfind xmlns="DAV:" xmlns:APPLE="http://apple.com/ns/ical/">
+<propfind xmlns="DAV:" xmlns:APPLE="http://apple.com/ns/ical/" xmlns:C="urn:ietf:params:xml:ns:caldav">
   <prop>
+    <resourcetype/>
     <displayname/>
     <APPLE:calendar-color/>
+    <C:supported-calendar-component-set/>
+    <current-user-privilege-set/>
   </prop>
 </propfind>"#;
 
@@ -382,9 +483,16 @@ impl CalDavClient {
         resp.text().await.context("failed to read REPORT response")
     }
 
-    /// PUTs the calendar object at `event_href` (`new_event_href`, or the href it has).
-    pub async fn put_event(&self, event_href: &str, ical_data: &str) -> anyhow::Result<()> {
-        self.put_event_with(event_href, ical_data, HeaderMap::new())
+    /// PUTs the calendar object at `event_href` (`new_event_href`, or the href it has) under `condition`:
+    /// the object's new ETag when the server says it (else `None`: the next sync reads it), or
+    /// [`PreconditionFailed`] when the server answers 412.
+    pub async fn put_event(
+        &self,
+        event_href: &str,
+        ical_data: &str,
+        condition: Precondition<'_>,
+    ) -> anyhow::Result<Option<String>> {
+        self.put_event_with(event_href, ical_data, condition, HeaderMap::new())
             .await
     }
 
@@ -393,35 +501,47 @@ impl CalDavClient {
         &self,
         event_href: &str,
         ical_data: &str,
+        condition: Precondition<'_>,
         extra: HeaderMap,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<String>> {
         if self.demo_mode {
-            return Ok(());
+            return Ok(None);
         }
         let mut headers = extra;
         headers.insert(
             CONTENT_TYPE,
             HeaderValue::from_static("text/calendar; charset=utf-8"),
         );
+        condition.add_to(&mut headers);
         let resp = self
             .send(Method::PUT, event_href, headers, Some(ical_data), "PUT")
             .await?;
         let status = resp.status();
+        if status == reqwest::StatusCode::PRECONDITION_FAILED {
+            return Err(PreconditionFailed.into());
+        }
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
             bail!("PUT returned {status}: {text}");
         }
-        Ok(())
+        Ok(response_etag(resp.headers()))
     }
 
-    pub async fn delete_event(&self, event_href: &str) -> anyhow::Result<()> {
+    /// DELETEs the calendar object at `event_href`, `If-Match` its `etag` when given (and strong):
+    /// [`PreconditionFailed`] when the server answers 412.
+    pub async fn delete_event(&self, event_href: &str, etag: Option<&str>) -> anyhow::Result<()> {
         if self.demo_mode {
             return Ok(());
         }
+        let mut headers = HeaderMap::new();
+        Precondition::matching(etag).add_to(&mut headers);
         let resp = self
-            .send(Method::DELETE, event_href, HeaderMap::new(), None, "DELETE")
+            .send(Method::DELETE, event_href, headers, None, "DELETE")
             .await?;
         let status = resp.status();
+        if status == reqwest::StatusCode::PRECONDITION_FAILED {
+            return Err(PreconditionFailed.into());
+        }
         if !status.is_success() {
             bail!("DELETE returned {status}");
         }
@@ -429,6 +549,14 @@ impl CalDavClient {
     }
 
     pub async fn get_event(&self, event_href: &str) -> anyhow::Result<String> {
+        Ok(self.get_event_tagged(event_href).await?.0)
+    }
+
+    /// `get_event` with the object's ETag, when the server sends one (quotes trimmed, as sync stores them).
+    pub async fn get_event_tagged(
+        &self,
+        event_href: &str,
+    ) -> anyhow::Result<(String, Option<String>)> {
         let resp = self
             .send(Method::GET, event_href, HeaderMap::new(), None, "GET")
             .await?;
@@ -436,7 +564,9 @@ impl CalDavClient {
         if !status.is_success() {
             bail!("GET returned {status}");
         }
-        resp.text().await.context("failed to read GET response")
+        let etag = response_etag(resp.headers());
+        let body = resp.text().await.context("failed to read GET response")?;
+        Ok((body, etag))
     }
 
     /// Expand raw iCalendar text into `Event` structs for a date range.
@@ -448,7 +578,8 @@ impl CalDavClient {
         parsing::parse_and_expand_events(raw_ical, start, end)
     }
 
-    /// Fetch all VEVENTs from a calendar without a time-range filter.
+    /// Fetch every calendar object (VEVENTs, VTODOs, …) of a calendar without a time-range filter; the event
+    /// cache skips objects without a VEVENT (`db::replace_calendar_events`).
     pub async fn fetch_all_raw(
         &self,
         calendar_href: &str,
@@ -460,9 +591,7 @@ impl CalDavClient {
     <c:calendar-data/>
   </d:prop>
   <c:filter>
-    <c:comp-filter name="VCALENDAR">
-      <c:comp-filter name="VEVENT"/>
-    </c:comp-filter>
+    <c:comp-filter name="VCALENDAR"/>
   </c:filter>
 </c:calendar-query>"#;
         let xml = self.report(calendar_href, body).await?;
@@ -580,7 +709,13 @@ impl CalDavClient {
         Ok(Some(expires_at))
     }
 
-    pub async fn create_calendar(&self, name: &str, color: Option<&str>) -> anyhow::Result<String> {
+    /// Creates a calendar collection (MKCALENDAR) for `components` in the account's first calendar home: its URL.
+    pub async fn create_calendar(
+        &self,
+        name: &str,
+        color: Option<&str>,
+        components: Components,
+    ) -> anyhow::Result<String> {
         if self.demo_mode {
             // Demo mode: no MKCALENDAR; the caller caches the calendar locally.
             return Ok(format!("/calendars/demo/{}/", calendar_slug(name)));
@@ -603,6 +738,7 @@ impl CalDavClient {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('&', "&amp;");
+        let comps = mkcalendar_comps(components);
         let body = format!(
             r#"<?xml version="1.0" encoding="utf-8"?>
 <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
@@ -611,8 +747,7 @@ impl CalDavClient {
     <D:prop>
       <D:displayname>{escaped_name}</D:displayname>
 {color_prop}      <C:supported-calendar-component-set>
-        <C:comp name="VEVENT"/>
-      </C:supported-calendar-component-set>
+{comps}      </C:supported-calendar-component-set>
     </D:prop>
   </D:set>
 </C:mkcalendar>"#
@@ -664,17 +799,21 @@ mod demo_tests {
     async fn demo_writes_are_stubbed() {
         let client = demo_client();
         let href = client
-            .create_calendar("Side Project", Some("#123456"))
+            .create_calendar("Side Project", Some("#123456"), Components::EVENTS)
             .await
             .expect("demo create_calendar must succeed without MKCALENDAR");
         assert!(href.starts_with("/calendars/demo/side-project-"), "{href}");
         assert!(href.ends_with('/'));
         let event = new_event_href(&href, "uid-1");
         client
-            .put_event(&event, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+            .put_event(
+                &event,
+                "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+                Precondition::New,
+            )
             .await
             .unwrap();
-        client.delete_event(&event).await.unwrap();
+        client.delete_event(&event, Some("etag")).await.unwrap();
     }
 
     /// A UID names one resource in the calendar and nothing else.

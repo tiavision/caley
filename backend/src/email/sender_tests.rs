@@ -849,13 +849,23 @@ mod endpoint {
     #[tokio::test]
     async fn the_demo_phishing_mail() {
         let state = app_state().await;
-        crate::demo::seed(&state.db, &state.encryption_key, &state.data_dir)
-            .await
-            .unwrap();
+        crate::demo::seed(
+            &state.db,
+            &state.encryption_key,
+            &state.data_dir,
+            "http://localhost:3000",
+        )
+        .await
+        .unwrap();
         // a second start leaves the seed as it was
-        crate::demo::seed(&state.db, &state.encryption_key, &state.data_dir)
-            .await
-            .unwrap();
+        crate::demo::seed(
+            &state.db,
+            &state.encryption_key,
+            &state.data_dir,
+            "http://localhost:3000",
+        )
+        .await
+        .unwrap();
         let message = |uid: u32| {
             let state = state.clone();
             let demo = crate::oidc::CurrentUser {

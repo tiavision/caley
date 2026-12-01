@@ -1,0 +1,81 @@
+<!-- One task in a list (tasks/index.html): a round checkbox (a progress ring for 1–99 %, its border the priority's
+     colour) that completes or reopens it (PATCH /task/status, optimistic), the title with the priority marks
+     (!!!/!!/!) that opens the form (`task-edit`), and a line of facts: the due chip (overdue red, today accent),
+     the list's dot and name (`showList`: smart lists), tags, "Repeats …", progress, "2 of 3 subtasks" (`counts`: when the
+     done subtasks are among `all`), a link to the mail it was made from (`mail_mid`). A subtask
+     is indented by its depth (`all`: the tasks shown, its parents among them); a parent's chevron collapses its
+     subtasks (X-OC-HIDESUBTASKS, POST /task with only `hide_subtasks`). A failed write emits `task-error`. A task of a
+     read-only list (`read_only`) has its checkbox and chevron disabled; its title opens the form read-only. -->
+<template data-sn-props="{ task: Task; all: readonly Task[]; today: string; showList?: boolean; counts?: boolean }"
+          data-sn-emits="{ 'task-edit': Task; 'task-error': string }">
+  <div class="task-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-align="start"
+       data-sn-let="{ done: !isOpen(task), level: priorityLevel(task.priority), state: dueState(task, today), facts: counts ? subtaskText(all, task) : '' }"
+       data-sn-class="{ done }" data-sn-style="{ '--depth': depthOf(all, task) }">
+    <button type="button" class="task-check" role="checkbox"
+            data-sn-attr="{
+              'aria-checked': done ? 'true' : 'false',
+              'aria-label': done ? m.tasks_reopen({ title: task.summary }) : m.tasks_complete({ title: task.summary }),
+              'data-level': level,
+              'data-ring': hasRing(task) ? '' : null,
+              disabled: task.read_only,
+            }"
+            data-sn-style="{ '--p': task.percent + '%' }"
+            data-sn-patch="/task/status?tz={userTz()}"
+            data-sn-body="{ account_id: task.account_id, href: task.href, status: done ? 'needs-action' : 'completed' }"
+            data-sn-optimistic="merge(task, { status: done ? 'needs-action' : 'completed' })"
+            data-sn-catch="emit('task-error', m.tasks_saveError())"></button>
+    <div class="task-main" data-tm-layout="stack" data-tm-gap="none" data-tm-grow>
+      <button type="button" class="task-title" data-sn-on-click="emit('task-edit', task)">
+        <template data-sn-if="level">
+          <span class="task-prio" aria-hidden="true" data-sn-attr="{ 'data-level': level }" data-sn-text="priorityMark(task.priority)"></span>
+          <span data-tm-sr-only data-sn-text="level === 'high' ? m.tasks_priorityHigh() : level === 'medium' ? m.tasks_priorityMedium() : m.tasks_priorityLow()"></span>
+        </template>
+        <span data-sn-text="task.summary"></span>
+      </button>
+      <div class="task-meta" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+        <template data-sn-if="done">
+          <span data-sn-text="completedText(task, today, $locale)"></span>
+        </template>
+        <template data-sn-else data-sn-if="dateOf(task)">
+          <span class="task-due" data-sn-attr="{ 'data-state': state }" data-sn-text="dueText(task, today, $locale)"></span>
+        </template>
+        <template data-sn-if="task.repeats">
+          <span data-sn-text="repeatsText(task)"></span>
+        </template>
+        <template data-sn-if="showList">
+          <span class="task-list" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+            <span class="task-dot" aria-hidden="true" data-sn-style="{ '--task-list': task.color }"></span>
+            <span data-sn-text="task.list_name"></span>
+          </span>
+        </template>
+        <template data-sn-for="tag in task.categories" data-sn-key="tag">
+          <span class="task-tag" data-sn-text="tag"></span>
+        </template>
+        <template data-sn-if="hasRing(task)">
+          <span data-sn-text="m.tasks_progress({ percent: task.percent })"></span>
+        </template>
+        <template data-sn-if="facts">
+          <span data-sn-text="facts"></span>
+        </template>
+        <!-- made from a mail: a link to it (the mail page finds it by its Message-ID) -->
+        <template data-sn-if="task.mail_mid">
+          <a class="task-mail" data-tm-icon="mail" data-sn-href="/mail/?mid={task.mail_mid}"
+             data-sn-attr="{ 'aria-label': m.tasks_openMail({ title: task.summary }), title: m.tasks_openMail({ title: task.summary }) }"></a>
+        </template>
+      </div>
+    </div>
+    <template data-sn-if="hasSubtasks(all, task)">
+      <button type="button" class="task-fold" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-down" data-tm-tooltip
+              data-sn-class="{ folded: task.hide_subtasks }"
+              data-sn-attr="{
+                'aria-expanded': task.hide_subtasks ? 'false' : 'true',
+                'aria-label': task.hide_subtasks ? m.tasks_showSubtasks({ title: task.summary }) : m.tasks_hideSubtasks({ title: task.summary }),
+                disabled: task.read_only,
+              }"
+              data-sn-post="/task?tz={userTz()}"
+              data-sn-body="{ account_id: task.account_id, href: task.href, hide_subtasks: !task.hide_subtasks }"
+              data-sn-optimistic="merge(task, { hide_subtasks: !task.hide_subtasks })"
+              data-sn-catch="emit('task-error', m.tasks_saveError())"></button>
+    </template>
+  </div>
+</template>

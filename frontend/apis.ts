@@ -17,6 +17,7 @@ export function apis<T>(openapi: T) {
       // lists (its contacts, its address books), so its resources say which.
       defaults: {
         'GET /events': { key: 'date_iso' },
+        'GET /tasks/days': { key: 'date_iso' },
         'GET /email/thread': { select: 'messages', key: 'account_id,mailbox,uid' },
         'GET /email/thread-events': { key: 'account_id,mailbox,uid' },
         'GET /email/identities': { select: 'identities', key: 'identity_id' },
@@ -31,6 +32,7 @@ export function apis<T>(openapi: T) {
         'GET /calendar/event-emails': { key: 'account_id,mailbox,uid' },
         'GET /calendars': { key: 'account_id,href' },
         'GET /pgp/keys': { key: 'fingerprint' },
+        'GET /tasks': { key: 'key' },
       },
     },
     // the demo's sign-in (DEMO_MODE only), outside /api (backend/src/local_auth.rs)

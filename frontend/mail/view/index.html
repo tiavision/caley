@@ -53,6 +53,10 @@
       <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
       <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
            data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+      <!-- taskList: the list the last task made from a mail went to ("Make a task", remembered as on /mail/). -->
+      <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
+      <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"
+                 data-sn-on-task-saved="taskList = $event.detail.mail_mid ? taskListKey($event.detail) : taskList; refresh(mailTasks)">
       <email-link-check>
       <email-compose>
       <email-origins>
@@ -64,7 +68,7 @@
                  data-sn-on-keydown-pagedown="$el.scrollTo({top: scrollTopFor($event.key, $el)})"
                  data-sn-on-keydown-home="$el.scrollTo({top: scrollTopFor($event.key, $el)})"
                  data-sn-on-keydown-end="$el.scrollTo({top: scrollTopFor($event.key, $el)})">
-          <email-reader data-sn-with="{ open, defaultCal }" data-sn-early="off">
+          <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
             <p slot="idle" class="detail-status" data-tm-muted data-sn-text="m.mail_messageUnavailable()"></p>
           </email-reader>
         </section>
@@ -78,6 +82,8 @@
       </email-origins>
       </email-compose>
       </email-link-check>
+      </task-form>
+      </div>
       </div>
     </main>
     <script type="module" src="/src/main/mail-view.ts"></script>

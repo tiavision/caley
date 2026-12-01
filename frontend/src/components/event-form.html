@@ -36,7 +36,7 @@
         <form data-tm-layout="stack" data-tm-gap="md"
               data-sn-post="/event" data-sn-encoding="form" data-sn-body="eventFormBody(draft)"
               data-sn-then="draft.mode === 'create' && emit('calendar-chosen', draft.cal); closeDialog(); emit('event-saved', draft)"
-              data-sn-catch="eventError = $error.detail ?? m.event_error()">
+              data-sn-catch="eventError = $error.body?.error === 'uid_exists' ? m.event_uidExists() : ($error.detail ?? m.event_error())">
           <label>
             <span data-sn-text="m.event_summary()"></span>
             <div data-tm-combo data-sn-let="{ hints: summaryHints ? summarySuggestions(draft.summary, $locale, $now) : [] }">

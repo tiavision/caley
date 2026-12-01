@@ -41,13 +41,24 @@
         }">
     <sn-resource name="accounts" src="/email/accounts" cache order="sort_order"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: true, folders: !!$meta.folders.loadedAt });
-                       urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <sn-resource name="mailboxes" for="a in accounts" src="/email/mailboxes?account_id={a.account_id}"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: !!$meta.accounts.loadedAt, folders: !!$meta.folders.loadedAt });
-                       urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <sn-resource name="folders" src="/email/folders" cache order="sort_order"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: !!$meta.accounts.loadedAt, folders: true });
-                       urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+    <!-- A link to a mail by its Message-ID (?mid=, a task's URL: src/lib/mail-tasks.ts): where the user's copy is, then
+         the page shows it there in place of the link (replace: no history entry); the lists' `then`s leave the URL
+         alone meanwhile. Not found: a note, over the view remembered. -->
+    <sn-resource name="located" src="/email/locate?mid={$url.mid}" when="$url.mid"
+                 then="navigate(locatedHref($result), { replace: true })"></sn-resource>
+    <div class="live-region" role="status">
+      <template data-sn-if="$url.mid && $meta.located.loading"><span data-sn-text="m.mail_locating()"></span></template>
+    </div>
+    <template data-sn-if="$url.mid && $meta.located.error && !$url.uid">
+      <div class="account-error" data-tm-callout data-tm-tone="warning" role="alert" data-sn-text="m.mail_locateNotFound()"></div>
+    </template>
     <!-- An account that signed in at its mail server comes back with ?account_error= when that failed. The URL keeps
          only the view, so the text is kept in state: its own, not <main>'s, which is remembered (data-sn-persist) and
          would bring back an old value over the URL's. -->
@@ -63,6 +74,10 @@
     <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
     <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
          data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+  <!-- taskList: the list the last task made from a mail went to ("Make a task", remembered). -->
+  <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
+  <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"
+             data-sn-on-task-saved="taskList = $event.detail.mail_mid ? taskListKey($event.detail) : taskList; refresh(mailTasks)">
   <email-link-check>
   <email-compose data-sn-with="{ pending: true }">
   <email-origins>
@@ -674,7 +689,7 @@
           <!-- Not in the early script (data-sn-early="off"): what the reader shows needs message and body, `call`
                resources that only the page bundle loads, so before it nothing of it would render. -->
           <template data-sn-else>
-            <email-reader data-sn-with="{ open, defaultCal }" data-sn-early="off">
+            <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
               <button slot="back" type="button" class="detail-close-btn overlay-only" data-tm-variant="ghost" data-tm-icon="arrow-left"
                       data-sn-on-click="emit('reader-back')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
               <button slot="popout" type="button" data-tm-variant="ghost" data-tm-icon="external-link" data-tm-tooltip data-sn-call="mail.popout(open)"
@@ -746,6 +761,8 @@
   </email-origins>
   </email-compose>
   </email-link-check>
+  </task-form>
+  </div>
   </div>
   </main>
   <script type="module" src="/src/main/mail.ts"></script>

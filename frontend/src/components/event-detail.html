@@ -8,6 +8,7 @@
        - `event-edit` {event, scope: 'series'|'this_instance'}: the edit button (src/components/event-form.html);
        - `event-threads` {email: SourceEmailJson, event}: the threads button (src/components/thread-dialog.html);
        - `event-deleted` (EventJson): after the server deleted the event or the occurrence (the dialog closes).
+     An event of a read-only calendar (`event.read_only`) has neither the edit nor the delete button.
      Shortcut: e = edit (data-shortcut on the edit button). Uses <share-menu>, so the page must not have another one. -->
 <template data-sn-props="{ event: EventJson | null; threads?: boolean; deletable?: boolean }"
           data-sn-emits="{ 'event-edit': { event: EventJson; scope: 'series' | 'this_instance' }; 'event-threads': { email: SourceEmailJson; event: EventJson }; 'event-deleted': EventJson }">
@@ -24,16 +25,17 @@
                   data-sn-on-click="closeDialog(); emit('event-threads', { email: eventEmails[0], event })"></button>
         </template>
         <share-menu data-sn-with="{ item: event ? eventShare(event) : null }"></share-menu>
-        <template data-sn-if="event?.is_recurring">
+        <!-- (an event of a read-only calendar is shown, not edited) -->
+        <template data-sn-if="!!event && event.is_recurring && !event.read_only">
           <button type="button" class="event-edit" data-tm-variant="ghost" data-tm-icon="pencil" data-shortcut="e" popovertarget="event-edit-choice"
                   data-sn-attr="{'aria-label': m.event_edit()}"></button>
         </template>
-        <template data-sn-else>
+        <template data-sn-if="!!event && !event.is_recurring && !event.read_only">
           <button type="button" class="event-edit" data-tm-variant="ghost" data-tm-icon="pencil" data-shortcut="e" data-tm-tooltip
                   data-sn-attr="{'aria-label': m.event_edit()}"
                   data-sn-on-click="closeDialog(); emit('event-edit', { event, scope: 'series'})"></button>
         </template>
-        <template data-sn-if="deletable && event">
+        <template data-sn-if="deletable && event && !event.read_only">
           <template data-sn-if="event.is_recurring">
             <button type="button" class="event-delete" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
                     popovertarget="event-delete-choice" data-sn-attr="{'aria-label': m.event_delete()}"></button>
@@ -62,6 +64,10 @@
               data-sn-on-click="closeDialog('event-detail'); emit('event-edit', { event, scope: 'this_instance' })"
               data-sn-text="m.event_editInstance()"></button>
     </div>
+
+    <template data-sn-if="event?.read_only">
+      <p class="read-only-note" data-tm-muted data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.event_readOnly()"></span></p>
+    </template>
 
     <!-- An occurrence is named by its original start in its series' zone (as the form's "this instance"). -->
     <div popover id="event-delete-choice" data-tm-menu>

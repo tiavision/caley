@@ -32,6 +32,12 @@ export function withCalendarActive(account: CalDavAccountJson, href: string, act
   return { calendars: account.calendars.map((c) => (c.href === href ? { ...c, is_active: active } : c)) };
 }
 
+/** The account with its calendar `href` read-only in Caley or not (the settings' optimistic switch); a calendar the
+ * server makes read-only stays so. */
+export function withCalendarReadOnly(account: CalDavAccountJson, href: string, readOnly: boolean): Pick<CalDavAccountJson, 'calendars'> {
+  return { calendars: account.calendars.map((c) => (c.href === href ? { ...c, read_only: readOnly || c.server_read_only } : c)) };
+}
+
 type ActionError = { detail?: string | null; message: string; stale?: boolean };
 
 /** The private key import's error: a hint for Argon2-protected keys, else the server's or the library's message. */

@@ -13,11 +13,11 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 const NOW = new Date(2026, 10, 11, 12, 0); // Wednesday, Nov 11 2026
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
-const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true }];
+const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false }];
 const event = (uid: string, summary: string, dtstart: string, extra: object = {}) => ({
   account_id: 'acc', uid, time_range: '', summary, color: '#3a3', dtstart, dtend: '', is_all_day: true, tz: '', location: '',
   description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [],
-  start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), ...extra,
+  start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), read_only: false, ...extra,
 });
 const days = (start: string, events: Record<string, ReturnType<typeof event>[]>, n = 7) => Array.from({ length: n }, (_, i) => {
   const d = new Date(start + 'T00:00:00');
@@ -43,7 +43,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
-    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true }], addressbooks: [] }] },
+    'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true, has_events: true, has_tasks: true }], addressbooks: [] }] },
     'GET /api/events': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
       const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
@@ -52,6 +52,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     'GET /api/calendar': (call) => grid(new URL(call.url, 'http://x').searchParams.get('month')!),
     'GET /api/calendar/event-emails': [],
     'GET /api/contacts': { addressbooks: [], contacts: [] },
+    'GET /api/tasks/days': [],
     ...routes,
   });
   const stream = mockStream();
@@ -221,6 +222,25 @@ test('a new event goes to the day of its + button; saving reloads the week', asy
   expect([body.get('summary'), body.get('date'), body.get('is_all_day'), body.get('calendar_href')]).toEqual(['Dentist', '2026-11-12', 'true', '/cal/work/']);
   expect(form.open).toBe(false);
   expect(requests.calls.slice(before).some((c) => c.path === '/api/events')).toBe(true);
+});
+
+test('a save refused as uid_exists (a move into a calendar holding the event) says so; other errors show their text', async () => {
+  let answer: RouteResponse = { status: 409, body: { error: 'uid_exists' } };
+  const { root, settle, flush } = await show({ 'POST /api/event': () => answer });
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const summary = form.querySelector<HTMLInputElement>('input[type=text]')!;
+  summary.value = 'Dentist';
+  summary.dispatchEvent(new Event('input', { bubbles: true }));
+  form.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(form.open).toBe(true);
+  expect(form.querySelector('[role=alert]')!.textContent).toBe(m.event_uidExists());
+  answer = { status: 409, body: 'Failed to save event: it changed on the server meanwhile; try again' };
+  form.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(form.querySelector('[role=alert]')!.textContent).toBe('Failed to save event: it changed on the server meanwhile; try again');
 });
 
 test('an event of several days: a new start date moves its end along; an end before the start is refused', async () => {
@@ -447,6 +467,207 @@ test('a view saved by the old page (its whole <html> state, under calendar-view)
   const { root } = await show({}, storage);
   expect(root.querySelector<HTMLInputElement>('input[name=cal-view]:checked')!.value).toBe('week');
   expect(root.querySelectorAll('.month-cell')).toHaveLength(0);
+});
+
+// ── Tasks on the calendar (GET /api/tasks/days) ──────────────────────────────────────────────────────────────
+
+const time = (date: string, t: string | null = null, tz: string | null = null) => ({ date, time: t, tz });
+const task = (href: string, summary: string, extra: object = {}) => ({
+  key: `acc|${href}`, uid: href, account_id: 'acc', calendar_href: '/cal/work/', href, summary, description: '', location: '',
+  status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null, parent_uid: null, sort_order: null,
+  categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false, color: '#c33', list_name: 'Work', read_only: false, days_late: 0, ...extra,
+});
+const report = task('/cal/work/report.ics', 'Send report', { due: time('2026-11-11', '17:00', 'Europe/Berlin') });
+const badge = task('/cal/work/badge.ics', 'Renew badge', { due: time('2026-11-08'), days_late: 3 });
+const rent = task('/cal/work/rent.ics', 'Pay rent', { status: 'completed', due: time('2026-11-12'), completed: '2026-11-10T09:00:00Z' });
+const plan = task('/cal/work/plan.ics', 'Plan talk', { dtstart: time('2026-11-12') });
+const taskDays = (start: string, tasks: Record<string, ReturnType<typeof task>[]>, n: number) => Array.from({ length: n }, (_, i) => {
+  const d = new Date(start + 'T00:00:00');
+  d.setDate(d.getDate() + i);
+  const iso = helpers.localDateIso(d);
+  return { date_iso: iso, is_today: iso === '2026-11-11', tasks: tasks[iso] ?? [] };
+});
+const tasksRoute = (tasks: Record<string, ReturnType<typeof task>[]> = { '2026-11-10': [rent], '2026-11-11': [badge, report], '2026-11-12': [plan] }) => ({
+  'GET /api/tasks/days': (call: { url: string }) => {
+    const q = new URL(call.url, 'http://x').searchParams;
+    const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+    return taskDays(q.get('start')!, tasks, n);
+  },
+});
+const bodyOf = (b: unknown) => (typeof b === 'string' ? JSON.parse(b) : b) as Record<string, unknown>;
+const rows = (el: Element) => [...el.querySelectorAll('.cal-task')].map((r) => r.querySelector('.cal-task-title')!.textContent!.replace(/\s+/g, ' ').trim());
+const todayRows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('.day[data-date="2026-11-11"] .cal-task')];
+
+test('the week lists each day\'s tasks after its events: a timed one with its time, an overdue one on today, a done one struck through', async () => {
+  const { root, requests } = await show(tasksRoute());
+  expect(requests.calls.find((c) => c.path === '/api/tasks/days')!.url).toMatch(/^\/api\/tasks\/days\?start=2026-11-09&end=2026-11-15&tz=/);
+  const today = root.querySelector('.day[data-date="2026-11-11"]')!;
+  expect([...today.querySelectorAll('.event-trigger, .cal-task')].map((e) => e.classList.contains('cal-task'))).toEqual([false, true, true]); // events first
+  const [late, timed] = todayRows(root);
+  expect(late!.classList.contains('late')).toBe(true);
+  expect(rows(today)[0]).toBe('Renew badge · 3 days late');
+  expect(timed!.querySelector('.cal-task-time')!.textContent).toMatch(/05:00 PM|17:00/);
+  expect(rows(today)[1]).toMatch(/Send report$/);
+  expect(timed!.style.getPropertyValue('--task-tone')).toBe('#c33');
+  expect(late!.style.getPropertyValue('--task-tone')).toBe('');                 // the danger tone (calendar-tasks.scss)
+  const done = root.querySelector<HTMLElement>('.day[data-date="2026-11-10"] .cal-task')!;
+  expect(done.classList.contains('done')).toBe(true);
+  expect(done.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true);
+  expect(done.getAttribute('data-al-drag')).toBeNull();                         // a done task stays where it is
+  expect(rows(root.querySelector('.day[data-date="2026-11-12"]')!)).toEqual(['Plan talk']); // only DTSTART: on its date
+  // the title leads to its list on the Tasks page
+  expect(timed!.querySelector('a')!.getAttribute('href')).toBe('/tasks/?list=acc%7C%2Fcal%2Fwork%2F');
+});
+
+test('the Tasks toggle hides the tasks and stops loading them; it is remembered across reloads', async () => {
+  const first = await show(tasksRoute());
+  const toggle = first.root.querySelector<HTMLButtonElement>('.cal-tasks-toggle')!;
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  toggle.click();
+  await first.settle();
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(first.root.querySelectorAll('.cal-task')).toHaveLength(0);
+  expect(first.root.querySelectorAll('.week .event-trigger')).toHaveLength(1);  // the events stay
+  await first.window('pagehide');
+
+  const second = await show(tasksRoute(), first.storage);
+  expect(second.root.querySelector('.cal-tasks-toggle')!.getAttribute('aria-pressed')).toBe('false');
+  expect(second.root.querySelectorAll('.cal-task')).toHaveLength(0);
+  expect(second.requests.calls.some((c) => c.path === '/api/tasks/days')).toBe(false);
+  second.root.querySelector<HTMLButtonElement>('.cal-tasks-toggle')!.click();
+  await second.settle();
+  expect(second.root.querySelectorAll('.cal-task')).toHaveLength(4);
+});
+
+test('ticking a task completes it (PATCH /task/status) and reloads the days; unticking opens it again', async () => {
+  const { root, settle, requests } = await show({ ...tasksRoute(), 'PATCH /api/task/status': (call) => ({ ...report, status: bodyOf(call.body).status }) });
+  const box = todayRows(root)[1]!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  expect(box.getAttribute('aria-label')).toBe('Done: Send report');
+  const before = requests.calls.length;
+  box.click();
+  await settle();
+  const patch = requests.calls.find((c) => c.method === 'PATCH')!;
+  expect(patch.path).toBe('/api/task/status');
+  expect(bodyOf(patch.body)).toEqual({ account_id: 'acc', href: '/cal/work/report.ics', status: 'completed' });
+  expect(box.checked).toBe(true);
+  expect(box.closest('.cal-task')!.classList.contains('done')).toBe(true);      // shown done before the days reload
+  expect(requests.calls.slice(before).some((c) => c.path === '/api/tasks/days')).toBe(true);
+
+  root.querySelector<HTMLInputElement>('.day[data-date="2026-11-10"] .cal-task input')!.click();
+  await settle();
+  expect(bodyOf(requests.calls.filter((c) => c.method === 'PATCH')[1]!.body).status).toBe('needs-action');
+});
+
+test('a failed tick is taken back, with an alert', async () => {
+  const { root, settle } = await show({ ...tasksRoute(), 'PATCH /api/task/status': { status: 500, body: 'no' } });
+  const box = root.querySelector<HTMLInputElement>('.day[data-date="2026-11-12"] .cal-task input')!;
+  box.click();
+  await settle();
+  expect(box.checked).toBe(false);
+  expect(root.querySelector('.cal [role=alert]')!.textContent).toBe(m.cal_taskSaveError());
+});
+
+test('a task dragged onto another day gets its DUE there, time and zone kept; its own date refuses it; no event save is sent', async () => {
+  const { root, settle, requests } = await show({ ...tasksRoute(), 'POST /api/task': report, 'POST /api/event': { uid: 'x' } });
+  const key = todayRows(root)[1]!.getAttribute('data-al-drag')!;
+  expect(key.startsWith('task')).toBe(true);
+  const drop = root.querySelector('.alloy-drop')!;
+  drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+  await settle();
+  expect(root.querySelector('.day[data-date="2026-11-11"]')!.getAttribute('aria-disabled')).toBe('true');
+  expect(root.querySelector('.day[data-date="2026-11-13"]')!.getAttribute('aria-disabled')).toBeNull();
+  const before = requests.calls.length;
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key, target: '2026-11-13' }, bubbles: true, cancelable: true }));
+  await settle();
+  const saves = requests.calls.filter((c) => c.method === 'POST');
+  expect(saves.map((c) => c.path)).toEqual(['/api/task']);
+  expect(bodyOf(saves[0]!.body)).toEqual({ account_id: 'acc', href: '/cal/work/report.ics', due: { date: '2026-11-13', time: '17:00', tz: 'Europe/Berlin' } });
+  expect(requests.calls.slice(before).some((c) => c.path === '/api/tasks/days')).toBe(true);
+});
+
+test('an overdue task dropped on today is due today; a task with only a start moves its start', async () => {
+  const { root, settle, requests } = await show({ ...tasksRoute(), 'POST /api/task': report });
+  const drop = root.querySelector('.alloy-drop')!;
+  const drag = async (row: Element, target: string) => {
+    const key = row.getAttribute('data-al-drag')!;
+    drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true, cancelable: true }));
+    await settle();
+    const disabled = root.querySelector(`.day[data-date="${target}"]`)!.getAttribute('aria-disabled');
+    drop.dispatchEvent(new CustomEvent('move', { detail: { key, target }, bubbles: true, cancelable: true }));
+    await settle();
+    return disabled;
+  };
+  expect(await drag(root.querySelector('.day[data-date="2026-11-11"] .cal-task.late')!, '2026-11-11')).toBeNull();
+  expect(await drag(root.querySelector('.day[data-date="2026-11-12"] .cal-task')!, '2026-11-14')).toBeNull();
+  const bodies = requests.calls.filter((c) => c.method === 'POST').map((c) => bodyOf(c.body));
+  expect(bodies).toEqual([
+    { account_id: 'acc', href: '/cal/work/badge.ics', due: { date: '2026-11-11', time: null, tz: null } },
+    { account_id: 'acc', href: '/cal/work/plan.ics', dtstart: { date: '2026-11-14', time: null, tz: null } },
+  ]);
+});
+
+test('the month grid lists tasks after the events of each cell, over the grid\'s days', async () => {
+  const { root, settle, requests } = await show(tasksRoute());
+  root.querySelector<HTMLInputElement>('input[name=cal-view][value=month]')!.click();
+  await settle();
+  expect(requests.calls.filter((c) => c.path === '/api/tasks/days').at(-1)!.url).toMatch(/start=2026-10-26&end=2026-12-06/);
+  const cell = root.querySelector('.month-cell[data-date="2026-11-11"]')!;
+  expect([...cell.querySelectorAll('.chips > *')].map((e) => e.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+    'Lunch', 'Renew badge · 3 days late', expect.stringMatching(/Send report$/),
+  ]);
+  expect(root.querySelector('.month-cell[data-date="2026-11-10"] .cal-task.done')).not.toBeNull();
+  // the day's list has them too
+  root.querySelector<HTMLElement>('.month-cell[data-date="2026-11-11"] .cell-dots')!.click(); // the URL's `day`
+  await settle();
+  expect(root.querySelector<HTMLDialogElement>('#day-events')!.open).toBe(true);
+  expect(rows(root.querySelector('#day-events')!)).toEqual(['Renew badge · 3 days late', expect.stringMatching(/Send report$/)]);
+});
+
+test('server task changes reload the days', async () => {
+  const { settle, stream, requests } = await show(tasksRoute());
+  for (const name of ['task_updated', 'task_removed', 'tasks_refetch']) {
+    const before = requests.calls.length;
+    stream.emit(name, { key: 'acc|/cal/work/report.ics', account_id: 'acc', calendar_href: '/cal/work/', href: '/cal/work/report.ics', uid: 'r' });
+    await settle();
+    expect(requests.calls.slice(before).some((c) => c.path === '/api/tasks/days')).toBe(true);
+  }
+});
+
+test('a read-only calendar: its chips and task rows are not dragged, its event shows no Edit, the form offers only writable calendars', async () => {
+  const shared = { ...calendars[0]!, href: '/cal/shared/', name: 'Partner', read_only: true };
+  const dinner = event('d1', 'Dinner', '2026-11-12', { calendar_href: '/cal/shared/', read_only: true });
+  const trip = task('/cal/shared/trip.ics', 'Book the trip', { calendar_href: '/cal/shared/', due: time('2026-11-12'), read_only: true });
+  const { root, settle, flush } = await show({
+    'GET /api/calendars': [...calendars, shared],
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-11': [lunch], '2026-11-12': [dinner] }, n);
+    },
+    ...tasksRoute({ '2026-11-12': [trip] }),
+  });
+  const day = root.querySelector('.day[data-date="2026-11-12"]')!;
+  expect(day.querySelector('.event-trigger')!.getAttribute('data-al-drag')).toBeNull();
+  expect(root.querySelector('.day[data-date="2026-11-11"] .event-trigger')!.getAttribute('data-al-drag')).not.toBeNull();
+  const row = day.querySelector<HTMLElement>('.cal-task')!;
+  expect(row.getAttribute('data-al-drag')).toBeNull();
+  expect(row.querySelector<HTMLInputElement>('input[type=checkbox]')!.disabled).toBe(true);
+
+  day.querySelector<HTMLButtonElement>('.event-trigger')!.click();
+  await settle();
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(detail.open).toBe(true);
+  expect(detail.querySelector('.event-edit')).toBeNull();
+  expect(detail.querySelector('.event-delete')).toBeNull();                     // nor Delete, though the page offers it
+  expect(detail.querySelector('.read-only-note')!.textContent).toBe('This calendar is read-only.');
+  detail.close();
+
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const options = [...form.querySelectorAll('select option')].map((o) => o.textContent);
+  expect(options).toContain('Work');
+  expect(options).not.toContain('Partner');
 });
 
 test('the detail deletes an event; a recurring one asks: this occurrence or the whole series', async () => {

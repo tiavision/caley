@@ -221,6 +221,7 @@ impl SyncManager {
                         .collect::<Vec<_>>();
                     let old_hrefs: HashSet<String> =
                         old_cached.iter().map(|c| c.href.clone()).collect();
+                    let mut privileges_changed = false;
                     for cal in &fresh {
                         db::upsert_cached_calendar(
                             &self.db,
@@ -228,6 +229,17 @@ impl SyncManager {
                             &cal.href,
                             &cal.name,
                             cal.color.as_deref(),
+                            crate::caldav::Components {
+                                events: cal.has_events,
+                                tasks: cal.has_tasks,
+                            },
+                        )
+                        .await?;
+                        privileges_changed |= db::set_server_read_only(
+                            &self.db,
+                            &account_id,
+                            &cal.href,
+                            cal.read_only,
                         )
                         .await?;
                     }
@@ -238,7 +250,7 @@ impl SyncManager {
                         &self.encryption_key,
                     )
                     .await?;
-                    if fresh_hrefs != old_hrefs {
+                    if fresh_hrefs != old_hrefs || privileges_changed {
                         self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
                     }
                     fresh
@@ -247,6 +259,11 @@ impl SyncManager {
                             href: c.href,
                             name: c.name,
                             color: c.color,
+                            has_events: c.has_events,
+                            has_tasks: c.has_tasks,
+                            server_read_only: c.read_only,
+                            // (only the hrefs are read below)
+                            user_read_only: false,
                             account_id: account_id.clone(),
                         })
                         .collect()
@@ -625,6 +642,20 @@ impl SyncManager {
                             );
                         }
                     }
+                    let task_total =
+                        apply_result.tasks_changed.len() + apply_result.tasks_deleted.len();
+                    if task_total > 5 {
+                        self.broadcaster.send(user_id, SseMessage::TasksRefetch);
+                    } else {
+                        for task in &apply_result.tasks_deleted {
+                            self.broadcaster
+                                .send(user_id, SseMessage::TaskRemoved(task.into()));
+                        }
+                        for task in &apply_result.tasks_changed {
+                            self.broadcaster
+                                .send(user_id, SseMessage::TaskUpdated(task.into()));
+                        }
+                    }
                     self.try_subscribe_push(client, account_id, calendar_href)
                         .await;
                     return Ok(());
@@ -650,7 +681,7 @@ impl SyncManager {
 
         if need_full_fetch {
             let all_raw = client.fetch_all_raw(calendar_href).await?;
-            db::replace_calendar_events(
+            let takes_tasks = db::replace_calendar_events(
                 &self.db,
                 account_id,
                 calendar_href,
@@ -661,6 +692,9 @@ impl SyncManager {
             )
             .await?;
             self.broadcaster.send(user_id, SseMessage::EventsRefetch);
+            if takes_tasks {
+                self.broadcaster.send(user_id, SseMessage::TasksRefetch);
+            }
         }
 
         self.try_subscribe_push(client, account_id, calendar_href)

@@ -21,6 +21,7 @@ export interface MonthFit {
 const MORE_H = 19; // px: the "+N" row's height until one has been measured
 const MAX_PASSES = 8; // corrections after the first measurement
 const MAX_LINES = 3; // lines a title may take in a cell with room to spare
+const CHIPS = '.event-trigger, .cal-task'; // a cell's rows: its events, then its tasks
 
 /**
  * After each change of the events and each resize it reports how many chips fit each cell, and then how many lines
@@ -52,7 +53,9 @@ export default class extends MonthFitComponent {
   #hiding = false;
 
   #eventsKey() {
-    return (this.props.data ?? []).map((d) => `${d.date_iso}:${d.events.map((e) => eventKey(e) + e.summary).join('\u0001')}`).join('\n');
+    const events = (this.props.data ?? []).map((d) => `${d.date_iso}:${d.events.map((e) => eventKey(e) + e.summary).join('\u0001')}`).join('\n');
+    const tasks = (this.props.tasks ?? []).map((d) => `${d.date_iso}:${d.tasks.map((t) => t.key + t.status + t.summary).join('\u0001')}`).join('\n');
+    return `${events}\n\n${tasks}`;
   }
 
   /** A new month starts hidden; the same month (a live update) is fitted in view. */
@@ -170,7 +173,7 @@ export default class extends MonthFitComponent {
     const counts: Record<string, number> = {};
     for (const cell of this.#cells()) {
       const box = cell.querySelector<HTMLElement>('.cell-events');
-      const chips = box ? [...box.querySelectorAll<HTMLElement>('.event-trigger')] : [];
+      const chips = box ? [...box.querySelectorAll<HTMLElement>(CHIPS)] : [];
       if (!box || !chips.length || box.scrollHeight <= box.clientHeight) continue;
       // chips stack from the box's top: the room is up to the box's bottom, less the "+N" row
       const top = box.getBoundingClientRect().top;
@@ -225,7 +228,7 @@ export default class extends MonthFitComponent {
           changed = true;
           continue;
         }
-        const shown = counts[date] ?? box.querySelectorAll('.event-trigger').length;
+        const shown = counts[date] ?? box.querySelectorAll(CHIPS).length;
         if (shown === 0) continue; // only the "+N" left: the cell is too small for even that
         counts[date] = shown - 1;
         changed = true;

@@ -29,6 +29,32 @@ pub struct CalendarJson {
     #[schema(required)]
     pub color: Option<String>,
     pub is_active: bool,
+    /// the collection takes events (VEVENT)
+    pub has_events: bool,
+    /// the collection takes tasks (VTODO)
+    pub has_tasks: bool,
+    /// Caley writes nothing to it (`server_read_only` or the user's choice, `POST /calendar/read-only`): its
+    /// events and tasks are shown, not changed, and it is no target
+    pub read_only: bool,
+    /// the server grants no write privilege on it (`current-user-privilege-set`): the user cannot make it writable
+    pub server_read_only: bool,
+}
+
+impl CalendarJson {
+    /// The cached collection as the pages see it.
+    pub(crate) fn new(c: db::CachedCalendar, is_active: bool) -> Self {
+        CalendarJson {
+            read_only: c.read_only(),
+            server_read_only: c.server_read_only,
+            is_active,
+            account_id: c.account_id,
+            href: c.href,
+            name: c.name,
+            color: c.color,
+            has_events: c.has_events,
+            has_tasks: c.has_tasks,
+        }
+    }
 }
 
 /// An alarm as the event form edits it.
@@ -83,6 +109,8 @@ pub struct EventJson {
     pub recurrence_tz: String,
     pub alarms: Vec<AlarmFields>,
     pub attendees: Vec<AttendeeFields>,
+    /// its calendar is read-only (`CalendarJson.read_only`): shown, not changed
+    pub read_only: bool,
 }
 
 /// A day of the week view with its events: all-day ones and those that began on an earlier day first. An event of
@@ -217,6 +245,50 @@ pub(crate) async fn owned_account(
     match db::get_caldav_account(&state.db, user_id, account_id, &state.encryption_key).await {
         Ok(Some(account)) => Ok(account),
         Ok(None) => Err((StatusCode::NOT_FOUND, "CalDAV account not found").into_response()),
+        Err(e) => {
+            eprintln!("Database error: {e}");
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response())
+        }
+    }
+}
+
+/// Marks the events of the user's read-only calendars (`EventJson.read_only`).
+pub(crate) async fn mark_read_only<'a>(
+    state: &AppState,
+    user_id: &str,
+    events: impl IntoIterator<Item = &'a mut EventJson>,
+) {
+    let read_only: std::collections::HashSet<(String, String)> =
+        db::get_cached_calendars(&state.db, user_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| c.read_only())
+            .map(|c| (c.account_id, c.href))
+            .collect();
+    if read_only.is_empty() {
+        return;
+    }
+    for ev in events {
+        ev.read_only = read_only.contains(&(ev.account_id.clone(), ev.calendar_href.clone()));
+    }
+}
+
+/// Refuses a write to an object of the collection `calendar_href` (or into it) while it is read-only, by the
+/// server's privileges or the user's choice: a 403 `{"error": "read_only"}`. Every write path calls it before
+/// it writes anything.
+pub(crate) async fn require_writable(
+    state: &AppState,
+    account: db::CalDavAccountId<'_>,
+    calendar_href: &str,
+) -> Result<(), Response> {
+    match db::is_calendar_read_only(&state.db, account, calendar_href).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err((
+            StatusCode::FORBIDDEN,
+            Json(crate::api::ApiError::new("read_only")),
+        )
+            .into_response()),
         Err(e) => {
             eprintln!("Database error: {e}");
             Err((StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response())
@@ -365,6 +437,7 @@ pub(super) fn build_event_json(
         recurrence_tz: event.recurrence_tz.clone(),
         alarms,
         attendees,
+        read_only: false,
     }
 }
 
@@ -372,7 +445,7 @@ pub(super) fn build_event_json(
 
 /// A viewer's IANA timezone; one this server does not know is no timezone (the server's is used),
 /// as browsers may name zones the tz database here lacks.
-pub(super) fn viewer_tz<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn viewer_tz<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> Result<Option<chrono_tz::Tz>, D::Error> {
     use serde::Deserialize as _;
@@ -430,6 +503,15 @@ pub(crate) struct ToggleCalendarForm {
     active: Option<bool>,
 }
 
+/// A collection made read-only in Caley, or writable again.
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct ReadOnlyCalendarForm {
+    account_id: String,
+    href: String,
+    /// `true` refuses writes to the collection in Caley; `false` allows them again (as far as the server does)
+    read_only: bool,
+}
+
 // ── Read handlers (serve from cache) ─────────────────────────────────────────
 
 #[utoipa::path(get, path = "/calendars", responses((status = 200, body = Vec<CalendarJson>)))]
@@ -448,13 +530,8 @@ pub async fn list_calendars(State(state): State<AppState>, user: CurrentUser) ->
             db::get_deactivated_calendars(&state.db, &c.account_id, &state.encryption_key)
                 .await
                 .unwrap_or_default();
-        result.push(CalendarJson {
-            is_active: !deactivated.contains(&c.href),
-            account_id: c.account_id,
-            href: c.href,
-            name: c.name,
-            color: c.color,
-        });
+        let is_active = !deactivated.contains(&c.href);
+        result.push(CalendarJson::new(c, is_active));
     }
 
     Json(result).into_response()
@@ -534,6 +611,12 @@ pub async fn list_events(
         }
     }
 
+    mark_read_only(
+        &state,
+        &user.user_id,
+        all_events.iter_mut().map(|(_, _, ev)| ev),
+    )
+    .await;
     let num_days = (end - start).num_days() + 1;
     let days: Vec<DayEventsJson> = (0..num_days)
         .map(|i| {
@@ -744,6 +827,46 @@ pub async fn toggle_calendar(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/calendar/read-only",
+    request_body(content = ReadOnlyCalendarForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, body = crate::api::StatusOk, description = "saved; also sent as a `calendars_changed` SSE event"),
+        (status = 400, description = "missing `href` or `account_id` (plain text)"),
+        (status = 404, description = "no such CalDAV account (plain text)")
+    )
+)]
+pub async fn set_calendar_read_only(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Form(ReadOnlyCalendarForm {
+        account_id,
+        href,
+        read_only,
+    }): Form<ReadOnlyCalendarForm>,
+) -> Response {
+    if href.is_empty() || account_id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Missing href or account_id").into_response();
+    }
+    let account = match owned_account(&state, &user.user_id, &account_id).await {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
+    match db::set_calendar_read_only(&state.db, account.id(), &href, read_only).await {
+        Ok(()) => {
+            state
+                .sse_broadcaster
+                .send(&user.user_id, crate::sse::SseMessage::CalendarsChanged);
+            Json(crate::api::StatusOk::OK).into_response()
+        }
+        Err(e) => {
+            eprintln!("Database error setting a calendar read-only: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response()
+        }
+    }
+}
+
 /// This module's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     use axum::extract::DefaultBodyLimit;
@@ -755,6 +878,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_calendars))
         .routes(routes!(toggle_calendar))
+        .routes(routes!(set_calendar_read_only))
         .routes(routes!(list_events))
         .routes(routes!(list_calendar, events::create_calendar_handler))
         .routes(import)

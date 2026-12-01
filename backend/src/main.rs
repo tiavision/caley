@@ -27,6 +27,8 @@ mod pgp;
 mod public_net;
 mod public_origin;
 mod raster_image;
+#[cfg(test)]
+mod read_only_tests;
 mod reminders;
 mod search;
 mod session_store;
@@ -34,6 +36,7 @@ mod settings;
 mod sse;
 mod static_files;
 mod sync;
+mod tasks;
 mod version;
 mod xml_util;
 
@@ -161,7 +164,7 @@ async fn main() -> anyhow::Result<()> {
 
     if args.demo_mode {
         println!("Demo mode: seeding demo database");
-        demo::seed(&db, &encryption_key, &data_dir).await?;
+        demo::seed(&db, &encryption_key, &data_dir, &args.app_base_url).await?;
     }
 
     let sse_broadcaster = Arc::new(sse::SseBroadcaster::new());

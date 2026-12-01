@@ -191,6 +191,7 @@ fn refuse_split(events: &crate::caldav::generation::SplitCalendar) -> Option<Res
     responses(
         (status = 200, body = ImportResult),
         (status = 400, description = "a required field is missing, no events in the file, or more than 1,000 events (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the calendar is read-only"),
         (status = 404, description = "no such CalDAV account (plain text)"),
         (status = 502, description = "the CalDAV server refused to create the new calendar (plain text)")
     )
@@ -249,10 +250,23 @@ pub async fn import_ics(
         Err(r) => return r,
     };
     let calendar_href = match (calendar_href, new_calendar_name) {
-        (Some(href), _) => href,
+        (Some(href), _) => {
+            if let Err(r) = super::require_writable(&state, account.id(), &href).await {
+                return r;
+            }
+            href
+        }
         (None, Some(name)) => {
-            match super::events::create_calendar(&state, &user, &client, account.id(), &name, None)
-                .await
+            match super::events::create_calendar(
+                &state,
+                &user,
+                &client,
+                account.id(),
+                &name,
+                None,
+                crate::caldav::Components::EVENTS,
+            )
+            .await
             {
                 Ok(href) => href,
                 Err(r) => return r,
@@ -273,16 +287,21 @@ pub async fn import_ics(
         let event_href =
             super::events::resolve_event_href(&state, account.id(), &calendar_href, &uid).await;
         match client
-            .put_event_with(&event_href, &wrapped_ical, no_scheduling.clone())
+            .put_event_with(
+                &event_href,
+                &wrapped_ical,
+                crate::caldav::Precondition::Any,
+                no_scheduling.clone(),
+            )
             .await
         {
-            Ok(_) => {
+            Ok(etag) => {
                 if let Err(e) = db::upsert_cached_event_raw(
                     &state.db,
                     account.id(),
                     &calendar_href,
                     &event_href,
-                    "",
+                    etag.as_deref().unwrap_or(""),
                     &wrapped_ical,
                     &state.search_mode,
                 )
@@ -489,6 +508,7 @@ pub async fn search_events(
                     }
                 }
             }
+            super::mark_read_only(&state, &user.user_id, &mut results).await;
             Json(results).into_response()
         }
         Err(e) => {
@@ -603,6 +623,7 @@ pub async fn get_message_events(
         }
     }
 
+    super::mark_read_only(&state, &user.user_id, &mut results).await;
     Json(results).into_response()
 }
 
@@ -757,6 +778,12 @@ pub async fn get_thread_events(
         }
     }
 
+    super::mark_read_only(
+        &state,
+        &user.user_id,
+        groups.iter_mut().flat_map(|g| g.events.iter_mut()),
+    )
+    .await;
     Json(groups).into_response()
 }
 

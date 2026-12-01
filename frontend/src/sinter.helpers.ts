@@ -87,6 +87,7 @@ export {
   movedEventBody,
   intervalUnit,
   calendarGroups,
+  eventCalendars,
   summarySuggestions,
   applySummarySuggestion,
   attendeeSuggestions,
@@ -103,7 +104,7 @@ export { threadRows } from './lib/thread.ts';
 export { calendarValue, importEventDate, importDraft, importSummary } from './lib/import.ts';
 
 // Settings page: the CalDAV account dialog, calendar toggles, encryption tab errors.
-export { caldavDraft, caldavBody, withCalendarActive, keyImportError, enrollErrorText } from './lib/settings.ts';
+export { caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
 // Errors of calls that may load openpgp: "reload the page" for a stale one (encryption tab, mail reader, compose).
 export { loadErrorOr } from './lib/errors.ts';
 // Public keys before they are trusted (src/components/pgp-key-facts.html, the settings' key list, the reader, compose).
@@ -139,12 +140,28 @@ export {
 } from './lib/mail-checks.ts';
 
 // Calendar page.
+export { userTz } from './lib/date-format.ts';
 export {
-  userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
+  addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
   weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
   cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthEnd, nearMonths, shownDays, hasGrid, stepTo, weekDates, hasDay,
 } from './lib/calendar.ts';
 export { threadOfEmail } from './lib/thread.ts';
+// Tasks on the calendar page (calendar/index.html, src/components/calendar-task.html).
+export {
+  taskRange, tasksOn, taskTime, taskLate, taskListKey, taskStatusBody, taskDone, taskCheckLabel, cellItems,
+  taskDragKey, taskByDragKey, movedTaskBody,
+} from './lib/calendar-tasks.ts';
 
 // Focus and scroll targets for handlers (typed, no casts).
 export { elementIn } from './lib/dom.ts';
+
+// Tasks page (tasks/index.html, src/components/task-*.html).
+export {
+  listKey, taskLists, writableLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
+  isOpen, isDone, dateOf, priorityMark, priorityLevel, hasRing, byOrder, openRoots, doneRoots, subtasksOf, treeOf, depthOf,
+  subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardText,
+  repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
+} from './lib/tasks.ts';
+// Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).
+export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';

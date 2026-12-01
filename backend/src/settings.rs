@@ -95,7 +95,7 @@ pub async fn list_caldav_accounts(State(state): State<AppState>, user: CurrentUs
             return (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response();
         }
     };
-    let calendars = crate::db::get_cached_calendars(&state.db, &user.user_id)
+    let mut calendars = crate::db::get_cached_calendars(&state.db, &user.user_id)
         .await
         .unwrap_or_default();
     let addressbooks = crate::db::get_cached_addressbooks(&state.db, &user.user_id)
@@ -111,15 +111,15 @@ pub async fn list_caldav_accounts(State(state): State<AppState>, user: CurrentUs
         )
         .await
         .unwrap_or_default();
-        let account_calendars: Vec<_> = calendars
-            .iter()
-            .filter(|c| c.account_id == account.account_id)
-            .map(|c| CalendarJson {
-                account_id: c.account_id.clone(),
-                href: c.href.clone(),
-                name: c.name.clone(),
-                color: c.color.clone(),
-                is_active: !deactivated.contains(&c.href),
+        let (account_calendars, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut calendars)
+            .into_iter()
+            .partition(|c| c.account_id == account.account_id);
+        calendars = rest;
+        let account_calendars: Vec<_> = account_calendars
+            .into_iter()
+            .map(|c| {
+                let is_active = !deactivated.contains(&c.href);
+                CalendarJson::new(c, is_active)
             })
             .collect();
         let account_addressbooks: Vec<_> = addressbooks

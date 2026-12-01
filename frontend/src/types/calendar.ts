@@ -51,6 +51,8 @@ export interface EventJson {
   recurrence_tz: string;
   alarms: AlarmFields[];
   attendees: AttendeeFields[];
+  /** its calendar is read-only (CalendarJson.read_only): shown, not changed */
+  read_only: boolean;
 }
 
 export interface SourceEmailJson {
@@ -82,6 +84,14 @@ export interface CalendarJson {
   name: string;
   color: string | null;
   is_active: boolean;
+  /** the collection takes events (VEVENT; its supported component set, none: both) */
+  has_events: boolean;
+  /** the collection takes tasks (VTODO) */
+  has_tasks: boolean;
+  /** Caley writes nothing to it: the server's privileges or the user's switch (POST /api/calendar/read-only) */
+  read_only: boolean;
+  /** the server grants no write privilege: the user cannot make it writable */
+  server_read_only: boolean;
 }
 
 export interface MonthDayJson {

@@ -1,0 +1,165 @@
+<!-- New/edit task dialog #task-form. It wraps the part of the page that opens it and takes its draft (TaskDraft,
+     src/lib/tasks.ts) from the events its content emits:
+       - `task-new` (TaskDraft): emit('task-new', newTaskDraft(…));
+       - `task-edit` (Task): from <task-row> and the board's cards.
+     `lists`: the task lists (taskLists(calendars)). The parent select offers the open tasks of the draft's list
+     (`parentTasks`, loaded while the form is open). An edit posts only the fields changed (taskBody(): an unchanged
+     due time sent back would move its zone to the viewer's); a rule the select does not offer is shown as it is and
+     kept unless another is chosen. A task of a read-only list (`draft.readOnly`, Task.read_only) is shown in a disabled
+     fieldset with only a Close button. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
+     accepted it. Leaving the page while the form has been edited is refused (event-form's `edited`). -->
+<template data-sn-props="{ lists: readonly CalendarJson[] }"
+          data-sn-emits="{ 'task-new': TaskDraft; 'task-edit': Task; 'task-saved': Task; 'task-deleted': TaskDraft }">
+  <div class="task-form-root" data-sn-state="{ draft: /** @type {TaskDraft|null} */ (null), formError: '', edited: false, saving: false }"
+       data-sn-on-task-new="draft = structuredClone($event.detail); openDialog('task-form')"
+       data-sn-on-task-edit="draft = editTaskDraft($event.detail); openDialog('task-form')">
+    <sn-resource name="parentTasks" when="draft && draft.list" src="/tasks?list={draft?.list}&tz={userTz()}"></sn-resource>
+    <slot></slot>
+    <dialog id="task-form" closedby="any" style="--tm-dialog-width: 34rem"
+            data-sn-on-input="edited = true" data-sn-on-change="edited = true"
+            data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (formError = m.draft_leave())"
+            data-sn-on-close="formError = ''; edited = false; saving = false">
+      <header>
+        <h2 data-sn-text="draft?.readOnly ? m.tasks_task() : draft?.key ? m.tasks_edit() : m.tasks_new()"></h2>
+        <button type="button" commandfor="task-form" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+
+      <template data-sn-if="formError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="formError"></div>
+      </template>
+
+      <template data-sn-if="draft">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-post="/task?tz={userTz()}" data-sn-body="taskBody(draft, lists, userTz())"
+              data-sn-on-submit="saving = true; formError = ''"
+              data-sn-then="saving = false; edited = false; closeDialog(); emit('task-saved', $result)"
+              data-sn-catch="saving = false; formError = $error.detail ?? m.tasks_saveError()">
+          <template data-sn-if="draft.fromEncrypted">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.tasks_fromEncryptedNote()"></div>
+          </template>
+          <template data-sn-if="draft.readOnly">
+            <p class="read-only-note" data-tm-muted data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.tasks_readOnly()"></span></p>
+          </template>
+          <!-- a task of a read-only list: every field shown, none editable -->
+          <fieldset class="task-fields" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ disabled: draft.readOnly }">
+          <label>
+            <span data-sn-text="m.tasks_fieldTitle()"></span>
+            <input type="text" required data-sn-attr="{ autofocus: !draft.readOnly }" data-sn-model="draft.summary">
+          </label>
+
+          <label>
+            <span data-sn-text="m.tasks_fieldNotes()"></span>
+            <textarea rows="3" data-sn-model="draft.description"></textarea>
+          </label>
+
+          <div data-tm-layout="grid" data-tm-cols="2" data-tm-gap="sm">
+            <label>
+              <span data-sn-text="m.tasks_fieldDue()"></span>
+              <input type="date" data-sn-model="draft.dueDate">
+            </label>
+            <label>
+              <span data-sn-text="m.tasks_fieldDueTime()"></span>
+              <input type="time" data-sn-model="draft.dueTime" data-sn-attr="{ disabled: !draft.dueDate }">
+            </label>
+          </div>
+          <div data-tm-layout="grid" data-tm-cols="2" data-tm-gap="sm">
+            <label>
+              <span data-sn-text="m.tasks_fieldStart()"></span>
+              <input type="date" data-sn-model="draft.startDate">
+            </label>
+            <label>
+              <span data-sn-text="m.tasks_fieldStartTime()"></span>
+              <input type="time" data-sn-model="draft.startTime" data-sn-attr="{ disabled: !draft.startDate }">
+            </label>
+          </div>
+
+          <div data-tm-layout="grid" data-tm-cols="2" data-tm-gap="sm">
+            <label>
+              <span data-sn-text="m.tasks_fieldPriority()"></span>
+              <select data-sn-model="draft.priority">
+                <option value="0" data-sn-text="m.tasks_priorityNone()"></option>
+                <option value="9" data-sn-text="m.tasks_priorityLowShort()"></option>
+                <option value="5" data-sn-text="m.tasks_priorityMediumShort()"></option>
+                <option value="1" data-sn-text="m.tasks_priorityHighShort()"></option>
+              </select>
+            </label>
+            <label>
+              <span data-sn-text="m.tasks_fieldProgress() + ': ' + draft.percent + ' %'"></span>
+              <input type="range" min="0" max="100" step="5" data-sn-model="draft.percent">
+            </label>
+          </div>
+
+          <label>
+            <span data-sn-text="m.tasks_fieldRepeat()"></span>
+            <select data-sn-model="draft.repeat">
+              <option value="none" data-sn-text="m.tasks_repeatNone()"></option>
+              <option value="daily" data-sn-text="m.tasks_repeatDaily()"></option>
+              <option value="weekly" data-sn-text="m.tasks_repeatWeekly()"></option>
+              <option value="monthly" data-sn-text="m.tasks_repeatMonthly()"></option>
+              <option value="yearly" data-sn-text="m.tasks_repeatYearly()"></option>
+              <template data-sn-if="draft.rrule && repeatChoice(draft.rrule) === 'custom'">
+                <option value="custom" data-sn-text="m.tasks_repeatCustom({ rule: draft.rrule })"></option>
+              </template>
+            </select>
+          </label>
+
+          <label>
+            <span data-sn-text="m.tasks_fieldTags()"></span>
+            <input type="text" data-sn-model="draft.tags" data-sn-attr="{ placeholder: m.tasks_tagsHint() }">
+          </label>
+
+          <div data-tm-layout="grid" data-tm-gap="sm" style="--tm-min: 12rem">
+            <label>
+              <span data-sn-text="m.tasks_fieldList()"></span>
+              <select required data-sn-model="draft.list" data-sn-on-change="edited = true; draft.parent = ''">
+                <template data-sn-if="draft.readOnly">
+                  <option data-sn-attr="{ value: draft.list }" data-sn-text="draft.listName"></option>
+                </template>
+                <template data-sn-for="cal in draft.readOnly ? [] : formLists(lists, draft)" data-sn-key="listKey(cal)">
+                  <option data-sn-attr="{ value: listKey(cal) }" data-sn-text="cal.name"></option>
+                </template>
+              </select>
+            </label>
+            <label>
+              <span data-sn-text="m.tasks_fieldParent()"></span>
+              <select data-sn-model="draft.parent">
+                <option value="" data-sn-text="m.tasks_parentNone()"></option>
+                <template data-sn-for="p in parentChoices(parentTasks, draft)" data-sn-key="p.key">
+                  <option data-sn-attr="{ value: p.uid }" data-sn-text="p.summary"></option>
+                </template>
+              </select>
+            </label>
+          </div>
+
+          </fieldset>
+
+          <footer data-tm-layout="row" data-tm-gap="sm">
+            <template data-sn-if="draft.readOnly">
+              <span data-tm-grow></span>
+              <button type="button" commandfor="task-form" command="close" data-sn-text="m.weekly_aria_close()"></button>
+            </template>
+            <template data-sn-if="draft.key && !draft.readOnly">
+              <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
+                      data-sn-delete="/task?account_id={draft.account_id}&href={draft.href}"
+                      data-sn-confirm="m.tasks_deleteConfirm()"
+                      data-sn-then="edited = false; closeDialog('task-form'); emit('task-deleted', draft)"
+                      data-sn-catch="formError = $error.detail ?? m.tasks_saveError()"
+                      data-sn-text="m.tasks_delete()"></button>
+              <span data-tm-grow></span>
+            </template>
+            <template data-sn-if="!draft.readOnly">
+              <button type="button" data-tm-variant="ghost" commandfor="task-form" command="close" data-sn-text="m.tasks_cancel()"></button>
+              <button type="submit" data-sn-attr="{ disabled: saving, 'aria-busy': saving ? 'true' : null }" data-sn-text="m.tasks_save()"></button>
+            </template>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+  </div>
+</template>
+
+<!-- The root only holds the dialog's state and handlers: it takes no part in the layout. -->
+<style>
+  :scope.task-form-root { display: contents; }
+  .task-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+</style>

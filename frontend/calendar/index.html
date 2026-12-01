@@ -7,7 +7,8 @@
      #day-events shows the URL's `day` (Back closes it, a reload opens it again; <dialog-shown>); fit: what <month-fit> measured; tx, ty: where a touch started.
      detail: the event <event-detail> shows, open while the URL's `event` names it (eventParam(): Back closes it, a reload
      opens it again); threadRef: the mail thread <thread-dialog> shows; moving: the event
-     chip dragged to another day (<alloy-drop>: its event and its day, MovingChip), moveError: its save failed. step: which way the last move went (1 forward,
+     chip dragged to another day (<alloy-drop>: its event and its day, MovingChip), moveError: its save failed; movingTask: the task
+     row dragged (MovingTask); dropDay: the day either was dropped on; taskMoveError / taskSaveError: its move or tick failed. step: which way the last move went (1 forward,
      -1 back, 0 none yet: stepTo()), so the new week or month slides in from that side (calendar.scss).
      Shortcuts: c new event, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
      <event-detail>); Shift+N/P four weeks or three months (key filters below, farStep()), swipes (swipeStep()):
@@ -28,6 +29,10 @@
               threadRef: /** @type {ThreadRef|null} */ (null),
               moving: /** @type {MovingChip|null} */ (null),
               moveError: false,
+              movingTask: /** @type {MovingTask|null} */ (null),
+              dropDay: '',
+              taskMoveError: false,
+              taskSaveError: false,
               step: 0,
             }"
             data-sn-on-keydown-shift-n="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)"
@@ -73,17 +78,29 @@
     <sn-event name="calendars_changed" resource="calendars" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="nearDays" op="refresh"></sn-event>
+    <!-- tasks (taskDays, declared in <main>): a changed task can move between days, so the days reload -->
+    <sn-event name="task_updated" resource="taskDays" op="refresh"></sn-event>
+    <sn-event name="task_removed" resource="taskDays" op="refresh"></sn-event>
+    <sn-event name="tasks_refetch" resource="taskDays" op="refresh"></sn-event>
+    <sn-event name="calendars_changed" resource="taskDays" op="refresh"></sn-event>
   </sn-sync>
   <main data-tm-layout="stack" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-calendar-chosen="defaultCal = $event.detail">
-    <div data-tm-layout="stack" data-tm-density="compact" data-tm-grow data-sn-let="{ today: todayIso($now),
+    <!-- showTasks: the toolbar's Tasks toggle (persisted, `calendar-tasks`). While it is on, taskDays holds the tasks of
+         the days shown (the week, or the month grid's days): one request per range, early like the events'. -->
+    <div data-tm-layout="stack" data-tm-density="compact" data-tm-grow data-sn-state="{ showTasks: true }" data-sn-persist="calendar-tasks"
+         data-sn-on-task-saved="taskSaveError = false; refresh(taskDays)" data-sn-on-task-error="taskSaveError = true"
+         data-sn-let="{ today: todayIso($now),
                                                                                    weekShown: shownDays(nearDays, weekDays, weekStart, addDays(weekStart, 6)),
                                                                                    monthShown: shownDays(nearDays, monthDays, monthRange(gridMonth).start, monthRange(gridMonth).end) }">
+      <sn-resource name="taskDays" when="showTasks" cache
+                   src="/tasks/days?start={taskRange(view, weekStart, gridMonth).start}&end={taskRange(view, weekStart, gridMonth).end}&tz={userTz()}"></sn-resource>
       <!-- an .ics file dropped on the calendar (from the desktop) opens the import, into the remembered calendar -->
       <import-dialog data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar); refresh(weekDays, monthDays, nearDays)">
       <event-form data-sn-on-event-saved="refresh(weekDays, monthDays, nearDays)"
                   data-sn-on-event-deleted="refresh(weekDays, monthDays, nearDays)">
         <div class="cal" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm" data-tm-grow role="application"
+             data-sn-let="{ shownTasks: showTasks ? taskDays : null }"
              data-sn-on-dragover="hasFiles($event) && $event.preventDefault()"
              data-sn-on-drop="hasFiles($event) && $event.preventDefault(); droppedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, droppedIcs($event), null))"
              data-sn-on-touchstart="tx = $event.touches[0].clientX; ty = $event.touches[0].clientY"
@@ -108,6 +125,10 @@
               <button slot="button" type="button" class="cal-range" data-tm-variant="ghost" data-sn-on-click="step = 0"><template data-sn-if="view === 'month'"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></template><template data-sn-else><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></template></button>
             </alloy-day>
             <div class="cal-view-controls" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+              <!-- Tasks on the calendar, on or off (remembered: showTasks) -->
+              <button type="button" class="cal-tasks-toggle" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-checks"
+                      data-sn-attr="{'aria-pressed': showTasks ? 'true' : 'false', 'aria-label': m.cal_tasks(), title: m.cal_tasksShow()}"
+                      data-sn-on-click="showTasks = !showTasks"><span data-sn-text="m.cal_tasks()"></span></button>
               <div class="cal-view-switch" role="radiogroup" data-tm-segmented data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_view()}">
                 <label><input type="radio" name="cal-view" value="week" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_week()"></span></label>
                 <label><input type="radio" name="cal-view" value="month" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_month()"></span></label>
@@ -165,14 +186,22 @@
                item (data-al-drag: its chipKey, the event on that day), a day of the week or a cell of the month a target
                (data-al-drop: the date; the chip's own day refuses it). The event moves by as many days as its chip did (an
                event of several days dragged by any of its chips) and keeps its times, length and everything else; an occurrence of a recurring event moves alone
-               (movedEventBody). The keyboard's way is the event form's date. -->
+               (movedEventBody, #event-move). The keyboard's way is the event form's date.
+               A task row is dragged the same way (data-al-drag: taskDragKey(), its own prefix): dropped on a day, its DUE
+               (else DTSTART) goes to that date, its time and zone kept (movedTaskBody(), #task-move); its own date's day
+               refuses it. Done tasks stay where they are.
+               The drop starts one of the two saves (run(); a data-sn-when on the component's own action did not hold in
+               the built page). -->
           <template data-sn-if="moveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_moveError()"></p></template>
-          <alloy-drop data-sn-on-lift="moving = chipByKey(view === 'week' ? weekShown : monthShown, $event.detail); moveError = false"
-                      data-sn-on-cancel="moving = null"
-                      data-sn-post="/event" data-sn-encoding="form" data-sn-trigger="move"
-                      data-sn-body="movedEventBody(moving, $event.detail.target)"
-                      data-sn-then="moving = null; refresh(weekDays, monthDays, nearDays)"
-                      data-sn-catch="moving = null; moveError = true">
+          <template data-sn-if="taskMoveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskMoveError()"></p></template>
+          <template data-sn-if="taskSaveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
+          <span hidden id="event-move" data-sn-post="/event" data-sn-encoding="form" data-sn-body="movedEventBody(moving, dropDay)"
+                data-sn-then="moving = null; refresh(weekDays, monthDays, nearDays)" data-sn-catch="moving = null; moveError = true"></span>
+          <span hidden id="task-move" data-sn-post="/task?tz={userTz()}" data-sn-body="movedTaskBody(movingTask, dropDay)"
+                data-sn-then="movingTask = null; refresh(taskDays)" data-sn-catch="movingTask = null; taskMoveError = true"></span>
+          <alloy-drop data-sn-on-lift="moving = chipByKey(view === 'week' ? weekShown : monthShown, $event.detail); movingTask = taskByDragKey(shownTasks, $event.detail); moveError = false; taskMoveError = false"
+                      data-sn-on-cancel="moving = null; movingTask = null"
+                      data-sn-on-move="dropDay = $event.detail.target; moving && run('event-move'); movingTask && run('task-move')">
           <div class="pane" data-tm-grow data-tm-scroll="y">
             <template data-sn-if="view === 'week'">
               <!-- Arrow keys move between chips; at the edge of the grid they keep their default (they scroll), so one
@@ -187,19 +216,19 @@
                                        $event.defaultPrevented && elementIn($el, `[data-pos='${focusPos}']`)?.focus()">
                 <template data-sn-for="iso in weekDates(weekStart)" data-sn-key="iso">
                   <div class="day" data-tm-layout="stack" data-tm-gap="xs"
-                       data-sn-let="{ events: eventsOn(weekShown, iso), past: iso < today, collapsed: dayCollapsed(iso, today, flippedDays) }"
-                       data-sn-class="{past: past, 'past-empty': past && hasDay(weekShown, iso) && events.length === 0, collapsed: collapsed && events.length > 0}"
-                       data-sn-attr="{'data-date': iso, 'data-al-drop': iso, 'aria-disabled': moving && moving.day === iso ? 'true' : null}">
+                       data-sn-let="{ events: eventsOn(weekShown, iso), dayTasks: tasksOn(shownTasks, iso), past: iso < today, collapsed: dayCollapsed(iso, today, flippedDays) }"
+                       data-sn-class="{past: past, 'past-empty': past && hasDay(weekShown, iso) && events.length + dayTasks.length === 0, collapsed: collapsed && events.length + dayTasks.length > 0}"
+                       data-sn-attr="{'data-date': iso, 'data-al-drop': iso, 'aria-disabled': moving && moving.day === iso || movingTask && movingTask.day === iso ? 'true' : null}">
                     <div class="day-head" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                       <button type="button" class="day-heading" data-tm-variant="ghost" data-tm-grow data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-justify="start"
                               data-sn-attr="{'aria-current': iso === today ? 'date' : null, title: dayLabel(iso, $locale, {dateStyle: 'long'})}"
-                              data-sn-on-click="focusDate = iso; events.length > 0 && (flippedDays = toggled(flippedDays, iso))">
+                              data-sn-on-click="focusDate = iso; events.length + dayTasks.length > 0 && (flippedDays = toggled(flippedDays, iso))">
                         <span data-tm-truncate data-sn-text="dayLabel(iso, $locale, {weekday: 'long'})"></span>
-                        <template data-sn-if="collapsed && events.length > 0">
-                          <span class="narrow-only" data-tm-badge data-tm-tone="accent" data-sn-text="String(events.length)"></span>
+                        <template data-sn-if="collapsed && events.length + dayTasks.length > 0">
+                          <span class="narrow-only" data-tm-badge data-tm-tone="accent" data-sn-text="String(events.length + dayTasks.length)"></span>
                           <span class="narrow-only" data-tm-icon="chevron-right" aria-hidden="true"></span>
                         </template>
-                        <template data-sn-if="!collapsed && events.length > 0">
+                        <template data-sn-if="!collapsed && events.length + dayTasks.length > 0">
                           <span class="narrow-only" data-tm-icon="chevron-down" aria-hidden="true"></span>
                         </template>
                         <span class="narrow-only day-date" data-tm-muted data-tm-grow data-sn-text="dayLabel(iso, $locale, {month: 'short', day: 'numeric'})"></span>
@@ -218,11 +247,19 @@
                           <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar
                                   data-sn-class="{'span-before': event.start_date < iso, 'span-after': event.end_date > iso}"
                                   data-sn-style="{'--tm-tone': event.color || null}"
-                                  data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': chipKey(iso, event)}"
+                                  data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': event.read_only ? null : chipKey(iso, event)}"
                                   data-sn-on-click="detail = event; $url.event = eventParam(event)">
                             <small data-tm-muted data-sn-text="eventTimeLabel(event, iso)"></small>
                             <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                           </button>
+                        </template>
+                      </div>
+                    </template>
+                    <!-- the day's tasks, after its events -->
+                    <template data-sn-if="dayTasks.length > 0">
+                      <div class="day-tasks" data-tm-layout="stack" data-tm-gap="xs">
+                        <template data-sn-for="t in dayTasks" data-sn-key="t.key">
+                          <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' || t.read_only ? null : taskDragKey(iso, t)}"></calendar-task>
                         </template>
                       </div>
                     </template>
@@ -248,11 +285,11 @@
                        data-sn-attr="{'aria-label': monthLabel(ym, $locale)}">
                     <template data-sn-for="cell in cells" data-sn-key="cell.date_str">
                       <div class="month-cell" data-tm-layout="stack" data-tm-gap="none"
-                           data-sn-let="{ ce: cellEvents(days, cell.date_str, fit.counts) }"
-                           data-sn-class="{'other-month': !cell.is_current_month, 'has-events': ce.all.length > 0, flow: !!fit.flow[cell.date_str]}"
-                           data-sn-attr="{'data-date': cell.date_str, 'data-al-drop': cell.date_str, 'aria-disabled': moving && moving.day === cell.date_str ? 'true' : null}"
+                           data-sn-let="{ ce: cellItems(days, shownTasks, cell.date_str, fit.counts) }"
+                           data-sn-class="{'other-month': !cell.is_current_month, 'has-events': ce.count > 0, flow: !!fit.flow[cell.date_str]}"
+                           data-sn-attr="{'data-date': cell.date_str, 'data-al-drop': cell.date_str, 'aria-disabled': moving && moving.day === cell.date_str || movingTask && movingTask.day === cell.date_str ? 'true' : null}"
                            data-sn-style="{'--lines': String(fit.lines[cell.date_str] ?? 1)}"
-                           data-sn-on-click="fit.narrow && ce.all.length > 0 && ($url.day = cell.date_str)">
+                           data-sn-on-click="fit.narrow && ce.count > 0 && ($url.day = cell.date_str)">
                         <!-- The day number floats in the cell's top corner: only the first chip wraps around it, the
                              rest run the full width (calendar.scss), so the number takes no row of its own. -->
                         <div class="cell-events" data-tm-grow>
@@ -260,15 +297,19 @@
                           <template data-sn-if="cell.is_current_month && !hasDay(days, cell.date_str) && !$meta.monthDays.error && !$meta.nearDays.error">
                             <span class="placeholder-chip" aria-hidden="true"></span>
                           </template>
-                          <template data-sn-if="ce.shown.length > 0">
+                          <!-- the events that fit, then the tasks that fit (<month-fit> counts both) -->
+                          <template data-sn-if="ce.shown.length + ce.tasks.length > 0">
                             <div class="chips">
                               <template data-sn-for="event in ce.shown" data-sn-key="eventKey(event)">
                                 <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar tabindex="-1"
                                         data-sn-class="{'span-before': event.start_date < cell.date_str, 'span-after': event.end_date > cell.date_str}"
-                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': chipKey(cell.date_str, event)}"
+                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': event.read_only ? null : chipKey(cell.date_str, event)}"
                                         data-sn-on-click="$event.stopPropagation(); detail = event; $url.event = eventParam(event)">
                                   <span class="chip-text" data-sn-attr="{'data-day': String(cell.day_number), 'data-today': cell.date_str === today ? '' : null}" data-sn-text="event.summary"></span>
                                 </button>
+                              </template>
+                              <template data-sn-for="t in ce.tasks" data-sn-key="t.key">
+                                <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' || t.read_only ? null : taskDragKey(cell.date_str, t)}"></calendar-task>
                               </template>
                             </div>
                           </template>
@@ -280,21 +321,24 @@
                           <!-- Cells too short for chips (calendar.scss, a container query on the cell's height: a phone
                                held sideways, a low window) show a dot per event in its calendar's color instead: a button
                                that opens the day's list, at any width. -->
-                          <template data-sn-if="ce.all.length > 0">
+                          <template data-sn-if="ce.count > 0">
                             <button type="button" class="cell-dots" data-tm-variant="ghost" tabindex="-1"
                                     data-sn-attr="{'aria-label': dayLabel(cell.date_str, $locale, {dateStyle: 'long'})}"
                                     data-sn-on-click="$event.stopPropagation(); $url.day = cell.date_str">
                               <template data-sn-for="event in ce.all.slice(0, 5)" data-sn-key="eventKey(event)">
                                 <span class="cell-dot" data-sn-style="{'--tm-tone': event.color || null}"></span>
                               </template>
-                              <template data-sn-if="ce.all.length > 5"><span class="cell-dots-more">+</span></template>
+                              <template data-sn-for="t in ce.allTasks.slice(0, Math.max(0, 5 - ce.all.length))" data-sn-key="t.key">
+                                <span class="cell-dot task-dot" data-sn-style="{'--tm-tone': t.color || null}"></span>
+                              </template>
+                              <template data-sn-if="ce.count > 5"><span class="cell-dots-more">+</span></template>
                             </button>
                           </template>
                         </div>
                       </div>
                     </template>
                   </div>
-                  <month-fit data-sn-with="{ data: days }" data-sn-on-fit="fit = $event.detail"></month-fit>
+                  <month-fit data-sn-with="{ data: days, tasks: shownTasks }" data-sn-on-fit="fit = $event.detail"></month-fit>
                 </div>
                 </template>
               </div>
@@ -327,6 +371,11 @@
                   <small data-tm-muted data-sn-text="eventTimeLabel(event, dayDate)"></small>
                   <span data-tm-clamp="2" data-sn-text="event.summary"></span>
                 </button>
+              </template>
+            </div>
+            <div class="day-tasks" data-tm-layout="stack" data-tm-gap="xs">
+              <template data-sn-for="t in tasksOn(showTasks ? taskDays : null, dayDate)" data-sn-key="t.key">
+                <calendar-task data-sn-with="{ task: t }"></calendar-task>
               </template>
             </div>
           </div>

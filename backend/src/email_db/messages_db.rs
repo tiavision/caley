@@ -903,6 +903,28 @@ pub async fn get_message(
     Ok(row.as_ref().map(row_to_message_full))
 }
 
+/// The account's cached messages whose Message-ID is `mid` (without `<>`; stored with or without them): mailbox,
+/// uid and `sent_at` of each.
+pub async fn find_by_message_id(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+    mid: &str,
+) -> Result<Vec<(String, i64, Option<i64>)>> {
+    let rows = sqlx::query(
+        "SELECT mailbox, uid, sent_at FROM cached_messages
+         WHERE account_id = ? AND message_id IN (?, ?) LIMIT 100",
+    )
+    .bind(account.as_str())
+    .bind(mid)
+    .bind(format!("<{mid}>"))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| (r.get("mailbox"), r.get("uid"), r.get("sent_at")))
+        .collect())
+}
+
 pub async fn list_thread_messages(
     pool: &SqlitePool,
     account: MailAccountId<'_>,

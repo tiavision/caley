@@ -339,6 +339,39 @@
         }
       }
     },
+    "/calendar/read-only": {
+      "post": {
+        "operationId": "set_calendar_read_only",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadOnlyCalendarForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "saved; also sent as a `calendars_changed` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing `href` or `account_id` (plain text)"
+          },
+          "404": {
+            "description": "no such CalDAV account (plain text)"
+          }
+        }
+      }
+    },
     "/calendar/toggle": {
       "post": {
         "operationId": "toggle_calendar",
@@ -1436,6 +1469,57 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/email/locate": {
+      "get": {
+        "summary": "The caller's cached message with this Message-ID, in any of the caller's mail accounts; of several copies the one\nnot in Junk or Trash, then the newest.",
+        "operationId": "locate_message",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "query",
+            "description": "the Message-ID, with or without `<>`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageLocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an empty `mid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no message of the caller's has this Message-ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
           }
         }
       }
@@ -2543,8 +2627,28 @@
           "400": {
             "description": "a required field is missing (plain text)"
           },
+          "403": {
+            "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "no such CalDAV account or event (plain text)"
+          },
+          "409": {
+            "description": "`uid_exists`: the calendar moved to holds an event of this UID already (nothing written); else, in plain text, the event changed on the CalDAV server while it was written, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "the CalDAV server refused it (plain text)"
@@ -2618,8 +2722,21 @@
           "400": {
             "description": "a required parameter is missing (plain text)"
           },
+          "403": {
+            "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "no such CalDAV account or event (plain text)"
+          },
+          "409": {
+            "description": "the event changed on the CalDAV server while it was written, twice (plain text)"
           },
           "500": {
             "description": "the CalDAV server refused it (plain text)"
@@ -2734,7 +2851,7 @@
         "operationId": "events_stream",
         "responses": {
           "200": {
-            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`.",
+            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `tasks_refetch` (/api/tasks, /api/tasks/days), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `task_updated` and `task_removed` `{key, account_id, calendar_href, href, uid}` (`key` the task's in /api/tasks), `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -2771,6 +2888,16 @@
           },
           "400": {
             "description": "a required field is missing, no events in the file, or more than 1,000 events (plain text)"
+          },
+          "403": {
+            "description": "`read_only`: the calendar is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "404": {
             "description": "no such CalDAV account (plain text)"
@@ -3339,6 +3466,527 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/task": {
+      "post": {
+        "summary": "Creates a task (without `href`) or changes one (with it), as an edit in place of its object. Answers the task.",
+        "operationId": "save_task",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone, for the dates in the answer (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the task saved; also sent as a `task_updated` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a field that cannot be read or applied (an empty summary, a time, a rule Caley does not expand), or a list that takes no tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such account, list or task of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the task changed on the CalDAV server while it was written, twice (plain text)"
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Deletes a task's object (`If-Match` its cached ETag; after a 412 once more with the fresh one).",
+        "operationId": "delete_task",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "href",
+            "in": "query",
+            "description": "the task's object (`Task.href`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "deleted; also sent as a `task_removed` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such task of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      }
+    },
+    "/task/status": {
+      "patch": {
+        "summary": "Sets a task's status: ticking it off (`completed`) or opening it again (`needs-action`).",
+        "operationId": "set_task_status",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone, for the dates in the answer (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the task saved; also sent as a `task_updated` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the object cannot be edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such task of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the task changed on the CalDAV server while it was written, twice (plain text)"
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      }
+    },
+    "/tasks": {
+      "get": {
+        "summary": "The tasks of a task list (`list`), a smart list (`smart`) or of every active task list (neither): open tasks\nin the list's order (a task list: its sort order; else by date), then, with `completed=true`, the done ones.\nSubtasks are tasks of their own (`parent_uid`).",
+        "operationId": "list_tasks",
+        "parameters": [
+          {
+            "name": "list",
+            "in": "query",
+            "description": "a task list, `account_id|calendar_href` (else every active task list)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "smart",
+            "in": "query",
+            "description": "a smart list over every active task list (instead of `list`)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The smart lists.",
+              "enum": [
+                "today",
+                "scheduled",
+                "important",
+                "completed",
+                "mail"
+              ]
+            }
+          },
+          {
+            "name": "completed",
+            "in": "query",
+            "description": "`true`: also the completed and cancelled tasks, after the open ones, the latest first (not for `smart`)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "query",
+            "description": "only the tasks made from the mail of this Message-ID (`mail_mid`; with or without `<>`), open and done\n(`completed` is implied), in every active task list (not with `list` or `smart`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "two of `list`, `smart` and `mid` together",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`list` is none of the caller's task lists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/board": {
+      "put": {
+        "summary": "A board column: its tasks get the column's status (`completed` completes a task: a repeating one moves on to\nits next occurrence and is open again) and the order `order` gives, as `PUT /tasks/order`. Answers every task of\nthe column, changed or not (a read-only card dragged and not written gets its values back).",
+        "operationId": "board_tasks",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone, for the dates in the answer (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskBoardBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "every task of the column, as the server has it now, changed or not (the changed ones also sent as `task_updated` SSE events)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a key given twice, more than 2,000 keys, or an object that cannot be edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: a read-only task moved, or given another status; read-only tasks are never written, the others are placed around them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "a key that is none of the caller's tasks (nothing changed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "a task changed on the CalDAV server while it was written, twice (plain text)"
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      }
+    },
+    "/tasks/days": {
+      "get": {
+        "summary": "The tasks of the calendar's days, one entry per day from `start` to `end` (as `/events`): open tasks on their\ndate (DUE, else DTSTART), overdue ones on today (`days_late`), completed ones on the day they were completed;\ntasks without DUE and DTSTART and cancelled ones are on no day. Only active task lists.",
+        "operationId": "list_task_days",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "description": "first day, `YYYY-MM-DD` (default: Monday of the current week)",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "last day, `YYYY-MM-DD` (default: Sunday of the current week); at most 366 days after `start`",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "one entry per day from `start` to `end`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskDayJson"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`end` before `start`, or more than 366 days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/order": {
+      "put": {
+        "summary": "Puts a list's tasks in the order `order` gives: only the tasks out of place get a new sort order, between their\nnew neighbours (all of them renumbered where there is no gap). Answers the list's tasks with a sort order, changed or\nnot, so the page ends in the server's order.",
+        "operationId": "order_tasks",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone, for the dates in the answer (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskOrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the list's tasks with a sort order, as the server has them now, changed or not (the changed ones also sent as `task_updated` SSE events)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a key given twice, more than 2,000 keys, or an object that cannot be edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: a read-only task moved, or given another status; read-only tasks are never written, the others are placed around them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "a key that is none of the caller's tasks (nothing changed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "a task changed on the CalDAV server while it was written, twice (plain text)"
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
           }
         }
       }
@@ -4326,7 +4974,11 @@
           "href",
           "name",
           "color",
-          "is_active"
+          "is_active",
+          "has_events",
+          "has_tasks",
+          "read_only",
+          "server_read_only"
         ],
         "properties": {
           "account_id": {
@@ -4346,8 +4998,32 @@
           },
           "is_active": {
             "type": "boolean"
+          },
+          "has_events": {
+            "type": "boolean",
+            "description": "the collection takes events (VEVENT)"
+          },
+          "has_tasks": {
+            "type": "boolean",
+            "description": "the collection takes tasks (VTODO)"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Caley writes nothing to it (`server_read_only` or the user's choice, `POST /calendar/read-only`): its\nevents and tasks are shown, not changed, and it is no target"
+          },
+          "server_read_only": {
+            "type": "boolean",
+            "description": "the server grants no write privilege on it (`current-user-privilege-set`): the user cannot make it writable"
           }
         }
+      },
+      "CollectionKind": {
+        "type": "string",
+        "description": "What a new collection holds.",
+        "enum": [
+          "events",
+          "tasks"
+        ]
       },
       "ContactJson": {
         "type": "object",
@@ -4451,6 +5127,17 @@
               "null"
             ],
             "description": "CSS color; empty or missing for none"
+          },
+          "components": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollectionKind",
+                "description": "what the collection holds (default `events`)"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4951,7 +5638,8 @@
           "recurrence_id",
           "recurrence_tz",
           "alarms",
-          "attendees"
+          "attendees",
+          "read_only"
         ],
         "properties": {
           "account_id": {
@@ -5034,6 +5722,10 @@
             "items": {
               "$ref": "#/components/schemas/AttendeeFields"
             }
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "its calendar is read-only (`CalendarJson.read_only`): shown, not changed"
           }
         }
       },
@@ -5659,6 +6351,27 @@
           }
         }
       },
+      "MessageLocation": {
+        "type": "object",
+        "description": "Where a message is: open it with `/mail/?account_id=&mailbox=&uid=`.",
+        "required": [
+          "account_id",
+          "mailbox",
+          "uid"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "mailbox": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MessageRef": {
         "type": "object",
         "description": "A message: its account, mailbox and UID.",
@@ -5868,6 +6581,27 @@
           "jmap"
         ]
       },
+      "ReadOnlyCalendarForm": {
+        "type": "object",
+        "description": "A collection made read-only in Caley, or writable again.",
+        "required": [
+          "account_id",
+          "href",
+          "read_only"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "`true` refuses writes to the collection in Caley; `false` allows them again (as far as the server does)"
+          }
+        }
+      },
       "RecurrenceInfo": {
         "type": "object",
         "required": [
@@ -5958,6 +6692,17 @@
             "description": "whether the authenticator reported the `prf` extension as enabled (default false)"
           }
         }
+      },
+      "Repeats": {
+        "type": "string",
+        "description": "How a task repeats: its rule's FREQ (`other` for one shorter than a day).",
+        "enum": [
+          "daily",
+          "weekly",
+          "monthly",
+          "yearly",
+          "other"
+        ]
       },
       "ReportSpamBody": {
         "type": "object",
@@ -6376,6 +7121,450 @@
         "properties": {
           "endpoint": {
             "type": "string"
+          }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "description": "A task (the current occurrence of a repeating one). Dates in the viewer's zone (`tz`).",
+        "required": [
+          "key",
+          "uid",
+          "account_id",
+          "calendar_href",
+          "href",
+          "summary",
+          "description",
+          "location",
+          "status",
+          "priority",
+          "percent",
+          "due",
+          "dtstart",
+          "completed",
+          "parent_uid",
+          "sort_order",
+          "categories",
+          "rrule",
+          "repeats",
+          "has_alarm",
+          "hide_subtasks",
+          "color",
+          "list_name",
+          "read_only",
+          "days_late",
+          "url",
+          "mail_mid"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "`account_id|href`: names the task in every write"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "calendar_href": {
+            "type": "string",
+            "description": "the task's list (collection)"
+          },
+          "href": {
+            "type": "string",
+            "description": "the calendar object's href"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatusJson"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 none, 1–4 high, 5 medium, 6–9 low",
+            "minimum": 0
+          },
+          "percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "PERCENT-COMPLETE, 0–100",
+            "minimum": 0
+          },
+          "due": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskTimeJson"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dtstart": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskTimeJson"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "when it was completed, RFC 3339 (UTC)"
+          },
+          "parent_uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the parent task's UID (RELATED-TO, RELTYPE=PARENT or none)"
+          },
+          "sort_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "X-APPLE-SORT-ORDER: the order in its list and its board column (smaller first)"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "CATEGORIES (tags)"
+          },
+          "rrule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the RRULE's value"
+          },
+          "repeats": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Repeats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_alarm": {
+            "type": "boolean",
+            "description": "it has a VALARM"
+          },
+          "hide_subtasks": {
+            "type": "boolean",
+            "description": "X-OC-HIDESUBTASKS: its subtasks are collapsed"
+          },
+          "color": {
+            "type": "string",
+            "description": "the list's colour (a CSS variable for a list without one)"
+          },
+          "list_name": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "its list is read-only (`CalendarJson.read_only`): shown, not changed"
+          },
+          "days_late": {
+            "type": "integer",
+            "format": "int64",
+            "description": "an open task whose date (DUE, else DTSTART) is before the viewer's today: by how many days; else 0"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the URL property (where the task came from: a mail in Caley is `{origin}/mail/?mid=<Message-ID>`)"
+          },
+          "mail_mid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the Message-ID (without `<>`) of the mail `url` links to: a Caley mail link (any origin, with or without a\nlanguage prefix); else null"
+          }
+        }
+      },
+      "TaskBoardBody": {
+        "type": "object",
+        "description": "A board column's cards (what `<alloy-board>` sends).",
+        "required": [
+          "group",
+          "order"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/TaskStatusJson",
+            "description": "the column: the status its cards get"
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the column's tasks' keys (`Task.key`) in their new order, each once; at most 2,000"
+          }
+        }
+      },
+      "TaskBody": {
+        "type": "object",
+        "description": "A task to create (no `href`) or change (`href`). Fields left out stay as they are (a new task: unset); `null`\nremoves a field that may be removed.",
+        "required": [
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "calendar_href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the list: required to create; to change, another list of the same account moves the task there"
+          },
+          "href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the task's object (`Task.href`), to change it"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "required to create; never empty"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 none, 1–4 high, 5 medium, 6–9 low (written as 1, 5 or 9)",
+            "minimum": 0
+          },
+          "percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0–100 (0 removes it)",
+            "minimum": 0
+          },
+          "due": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskTimeJson",
+                "description": "null removes it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dtstart": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskTimeJson",
+                "description": "null removes it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the parent task's UID; null or empty: no parent"
+          },
+          "sort_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "X-APPLE-SORT-ORDER (a new task without one goes to its list's end)"
+          },
+          "categories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "rrule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "an RRULE value (`FREQ=WEEKLY;BYDAY=MO`); null or empty: not repeating"
+          },
+          "hide_subtasks": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskStatusJson",
+                "description": "`completed` completes it (a repeating task moves on to its next occurrence)"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the URL property: an http(s) URL (a task made from a mail: `{origin}/mail/?mid=<Message-ID>`); null or empty\nremoves it"
+          }
+        }
+      },
+      "TaskDayJson": {
+        "type": "object",
+        "description": "A day of `/tasks/days` with its tasks: open ones first (dates before times, then by time), completed ones\nafter them.",
+        "required": [
+          "date_iso",
+          "is_today",
+          "tasks"
+        ],
+        "properties": {
+          "date_iso": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`"
+          },
+          "is_today": {
+            "type": "boolean"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          }
+        }
+      },
+      "TaskOrderBody": {
+        "type": "object",
+        "description": "The order of a list's tasks (what `<alloy-sortable>` sends).",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the tasks' keys (`Task.key`) in their new order, each once; at most 2,000"
+          }
+        }
+      },
+      "TaskStatusBody": {
+        "type": "object",
+        "description": "A task's new status.",
+        "required": [
+          "account_id",
+          "href",
+          "status"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string",
+            "description": "the task's object (`Task.href`)"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatusJson",
+            "description": "`completed` completes it (STATUS, COMPLETED and PERCENT-COMPLETE 100 together; a repeating task moves on to\nits next occurrence instead); `needs-action` opens a done task again"
+          }
+        }
+      },
+      "TaskStatusJson": {
+        "type": "string",
+        "description": "A task's status.",
+        "enum": [
+          "needs-action",
+          "in-process",
+          "completed",
+          "cancelled"
+        ]
+      },
+      "TaskTimeJson": {
+        "type": "object",
+        "description": "A DUE or DTSTART: a date, or a date and time.\n\nIn answers a time with a zone is in the viewer's zone (`tz` the viewer's, so it can be sent back as it is), a\nfloating time and a date as written (`tz` null). Sent: `tz` null is floating time (a date without `time`),\n`UTC` or an IANA name a time in that zone.",
+        "required": [
+          "date",
+          "time",
+          "tz"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "`YYYY-MM-DD`"
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`HH:MM`; null for a date"
+          },
+          "tz": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the zone `date` and `time` are in; null for floating time and dates"
           }
         }
       },

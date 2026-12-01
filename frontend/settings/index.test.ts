@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import { calendarValue, importEventDate, importDraft, importSummary } from '../src/lib/import.ts';
-import { caldavDraft, caldavBody, withCalendarActive, keyImportError, enrollErrorText } from '../src/lib/settings.ts';
+import { caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from '../src/lib/settings.ts';
 import { loadErrorOr } from '../src/lib/errors.ts';
 import { fingerprintText, keyChanges, keyState, keyStateLabel } from '../src/lib/pgp-keys.ts';
 import { localeUrl, pagePath } from '../src/lib/locale-path.ts';
 import { SinterError } from '@tiaforge-ui/sinter';
-import { newCalendarDraft, newCalendarBody } from '../src/lib/events.ts';
+import { eventCalendars, newCalendarDraft, newCalendarBody } from '../src/lib/events.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import * as ics from '../src/actions/ics.ts';
@@ -20,11 +20,11 @@ import { sortableText } from '../src/lib/alloy-text.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
-const helpers = { calendarValue, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, withCalendarActive, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
+const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, sortableText };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
-const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, ...extra });
+const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });
 const account = (extra: object = {}) => ({
   account_id: 'acc', display_name: 'Home', caldav_base_url: 'https://dav.example/', caldav_username: 'ada', has_password: true, sort_order: 0,
   calendars: [cal('/cal/work/', 'Work'), cal('/cal/private/', 'Private', { color: null, is_active: false })],
@@ -147,7 +147,7 @@ test('lists the CalDAV accounts with their calendars and address books', async (
   const article = root.querySelector('main article')!;
   expect(article.querySelector('h4')!.textContent).toBe('Home');
   expect(article.querySelector('small')!.textContent).toBe('ada');
-  const labels = [...article.querySelectorAll('label')];
+  const labels = [...article.querySelectorAll('.settings-calendar > label[data-tm-grow]')];
   expect(labels.map((l) => l.textContent!.trim())).toEqual(['Work', 'Private']);
   expect(labels.map((l) => l.querySelector('input')!.hasAttribute('checked'))).toEqual([true, false]);
   const dots = labels.map((l) => l.querySelector<HTMLElement>('.event-color-dot')!);
@@ -199,6 +199,30 @@ test('a failed toggle puts the calendar back', async () => {
   box.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();
   expect(root.querySelector<HTMLInputElement>('main article label input')!.checked).toBe(true);
+});
+
+test('a calendar is made read-only by its switch; one the server makes read-only has it on, disabled, with a note', async () => {
+  const { root, requests, settle } = await show({
+    'GET /api/caldav/accounts': { accounts: [account({ calendars: [cal('/cal/work/', 'Work'), cal('/cal/birthdays/', 'Birthdays', { read_only: true, server_read_only: true })] })] },
+    'POST /api/calendar/read-only': { status: 'ok' },
+  });
+  const rows = [...root.querySelectorAll<HTMLElement>('main article .settings-calendar')];
+  const switches = rows.map((r) => r.querySelector<HTMLInputElement>('input[role=switch]')!);
+  expect(switches.map((s) => [s.getAttribute('aria-label'), s.checked, s.disabled])).toEqual([
+    ['Work: read only', false, false],
+    ['Birthdays: read only', true, true],
+  ]);
+  expect(rows[1]!.textContent).toContain('Read-only on the server');
+  expect(rows[1]!.querySelector('[data-tm-icon="lock"]')!.getAttribute('aria-label')).toBe('Read-only');
+  expect(rows[0]!.querySelector('[data-tm-icon="lock"]')).toBeNull();
+
+  switches[0]!.checked = true;
+  switches[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  const call = requests.calls.at(-1)!;
+  expect(call.path).toBe('/api/calendar/read-only');
+  expect(String(call.body)).toBe('account_id=acc&href=%2Fcal%2Fwork%2F&read_only=true');
+  expect(root.querySelector('main article .settings-calendar [data-tm-icon="lock"]')).not.toBeNull();
 });
 
 test('adds a CalDAV account; the server message shows on failure', async () => {

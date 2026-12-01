@@ -1,0 +1,52 @@
+<!-- "New list" dialog (#task-list-dialog) of the Tasks page: a CalDAV collection for tasks only (POST /calendar with
+     `components: 'tasks'`), in the account chosen when there are several. Open it with commandfor="task-list-dialog"
+     command="show-modal"; it starts empty each time. Emits `list-created` (the new collection) once the server made
+     it: the page refreshes its lists and shows the new one. -->
+<template data-sn-props="" data-sn-emits="{ 'list-created': CalendarJson }">
+  <dialog id="task-list-dialog" closedby="any" aria-labelledby="task-list-title"
+          data-sn-state="{ list: newListDraft([]), listError: '' }"
+          data-sn-on-toggle="$el.open && (list = newListDraft(listAccounts))"
+          data-sn-on-close="listError = ''">
+    <sn-resource name="listAccounts" src="/caldav/accounts"></sn-resource>
+    <header>
+      <h2 id="task-list-title" data-sn-text="m.tasks_newList()"></h2>
+      <button type="button" commandfor="task-list-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+    </header>
+
+    <template data-sn-if="listError">
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="listError"></div>
+    </template>
+
+    <form data-tm-layout="stack" data-tm-gap="md"
+          data-sn-post="/calendar" data-sn-encoding="form" data-sn-body="newListBody(list)"
+          data-sn-on-submit="listError = ''"
+          data-sn-then="closeDialog(); emit('list-created', $result)"
+          data-sn-catch="listError = $error.detail ?? m.tasks_listError()">
+      <label>
+        <span data-sn-text="m.tasks_listName()"></span>
+        <input type="text" required data-sn-model="list.name">
+      </label>
+
+      <template data-sn-if="listAccounts.length > 1">
+        <label>
+          <span data-sn-text="m.tasks_account()"></span>
+          <select required data-sn-model="list.account_id">
+            <template data-sn-for="account in listAccounts">
+              <option data-sn-attr="{value: account.account_id}" data-sn-text="account.display_name"></option>
+            </template>
+          </select>
+        </label>
+      </template>
+
+      <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+        <input type="color" data-sn-model="list.color">
+        <span data-sn-text="m.tasks_listColor()"></span>
+      </label>
+
+      <footer>
+        <button type="button" data-tm-variant="ghost" commandfor="task-list-dialog" command="close" data-sn-text="m.tasks_cancel()"></button>
+        <button type="submit" data-sn-text="m.tasks_listCreate()"></button>
+      </footer>
+    </form>
+  </dialog>
+</template>

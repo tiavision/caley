@@ -3,6 +3,7 @@ import { render, mockRequests } from '@tiaforge-ui/sinter/testing';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../test-messages.ts';
 import { calendarValue, importEventDate, importDraft, importSummary } from '../lib/import.ts';
+import { eventCalendars } from '../lib/events.ts';
 import * as ics from '../actions/ics.ts';
 import { app, scripts } from '../test-components.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
@@ -21,10 +22,11 @@ const page = `
 </body>`;
 
 
-const cal = (href: string, name: string) => ({ account_id: 'acc', href, name, color: null, is_active: true });
+const cal = (href: string, name: string, has_events = true) => ({ account_id: 'acc', href, name, color: null, is_active: true, has_events, has_tasks: true });
 const accounts = [{
   account_id: 'acc', display_name: 'Home', caldav_base_url: '', caldav_username: 'ada', has_password: true, sort_order: 0,
-  calendars: [cal('/cal/work/', 'Work'), cal('/cal/private/', 'Private')], addressbooks: [],
+  // a task list first: not offered, not the default
+  calendars: [cal('/cal/tasks/', 'Tasks', false), cal('/cal/work/', 'Work'), cal('/cal/private/', 'Private')], addressbooks: [],
 }];
 
 async function show() {
@@ -36,7 +38,7 @@ async function show() {
     ics,
     attachment: { open: (a: typeof accounts) => ics.draft(a as never, new File(['x'], 'invite.ics'), { account_id: 'mail', mailbox: 'INBOX', uid: 7 }) },
   };
-  const r = await render(page, { requests, actions, helpers: { calendarValue, importEventDate, importDraft, importSummary }, messages, ...app, scripts: { 'close-after': scripts['close-after'] } });
+  const r = await render(page, { requests, actions, helpers: { calendarValue, eventCalendars, importEventDate, importDraft, importSummary }, messages, ...app, scripts: { 'close-after': scripts['close-after'] } });
   await r.settle();
   return { ...r, requests };
 }
@@ -62,7 +64,7 @@ test('the preview marks the events that replace one in the chosen calendar, and 
       return [row('a', 'Standup', work), row('b', 'Retro', false)];
     },
   });
-  const r = await render(page, { requests, actions: { ics, attachment: { open: () => null } }, helpers: { calendarValue, importEventDate, importDraft, importSummary }, messages, ...app });
+  const r = await render(page, { requests, actions: { ics, attachment: { open: () => null } }, helpers: { calendarValue, eventCalendars, importEventDate, importDraft, importSummary }, messages, ...app });
   await r.settle();
   const { root, settle } = r;
   root.querySelector<HTMLButtonElement>('#plain')!.click();
@@ -84,6 +86,7 @@ test('the preview marks the events that replace one in the chosen calendar, and 
 
   // another calendar: previewed again for it, nothing replaces there
   const select = dialog.querySelector<HTMLSelectElement>('select')!;
+  expect([...select.options].filter((o) => !o.disabled).map((o) => o.value)).toEqual(['acc\0/cal/work/', 'acc\0/cal/private/', '__new__']);
   select.value = 'acc\0/cal/private/';
   select.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();

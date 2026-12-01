@@ -1,0 +1,24 @@
+<!-- A task on the calendar page (a day of the week, a month cell, the day's list): a round checkbox in its list's
+     colour that ticks it off or opens it again (PATCH /task/status), then its time ("17:00", a timed DUE), title
+     and, overdue on today, "· N days late". The title leads to its list on the Tasks page. A done task is struck
+     through. A task of a read-only list (`read_only`) has its checkbox disabled. It reports each save with `task-saved` (the page reloads the days: a task may move between them) and a
+     failed one with `task-error`.
+       <calendar-task data-sn-with="{ task: t }" data-sn-on-task-saved="refresh(taskDays)"></calendar-task>
+     The caller's attributes land on the root (data-al-drag for <alloy-drop>).
+     tick: the tick shown before the days reload (a task of /tasks/days is no row of a resource, so no optimistic
+     merge): it holds while the task's status is still the one it was ticked from (taskDone()); a failed save drops it. -->
+<template data-sn-props="{ task: TaskJson }" data-sn-emits="{ 'task-saved': TaskJson, 'task-error': string }">
+  <div class="cal-task" data-sn-state="{ tick: /** @type {TaskTick|null} */ (null) }"
+       data-sn-class="{late: task.days_late > 0, done: taskDone(task, tick)}"
+       data-sn-style="{'--task-tone': task.days_late > 0 ? null : task.color || null}">
+    <input type="checkbox" class="cal-task-check"
+           data-sn-attr="{checked: taskDone(task, tick), disabled: task.read_only, 'aria-label': taskCheckLabel(task), title: task.list_name}"
+           data-sn-on-change="tick = { base: task.status, on: $el.checked }"
+           data-sn-patch="/task/status?tz={userTz()}" data-sn-trigger="change" data-sn-body="taskStatusBody(task, $el.checked)"
+           data-sn-then="tick = { base: task.status, on: $result.status === 'completed' }; emit('task-saved', $result)"
+           data-sn-catch="tick = null; emit('task-error', task.key)">
+    <a class="cal-task-title" draggable="false" data-sn-href="/tasks/?list={taskListKey(task)}" data-sn-attr="{title: task.summary}"
+       ><template data-sn-if="taskTime(task, $locale)"><span class="cal-task-time" data-sn-text="taskTime(task, $locale)"></span> </template><span
+       data-sn-text="task.summary"></span><template data-sn-if="taskLate(task)"> <span class="cal-task-late" data-sn-text="'· ' + taskLate(task)"></span></template></a>
+  </div>
+</template>

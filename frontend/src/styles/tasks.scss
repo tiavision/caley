@@ -1,0 +1,188 @@
+// Tasks page (tasks/index.html) and its rows (src/components/task-row.html): the sidebar of lists beside the content,
+// which scrolls by itself; rows on rules (no cards), a round checkbox with a progress ring, the due chip's tones.
+
+.tasks-page { min-block-size: 0; }
+.tasks-layout { min-block-size: 0; min-inline-size: 0; block-size: 100%; }
+
+// The sidebar: smart lists, then the user's lists with their colour dots and open counts.
+.tasks-side {
+  flex: none;
+  inline-size: 14rem;
+  padding: var(--tm-space-md) var(--tm-space-sm);
+  border-inline-end: 1px solid var(--tm-border);
+  overflow-y: auto;
+}
+
+// temper's item rows (the current one gets its soft accent), on one line
+.tasks-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--tm-space-sm);
+  justify-content: start;
+  min-inline-size: 0;
+  text-decoration: none;
+}
+
+.tasks-count {
+  color: var(--tm-text-muted);
+  font-size: var(--tm-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-side-heading { padding: var(--tm-space-md) var(--tm-space-sm) var(--tm-space-xs); }
+
+// A list's colour (a task list without one: the server's neutral colour).
+.task-dot {
+  display: inline-block;
+  flex: none;
+  inline-size: 0.6rem;
+  block-size: 0.6rem;
+  border-radius: 50%;
+  background: var(--task-list, var(--tm-text-muted));
+}
+
+.tasks-content {
+  min-inline-size: 0;
+  padding: var(--tm-space-md) var(--tm-space-lg);
+}
+
+.tasks-toolbar h1 {
+  margin: 0;
+  font-size: var(--tm-text-xl);
+}
+
+.tasks-picker { inline-size: 100%; }
+
+.tasks-group-heading { padding: var(--tm-space-md) var(--tm-space-xs) var(--tm-space-xs); }
+.tasks-empty { padding: var(--tm-space-md) var(--tm-space-xs); }
+
+// ── A row ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+.task-row {
+  padding: var(--tm-space-sm) var(--tm-space-xs);
+  padding-inline-start: calc(var(--tm-space-xs) + var(--depth, 0) * 2rem);
+  border-block-end: 1px solid var(--tm-border);
+  min-inline-size: 0;
+
+  &.done .task-title { color: var(--tm-text-muted); text-decoration: line-through; }
+}
+
+// in a sortable list the handle sits before the row: no rule of the row's own under the handle's column
+.alloy-sortable .task-row { flex: 1; }
+
+// The checkbox: a ring, the priority's colour for high/medium; done: filled with a check; 1–99 %: a progress ring.
+.task-check {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  min-block-size: 0;
+  padding: 0;
+  border: 2px solid var(--tm-text-muted);
+  border-radius: 50%;
+  background: var(--tm-surface);
+  cursor: pointer;
+
+  &:hover { border-color: var(--tm-accent); }
+  &[data-level='high'] { border-color: var(--tm-danger); }
+  &[data-level='medium'] { border-color: var(--tm-warning); }
+
+  &[data-ring] {
+    border-color: var(--tm-accent);
+    background: conic-gradient(var(--tm-accent) 0 var(--p), transparent var(--p) 100%);
+  }
+
+  &[aria-checked='true'] {
+    border-color: var(--tm-accent);
+    background: var(--tm-accent);
+    box-shadow: inset 0 0 0 2px var(--tm-surface);
+  }
+}
+
+.task-main { min-inline-size: 0; }
+
+// The title opens the form: plain text at the row's start.
+.task-title {
+  display: block;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tm-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+}
+
+.task-prio {
+  padding-inline-end: 0.3em;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  white-space: nowrap;
+
+  &[data-level='high'] { color: var(--tm-danger); }
+  // temper's warning tone is a fill colour: mixed toward the text for a readable mark
+  &[data-level='medium'] { color: color-mix(in oklab, var(--tm-warning) 55%, var(--tm-text)); }
+  &[data-level='low'] { color: var(--tm-text-muted); }
+}
+
+.task-meta {
+  color: var(--tm-text-muted);
+  font-size: var(--tm-text-xs);
+}
+
+.task-due {
+  &[data-state='late'] { color: var(--tm-danger); font-weight: 600; }
+  &[data-state='today'] { color: var(--tm-accent); font-weight: 600; }
+}
+
+.task-tag {
+  padding: 0 0.45rem;
+  border-radius: var(--tm-radius-full);
+  background: var(--tm-fill);
+  color: var(--tm-text);
+}
+
+// made from a mail: a small link to it
+.task-mail {
+  display: inline-flex;
+  color: var(--tm-text-muted);
+  &:hover { color: var(--tm-accent); }
+}
+
+.task-fold {
+  flex: none;
+  &::before { transition: transform var(--tm-duration) var(--tm-ease); }
+  &.folded::before { transform: rotate(-90deg); }
+}
+
+.tasks-footer { padding-block-start: var(--tm-space-sm); }
+
+// ── The board ──────────────────────────────────────────────────────────────────────────────────────────────
+
+// The columns share the width (sinter-alloy's are 17rem each), Cancelled narrower; past their minimum the board
+// scrolls sideways (the component's own scroller).
+.tasks-board .al-column {
+  flex: 1 1 0;
+  min-inline-size: 10rem;
+
+  &:last-child { flex-grow: 0.5; min-inline-size: 8rem; }
+}
+
+.task-card {
+  min-inline-size: 0;
+  padding: var(--tm-space-xs);
+
+  &.done .task-title { color: var(--tm-text-muted); }
+
+  progress { inline-size: 100%; block-size: 0.35rem; }
+}
+
+// Phones: the sidebar is the select; less padding.
+@media (width < 48rem) {
+  .tasks-content { padding: var(--tm-space-sm); }
+}

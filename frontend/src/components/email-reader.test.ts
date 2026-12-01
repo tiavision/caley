@@ -4,7 +4,7 @@
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
-import { render, mockRequests, mockStream } from '@tiaforge-ui/sinter/testing';
+import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { checkLink } from '@tiavision/sinter-mail';   // lazy in the build: every call awaited
 import { messages } from '../test-messages.ts';
@@ -12,6 +12,7 @@ import * as helpers from '../sinter.helpers.ts';
 import page from '../../mail/view/index.html?raw';
 import { app } from '../test-components.ts';
 import type { Message, SenderFacts } from '../lib/mail.ts';
+import type { Task } from '../lib/tasks.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const facts = (extra: Partial<SenderFacts> = {}): SenderFacts => ({ known: 'contact', impersonates: null, resembles: null, auth: null, ...extra });
@@ -41,7 +42,13 @@ let bodyExtra: object = {};
 beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; configure({ confirm: () => true }); });
 afterEach(() => configure({ confirm: null as never }));
 
-async function show(msg: Message) {
+const calendars = [
+  { account_id: 'cal', href: '/cal/work/', name: 'Work', color: '#3b82f6', is_active: true, has_events: true, has_tasks: true },
+  { account_id: 'cal', href: '/cal/home/', name: 'Home', color: null, is_active: true, has_events: false, has_tasks: true },
+  { account_id: 'cal', href: '/cal/personal/', name: 'Personal', color: null, is_active: true, has_events: true, has_tasks: false },
+];
+
+async function show(msg: Message, routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
   const requests = mockRequests({
     'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [{ account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true }] },
@@ -51,6 +58,9 @@ async function show(msg: Message) {
     'GET /api/email/thread': { messages: [] },
     'GET /api/email/thread-events': [],
     'GET /api/caldav/accounts': { accounts: [] },
+    'GET /api/calendars': calendars,
+    'GET /api/tasks': [],
+    ...routes,
   });
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
   const actions = {
@@ -75,9 +85,10 @@ async function show(msg: Message) {
     },
   };
   const url = `http://localhost/mail/view/?account_id=${msg.account_id}&mailbox=${msg.mailbox}&uid=${msg.uid}`;
-  const r = await render(page, { ...app, messages, requests, actions, helpers, url, streams: { '/api/events/stream': mockStream() } });
+  const stream = mockStream();
+  const r = await render(page, { ...app, messages, requests, actions, helpers, url, storage, streams: { '/api/events/stream': stream } });
   await r.settle();
-  return r;
+  return { ...r, requests, stream };
 }
 
 const click = (el: Element, init: MouseEventInit = {}, type = 'click') => {
@@ -228,4 +239,132 @@ test('an attachment that opens as a web page is marked, and asks before its down
   expect([download.getAttribute('href'), download.getAttribute('download')])
     .toEqual(['/api/email/attachment?account_id=work&mailbox=INBOX&uid=15&filename=invoice.pdf.html', 'invoice.pdf.html']);
   expect(dialog.querySelector('footer button[autofocus]')!.textContent).toBe(m.mail_cancel());
+});
+
+// ── Tasks from this mail (src/lib/mail-tasks.ts) ──
+
+const mailTask = (key: string, summary: string, extra: Partial<Task> = {}): Task => ({
+  key: `cal|/cal/work/${key}.ics`, uid: key, account_id: 'cal', calendar_href: '/cal/work/', href: `/cal/work/${key}.ics`, summary,
+  description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
+  parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
+  color: '#3b82f6', list_name: 'Work', read_only: false, days_late: 0, url: 'http://localhost/mail/?mid=15%40x', mail_mid: '15@x', ...extra,
+});
+
+const makeTask = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === m.mail_makeTask())!;
+
+test('"Make a task" opens the task form with the mail: its subject, a short header, the link back; the POST carries the link', async () => {
+  const storage = memoryStorage();
+  storage.setItem('sn:mail-task-list', JSON.stringify({ taskList: 'cal|/cal/home/' }));
+  const { root, settle, requests } = await show(message({ subject: 'Quarterly numbers' }), {
+    'POST /api/task': (call) => mailTask('new', 'Quarterly numbers', { calendar_href: '/cal/home/', ...(call.body as object) }),
+  }, storage);
+  const button = makeTask(root);
+  expect(button.disabled).toBe(false);
+  button.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('Quarterly numbers');
+  const notes = dialog.querySelector<HTMLTextAreaElement>('textarea')!.value;
+  expect(notes).toContain('From: Alice Brennan <alice@acme.example>');
+  expect(notes).toContain('Subject: Quarterly numbers');
+  // the list the last task from a mail went to (remembered); only lists that take tasks are offered
+  const list = dialog.querySelector<HTMLSelectElement>('select[required]')!;
+  expect(list.value).toBe('cal|/cal/home/');
+  expect([...list.options].map((o) => o.textContent)).toEqual(['Work', 'Home']);
+
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  const post = requests.calls.find((c) => c.method === 'POST' && c.url.startsWith('/api/task'))!;
+  expect(post.body).toEqual({
+    account_id: 'cal', calendar_href: '/cal/home/', summary: 'Quarterly numbers', description: notes,
+    url: `${location.origin}/mail/?mid=15%40x`,
+  });
+  expect(dialog.open).toBe(false);
+});
+
+test('a task from an encrypted mail keeps its subject, and the form says the task is stored unencrypted', async () => {
+  const { root, settle } = await show(message({ subject: 'Salary review', is_encrypted: true }));
+  makeTask(root).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect(dialog.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('Salary review');
+  const note = dialog.querySelector('[role="note"]')!;
+  expect([note.textContent, note.getAttribute('data-tm-tone')]).toEqual([m.tasks_fromEncryptedNote(), 'warning']);
+});
+
+test('a task from a plain mail has no such note', async () => {
+  const { root, settle } = await show(message());
+  makeTask(root).click();
+  await settle();
+  expect(root.querySelector('#task-form [role="note"]')).toBeNull();
+});
+
+test('a message without a Message-ID cannot make a task: the action is off and says why', async () => {
+  const { root } = await show(message({ message_id: null }));
+  const button = makeTask(root);
+  expect([button.disabled, button.title]).toEqual([true, m.mail_makeTaskNoMessageId()]);
+});
+
+test('the tasks made from this mail are listed under the sender, each ticked off there and leading to its list', async () => {
+  const report = mailTask('report', 'Send the numbers', { due: { date: '2026-12-04', time: null, tz: null } });
+  const done = mailTask('done', 'Read it', { status: 'completed', completed: '2026-11-30T09:00:00Z' });
+  const { root, settle, requests, stream } = await show(message(), {
+    'GET /api/tasks': [report, done],
+    'PATCH /api/task/status': (call) => ({ ...report, status: (call.body as { status: Task['status'] }).status }),
+  });
+  const asked = requests.calls.find((c) => c.url.startsWith('/api/tasks'))!;
+  expect(new URL(asked.url, 'http://x').searchParams.get('mid')).toBe('15@x');
+  const line = root.querySelector('.mail-tasks')!;
+  expect(line.getAttribute('aria-label')).toBe(m.mail_tasksFromMail());
+  const rows = [...line.querySelectorAll('.cal-task')];
+  expect(rows.map((r) => r.querySelector('.cal-task-title')!.textContent!.trim())).toEqual(['Send the numbers', 'Read it']);
+  expect(rows.map((r) => r.classList.contains('done'))).toEqual([false, true]);
+  expect(rows[0].querySelector('a')!.getAttribute('href')).toBe('/tasks/?list=cal%7C%2Fcal%2Fwork%2F');
+
+  const check = rows[0].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  check.checked = true;
+  check.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ account_id: 'cal', href: '/cal/work/report.ics', status: 'completed' });
+
+  // a task event reloads them
+  const before = requests.calls.filter((c) => c.url.startsWith('/api/tasks')).length;
+  stream.emit('task_updated', { key: report.key, account_id: 'cal', calendar_href: '/cal/work/', href: report.href, uid: 'report' });
+  await settle();
+  expect(requests.calls.filter((c) => c.url.startsWith('/api/tasks')).length).toBeGreaterThan(before);
+});
+
+test('a task of a read-only list is listed with its checkbox off; "Make a task" offers only writable lists', async () => {
+  const shared = mailTask('shared', 'Shared plan', { calendar_href: '/cal/shared/', read_only: true });
+  const { root, settle } = await show(message(), {
+    'GET /api/tasks': [shared],
+    'GET /api/calendars': [...calendars, { account_id: 'cal', href: '/cal/shared/', name: 'Partner', color: null, is_active: true, has_events: false, has_tasks: true, read_only: true }],
+  });
+  expect(root.querySelector<HTMLInputElement>('.mail-tasks .cal-task input[type="checkbox"]')!.disabled).toBe(true);
+  makeTask(root).click();
+  await settle();
+  const list = root.querySelector<HTMLSelectElement>('#task-form select[required]')!;
+  expect([...list.options].map((o) => o.textContent)).toEqual(['Work', 'Home']);
+});
+
+test('a tick of a task from this mail that fails is said, and the tick undone', async () => {
+  const report = mailTask('report', 'Send the numbers');
+  const { root, settle } = await show(message(), {
+    'GET /api/tasks': [report],
+    'PATCH /api/task/status': { status: 500, body: 'no' },
+  });
+  expect(root.querySelector('.reader [role="alert"]')).toBeNull();
+  const check = root.querySelector<HTMLInputElement>('.mail-tasks input[type="checkbox"]')!;
+  check.checked = true;
+  check.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(root.querySelector('.reader [role="alert"]')!.textContent).toBe(m.cal_taskSaveError());
+  expect(root.querySelector('.mail-tasks .cal-task')!.classList.contains('done')).toBe(false);
+});
+
+test('a mail without tasks shows no task line', async () => {
+  const { root } = await show(message());
+  expect(root.querySelector('.mail-tasks')).toBeNull();
 });

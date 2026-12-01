@@ -22,6 +22,21 @@ pub struct CachedCalendar {
     pub href: String,
     pub name: String,
     pub color: Option<String>,
+    /// the collection takes VEVENTs
+    pub has_events: bool,
+    /// the collection takes VTODOs
+    pub has_tasks: bool,
+    /// the server grants no write privilege on it (`current-user-privilege-set`)
+    pub server_read_only: bool,
+    /// the user made it read-only in Caley (`read_only_calendars`)
+    pub user_read_only: bool,
+}
+
+impl CachedCalendar {
+    /// Caley writes nothing to it: the server's or the user's choice.
+    pub fn read_only(&self) -> bool {
+        self.server_read_only || self.user_read_only
+    }
 }
 
 pub struct CalDavAccount {
@@ -123,6 +138,66 @@ pub async fn activate_calendar(
         }
     }
     Ok(())
+}
+
+// ── Read-only collections ─────────────────────────────────────────────────────
+
+/// Makes the collection read-only in Caley (`read_only`) or writable again (as far as the server allows).
+pub async fn set_calendar_read_only(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+    read_only: bool,
+) -> anyhow::Result<()> {
+    let query = if read_only {
+        "INSERT INTO read_only_calendars (account_id, calendar_href) VALUES (?, ?)
+         ON CONFLICT(account_id, calendar_href) DO NOTHING"
+    } else {
+        "DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href = ?"
+    };
+    sqlx::query(query)
+        .bind(account.as_str())
+        .bind(calendar_href)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Whether Caley may write to the collection: false when the server or the user made it read-only. A collection
+/// not cached counts as writable (the server answers for it).
+pub async fn is_calendar_read_only(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM cached_calendars WHERE account_id = ?1 AND href = ?2 AND server_read_only != 0)
+             OR EXISTS(SELECT 1 FROM read_only_calendars WHERE account_id = ?1 AND calendar_href = ?2)",
+    )
+    .bind(account.as_str())
+    .bind(calendar_href)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some_and(|(r,)| r))
+}
+
+/// Stores what discovery found of the collection's privileges; true when that changed.
+pub async fn set_server_read_only(
+    pool: &SqlitePool,
+    account_id: &str,
+    href: &str,
+    read_only: bool,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE cached_calendars SET server_read_only = ? WHERE account_id = ? AND href = ? AND server_read_only != ?",
+    )
+    .bind(read_only)
+    .bind(account_id)
+    .bind(href)
+    .bind(read_only)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 // ── CalDAV accounts ───────────────────────────────────────────────────────────
@@ -315,21 +390,26 @@ pub async fn upsert_cached_calendar(
     href: &str,
     name: &str,
     color: Option<&str>,
+    components: crate::caldav::Components,
 ) -> anyhow::Result<()> {
     let now = chrono::Utc::now().timestamp();
     sqlx::query(
-        "INSERT INTO cached_calendars (account_id, href, name, color, last_synced)
-         VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO cached_calendars (account_id, href, name, color, last_synced, has_events, has_tasks)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, href) DO UPDATE SET
             name = excluded.name,
             color = excluded.color,
-            last_synced = excluded.last_synced",
+            last_synced = excluded.last_synced,
+            has_events = excluded.has_events,
+            has_tasks = excluded.has_tasks",
     )
     .bind(account_id)
     .bind(href)
     .bind(name)
     .bind(color)
     .bind(now)
+    .bind(components.events)
+    .bind(components.tasks)
     .execute(pool)
     .await?;
     Ok(())
@@ -340,7 +420,10 @@ pub async fn get_cached_calendars(
     user_id: &str,
 ) -> anyhow::Result<Vec<CachedCalendar>> {
     let cals = sqlx::query_as::<_, CachedCalendar>(
-        "SELECT c.account_id, c.href, c.name, c.color
+        "SELECT c.account_id, c.href, c.name, c.color, c.has_events != 0 AS has_events, c.has_tasks != 0 AS has_tasks,
+                c.server_read_only != 0 AS server_read_only,
+                EXISTS(SELECT 1 FROM read_only_calendars r WHERE r.account_id = c.account_id AND r.calendar_href = c.href)
+                    AS user_read_only
          FROM cached_calendars c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
          WHERE ca.user_id = ?
@@ -405,6 +488,24 @@ pub async fn remove_stale_calendars(
         q.execute(&mut *tx).await?;
 
         let sql = format!(
+            "DELETE FROM cached_tasks WHERE account_id = ? AND calendar_href NOT IN ({placeholders})"
+        );
+        let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
+        for h in fresh_hrefs {
+            q = q.bind(h.as_str());
+        }
+        q.execute(&mut *tx).await?;
+
+        let sql = format!(
+            "DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href NOT IN ({placeholders})"
+        );
+        let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
+        for h in fresh_hrefs {
+            q = q.bind(h.as_str());
+        }
+        q.execute(&mut *tx).await?;
+
+        let sql = format!(
             "DELETE FROM cached_calendars WHERE account_id = ? AND href NOT IN ({placeholders})"
         );
         let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
@@ -418,6 +519,14 @@ pub async fn remove_stale_calendars(
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM cached_events WHERE account_id = ?")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM cached_tasks WHERE account_id = ?")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM read_only_calendars WHERE account_id = ?")
             .bind(account_id)
             .execute(&mut *tx)
             .await?;
@@ -470,6 +579,7 @@ pub async fn delete_calendar_cache(
         .bind(calendar_href)
         .execute(&mut *tx)
         .await?;
+    super::task_db::clear_collection_tasks(&mut tx, account_id, calendar_href).await?;
 
     // deactivated_calendars hrefs are encrypted, so decrypt each to compare
     let rows =
@@ -490,6 +600,12 @@ pub async fn delete_calendar_cache(
             }
         }
     }
+
+    sqlx::query("DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href = ?")
+        .bind(account_id)
+        .bind(calendar_href)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query("DELETE FROM cached_calendars WHERE account_id = ? AND href = ?")
         .bind(account_id)
@@ -720,6 +836,23 @@ pub async fn get_event_href(
     .await?)
 }
 
+/// The cached ETag of the event `uid` in `calendar_href` (keyed as `get_event_href`), when one is known.
+pub async fn get_event_etag(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+    uid: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT etag FROM cached_events WHERE account_id = ? AND calendar_href = ? AND uid = ? AND etag <> ''",
+    )
+    .bind(account.as_str())
+    .bind(calendar_href)
+    .bind(uid)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Whether `calendar_href` has the event `uid` cached (keyed as `get_event_href`, with or without an
 /// href): importing a file with that UID into the calendar replaces it.
 pub async fn has_cached_event(
@@ -764,6 +897,10 @@ pub struct EventRef {
 pub struct SyncApplyResult {
     pub changed: Vec<EventRef>,
     pub deleted: Vec<EventRef>,
+    /// tasks stored (`cached_tasks`, collections that take tasks)
+    pub tasks_changed: Vec<super::task_db::TaskRef>,
+    /// tasks removed (deleted objects, or objects that hold no task any more)
+    pub tasks_deleted: Vec<super::task_db::TaskRef>,
 }
 
 /// Apply incremental sync results atomically.
@@ -777,8 +914,19 @@ pub async fn apply_incremental_sync(
     stored_ctag: Option<&str>,
     mode: &SearchMode,
 ) -> anyhow::Result<SyncApplyResult> {
-    let mut tx = pool.begin().await?;
+    // IMMEDIATE: the first statement reads (`takes_tasks`); begun deferred, a commit of another connection
+    // before the first write would fail it at once (SQLITE_BUSY, no busy wait) instead of waiting.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = chrono::Utc::now().timestamp();
+
+    let (mut tasks_changed, mut tasks_deleted) = (Vec::new(), Vec::new());
+    if super::task_db::takes_tasks(&mut tx, account_id, calendar_href).await? {
+        (tasks_changed, tasks_deleted) =
+            super::task_db::store_tasks(&mut tx, account_id, calendar_href, &changed).await?;
+        tasks_deleted.extend(
+            super::task_db::delete_tasks(&mut tx, account_id, calendar_href, &deleted).await?,
+        );
+    }
 
     let mut changed_result: Vec<EventRef> = Vec::new();
     for (href, etag, raw_ical) in changed {
@@ -877,10 +1025,13 @@ pub async fn apply_incremental_sync(
     Ok(SyncApplyResult {
         changed: changed_result,
         deleted: deleted_result,
+        tasks_changed,
+        tasks_deleted,
     })
 }
 
-/// Replace all cached events for a calendar atomically.
+/// Replace all cached events and tasks (`cached_tasks`, when the collection takes tasks) for a calendar
+/// atomically. Whether the collection takes tasks.
 pub async fn replace_calendar_events(
     pool: &SqlitePool,
     account_id: &str,
@@ -889,9 +1040,15 @@ pub async fn replace_calendar_events(
     new_ctag: Option<&str>,
     new_token: Option<&str>,
     mode: &SearchMode,
-) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+) -> anyhow::Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = chrono::Utc::now().timestamp();
+
+    super::task_db::clear_collection_tasks(&mut tx, account_id, calendar_href).await?;
+    let takes_tasks = super::task_db::takes_tasks(&mut tx, account_id, calendar_href).await?;
+    if takes_tasks {
+        super::task_db::store_tasks(&mut tx, account_id, calendar_href, &all_raw).await?;
+    }
 
     sqlx::query("DELETE FROM cached_events WHERE account_id = ? AND calendar_href = ?")
         .bind(account_id)
@@ -960,7 +1117,7 @@ pub async fn replace_calendar_events(
     .await?;
 
     tx.commit().await?;
-    Ok(())
+    Ok(takes_tasks)
 }
 
 // ── Event queries ─────────────────────────────────────────────────────────────
@@ -1231,9 +1388,16 @@ mod object_tests {
         let acc = upsert_caldav_account(&db, "u@example", None, None, &settings, &[9; 32])
             .await
             .unwrap();
-        upsert_cached_calendar(&db, &acc, "/cal/", "Work", None)
-            .await
-            .unwrap();
+        upsert_cached_calendar(
+            &db,
+            &acc,
+            "/cal/",
+            "Work",
+            None,
+            crate::caldav::Components::BOTH,
+        )
+        .await
+        .unwrap();
         (db, acc)
     }
 
@@ -1326,6 +1490,68 @@ mod object_tests {
         assert_eq!(n, 2);
     }
 
+    /// The full fetch asks for every component: objects without a VEVENT (tasks, journals) are no events.
+    #[tokio::test]
+    async fn objects_without_an_event_are_not_cached_as_events() {
+        let (db, acc) = calendar().await;
+        let mode = SearchMode::Default;
+        let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Task\r\nDUE:20261125T080000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        let journal = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:j1\r\nDTSTART:20261125\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+        let objects = vec![
+            ("/cal/t1.ics".into(), "1".into(), todo.to_owned()),
+            ("/cal/j1.ics".into(), "1".into(), journal.to_owned()),
+            (
+                "/cal/e.ics".into(),
+                "1".into(),
+                ics("e", "DTSTART:20261125T080000Z\r\n"),
+            ),
+        ];
+        replace_calendar_events(&db, &acc, "/cal/", objects.clone(), None, None, &mode)
+            .await
+            .unwrap();
+        apply_incremental_sync(&db, &acc, "/cal/", objects, vec![], "t", None, &mode)
+            .await
+            .unwrap();
+        upsert_cached_event_raw(
+            &db,
+            CalDavAccountId::internal(&acc),
+            "/cal/",
+            "/cal/t2.ics",
+            "",
+            &todo.replace("t1", "t2"),
+            &mode,
+        )
+        .await
+        .unwrap();
+        let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM cached_events ORDER BY uid")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(uids, ["e"]);
+    }
+
+    /// A collection's components are stored and read back; rediscovery updates them.
+    #[tokio::test]
+    async fn calendar_components_are_stored() {
+        let (db, acc) = calendar().await;
+        let read = |db: SqlitePool| async move {
+            let cals = get_cached_calendars(&db, "u@example").await.unwrap();
+            (cals[0].has_events, cals[0].has_tasks)
+        };
+        assert_eq!(read(db.clone()).await, (true, true));
+        upsert_cached_calendar(
+            &db,
+            &acc,
+            "/cal/",
+            "Work",
+            None,
+            crate::caldav::Components::TASKS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(read(db.clone()).await, (false, true));
+    }
+
     /// An event the server named itself is addressed by that name (an edit or a re-import replaces it).
     #[tokio::test]
     async fn an_event_keeps_its_href() {
@@ -1354,5 +1580,49 @@ mod object_tests {
             get_event_href(&db, acc, "/cal/", "other").await.unwrap(),
             None
         );
+    }
+
+    /// A sync that starts while another connection writes waits for it: its transaction takes the write
+    /// lock first (`BEGIN IMMEDIATE`). Begun deferred, its first read (does the collection take tasks?) held
+    /// a snapshot that the other commit made stale, and its first write failed at once with
+    /// SQLITE_BUSY_SNAPSHOT ("database is locked", code 517), which a CalDAV server's push made common.
+    #[tokio::test]
+    async fn a_sync_waits_for_another_writer() {
+        let (db, acc) = calendar().await;
+        let mut other = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("UPDATE cached_calendars SET ctag = 'other'")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let sync = tokio::spawn({
+            let (db, acc) = (db.clone(), acc.clone());
+            async move {
+                let objects = vec![(
+                    "/cal/e.ics".to_string(),
+                    "1".to_string(),
+                    ics("e", "DTSTART:20261125T080000Z\r\n"),
+                )];
+                apply_incremental_sync(
+                    &db,
+                    &acc,
+                    "/cal/",
+                    objects,
+                    vec![],
+                    "t",
+                    None,
+                    &SearchMode::Default,
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        other.commit().await.unwrap();
+        sync.await.unwrap().unwrap();
+        let token: Option<String> =
+            sqlx::query_scalar("SELECT sync_token FROM cached_calendars WHERE href = '/cal/'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(token.as_deref(), Some("t"));
     }
 }

@@ -19,6 +19,8 @@ const msg = (uid: number, subject: string, extra: Partial<Message> = {}): Messag
   is_signed: false, attachments: [], ...extra,
 });
 const inbox = [msg(3, 'Third', { flags: [], is_read: false }), msg(2, 'Second'), msg(1, 'First')];
+// the task lists <task-form> offers ("Make a task")
+const calendars = [{ account_id: 'cal', href: '/cal/work/', name: 'Work', color: '#3b82f6', is_active: true, has_events: true, has_tasks: true }];
 
 
 // the HTML body the reader gets (mail.body), '' for a text body; `decrypted`: it is a decrypted body
@@ -71,6 +73,8 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     'POST /api/email/sync': null,
     'GET /api/contacts': { addressbooks: [], contacts: [] },
     'GET /api/caldav/accounts': { accounts: [] },
+    'GET /api/calendars': calendars,
+    'GET /api/tasks': [],
     ...routes,
   });
   const stream = mockStream();
@@ -1254,6 +1258,25 @@ test('an account\'s authserv-ids: the ids seen on its recent mail offered when i
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();
   expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
+});
+
+test('a link to a mail by its Message-ID (?mid=, a task\'s URL) shows the message where it is, in place of the link', async () => {
+  const { root, url, history, requests, opened } = await show({ 'GET /api/email/locate': { account_id: 'work', mailbox: 'Archive', uid: 2 } },
+    null, memoryStorage(), 'http://localhost/de/mail/?mid=2%40x');
+  expect(requests.calls.find((c) => c.path === '/api/email/locate')!.url).toBe('/api/email/locate?mid=2%40x');
+  expect(url()).toMatch(/^http:\/\/localhost\/de\/mail\/\?/);
+  expect(query(url())).toEqual({ account_id: 'work', mailbox: 'Archive', uid: '2' });
+  expect(history()).toHaveLength(1);
+  expect(opened).toContainEqual({ account_id: 'work', mailbox: 'Archive', uid: 2 });
+  expect(root.querySelector('[role="alert"].account-error')).toBeNull();
+});
+
+test('a link to a mail that is not there says so, over the inbox', async () => {
+  const { root, url } = await show({ 'GET /api/email/locate': { status: 404, body: { error: 'no such message' } } },
+    null, memoryStorage(), 'http://localhost/mail/?mid=gone%40x');
+  expect(root.querySelector('.account-error')!.textContent).toBe(m.mail_locateNotFound());
+  expect(query(url())).toEqual({ mid: 'gone@x' });
+  expect(subjects(root)).toEqual(['Third', 'Second', 'First']);
 });
 
 const withJunk = (extra: object[] = []) => ({ 'GET /api/email/mailboxes': { mailboxes: [

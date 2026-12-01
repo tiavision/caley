@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 pub(crate) mod calendars;
 pub(crate) mod contacts;
 pub(crate) mod email;
+pub(crate) mod tasks;
 
 pub const DEMO_USER_ID: &str = "demo@demo.example";
 pub(super) const DEMO_CALDAV_ACCOUNT: &str = "demo-caldav";
@@ -20,17 +21,24 @@ pub(super) const DEMO_ADDRESSBOOK_HREF: &str = "/addressbooks/demo/contacts/";
 pub(super) const DEMO_WORK_CAL: &str = "/calendars/demo/work/";
 pub(super) const DEMO_PERSONAL_CAL: &str = "/calendars/demo/personal/";
 pub(super) const DEMO_FAMILY_CAL: &str = "/calendars/demo/family/";
+/// read-only on the server (as RustiCal's `_birthdays_<addressbook>` calendars)
+pub(super) const DEMO_BIRTHDAYS_CAL: &str = "/calendars/demo/_birthdays_contacts/";
+pub(super) const DEMO_HOME_LIST: &str = "/calendars/demo/home/";
+pub(super) const DEMO_CALEY_LIST: &str = "/calendars/demo/caley/";
 
 pub async fn seed(
     pool: &SqlitePool,
     encryption_key: &[u8; 32],
     data_dir: &std::path::Path,
+    app_base_url: &str,
 ) -> anyhow::Result<()> {
     println!("[demo] seeding demo database for user {DEMO_USER_ID}");
     seed_user(pool).await?;
     seed_caldav_account(pool, encryption_key).await?;
     calendars::seed_calendars(pool).await?;
     calendars::seed_events(pool).await?;
+    tasks::seed_task_lists(pool).await?;
+    tasks::seed_tasks(pool, app_base_url).await?;
     contacts::seed_addressbook(pool).await?;
     contacts::seed_contacts(pool).await?;
     email::seed_imap_accounts(pool, encryption_key).await?;

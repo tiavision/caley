@@ -33,6 +33,12 @@ pub enum SseMessage {
         calendar_href: String,
         event_json: Option<String>,
     },
+    /// One or more tasks changed — client should re-fetch /api/tasks and /api/tasks/days
+    TasksRefetch,
+    /// A single task was created or updated
+    TaskUpdated(TaskSse),
+    /// A single task was deleted
+    TaskRemoved(TaskSse),
     /// One or more contacts changed — client should re-fetch /api/contacts
     ContactsRefetch,
     /// A single contact was deleted
@@ -87,6 +93,29 @@ pub enum SseMessage {
     VaultChanged,
 }
 
+/// A task in an SSE message (`task_updated`, `task_removed`): its object and UID.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct TaskSse {
+    /// `account_id|href`, the task's `key` in `/api/tasks`
+    pub key: String,
+    pub account_id: String,
+    pub calendar_href: String,
+    pub href: String,
+    pub uid: String,
+}
+
+impl From<&crate::db::task_db::TaskRef> for TaskSse {
+    fn from(t: &crate::db::task_db::TaskRef) -> Self {
+        TaskSse {
+            key: format!("{}|{}", t.account_id, t.href),
+            account_id: t.account_id.clone(),
+            calendar_href: t.calendar_href.clone(),
+            href: t.href.clone(),
+            uid: t.uid.clone(),
+        }
+    }
+}
+
 pub struct SseBroadcaster {
     channels: Mutex<HashMap<String, broadcast::Sender<SseMessage>>>,
     /// new mail also goes to the user's devices (notifications.rs), whether a page is open or not
@@ -135,11 +164,12 @@ impl SseBroadcaster {
         content_type = "text/event-stream",
         description = "Server-sent events, each an `event:` name with a `data:` line. With data `1` \
 (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` \
-(/api/contacts), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` \
+(/api/contacts), `tasks_refetch` (/api/tasks, /api/tasks/days), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` \
 (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its \
 devices, e.g. a pending device approved). With JSON data: \
 `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, \
 `event_removed` `{account_id, uid, calendar_href}`, \
+`task_updated` and `task_removed` `{key, account_id, calendar_href, href, uid}` (`key` the task's in /api/tasks), \
 `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, \
 `contact_removed` `{account_id, uid, addressbook_href}`, \
 `emails_refetch` `{account_id, mailbox}`, \
@@ -189,6 +219,19 @@ pub async fn events_stream(
                 };
                 Some(Event::default().event("event_updated").data(data))
             }
+            Ok(SseMessage::TasksRefetch) => {
+                Some(Event::default().event("tasks_refetch").data("1"))
+            }
+            Ok(SseMessage::TaskUpdated(task)) => Some(
+                Event::default()
+                    .event("task_updated")
+                    .data(serde_json::to_string(&task).unwrap_or_default()),
+            ),
+            Ok(SseMessage::TaskRemoved(task)) => Some(
+                Event::default()
+                    .event("task_removed")
+                    .data(serde_json::to_string(&task).unwrap_or_default()),
+            ),
             Ok(SseMessage::ContactsRefetch) => {
                 Some(Event::default().event("contacts_refetch").data("1"))
             }

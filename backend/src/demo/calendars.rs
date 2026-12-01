@@ -1,6 +1,8 @@
 use sqlx::{AssertSqlSafe, SqlitePool};
 
-use super::{DEMO_CALDAV_ACCOUNT, DEMO_FAMILY_CAL, DEMO_PERSONAL_CAL, DEMO_WORK_CAL};
+use super::{
+    DEMO_BIRTHDAYS_CAL, DEMO_CALDAV_ACCOUNT, DEMO_FAMILY_CAL, DEMO_PERSONAL_CAL, DEMO_WORK_CAL,
+};
 
 pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
     let calendars = [
@@ -21,6 +23,16 @@ pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
         .execute(pool)
         .await?;
     }
+    // events only, the server grants no write privilege on it
+    sqlx::query(
+        "INSERT OR IGNORE INTO cached_calendars
+            (account_id, href, name, color, sync_token, last_synced, has_events, has_tasks, server_read_only)
+         VALUES (?, ?, 'Birthdays', '#E91E63', 'demo-token', strftime('%s','now'), 1, 0, 1)",
+    )
+    .bind(DEMO_CALDAV_ACCOUNT)
+    .bind(DEMO_BIRTHDAYS_CAL)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -245,6 +257,19 @@ pub(super) async fn seed_events(pool: &SqlitePool) -> anyhow::Result<()> {
             is_all_day: false,
             is_recurring: false,
             rrule: None,
+        },
+        // ── Birthdays (read-only on the server) ───────────────────────────────
+        EventSeed {
+            uid: "demo-birthday-alice",
+            calendar_href: DEMO_BIRTHDAYS_CAL,
+            summary: "Alice Brennan's birthday",
+            description: "",
+            location: "",
+            dtstart_expr: "strftime('%Y%m%d', datetime('now','+3 days'))",
+            dtend_expr: "strftime('%Y%m%d', datetime('now','+4 days'))",
+            is_all_day: true,
+            is_recurring: true,
+            rrule: Some("RRULE:FREQ=YEARLY"),
         },
     ];
 
