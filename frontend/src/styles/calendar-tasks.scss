@@ -1,0 +1,90 @@
+// Tasks on the calendar page (src/components/calendar-task.html): a row per task after a day's events, a round
+// checkbox in its list's colour (--task-tone), its time and title; overdue ones on today in the danger tone, done ones
+// struck through and muted.
+
+.cal-tasks-toggle[aria-pressed='true'] { color: var(--tm-accent); }
+// A narrow toolbar (calendar.scss): the toggle's icon alone (its aria-label names it), so the range keeps its room.
+@container (width < 31rem) {
+  .cal-tasks-toggle > span { display: none; }
+}
+
+.cal-task {
+  --task-tone: var(--tm-accent);
+  display: flex;
+  align-items: center;
+  gap: var(--tm-space-xs);
+  min-inline-size: 0;
+  padding: 2px var(--tm-space-xs);
+  border-radius: var(--tm-radius-sm);
+  font-size: var(--tm-text-sm);
+  line-height: 1.25;
+
+  &.late {
+    --task-tone: var(--tm-danger);
+    background: color-mix(in oklab, var(--tm-danger) 10%, transparent);
+    .cal-task-title { color: color-mix(in oklab, var(--tm-danger) 75%, var(--tm-text)); font-weight: 600; }
+  }
+  &.done .cal-task-title {
+    color: var(--tm-text-muted);
+    text-decoration: line-through;
+  }
+}
+
+// Round, in the list's colour; ticked, filled with it.
+.cal-task-check {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border-radius: 50%;
+  border-color: var(--task-tone);
+  --tm-tone: var(--task-tone);
+
+  &:checked { background: var(--task-tone); border-color: var(--task-tone); }
+  &::before { block-size: 0.45rem; inline-size: 0.22rem; }
+}
+
+.cal-task-title {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tm-text);
+  text-decoration: none;
+
+  &:hover { text-decoration: underline; }
+}
+.cal-task-time { font-variant-numeric: tabular-nums; font-weight: 600; }
+.cal-task-late { font-weight: 400; }
+
+// The week's columns: rows on a quiet card, like the mockup's task strip.
+.day .cal-task {
+  padding: var(--tm-space-xs) var(--tm-space-sm);
+  border: 1px solid var(--tm-border);
+  background: var(--tm-surface);
+
+  &.late { border-color: color-mix(in oklab, var(--tm-danger) 35%, var(--tm-border)); background: color-mix(in oklab, var(--tm-danger) 8%, var(--tm-surface)); }
+}
+@media (width < 60rem) {
+  .day.collapsed .day-tasks { display: none; }
+  .day .cal-task { padding: var(--tm-space-sm) var(--tm-space-md); font-size: var(--tm-control-font); }
+}
+
+// The month grid: as small as its event chips; the first row of a day without events sits beside the day number.
+.month-cell .cal-task {
+  padding: var(--chip-pad) 2px;
+  font-size: var(--chip-font);
+  line-height: var(--chip-lh);
+
+  .cal-task-check { inline-size: calc(var(--chip-font) * 1.05); block-size: calc(var(--chip-font) * 1.05); border-width: 1.25px; }
+}
+.cell-events .cal-task:nth-child(1 of .event-trigger, .cal-task) { grid-column: 1; grid-row: 1; }
+// a task's dot: a ring, an event's is filled
+.cell-dot.task-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tm-tone); }
+@media (width < 60rem) {
+  .cell-events .cal-task:nth-child(1 of .event-trigger, .cal-task) { grid-column: 1 / -1; grid-row: auto; }
+  .month-cell .cal-task { pointer-events: none; }
+}
+
+// The day's list (#day-events): full-size rows under its events.
+#day-events .day-tasks:not(:empty) { padding-block-start: var(--tm-space-xs); }
+#day-events .cal-task { padding: var(--tm-space-sm); font-size: var(--tm-control-font); }

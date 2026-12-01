@@ -2,3 +2,4 @@
 import '../styles/temper.ts';
 import '../styles/events.scss';
 import '../styles/calendar.scss';
+import '../styles/calendar-tasks.scss';

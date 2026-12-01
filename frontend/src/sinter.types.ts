@@ -60,6 +60,8 @@ export type { ThreadNode as MailThreadNode } from './lib/mail.ts';
 export type { DayEventsJson, MonthGridJson } from './types/calendar.ts';
 export type { ThreadNode } from './lib/MailTypes.ts';
 export type { MonthFit } from './components/month-fit.ts';
+// Tasks on the calendar page (src/lib/calendar-tasks.ts).
+export type { TaskJson, TaskDayJson, MovingTask, TaskTick } from './lib/calendar-tasks.ts';
 
 /** event_removed on /api/events/stream. */
 export interface EventRemovedEvent {

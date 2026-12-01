@@ -138,6 +138,11 @@ export {
   cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthEnd, nearMonths, shownDays, hasGrid, stepTo, weekDates, hasDay,
 } from './lib/calendar.ts';
 export { threadOfEmail } from './lib/thread.ts';
+// Tasks on the calendar page (calendar/index.html, src/components/calendar-task.html).
+export {
+  taskRange, tasksOn, taskTime, taskLate, taskListKey, taskStatusBody, taskDone, taskCheckLabel, cellItems,
+  taskDragKey, taskByDragKey, movedTaskBody,
+} from './lib/calendar-tasks.ts';
 
 // Focus and scroll targets for handlers (typed, no casts).
 export { elementIn } from './lib/dom.ts';

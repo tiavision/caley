@@ -17,6 +17,7 @@ export function apis<T>(openapi: T) {
       // lists (its contacts, its address books), so its resources say which.
       defaults: {
         'GET /events': { key: 'date_iso' },
+        'GET /tasks/days': { key: 'date_iso' },
         'GET /email/thread': { select: 'messages', key: 'account_id,mailbox,uid' },
         'GET /email/thread-events': { key: 'account_id,mailbox,uid' },
         'GET /email/identities': { select: 'identities', key: 'identity_id' },
