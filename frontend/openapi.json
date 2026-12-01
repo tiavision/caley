@@ -3740,7 +3740,7 @@
             }
           },
           "403": {
-            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "description": "`read_only`: a read-only task moved, or given another status; read-only tasks are never written, the others are placed around them",
             "content": {
               "application/json": {
                 "schema": {
@@ -3880,7 +3880,7 @@
             }
           },
           "403": {
-            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "description": "`read_only`: a read-only task moved, or given another status; read-only tasks are never written, the others are placed around them",
             "content": {
               "application/json": {
                 "schema": {

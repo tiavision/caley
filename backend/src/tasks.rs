@@ -1403,68 +1403,126 @@ pub async fn set_task_status(
     }
 }
 
-/// The new sort orders for items in their new order, given each one's current value: `Some(v)` for the items
-/// that need a new value, `None` for those that keep theirs. The items already in order (the longest strictly
-/// increasing run of current values) keep theirs; the others get one between their new neighbours
-/// (`sort_between`); where there is no gap, every item is renumbered (steps of 1024).
-pub(crate) fn plan_order(current: &[Option<i64>]) -> Vec<Option<i64>> {
-    let keep = longest_increasing(current);
+/// The new sort orders for items in their new order, given each one's current value and whether it is `locked` (a
+/// read-only task: never given one): `Some(v)` for the items that need a new value, `None` for those that keep
+/// theirs. The items already in order keep theirs: the longest strictly increasing run of current values, with as
+/// many locked items in it as can be (a locked item out of it keeps its value and is no neighbour). The others get
+/// one between their new neighbours (`sort_between`). Where there is no gap, the unlocked items between the two
+/// locked ones of the run around it (or the list's ends) are renumbered: steps of 1024, else spread evenly between
+/// those two; where they leave no room at all (values one apart), they get the nearest value they can take (the
+/// lower one's, the next ones up to the upper's less one), so they tie with a read-only neighbour and the list
+/// shows them in its order of equal values (by date).
+pub(crate) fn plan_order(current: &[Option<i64>], locked: &[bool]) -> Vec<Option<i64>> {
+    let n = current.len();
+    let is_locked = |i: usize| locked.get(i).copied().unwrap_or(false);
+    let keep = longest_increasing(current, &(0..n).map(is_locked).collect::<Vec<_>>());
+    // the run's locked items split the list into segments of unlocked items, each between two bounds
     let mut values: Vec<Option<i64>> = current
         .iter()
         .zip(&keep)
         .map(|(v, k)| if *k { *v } else { None })
         .collect();
-    let mut gapless = false;
-    for i in 0..values.len() {
-        if keep[i] {
-            continue;
+    let mut start = 0;
+    let mut lo: Option<i64> = None;
+    while start <= n {
+        let end = (start..n).find(|&i| is_locked(i) && keep[i]).unwrap_or(n);
+        let hi = if end < n { current[end] } else { None };
+        let items: Vec<usize> = (start..end).filter(|&i| !is_locked(i)).collect();
+        if !place_between(&mut values, &keep, &items, lo, hi) {
+            renumber(&mut values, &items, lo, hi);
         }
-        let before = i.checked_sub(1).and_then(|j| values[j]);
-        let after = (i + 1..values.len()).find_map(|j| if keep[j] { values[j] } else { None });
-        match sort_between(before, after) {
-            Some(v) if before.is_none_or(|b| v > b) && after.is_none_or(|a| v < a) => {
-                values[i] = Some(v)
-            }
-            _ => {
-                gapless = true;
-                break;
-            }
-        }
-    }
-    if gapless {
-        values = (0..current.len())
-            .map(|i| Some((i as i64 + 1) * 1024))
-            .collect();
+        lo = hi;
+        start = end + 1;
     }
     values
         .into_iter()
         .zip(current)
-        .map(|(new, old)| if new != *old { new } else { None })
+        .enumerate()
+        .map(|(i, (new, old))| {
+            if !is_locked(i) && new != *old {
+                new
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
-/// Which items to keep: a longest strictly increasing subsequence of the present values.
-fn longest_increasing(values: &[Option<i64>]) -> Vec<bool> {
+/// Gives each of `items` (in order) not kept a value between its neighbours among them (`lo` and `hi` at the ends);
+/// false when there is no gap for one.
+fn place_between(
+    values: &mut [Option<i64>],
+    keep: &[bool],
+    items: &[usize],
+    lo: Option<i64>,
+    hi: Option<i64>,
+) -> bool {
+    for (k, &i) in items.iter().enumerate() {
+        if keep[i] {
+            continue;
+        }
+        let before = k.checked_sub(1).map_or(lo, |j| values[items[j]]);
+        let after = items[k + 1..]
+            .iter()
+            .find_map(|&j| if keep[j] { values[j] } else { None })
+            .or(hi);
+        match sort_between(before, after) {
+            Some(v) if before.is_none_or(|b| v > b) && after.is_none_or(|a| v < a) => {
+                values[i] = Some(v)
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// `items` numbered anew between `lo` and `hi` (see `plan_order`).
+fn renumber(values: &mut [Option<i64>], items: &[usize], lo: Option<i64>, hi: Option<i64>) {
+    let n = items.len() as i128;
+    for (k, &i) in items.iter().enumerate() {
+        let k = k as i128;
+        let v: i128 = match (lo, hi) {
+            (None, None) => (k + 1) * 1024,
+            (Some(lo), None) => i128::from(lo) + (k + 1) * 1024,
+            (None, Some(hi)) => i128::from(hi) - (n - k) * 1024,
+            (Some(lo), Some(hi)) => {
+                let (lo, hi) = (i128::from(lo), i128::from(hi));
+                let step = ((hi - lo) / (n + 1)).min(1024);
+                if step >= 1 {
+                    lo + step * (k + 1)
+                } else {
+                    (lo + k + 1).min(hi - 1).max(lo)
+                }
+            }
+        };
+        values[i] = Some(v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64);
+    }
+}
+
+/// Which items to keep: a strictly increasing subsequence of the present values with as many `heavy` items as there
+/// can be, then as many others.
+fn longest_increasing(values: &[Option<i64>], heavy: &[bool]) -> Vec<bool> {
     let n = values.len();
-    let mut len = vec![0usize; n];
+    let weight = |i: usize| if heavy[i] { n + 1 } else { 1 };
+    let mut best = vec![0usize; n];
     let mut prev = vec![usize::MAX; n];
     for i in 0..n {
         let Some(v) = values[i] else { continue };
-        len[i] = 1;
+        best[i] = weight(i);
         for j in 0..i {
             if let Some(w) = values[j]
                 && w < v
-                && len[j] + 1 > len[i]
+                && best[j] + weight(i) > best[i]
             {
-                len[i] = len[j] + 1;
+                best[i] = best[j] + weight(i);
                 prev[i] = j;
             }
         }
     }
     let mut keep = vec![false; n];
     if let Some(mut i) = (0..n)
-        .filter(|&i| len[i] > 0)
-        .max_by_key(|&i| (len[i], usize::MAX - i))
+        .filter(|&i| best[i] > 0)
+        .max_by_key(|&i| (best[i], usize::MAX - i))
     {
         loop {
             keep[i] = true;
@@ -1475,6 +1533,25 @@ fn longest_increasing(values: &[Option<i64>]) -> Vec<bool> {
         }
     }
     keep
+}
+
+/// The item that moved, when `order` (the items' indices in their current order) is the new order (0, 1, …) with one
+/// item moved: every index that may be it (two neighbours swapped: either); none for another change.
+fn moved_items(order: &[usize]) -> Vec<usize> {
+    let Some(p) = (0..order.len()).find(|&i| order[i] != i) else {
+        return Vec::new();
+    };
+    let q = (0..order.len()).rfind(|&i| order[i] != i).unwrap_or(p);
+    let mut out = Vec::new();
+    // the item now at p was further down
+    if order[q] == p && (p..q).all(|i| order[i] == i + 1) {
+        out.push(p);
+    }
+    // the item now at q was further up
+    if order[p] == q && (p + 1..=q).all(|i| order[i] == i - 1) {
+        out.push(q);
+    }
+    out
 }
 
 /// The order of a list's tasks (what `<alloy-sortable>` sends).
@@ -1535,22 +1612,44 @@ async fn reorder(
         free += 1;
     }
     let fixed = tasks.len() - free;
-    let mut plan = plan_order(
-        &tasks[..fixed]
-            .iter()
-            .map(|(_, r)| r.sort_order)
-            .collect::<Vec<_>>(),
-    );
-    plan.resize(tasks.len(), None);
-    // nothing is written when one of the tasks to write is in a read-only list
-    for ((account, row), sort_order) in tasks.iter().zip(&plan) {
-        let writes = sort_order.is_some() || status.is_some_and(|s| s != row.status());
-        if writes {
+    let mut read_only: HashMap<(String, String), bool> = HashMap::new();
+    let mut locked = Vec::with_capacity(tasks.len());
+    for (account, row) in &tasks {
+        let list = (account.account_id.clone(), row.calendar_href.clone());
+        let ro = match read_only.get(&list) {
+            Some(ro) => *ro,
+            None => {
+                let ro = require_writable(state, account.id(), &row.calendar_href)
+                    .await
+                    .is_err();
+                read_only.insert(list, ro);
+                ro
+            }
+        };
+        locked.push(ro);
+    }
+    // a read-only task dragged is refused: the order is the current one with one task moved, a read-only one
+    let mut current: Vec<usize> = (0..tasks.len()).collect();
+    current.sort_by(|&a, &b| by_sort_order(&tasks[a].1, &tasks[b].1, viewer.tz));
+    let moved = moved_items(&current);
+    // nothing is written when a read-only task would be: its status, or the task dragged
+    for (i, (account, row)) in tasks.iter().enumerate() {
+        let writes = status.is_some_and(|s| s != row.status())
+            || (!moved.is_empty() && moved.iter().all(|&m| locked[m]) && moved.contains(&i));
+        if writes && locked[i] {
             if let Err(r) = require_writable(state, account.id(), &row.calendar_href).await {
                 return r;
             }
         }
     }
+    let mut plan = plan_order(
+        &tasks[..fixed]
+            .iter()
+            .map(|(_, r)| r.sort_order)
+            .collect::<Vec<_>>(),
+        &locked[..fixed],
+    );
+    plan.resize(tasks.len(), None);
     let mut clients: HashMap<String, CalDavClient> = HashMap::new();
     let now = Utc::now();
     let mut changed = Vec::new();
@@ -1606,7 +1705,8 @@ async fn reorder(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
             cannot be edited"),
-        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
+        (status = 403, body = ApiError, description = "`read_only`: a read-only task moved, or given another status; \
+            read-only tasks are never written, the others are placed around them"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -1633,7 +1733,8 @@ pub async fn order_tasks(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
             cannot be edited"),
-        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
+        (status = 403, body = ApiError, description = "`read_only`: a read-only task moved, or given another status; \
+            read-only tasks are never written, the others are placed around them"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")

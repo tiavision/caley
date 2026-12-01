@@ -445,8 +445,8 @@ async fn task_writes_are_refused() {
             )
             .await,
         );
-        // an order or a board column that would write it; nothing written, not even the writable task
-        refused(
+        // an order with it: the writable task placed around it, it is not written
+        done(
             send(
                 &state,
                 "PUT",
@@ -455,6 +455,7 @@ async fn task_writes_are_refused() {
             )
             .await,
         );
+        // a board column that would change its status; nothing written, not even the writable task
         refused(
             send(
                 &state,

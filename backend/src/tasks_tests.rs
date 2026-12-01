@@ -136,34 +136,170 @@ async fn list(state: &AppState, smart: Option<SmartList>, list: Option<String>) 
 fn a_moved_task_alone_gets_a_value_between_its_neighbours() {
     // the third moved to the front
     assert_eq!(
-        plan_order(&[Some(3072), Some(1024), Some(2048)]),
+        plan_order(&[Some(3072), Some(1024), Some(2048)], &[]),
         [Some(0), None, None]
     );
     // ambiguous: the run 2048, 3072 is kept, 1024 goes between them
     assert_eq!(
-        plan_order(&[Some(2048), Some(1024), Some(3072)]),
+        plan_order(&[Some(2048), Some(1024), Some(3072)], &[]),
         [None, Some(2560), None]
     );
     // tasks without a value get one, the others keep theirs
     assert_eq!(
-        plan_order(&[Some(1024), None, Some(2048)]),
+        plan_order(&[Some(1024), None, Some(2048)], &[]),
         [None, Some(1536), None]
     );
-    assert_eq!(plan_order(&[None, None]), [Some(0), Some(1024)]);
-    assert_eq!(plan_order(&[]), Vec::<Option<i64>>::new());
+    assert_eq!(plan_order(&[None, None], &[]), [Some(0), Some(1024)]);
+    assert_eq!(plan_order(&[], &[]), Vec::<Option<i64>>::new());
 }
 
 #[test]
 fn no_gap_renumbers_the_list() {
     assert_eq!(
-        plan_order(&[Some(2), Some(1), Some(3)]),
+        plan_order(&[Some(2), Some(1), Some(3)], &[]),
         [Some(1024), Some(2048), Some(3072)]
     );
     // values already right are not written again
     assert_eq!(
-        plan_order(&[Some(1024), Some(3), Some(2)]),
+        plan_order(&[Some(1024), Some(3), Some(2)], &[]),
         [None, Some(2048), Some(3072)]
     );
+}
+
+/// Read-only tasks (`locked`) are never given a value: the writable ones are placed around them.
+#[test]
+fn read_only_neighbours_keep_their_values() {
+    // a writable task moved to the front, past a read-only one
+    assert_eq!(
+        plan_order(&[Some(3072), Some(1024), Some(2048)], &[false, true, false]),
+        [Some(0), None, None]
+    );
+    // the plain run (2048, 3072) would move the read-only task: the run keeps it, the writable one moves
+    assert_eq!(
+        plan_order(&[Some(2048), Some(1024), Some(3072)], &[false, true, false]),
+        [Some(0), None, None]
+    );
+    // no gap: only the writable tasks between the two read-only ones are renumbered
+    assert_eq!(
+        plan_order(
+            &[Some(5), Some(0), Some(2), Some(1), Some(3), Some(9)],
+            &[false, true, false, false, true, false]
+        ),
+        [Some(-1024), None, Some(1), Some(2), None, None]
+    );
+    // no room at all between two read-only tasks: the nearest value, the lower one's (shown by date among equals)
+    assert_eq!(
+        plan_order(&[Some(1), Some(5000), Some(2)], &[true, false, true]),
+        [None, Some(1), None]
+    );
+    // read-only tasks out of order among themselves keep their values; a read-only task without one keeps none
+    assert_eq!(
+        plan_order(
+            &[Some(2048), Some(1024), Some(4096), None],
+            &[true, true, false, true]
+        ),
+        [None, None, None, None]
+    );
+    // nothing locked: as before
+    assert_eq!(
+        plan_order(&[Some(2), Some(1), Some(3)], &[false; 3]),
+        [Some(1024), Some(2048), Some(3072)]
+    );
+}
+
+#[test]
+fn the_task_moved_is_found() {
+    assert_eq!(moved_items(&[0, 1, 2]), Vec::<usize>::new());
+    // two neighbours swapped: either
+    assert_eq!(moved_items(&[0, 2, 1]), [1, 2]);
+    // the last one now first (it was at the end)
+    assert_eq!(moved_items(&[1, 2, 3, 0]), [0]);
+    // the first one now last
+    assert_eq!(moved_items(&[3, 0, 1, 2]), [3]);
+    // two moves: none
+    assert_eq!(moved_items(&[1, 0, 3, 2]), Vec::<usize>::new());
+}
+
+/// A smart list's board mixing a read-only list: a writable card moved past a read-only one is placed around it; a
+/// read-only card moved is refused.
+#[tokio::test]
+async fn a_board_with_read_only_cards() {
+    let (state, account) = demo_state().await;
+    const RO: &str = "/ro/";
+    db::upsert_cached_calendar(&state.db, &account, RO, "Shared", None, Components::TASKS)
+        .await
+        .unwrap();
+    db::set_calendar_read_only(&state.db, CalDavAccountId::internal(&account), RO, true)
+        .await
+        .unwrap();
+    let w1 = put(
+        &state,
+        &account,
+        "w1",
+        &["SUMMARY:W1", "X-APPLE-SORT-ORDER:1024"],
+    )
+    .await;
+    let w2 = put(
+        &state,
+        &account,
+        "w2",
+        &["SUMMARY:W2", "X-APPLE-SORT-ORDER:3072"],
+    )
+    .await;
+    let w3 = put(
+        &state,
+        &account,
+        "w3",
+        &["SUMMARY:W3", "X-APPLE-SORT-ORDER:4096"],
+    )
+    .await;
+    let ro_href = format!("{RO}r.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        RO,
+        &ro_href,
+        "v1",
+        &vtodo("r", &["SUMMARY:R", "X-APPLE-SORT-ORDER:2048"]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let r = format!("{account}|{ro_href}");
+    let board = |order: Vec<String>| {
+        let state = state.clone();
+        async move {
+            board_tasks(
+                State(state),
+                user(),
+                Query(TzQuery { tz: None }),
+                Json(TaskBoardBody {
+                    group: TaskStatusJson::NeedsAction,
+                    order,
+                }),
+            )
+            .await
+        }
+    };
+    let stored_r = || async {
+        db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &ro_href)
+            .await
+            .unwrap()
+            .unwrap()
+            .raw_ical
+    };
+    let before = stored_r().await;
+
+    // W2 above R (shown W1 R W2 W3): W2 alone written, between W1 and R
+    let changed = json(board(vec![w1.clone(), w2.clone(), r.clone(), w3.clone()]).await).await;
+    assert_eq!(summaries(&changed), ["W2"]);
+    assert_eq!(changed[0]["sort_order"], 1536);
+    assert_eq!(stored_r().await, before);
+
+    // R dragged to the top (shown W1 W2 R W3): refused, nothing written
+    let resp = board(vec![r.clone(), w1.clone(), w2.clone(), w3.clone()]).await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(stored_r().await, before);
 }
 
 // ── storage by the sync ───────────────────────────────────────────────────────
