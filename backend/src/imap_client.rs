@@ -393,15 +393,92 @@ pub async fn append_to_sent(
     let mut session = connect(host, port, username, password).await?;
     let sent_mailbox = find_sent_mailbox(&mut session).await?;
     if let Some(mailbox) = &sent_mailbox {
-        append_message(&mut session, mailbox, raw_message).await?;
+        append_message(&mut session, mailbox, "\\Seen", raw_message).await?;
     }
     let _ = session.logout().await;
     Ok(sent_mailbox)
 }
 
+/// Where a draft went and what it replaced: the drafts mailbox and the UIDs of the earlier copies deleted there.
+pub struct DraftsChange {
+    pub mailbox: String,
+    pub deleted: Vec<u32>,
+}
+
+/// Stores a draft in the account's drafts mailbox (`\Seen \Draft`) and deletes the earlier copies of it there: the
+/// messages with the same Message-ID but the newest (the one just appended has the highest UID). `None` when the
+/// account has no drafts mailbox.
+pub async fn save_draft(
+    host: &str,
+    port: u16,
+    username: &str,
+    password: &str,
+    raw_message: &[u8],
+    message_id: &str,
+) -> Result<Option<DraftsChange>> {
+    let mut session = connect(host, port, username, password).await?;
+    let result = async {
+        let Some(mailbox) = find_drafts_mailbox(&mut session).await? else {
+            return Ok(None);
+        };
+        append_message(&mut session, &mailbox, "\\Seen \\Draft", raw_message).await?;
+        select_mailbox(&mut session, &mailbox).await?;
+        let mut uids = search_message_id(&mut session, message_id).await?;
+        uids.sort_unstable();
+        uids.pop();
+        delete_on_server_batch(&mut session, &uids).await?;
+        Ok(Some(DraftsChange {
+            mailbox,
+            deleted: uids,
+        }))
+    }
+    .await;
+    let _ = session.logout().await;
+    result
+}
+
+/// Deletes every copy of a draft (its Message-ID) from the account's drafts mailbox, once it was sent. `None` when
+/// the account has no drafts mailbox.
+pub async fn delete_draft(
+    host: &str,
+    port: u16,
+    username: &str,
+    password: &str,
+    message_id: &str,
+) -> Result<Option<DraftsChange>> {
+    let mut session = connect(host, port, username, password).await?;
+    let result = async {
+        let Some(mailbox) = find_drafts_mailbox(&mut session).await? else {
+            return Ok(None);
+        };
+        select_mailbox(&mut session, &mailbox).await?;
+        let uids = search_message_id(&mut session, message_id).await?;
+        delete_on_server_batch(&mut session, &uids).await?;
+        Ok(Some(DraftsChange {
+            mailbox,
+            deleted: uids,
+        }))
+    }
+    .await;
+    let _ = session.logout().await;
+    result
+}
+
+/// The UIDs of the selected mailbox's messages whose Message-ID header holds `message_id` (bare, without `<>`; a
+/// draft's id is a random UUID, so containing it is being it).
+async fn search_message_id(session: &mut ImapSession, message_id: &str) -> Result<Vec<u32>> {
+    let id = quote_imap_string(message_id)?;
+    Ok(session
+        .uid_search(format!("HEADER Message-ID {id}"))
+        .await?
+        .into_iter()
+        .collect())
+}
+
 async fn append_message(
     session: &mut ImapSession,
     mailbox: &str,
+    flags: &str,
     raw_message: &[u8],
 ) -> Result<()> {
     use async_imap::imap_proto::{Response, Status};
@@ -410,7 +487,7 @@ async fn append_message(
     let mailbox_arg = quote_imap_string(mailbox)?;
     let request_id = session
         .run_command(format!(
-            "APPEND {mailbox_arg} (\\Seen) {{{}}}",
+            "APPEND {mailbox_arg} ({flags}) {{{}}}",
             raw_message.len()
         ))
         .await?;
@@ -476,16 +553,35 @@ fn quote_imap_string(value: &str) -> Result<String> {
 }
 
 async fn find_sent_mailbox(session: &mut ImapSession) -> Result<Option<String>> {
+    find_special_mailbox(
+        session,
+        |a| matches!(a, async_imap::types::NameAttribute::Sent),
+        &["sent", "sent mail", "sent messages", "gesendet"],
+    )
+    .await
+}
+
+async fn find_drafts_mailbox(session: &mut ImapSession) -> Result<Option<String>> {
+    find_special_mailbox(
+        session,
+        |a| matches!(a, async_imap::types::NameAttribute::Drafts),
+        &["drafts", "draft", "entwürfe", "entwurf"],
+    )
+    .await
+}
+
+/// The mailbox with a special-use attribute (RFC 6154), else the first whose last part is one of `names`.
+async fn find_special_mailbox(
+    session: &mut ImapSession,
+    special: impl Fn(&async_imap::types::NameAttribute<'_>) -> bool,
+    names: &[&str],
+) -> Result<Option<String>> {
     let mut stream = session.list(None, Some("*")).await?;
     let mut fallback = None;
     while let Some(item) = stream.next().await {
         let info = item?;
         let name = info.name().to_owned();
-        if info
-            .attributes()
-            .iter()
-            .any(|attribute| matches!(attribute, async_imap::types::NameAttribute::Sent))
-        {
+        if info.attributes().iter().any(&special) {
             return Ok(Some(name));
         }
 
@@ -493,17 +589,47 @@ async fn find_sent_mailbox(session: &mut ImapSession) -> Result<Option<String>> 
             .rsplit(|c| c == '/' || c == '.')
             .next()
             .unwrap_or(&name)
-            .to_ascii_lowercase();
-        if fallback.is_none()
-            && matches!(
-                leaf.as_str(),
-                "sent" | "sent mail" | "sent messages" | "gesendet"
-            )
-        {
+            .to_lowercase();
+        if fallback.is_none() && names.contains(&leaf.as_str()) {
             fallback = Some(name);
         }
     }
     Ok(fallback)
+}
+
+/// What editing a draft needs beyond the cached row: its Bcc (kept in the draft, never in a sent message) and the
+/// message it answers (`<id>` lists, as the headers write them).
+pub struct DraftFields {
+    pub bcc: Vec<String>,
+    pub in_reply_to: Option<String>,
+    pub references: Option<String>,
+}
+
+/// The [`DraftFields`] of a message's header section.
+pub fn draft_fields(header_bytes: &[u8]) -> DraftFields {
+    let ids = |list: Option<mail_parser::TextList<'_>>| {
+        let ids: Vec<String> = list
+            .map(|l| {
+                l.iter()
+                    .flat_map(|item| item.split_whitespace())
+                    .map(|id| format!("<{}>", id.trim_matches(['<', '>'])))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (!ids.is_empty()).then(|| ids.join(" "))
+    };
+    match mail_parser::MessageParser::default().parse(header_bytes) {
+        Some(msg) => DraftFields {
+            bcc: msg.bcc().map(address_to_clean_strings).unwrap_or_default(),
+            in_reply_to: ids(msg.in_reply_to()),
+            references: ids(msg.references()),
+        },
+        None => DraftFields {
+            bcc: Vec::new(),
+            in_reply_to: None,
+            references: None,
+        },
+    }
 }
 
 // ── Header parsing ────────────────────────────────────────────────────────────
@@ -975,6 +1101,19 @@ pub async fn send_raw_email(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_drafts_bcc_and_references() {
+        let f = draft_fields(
+            b"Bcc: \"Doe, J\" <j@example.org>, k@example.org\r\nIn-Reply-To: <a@x>\r\n\
+              References: <r@x>\r\n <a@x>\r\n\r\nbody",
+        );
+        assert_eq!(f.bcc, ["\"Doe, J\" <j@example.org>", "k@example.org"]);
+        assert_eq!(f.in_reply_to.as_deref(), Some("<a@x>"));
+        assert_eq!(f.references.as_deref(), Some("<r@x> <a@x>"));
+        let none = draft_fields(b"Subject: x\r\n\r\n");
+        assert!(none.bcc.is_empty() && none.in_reply_to.is_none() && none.references.is_none());
+    }
 
     #[test]
     fn decodes_cp1252_alias_encoded_word_subject() {

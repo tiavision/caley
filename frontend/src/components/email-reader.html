@@ -37,7 +37,9 @@
              data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false }"
              data-sn-let="{
                b: bodyOf(body, msg),
-               sent: isSentMailbox(msg.mailbox),
+               editable: isDraft(msg),
+               /* a draft is the user's own, as sent mail: its recipients shown, no sender hints */
+               sent: isSentMailbox(msg.mailbox) || editable,
                encrypted: msg.is_encrypted || !!b?.encrypted,
                html: b?.html ?? '',
                viewMode: mode || (b?.mode ?? 'text'),
@@ -49,6 +51,7 @@
                encImgs: !consent && viewOrigins(views, true).length > 0,
                imgs: bodyOrigins(viewOrigins(views), allowedOrigins?.origins ?? [], ignoredOrigins?.origins ?? []),
                archive: archiveMailbox(msg, mailboxes),
+               junk: junkMailbox(msg, mailboxes),
                shown: shownAttachments(msg, encrypted),
                read: withFlag(msg, '\\Seen', !msg.is_read),
                hints: senderHints(msg, sent, !!b?.fromSuspicious),
@@ -67,9 +70,20 @@
                         data-sn-attr="{'aria-label': msg.is_flagged ? m.mail_unflag() : m.mail_flag()}"
                         data-sn-patch="/email/message/flags" data-sn-retry="flags" data-sn-body="flagBody(msg, '\\Flagged', !msg.is_flagged)"
                         data-sn-optimistic="merge(message, star)"></button>
-                <button type="button" data-tm-variant="ghost" data-tm-icon="reply" data-tm-tooltip data-shortcut="r"
-                        data-sn-on-click="emit('compose', replyDraft('reply', msg, b, identities))"
-                        data-sn-attr="{'aria-label': m.mail_reply()}"></button>
+                <!-- a draft is edited (in the compose dialog, its Message-ID kept: saving replaces it, sending deletes
+                     it), not replied to -->
+                <template data-sn-if="editable">
+                  <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="pencil"
+                          data-sn-attr="{disabled: !b}"
+                          data-sn-call="mail.editDraft(msg, b, identities)"
+                          data-sn-then="emit('compose', $result)"
+                          data-sn-text="m.mail_editDraft()"></button>
+                </template>
+                <template data-sn-else>
+                  <button type="button" data-tm-variant="ghost" data-tm-icon="reply" data-tm-tooltip data-shortcut="r"
+                          data-sn-on-click="emit('compose', replyDraft('reply', msg, b, identities))"
+                          data-sn-attr="{'aria-label': m.mail_reply()}"></button>
+                </template>
                 <button type="button" class="overlay-only" data-tm-variant="ghost" data-tm-icon="ellipsis-vertical"
                         data-sn-attr="{popovertarget: 'message-actions-' + msg.uid, 'aria-label': m.mail_messageActions()}"></button>
                 <button type="button" class="wide-only" data-tm-variant="outline" data-tm-size="sm"
@@ -117,6 +131,21 @@
                             data-sn-then="emit('mail-removed', refOf(msg))">
                       <span data-sn-text="m.mail_archive()"></span><kbd aria-hidden="true">E</kbd>
                     </button>
+                  </template>
+                  <!-- Reporting moves it to the junk mailbox (or back to the inbox) with the $Junk / $NotJunk keyword,
+                       which the server's spam filter learns from. -->
+                  <template data-sn-if="junk">
+                    <button type="button" role="menuitem" data-tm-icon="shield-alert" data-shortcut="!" aria-keyshortcuts="!"
+                            data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], true)"
+                            data-sn-then="$result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                      <span data-sn-text="m.mail_reportSpam()"></span><kbd aria-hidden="true">!</kbd>
+                    </button>
+                  </template>
+                  <template data-sn-if="inJunk(msg)">
+                    <button type="button" role="menuitem" data-tm-icon="shield-check"
+                            data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], false)"
+                            data-sn-then="$result.failed.length === 0 && emit('mail-removed', refOf(msg))"
+                            data-sn-text="m.mail_notSpam()"></button>
                   </template>
                   <button type="button" role="menuitem" data-tm-icon="folder-input" data-sn-attr="{'aria-expanded': moveOpen ? 'true' : 'false'}"
                           data-sn-on-click="moveOpen = !moveOpen">

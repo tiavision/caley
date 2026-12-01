@@ -281,3 +281,121 @@ fn set_error(response: &Value, key: &str, fallback: &str) -> anyhow::Error {
     }
     .into()
 }
+
+/// Why a draft could not be stored.
+#[derive(Debug)]
+pub struct NoDraftsMailbox;
+
+impl std::fmt::Display for NoDraftsMailbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the account has no Drafts mailbox")
+    }
+}
+
+impl std::error::Error for NoDraftsMailbox {}
+
+/// Stores a draft in the `drafts`-role mailbox (`$draft`, `$seen`) and destroys the earlier copies of it there (the
+/// emails with the same Message-ID). Returns the mailbox's name.
+pub async fn save_draft(
+    client: &Client,
+    db: &SqlitePool,
+    account_id: &str,
+    raw: Vec<u8>,
+    message_id: &str,
+) -> Result<String> {
+    let (drafts_id, drafts_name) = jmap_db::jmap_mailbox_by_role(db, account_id, "drafts")
+        .await?
+        .ok_or(NoDraftsMailbox)?;
+    let blob_id = client.upload(raw, "message/rfc822").await?;
+    let imported = client
+        .method(
+            "Email/import",
+            json!({
+                "accountId": client.account_id,
+                "emails": { "d": {
+                    "blobId": blob_id,
+                    "mailboxIds": Value::Object(Map::from_iter([(drafts_id.clone(), Value::Bool(true))])),
+                    "keywords": { "$seen": true, "$draft": true },
+                } },
+            }),
+        )
+        .await?;
+    let Some(new_id) = imported.pointer("/created/d/id").and_then(Value::as_str) else {
+        return Err(set_error(
+            &imported,
+            "d",
+            "the server did not take the draft",
+        ));
+    };
+    destroy_drafts(client, &drafts_id, message_id, Some(new_id)).await?;
+    Ok(drafts_name)
+}
+
+/// Destroys every copy of a draft (its Message-ID) in the `drafts`-role mailbox, once it was sent. `None` when the
+/// account has none.
+pub async fn delete_draft(
+    client: &Client,
+    db: &SqlitePool,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Option<String>> {
+    let Some((drafts_id, drafts_name)) =
+        jmap_db::jmap_mailbox_by_role(db, account_id, "drafts").await?
+    else {
+        return Ok(None);
+    };
+    destroy_drafts(client, &drafts_id, message_id, None).await?;
+    Ok(Some(drafts_name))
+}
+
+/// Destroys the emails of the drafts mailbox whose Message-ID is `message_id` (bare), all but `keep`.
+async fn destroy_drafts(
+    client: &Client,
+    drafts_id: &str,
+    message_id: &str,
+    keep: Option<&str>,
+) -> Result<()> {
+    let ids: Vec<String> = client
+        .query_ids(json!({ "inMailbox": drafts_id }))
+        .await?
+        .into_iter()
+        .filter(|id| Some(id.as_str()) != keep)
+        .collect();
+    let mut old = Vec::new();
+    for chunk in ids.chunks(client.session.max_objects_in_get().max(1)) {
+        let r = client
+            .method(
+                "Email/get",
+                json!({ "accountId": client.account_id, "ids": chunk, "properties": ["headers"] }),
+            )
+            .await?;
+        for email in r
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let same = email
+                .get("headers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|h| {
+                    h.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.eq_ignore_ascii_case("message-id"))
+                })
+                .filter_map(|h| h.get("value").and_then(Value::as_str))
+                .any(|v| v.trim().trim_matches(['<', '>']) == message_id);
+            if same && let Some(id) = email.get("id").and_then(Value::as_str) {
+                old.push(id.to_owned());
+            }
+        }
+    }
+    if !old.is_empty() {
+        for (id, reason) in client.set_emails(Map::new(), old).await? {
+            eprintln!("[jmap] an earlier copy of a draft ({id}) was not removed: {reason}");
+        }
+    }
+    Ok(())
+}

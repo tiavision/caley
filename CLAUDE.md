@@ -172,8 +172,10 @@ Email:
 - `POST /api/email/message/move`
 - `DELETE /api/email/message`
 - `PATCH /api/email/messages/flags`, `POST /api/email/messages/move`, `POST /api/email/messages/delete` (bulk: the marked messages in one request, answering the ones that failed)
+- `POST /api/email/messages/spam` (`spam: true`: to the account's junk mailbox with `$Junk`, `$NotJunk` cleared; `false`: to the inbox the other way round; RFC 5788's keywords, which servers' spam filters learn from as from the move; JMAP: the `junk`/`inbox` roles, IMAP: the mailbox's name as `email_db::mailbox_kind` reads it; `failed`: no junk mailbox)
 - `POST /api/email/send`
-- `POST /api/email/send-raw`
+- `POST /api/email/send-raw` (`draft_message_id`: the draft it was written as, deleted from the drafts mailbox once sent)
+- `POST /api/email/draft` (a draft built by the client: to the drafts mailbox, `\Draft`, IMAP's found by special-use or name, JMAP's by role; its earlier copies, the same Message-ID, deleted there; demo mode keeps it in the cache; 409 `no_drafts_mailbox`)
 - `GET /api/email/search`
 - `GET /api/email/suggest-addrs`
 - `GET /api/email/proxy-image`
@@ -235,6 +237,8 @@ Email:
 - IMAP account setup with autodiscovery and SMTP settings; JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, a sign-in at the mail server (OAuth, with the server's client for Caley) or the user's OIDC sign-in.
 - Multiple email accounts and identities.
 - Mailbox browsing, unread counts (per mailbox whether it counts: `cached_mailboxes.show_unread`, NULL the default, `email_db::shows_unread_by_default`: all but Junk and Trash by name, as `folderKind` reads it; chosen in the account menu's "Unread counts" dialog), message pagination, search filters, threads, flag/read state, move/delete (also by dragging messages onto a mailbox), attachments (also files dropped on compose), export, new-mail notifications, and accounts, virtual folders and identities in the user's order.
+- Report spam / not spam (the reader's menu, `!`, and the bulk menu): moved to the junk mailbox or back to the inbox with the `$Junk`/`$NotJunk` keyword.
+- Drafts: "Save draft" in compose keeps it in the account's Drafts folder under a Message-ID it keeps (`ComposeDraft.message_id`), so saving again replaces it and sending deletes it; never an encrypted draft or one with decrypted text (the server would keep it in clear). A message of a drafts mailbox (or `\Draft`) shows "Edit draft" instead of reply (`mail.editDraft`: recipients, the Bcc and references from `Message.draft`, the text, the attachments as files), and its recipients as sent mail does.
 - SMTP compose/send, raw MIME send, and protected MIME generation for PGP flows (`buildProtectedMime`, `src/lib/pgp/compose.ts`). Every encrypted mail protects its headers: the outer `Subject:` is `[...]`, and the encrypted payload's root (text, `multipart/alternative` or `multipart/mixed`) carries `protected-headers="v1"` and the real Subject, From, To, Cc, Date, Message-ID, In-Reply-To and References (never Bcc), which Caley's reader shows from inside; a signed mail with attachments carries them too, a signed-only mail without keeps its clear subject. The Sent copy is the same message, so its list row (outer headers) reads `[...]`.
 - Remote image privacy controls through image origin allow/block lists and same-origin image proxying.
 - Phishing hints, quiet unless something is wrong: a mail's link whose text is not where it goes asks first (where it really goes, why); the sender's findings in one warning under the sender (the account's mail server refused it, a contact's or the user's own name on another address, a lookalike domain, a misleading From, replies to another domain); a Reply-To on the sender's domain, a first message from an address and the server's confirmation as quiet information; attachments that run code, open as a web page or hold macros marked and confirmed before the download; per account, whose `Authentication-Results` count (`authserv_id`, suggested from recent mail).
