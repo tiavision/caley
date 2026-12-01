@@ -786,6 +786,76 @@ async fn order_and_board() {
     );
 }
 
+/// A list other apps filled (no X-APPLE-SORT-ORDER): a move writes the moved task, not the tasks after it that
+/// stay in the order the list shows them (without a value, a task is shown after those with one).
+#[tokio::test]
+async fn a_move_leaves_the_tasks_without_sort_order_after_it_alone() {
+    let (state, account) = demo_state().await;
+    let mut keys = Vec::new();
+    for (uid, created) in [
+        ("a", "20261101T100000Z"),
+        ("b", "20261101T100001Z"),
+        ("c", "20261101T100002Z"),
+        ("d", "20261101T100003Z"),
+    ] {
+        let summary = uid.to_uppercase();
+        keys.push(
+            put(
+                &state,
+                &account,
+                uid,
+                &[&format!("SUMMARY:{summary}"), &format!("CREATED:{created}")],
+            )
+            .await,
+        );
+    }
+    let order = |keys: Vec<String>| {
+        let state = state.clone();
+        async move {
+            json(
+                order_tasks(
+                    State(state),
+                    user(),
+                    Query(TzQuery { tz: None }),
+                    Json(TaskOrderBody { order: keys }),
+                )
+                .await,
+            )
+            .await
+        }
+    };
+    let list_key = format!("{account}|{LIST}");
+
+    // B to the front: B alone gets a value, A, C and D stay in their order without one
+    let changed = order(vec![
+        keys[1].clone(),
+        keys[0].clone(),
+        keys[2].clone(),
+        keys[3].clone(),
+    ])
+    .await;
+    assert_eq!(summaries(&changed), ["B"]);
+    let shown = list(&state, None, Some(list_key.clone())).await;
+    assert_eq!(summaries(&shown), ["B", "A", "C", "D"]);
+    assert_eq!(shown[1]["sort_order"], Value::Null);
+    assert_eq!(shown[2]["sort_order"], Value::Null);
+    assert_eq!(shown[3]["sort_order"], Value::Null);
+
+    // D before C: D needs a value, so does A before it; C stays without one
+    let changed = order(vec![
+        keys[1].clone(),
+        keys[0].clone(),
+        keys[3].clone(),
+        keys[2].clone(),
+    ])
+    .await;
+    assert_eq!(summaries(&changed), ["A", "D"]);
+    assert_eq!(
+        summaries(&list(&state, None, Some(list_key)).await),
+        ["B", "A", "D", "C"]
+    );
+}
+
 #[test]
 fn keys_split_at_the_account() {
     let splits: Vec<_> = splits("auth0|42:default|/tasks/a|b.ics").collect();

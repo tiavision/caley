@@ -496,6 +496,15 @@ fn by_sort_order(a: &TaskRow, b: &TaskRow, tz: chrono_tz::Tz) -> std::cmp::Order
     .then_with(|| by_date(a, b, tz))
 }
 
+/// The order a task list's answer has (`list_tasks`): open tasks in their own order, then the done ones.
+fn by_list_order(a: &TaskRow, b: &TaskRow, tz: chrono_tz::Tz) -> std::cmp::Ordering {
+    match (a.status().is_done(), b.status().is_done()) {
+        (false, false) => by_sort_order(a, b, tz),
+        (true, true) => by_completion(a, b),
+        (done, _) => done.cmp(&!done),
+    }
+}
+
 /// The latest completed first (cancelled ones, without a completion, last).
 fn by_completion(a: &TaskRow, b: &TaskRow) -> std::cmp::Ordering {
     b.completed_utc
@@ -1370,7 +1379,28 @@ async fn reorder(
             None => return not_found("no such task"),
         }
     }
-    let plan = plan_order(&tasks.iter().map(|(_, r)| r.sort_order).collect::<Vec<_>>());
+    // The tasks at the end without a sort order that are still in the order the list shows them keep none: a
+    // task without one is shown after those with one. (A list other apps filled has none: a move writes the
+    // tasks it has to, not every task of the list.)
+    let mut free = 0;
+    for i in (0..tasks.len()).rev() {
+        let row = &tasks[i].1;
+        let in_order = tasks
+            .get(i + 1)
+            .is_none_or(|(_, next)| by_list_order(row, next, viewer.tz).is_lt());
+        if row.sort_order.is_some() || !in_order {
+            break;
+        }
+        free += 1;
+    }
+    let fixed = tasks.len() - free;
+    let mut plan = plan_order(
+        &tasks[..fixed]
+            .iter()
+            .map(|(_, r)| r.sort_order)
+            .collect::<Vec<_>>(),
+    );
+    plan.resize(tasks.len(), None);
     let mut clients: HashMap<String, CalDavClient> = HashMap::new();
     let now = Utc::now();
     let mut changed = Vec::new();
