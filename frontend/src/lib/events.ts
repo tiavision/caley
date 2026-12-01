@@ -114,6 +114,8 @@ export interface EventDraft {
   span_days: number;
   /** the end time was filled in by the form (withStartTime()), not given: a new start time fills it in again */
   auto_end: boolean;
+  /** the event as stored repeats (not the recurrence as edited in the form): what Delete removes, the series */
+  repeats: boolean;
   is_all_day: boolean;
   start_time: string;
   end_time: string;
@@ -205,7 +207,7 @@ export function newEventDraft(calendars: readonly CalendarJson[], date: string, 
   const stored = defaultCal ? calendars.find((c) => calendarKey(c) === defaultCal && c.is_active) : undefined;
   const selected = stored ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {
-    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, is_all_day: true, start_time: '', end_time: '',
+    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, repeats: false, is_all_day: true, start_time: '', end_time: '',
     location: '', description: '', tz: userTz(), original_tz: '', original_dtstart: '', original_calendar_href: '',
     original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], rec: emptyRecurrence(),
   };
@@ -214,6 +216,16 @@ export function newEventDraft(calendars: readonly CalendarJson[], date: string, 
 /** Today in the viewer's zone as YYYY-MM-DD (pass `$now`). */
 export function todayIso(now: Date): string {
   return localDateIso(now);
+}
+
+/** An occurrence's original start (an override moved elsewhere: its RECURRENCE-ID), naming it to the server. */
+export function occurrenceStart(ev: EventJson): string {
+  return ev.recurrence_id || ev.dtstart;
+}
+
+/** The zone of `occurrenceStart(ev)`. */
+export function occurrenceTz(ev: EventJson): string {
+  return ev.recurrence_id ? ev.recurrence_tz : ev.tz || '';
 }
 
 /**
@@ -239,11 +251,11 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
     if (e && occStart) span = Math.max(0, daysBetween(localDateIso(occStart), localDateIso(e)));
   }
   return {
-    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false,
+    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false, repeats: ev.is_recurring,
     is_all_day: ev.is_all_day, start_time: start, end_time: end,
     // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
-    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
-    original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
+    location: ev.location, description: ev.description, tz: userTz(), original_tz: occurrenceTz(ev),
+    original_dtstart: occurrenceStart(ev), original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
     attendees: ev.attendees.map((a) => ({ ...a })),
