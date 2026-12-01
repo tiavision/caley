@@ -72,13 +72,8 @@ pub async fn send_raw_email(
         draft_message_id,
     }): TypedMultipart<SendRawForm>,
 ) -> impl IntoResponse {
-    let draft_message_id = match draft_message_id.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(id) => match bare_message_id(id) {
-            Some(id) => Some(id),
-            None => return (StatusCode::BAD_REQUEST, "invalid draft_message_id").into_response(),
-        },
-    };
+    // a draft id no draft could have been saved under names nothing to delete: the message is sent all the same
+    let draft_message_id = draft_message_id.as_deref().and_then(bare_message_id);
     let addresses = |field: Option<JsonField<Vec<String>>>| field.map(|f| f.0).unwrap_or_default();
     let (envelope_to, envelope_cc, envelope_bcc) = (
         addresses(envelope_to),

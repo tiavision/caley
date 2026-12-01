@@ -182,15 +182,15 @@
                         data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()" data-sn-text="m.mail_attach()"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="save"
                         data-sn-attr="{disabled: sending || savingDraft || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
-                        data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''"
+                        data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''; edited = false"
                         data-sn-call="mail.saveDraft(compose, identities)"
-                        data-sn-then="savingDraft = false; compose.message_id = $result.message_id; edited = false; draftNote = m.mail_draftSaved()"
-                        data-sn-catch="savingDraft = false; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"
+                        data-sn-then="savingDraft = false; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
+                        data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"
                         data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></button>
               </div>
               <div data-tm-layout="row" data-tm-gap="sm">
                 <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="compose.message_id ? m.mail_close() : m.mail_discard()"></button>
-                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending, 'aria-busy': sending ? 'true' : null}"
+                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending || savingDraft, 'aria-busy': sending ? 'true' : null}"
                         data-sn-text="sending ? m.mail_sending() : m.mail_send()"></button>
               </div>
             </footer>

@@ -422,15 +422,22 @@ pub async fn save_draft(
             return Ok(None);
         };
         append_message(&mut session, &mailbox, "\\Seen \\Draft", raw_message).await?;
-        select_mailbox(&mut session, &mailbox).await?;
-        let mut uids = search_message_id(&mut session, message_id).await?;
-        uids.sort_unstable();
-        uids.pop();
-        delete_on_server_batch(&mut session, &uids).await?;
-        Ok(Some(DraftsChange {
-            mailbox,
-            deleted: uids,
-        }))
+        // the draft is kept: an earlier copy that cannot be removed is logged, not the save's failure (a retry
+        // would only add a copy)
+        let cleanup = async {
+            select_mailbox(&mut session, &mailbox).await?;
+            let mut uids = search_message_id(&mut session, message_id).await?;
+            uids.sort_unstable();
+            uids.pop();
+            delete_on_server_batch(&mut session, &uids).await?;
+            Ok::<_, anyhow::Error>(uids)
+        }
+        .await;
+        let deleted = cleanup.unwrap_or_else(|e| {
+            eprintln!("[imap] earlier copies of a draft in {mailbox:?} not removed: {e}");
+            Vec::new()
+        });
+        Ok(Some(DraftsChange { mailbox, deleted }))
     }
     .await;
     let _ = session.logout().await;
@@ -464,15 +471,43 @@ pub async fn delete_draft(
     result
 }
 
-/// The UIDs of the selected mailbox's messages whose Message-ID header holds `message_id` (bare, without `<>`; a
-/// draft's id is a random UUID, so containing it is being it).
+/// The UIDs of the selected mailbox's messages whose Message-ID is `message_id` (bare, without `<>`): SEARCH HEADER
+/// matches substrings, so each hit's Message-ID is fetched and compared exactly.
 async fn search_message_id(session: &mut ImapSession, message_id: &str) -> Result<Vec<u32>> {
     let id = quote_imap_string(message_id)?;
-    Ok(session
+    let hits: Vec<u32> = session
         .uid_search(format!("HEADER Message-ID {id}"))
         .await?
         .into_iter()
-        .collect())
+        .collect();
+    if hits.is_empty() {
+        return Ok(hits);
+    }
+    let mut exact = Vec::new();
+    let mut stream = session
+        .uid_fetch(uids_to_set(&hits), "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]")
+        .await?;
+    while let Some(item) = stream.next().await {
+        let fetch = item?;
+        let (Some(uid), Some(header)) = (fetch.uid, fetch.header()) else {
+            continue;
+        };
+        if same_message_id(header, message_id) {
+            exact.push(uid);
+        }
+    }
+    Ok(exact)
+}
+
+/// Whether a header section's Message-ID is `message_id` (bare).
+fn same_message_id(header: &[u8], message_id: &str) -> bool {
+    mail_parser::MessageParser::default()
+        .parse(header)
+        .and_then(|m| {
+            m.message_id()
+                .map(|id| id.trim_matches(['<', '>']) == message_id)
+        })
+        .unwrap_or(false)
 }
 
 async fn append_message(
@@ -1101,6 +1136,17 @@ pub async fn send_raw_email(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn message_ids_match_exactly() {
+        let h = b"Message-ID: <abc@example.org>\r\n\r\n";
+        assert!(same_message_id(h, "abc@example.org"));
+        assert!(!same_message_id(h, "bc@example.org"));
+        assert!(!same_message_id(
+            b"Message-ID: <xabc@example.org>\r\n\r\n",
+            "abc@example.org"
+        ));
+    }
 
     #[test]
     fn a_drafts_bcc_and_references() {

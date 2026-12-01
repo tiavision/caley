@@ -632,6 +632,15 @@ async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[
   };
 }
 
+/**
+ * A draft's Message-ID when the server can find the draft by it (as its `bare_message_id`: printable ASCII without
+ * spaces, quotes, backslashes or `<>`, an `@`, at most 250 characters); null otherwise, and saving gives it a new one.
+ */
+export function draftId(id: string | null): string | null {
+  const bare = id?.trim().replace(/^<(.*)>$/, '$1') ?? '';
+  return bare.length <= 250 && bare.includes('@') && /^[\x21-\x7e]+$/.test(bare) && !/["\\<>]/.test(bare) ? bare : null;
+}
+
 /** Where a draft was kept (POST /api/email/draft). */
 export interface DraftSaved { mailbox: string; message_id: string }
 
@@ -664,10 +673,11 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
  * Message.draft), subject, text (the reader's, `b.text`), the message it answers, its attachments as files, and its
  * Message-ID, so saving it again replaces it and sending it deletes it. From the identity of its sender's address.
  */
-export async function editDraft(msg: Message, b: { text: string } | null, identities: Identity[]): Promise<ComposeDraft> {
+export async function editDraft(msg: Message, b: { text: string; decrypted?: boolean } | null, identities: Identity[]): Promise<ComposeDraft> {
+  // the draft's own account's identity: saving or sending it from another account would leave it behind
   const own = identities.filter((i) => i.account_id === msg.account_id);
   const from = msg.from_address?.toLowerCase() ?? '';
-  const identity = own.find((i) => i.email.toLowerCase() === from) ?? own.find((i) => i.is_default) ?? own[0] ?? identities[0];
+  const identity = own.find((i) => i.email.toLowerCase() === from) ?? own.find((i) => i.is_default) ?? own[0];
   const files: File[] = [];
   for (const att of msg.attachments) {
     try {
@@ -676,13 +686,15 @@ export async function editDraft(msg: Message, b: { text: string } | null, identi
   }
   const cc = msg.cc.join(', ');
   const bcc = (msg.draft?.bcc ?? []).join(', ');
+  const encrypted = msg.is_encrypted || !!b?.decrypted;
   return {
     mode: 'new', identity_id: identity?.identity_id ?? '',
     to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: (b?.text ?? '').replace(/\s+$/, ''), ccOpen: !!(cc || bcc),
     in_reply_to: msg.draft?.in_reply_to ?? null, references: msg.draft?.references ?? null,
     forwardHtml: null, forwardText: null, forwardRef: null, files,
-    encrypt: false, decrypted: false, sign: false, signOptOut: false,
-    message_id: msg.message_id,
+    // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
+    encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
+    message_id: draftId(msg.message_id),
   };
 }
 

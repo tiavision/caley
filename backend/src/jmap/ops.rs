@@ -327,7 +327,10 @@ pub async fn save_draft(
             "the server did not take the draft",
         ));
     };
-    destroy_drafts(client, &drafts_id, message_id, Some(new_id)).await?;
+    // the draft is kept: an earlier copy that cannot be removed is logged, not the save's failure
+    if let Err(e) = destroy_drafts(client, &drafts_id, message_id, Some(new_id)).await {
+        eprintln!("[jmap] earlier copies of a draft not removed: {e}");
+    }
     Ok(drafts_name)
 }
 
@@ -344,6 +347,13 @@ pub async fn delete_draft(
     else {
         return Ok(None);
     };
+    // without a Sent mailbox, send_raw keeps the sent copy (the same Message-ID) in Drafts: it stays
+    if jmap_db::jmap_mailbox_by_role(db, account_id, "sent")
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
     destroy_drafts(client, &drafts_id, message_id, None).await?;
     Ok(Some(drafts_name))
 }

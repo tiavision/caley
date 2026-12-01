@@ -1234,20 +1234,32 @@ pub async fn report_spam(
             .into_iter()
             .map(|m| {
                 if m.mailbox == dest {
-                    let (set, _) = Change::report_keywords(body.spam);
-                    let change = Change::Flags {
-                        flags: set.to_vec(),
-                        set: true,
-                    };
-                    (m, change)
+                    let (set, clear) = Change::report_keywords(body.spam);
+                    vec![
+                        (
+                            m.clone(),
+                            Change::Flags {
+                                flags: set.to_vec(),
+                                set: true,
+                            },
+                        ),
+                        (
+                            m,
+                            Change::Flags {
+                                flags: clear.to_vec(),
+                                set: false,
+                            },
+                        ),
+                    ]
                 } else {
                     let change = Change::Report {
                         spam: body.spam,
                         dest: dest.clone(),
                     };
-                    (m, change)
+                    vec![(m, change)]
                 }
             })
+            .flatten()
             .collect();
         apply(&state, &user.user_id, &account, changes).await;
     }
