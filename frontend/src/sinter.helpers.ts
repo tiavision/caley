@@ -141,3 +141,11 @@ export { threadOfEmail } from './lib/thread.ts';
 
 // Focus and scroll targets for handlers (typed, no casts).
 export { elementIn } from './lib/dom.ts';
+
+// Tasks page (tasks/index.html, src/components/task-*.html).
+export {
+  listKey, taskLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
+  isOpen, isDone, dateOf, priorityMark, priorityLevel, hasRing, byOrder, openRoots, doneRoots, subtasksOf, treeOf, depthOf,
+  subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardText,
+  repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
+} from './lib/tasks.ts';
