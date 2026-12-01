@@ -117,6 +117,17 @@ export interface Message {
   is_encrypted: boolean;
   is_signed: boolean;
   attachments: Attachment[];
+  /** a draft's fields only its source has (GET /email/message, for a draft); null otherwise */
+  draft?: DraftFields | null;
+}
+
+/** What editing a draft needs beyond the message's other fields. */
+export interface DraftFields {
+  bcc: string[];
+  /** `<id>` */
+  in_reply_to: string | null;
+  /** `<id>` list */
+  references: string | null;
 }
 
 export interface ThreadNode {

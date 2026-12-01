@@ -6,7 +6,7 @@ import {
   noSelection, openedAt, opensRow, pageKey, readerOn, rowClick, scrollTopFor, searchActive, senderAdded, sharedDraft,
   siblingRow, unmarked, urlRef, urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch, newAccount, editAccount, discovered,
   accountBody, needsPassword, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
-  recipientHits, contactAddresses, canEncrypt, draftRecipients, isSentMailbox, type Account, type Mailbox, type Message, type VirtualFolder,
+  recipientHits, contactAddresses, canEncrypt, draftRecipients, isSentMailbox, junkMailbox, inJunk, isDraft, bulkOf, spamBody, type Account, type Mailbox, type Message, type VirtualFolder,
 } from './mail.ts';
 import { caldavBody, caldavDraft, enrollErrorText, keyImportError, withCalendarActive } from './settings.ts';
 import { loadErrorOr } from './errors.ts';
@@ -376,5 +376,33 @@ describe('public keys before they are trusted', () => {
     expect(keyState(k('B', 'unverified'), [k('B', 'unverified')])).toBe('waiting');
     expect(keyState(k('B', 'unverified'), [k('A', 'trusted'), k('B', 'unverified')])).toBe('change');
     expect(keyState(k('B', 'unverified'), [k('A', 'trusted', 'carol@x'), k('B', 'unverified')])).toBe('waiting');
+  });
+});
+
+describe('spam and drafts', () => {
+  const mb = (account_id: string, name: string, subscribed = true): Mailbox => ({ account_id, name, delimiter: '/', subscribed, show_unread: true }) as Mailbox;
+  const boxes = [mb('a', 'INBOX'), mb('a', 'INBOX/Spam'), mb('b', 'INBOX'), mb('b', 'Junk', false)];
+  const ref = (account_id: string, mailbox: string, uid = 1) => ({ account_id, mailbox, uid });
+
+  test('a report goes to the account\'s subscribed junk mailbox; none from inside it or without one', () => {
+    expect(junkMailbox(ref('a', 'INBOX'), boxes)).toBe('INBOX/Spam');
+    expect(junkMailbox(ref('a', 'INBOX/Spam'), boxes)).toBeNull();
+    expect(junkMailbox(ref('b', 'INBOX'), boxes)).toBeNull();
+    expect(inJunk(ref('a', 'INBOX/Spam'))).toBe(true);
+    expect(spamBody([{ ...ref('a', 'INBOX'), subject: 'x' } as never], false)).toEqual({ messages: [ref('a', 'INBOX')], spam: false });
+  });
+
+  test('the bulk menu reports only what all marked messages allow', () => {
+    const msgs = [{ ...ref('a', 'INBOX', 1), flags: [] }, { ...ref('a', 'INBOX', 2), flags: [] }] as unknown as Message[];
+    const bulk = bulkOf(msgs, msgs.map(messageKey), boxes);
+    expect([bulk.canSpam, bulk.canNotSpam]).toEqual([true, false]);
+    const mixed = [...msgs, { ...ref('b', 'INBOX', 3), flags: [] }] as unknown as Message[];
+    expect(bulkOf(mixed, mixed.map(messageKey), boxes).canSpam).toBe(false);
+  });
+
+  test('a draft is one in a drafts mailbox or flagged \\Draft', () => {
+    expect(isDraft({ ...ref('a', 'Drafts'), flags: [] } as unknown as Message)).toBe(true);
+    expect(isDraft({ ...ref('a', 'INBOX'), flags: ['\\Draft'] } as unknown as Message)).toBe(true);
+    expect(isDraft({ ...ref('a', 'INBOX'), flags: ['\\Seen'] } as unknown as Message)).toBe(false);
   });
 });

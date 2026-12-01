@@ -875,6 +875,55 @@
         }
       }
     },
+    "/email/draft": {
+      "post": {
+        "summary": "Keeps a draft in its account's drafts mailbox (`\\\\Draft`, read) and deletes its earlier copies there (the messages\nwith its Message-ID). Sending it with `draft_message_id` deletes it. `email_removed` reports the replaced copies,\nthe sync of the drafts mailbox the new one.",
+        "operationId": "save_draft",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an invalid form or message, or one without a Message-ID (plain text)"
+          },
+          "404": {
+            "description": "identity or account not found (plain text)"
+          },
+          "409": {
+            "description": "`no_drafts_mailbox`: the account has none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error"
+          },
+          "502": {
+            "description": "the IMAP (or JMAP) server refused it (plain text)"
+          }
+        }
+      }
+    },
     "/email/export": {
       "get": {
         "summary": "Every cached message of an account as a gzipped tar archive (`<mailbox>/<uid>.eml`), named\n`<account display name>.tar.gz`; streamed.",
@@ -1903,6 +1952,33 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BulkMoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/messages/spam": {
+      "post": {
+        "summary": "Reports messages as spam (moved to their account's junk mailbox, keyword `$Junk` set and `$NotJunk` cleared) or as\nnot spam (moved to the inbox, the other way round), which teaches the server's spam filter. A message already\nthere gets the keywords alone. `failed`: the messages whose account does not exist or has no junk mailbox.\n`email_removed` and `emails_refetch` (of the destination) report the moves.",
+        "operationId": "report_spam",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportSpamBody"
               }
             }
           },
@@ -4574,6 +4650,75 @@
           }
         }
       },
+      "DraftFields": {
+        "type": "object",
+        "description": "A draft's fields that only its source has.",
+        "required": [
+          "bcc",
+          "in_reply_to",
+          "references"
+        ],
+        "properties": {
+          "bcc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the Bcc a draft keeps (a sent message never has one), `Name <addr>` as `to`"
+          },
+          "in_reply_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the message it answers, `<id>`"
+          },
+          "references": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`<id>` list, space-separated"
+          }
+        }
+      },
+      "DraftForm": {
+        "type": "object",
+        "description": "The multipart form of a draft.",
+        "required": [
+          "identity_id",
+          "raw_mime"
+        ],
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "the identity it is written as (must be the draft's only From); the draft goes to that identity's account"
+          },
+          "raw_mime": {
+            "type": "string",
+            "format": "binary",
+            "description": "the draft (`message/rfc822`): ASCII only, with a Message-ID that stays the same across its saves (the earlier\ncopies of it are replaced); it may have a Bcc header"
+          }
+        }
+      },
+      "DraftSaved": {
+        "type": "object",
+        "description": "Where a draft was kept.",
+        "required": [
+          "mailbox",
+          "message_id"
+        ],
+        "properties": {
+          "mailbox": {
+            "type": "string",
+            "description": "the drafts mailbox"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "the draft's Message-ID (bare)"
+          }
+        }
+      },
       "EmptyTrashBody": {
         "type": "object",
         "description": "Deletes the messages of a trash mailbox put there more than `days` ago.",
@@ -5352,7 +5497,8 @@
           "is_flagged",
           "is_encrypted",
           "is_signed",
-          "attachments"
+          "attachments",
+          "draft"
         ],
         "properties": {
           "uid": {
@@ -5471,6 +5617,17 @@
               "$ref": "#/components/schemas/Attachment"
             },
             "description": "GET /email/message only; empty in lists"
+          },
+          "draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftFields",
+                "description": "what editing a draft needs beyond the rest: for a draft (`\\\\Draft`, or in a drafts mailbox) in GET\n/email/message; null otherwise and in lists"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5802,6 +5959,26 @@
           }
         }
       },
+      "ReportSpamBody": {
+        "type": "object",
+        "description": "Reports several messages as spam or as not spam.",
+        "required": [
+          "messages",
+          "spam"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageRef"
+            }
+          },
+          "spam": {
+            "type": "boolean",
+            "description": "true: spam (to the account's junk mailbox, `$Junk`); false: not spam (to the inbox, `$NotJunk`)"
+          }
+        }
+      },
       "SaveContactRequest": {
         "type": "object",
         "description": "A contact to create (no `uid`) or update.",
@@ -5952,6 +6129,13 @@
             "type": "string",
             "format": "binary",
             "description": "the message (`message/rfc822`): ASCII only, no Bcc header"
+          },
+          "draft_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the Message-ID (bare, without `<>`) of the draft this message was written as: once it is sent, the draft's\ncopies are deleted from the drafts mailbox"
           }
         }
       },

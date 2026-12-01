@@ -38,9 +38,12 @@ let composeKeysCalls = 0;
 let bodyExtra: object = {};
 // the drafts mail.send was given
 const sent: { encrypt: boolean }[] = [];
+// the drafts mail.saveDraft was given, and the messages mail.editDraft was asked to edit
+const saved: { message_id: string | null; body: string }[] = [];
+const edited: Message[] = [];
 
 // the app's retry policies: the flag toggles name one (data-sn-retry="flags")
-beforeEach(() => { composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
+beforeEach(() => { composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; saved.length = 0; edited.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
 afterEach(() => configure({ confirm: null as never, urlSchemes: [], retry: null }));
 
 async function show(routes: Record<string, RouteResponse> = {}, pending: { subject: string; files: File[] } | null = null, storage = memoryStorage(),
@@ -94,6 +97,16 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
       send: async (draft: { encrypt: boolean }) => { sent.push(draft); return null; },
+      saveDraft: async (draft: { message_id: string | null; body: string }) => {
+        saved.push(structuredClone(draft));
+        return { mailbox: 'Drafts', message_id: draft.message_id ?? 'new-draft@caley.local' };
+      },
+      editDraft: async (x: Message, b: { text: string }) => {
+        edited.push(x);
+        return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text,
+                 ccOpen: false, in_reply_to: null, references: null, forwardHtml: null, forwardText: null, forwardRef: null, files: [],
+                 encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: x.message_id };
+      },
       forwardFiles: async (_msg: unknown, html: string) => ({ files: [], html }),
       // as the action: one POST /pgp/key, with `replace` for a key change
       importKey: async (body: { fingerprint: string }, replace: boolean, ctx: { request: (url: string, init: object) => Promise<unknown> }) =>
@@ -1241,4 +1254,106 @@ test('an account\'s authserv-ids: the ids seen on its recent mail offered when i
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();
   expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
+});
+
+const withJunk = (extra: object[] = []) => ({ 'GET /api/email/mailboxes': { mailboxes: [
+  { account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true },
+  { account_id: 'work', name: 'Drafts', delimiter: '/', subscribed: true, show_unread: true },
+  { account_id: 'work', name: 'Junk', delimiter: '/', subscribed: true, show_unread: false },
+  ...extra,
+] } });
+
+test('a message is reported as spam from the reader\'s menu (or with !), and leaves the reader', async () => {
+  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [] }, 'PATCH /api/email/message/flags': null });
+  rows(root)[2].click();
+  await settle();
+  const item = root.querySelector<HTMLButtonElement>('.reader [role=menuitem][data-tm-icon="shield-alert"]')!;
+  expect(item.textContent).toContain(m.mail_reportSpam());
+  expect(root.querySelector('.reader [data-tm-icon="shield-check"][role=menuitem]')).toBeNull();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: '!', bubbles: true }));
+  await settle();
+  const call = requests.calls.find((c) => c.path === '/api/email/messages/spam')!;
+  expect(call).toMatchObject({ method: 'POST', body: { messages: [ref(1)], spam: true } });
+});
+
+test('in the junk mailbox the reader offers "Not spam" instead; an account without one offers no report', async () => {
+  const junk = [msg(4, 'Pills', { mailbox: 'Junk' })];
+  const { root, settle, requests } = await show({ ...withJunk(), 'GET /api/email/messages': { messages: junk, total: 1 }, 'POST /api/email/messages/spam': { failed: [] } },
+    null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=Junk&uid=4');
+  await settle();
+  expect(root.querySelector('.reader [role=menuitem][data-tm-icon="shield-alert"]')).toBeNull();
+  root.querySelector<HTMLButtonElement>('.reader [role=menuitem][data-tm-icon="shield-check"]')!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.path === '/api/email/messages/spam')!.body).toEqual({ messages: [{ account_id: 'work', mailbox: 'Junk', uid: 4 }], spam: false });
+
+  const plain = await show({ 'PATCH /api/email/message/flags': null });   // INBOX, Archive, Trash: no junk mailbox
+  rows(plain.root)[2].click();
+  await plain.settle();
+  expect(plain.root.querySelector('.reader [data-tm-icon="shield-alert"]')).toBeNull();
+});
+
+test('marked messages are reported as spam together from the bulk menu', async () => {
+  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [] } });
+  const r = rows(root);
+  r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  r[1].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  await settle();
+  expect(root.querySelector('.bulk-menu button[data-tm-icon="shield-check"]')).toBeNull();
+  root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="shield-alert"]')!.click();
+  await settle();
+  expect(requests.calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
+});
+
+test('a draft is saved from compose, says so, and is saved again and sent under the same Message-ID', async () => {
+  const { root, settle } = await show();
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  const body = root.querySelector<HTMLTextAreaElement>('#email-compose .compose-body')!;
+  body.value = 'Half a thought';
+  body.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  const save = () => root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="save"]')!;
+  const close = () => root.querySelector<HTMLButtonElement>('#email-compose .compose-footer button[command="close"]')!;
+  expect(close().textContent).toBe(m.mail_discard());
+  save().click();
+  await settle();
+  expect(saved).toEqual([expect.objectContaining({ message_id: null, body: 'Half a thought' })]);
+  expect(root.querySelector('#email-compose .compose-note')!.textContent).toBe(m.mail_draftSaved());
+  expect(close().textContent).toBe(m.mail_close());
+  save().click();
+  await settle();
+  expect(saved[1].message_id).toBe('new-draft@caley.local');
+  root.querySelector<HTMLFormElement>('#email-compose .compose-form')!.requestSubmit();
+  await settle();
+  expect(sent).toEqual([expect.objectContaining({ message_id: 'new-draft@caley.local' })]);
+});
+
+test('an encrypted draft is not saved: the button is off and says why', async () => {
+  const { root, settle } = await show();
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  const lock = root.querySelector<HTMLButtonElement>(`#email-compose button[aria-label="${m.pgp_composeEncrypt()}"]`)!;
+  lock.disabled = false;
+  lock.click();
+  await settle();
+  const save = root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="save"]')!;
+  expect(save.disabled).toBe(true);
+  expect(save.title).toBe(m.mail_draftNotEncrypted());
+});
+
+test('a message of the Drafts folder is edited, not replied to', async () => {
+  const draft = [msg(5, 'Plans', { mailbox: 'Drafts', flags: ['\\Seen', '\\Draft'], to: ['Bob <bob@x>'], draft: { bcc: ['eve@x'], in_reply_to: null, references: null } })];
+  const { root, settle } = await show({ ...withJunk(), 'GET /api/email/messages': { messages: draft, total: 1 } },
+    null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=Drafts&uid=5');
+  await settle();
+  expect(root.querySelector('.reader button[data-shortcut="r"]')).toBeNull();
+  const edit = root.querySelector<HTMLButtonElement>('.reader button[data-tm-icon="pencil"]')!;
+  expect(edit.textContent).toBe(m.mail_editDraft());
+  edit.click();
+  await settle();
+  expect(edited.map((x) => x.uid)).toEqual([5]);
+  expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(true);
+  expect(root.querySelector<HTMLInputElement>('#compose-to')!.value).toBe('Bob <bob@x>');
+  expect(root.querySelector<HTMLInputElement>('#compose-bcc')).toBeNull();   // Cc/Bcc collapsed in this mock draft
+  expect(root.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('Plans');
 });

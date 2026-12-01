@@ -425,12 +425,35 @@ export function archiveMailbox(msg: MessageRef | null, mailboxes: Mailbox[]): st
   return candidates.length === 1 ? candidates[0].name : null;
 }
 
+/** The junk mailbox a report moves `msg` to: its account's subscribed one; null in it or without one. */
+export function junkMailbox(msg: MessageRef | null, mailboxes: Mailbox[]): string | null {
+  if (!msg || folderKind(msg.mailbox) === 'junk') return null;
+  return mailboxes.find((mb) => mb.account_id === msg.account_id && mb.subscribed && folderKind(mb.name) === 'junk')?.name ?? null;
+}
+
+/** Whether `msg` is in a junk mailbox: the reader offers "Not spam" there. */
+export function inJunk(msg: MessageRef | null): boolean {
+  return !!msg && folderKind(msg.mailbox) === 'junk';
+}
+
+/** Whether `msg` is a draft (in a drafts mailbox, or flagged `\Draft`): the reader offers to edit it. */
+export function isDraft(msg: Message | null): boolean {
+  return !!msg && (folderKind(msg.mailbox) === 'drafts' || msg.flags.includes('\\Draft'));
+}
+
+/** The body of POST /email/messages/spam: the messages reported as spam, or as not spam. */
+export function spamBody(messages: MessageRef[], spam: boolean) {
+  return { messages: messages.map(refOfMessage), spam };
+}
+
 /** Subscribed mailboxes of the account other than `exclude`, for "Move to folder". */
 export function moveTargets(mailboxes: Mailbox[], account_id: string | null, exclude: string[]): Mailbox[] {
   return account_id ? mailboxes.filter((mb) => mb.account_id === account_id && mb.subscribed && !exclude.includes(mb.name)) : [];
 }
 
-export interface Bulk { messages: Message[]; account_id: string | null; targets: Mailbox[]; canArchive: boolean; inTrash: boolean }
+/** `canSpam`: every marked message can be reported as spam (its account has a junk mailbox, it is not in it);
+ * `canNotSpam`: every one is in a junk mailbox. */
+export interface Bulk { messages: Message[]; account_id: string | null; targets: Mailbox[]; canArchive: boolean; inTrash: boolean; canSpam: boolean; canNotSpam: boolean }
 
 /** What the bulk menu offers for the marked messages of the list. */
 export function bulkOf(list: Message[], marked: string[], mailboxes: Mailbox[]): Bulk {
@@ -443,6 +466,8 @@ export function bulkOf(list: Message[], marked: string[], mailboxes: Mailbox[]):
     targets: moveTargets(mailboxes, account_id, [...new Set(messages.map((msg) => msg.mailbox))]),
     canArchive: messages.length > 0 && messages.every((msg) => archiveMailbox(msg, mailboxes) !== null),
     inTrash: messages.some((msg) => folderKind(msg.mailbox) === 'trash'),
+    canSpam: messages.length > 0 && messages.every((msg) => junkMailbox(msg, mailboxes) !== null),
+    canNotSpam: messages.length > 0 && messages.every((msg) => inJunk(msg)),
   };
 }
 
@@ -720,6 +745,9 @@ export interface ComposeDraft {
   decrypted: boolean;
   sign: boolean;
   signOptOut: boolean;
+  /** the Message-ID (bare) of the draft this is: set once it was saved, or when a saved draft is edited; saving it
+   * again replaces that draft, sending it deletes it */
+  message_id: string | null;
 }
 
 function quoteHeaderLines(msg: Message, includeSubject: boolean): string[] {
@@ -785,6 +813,7 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
     to: '', cc: '', bcc: '', subject, body: '', ccOpen: false, in_reply_to: null, references: null,
     forwardHtml: null, forwardText: null, forwardRef: null, files, encrypt: false, decrypted: false, sign: false, signOptOut: false,
+    message_id: null,
   };
   if (!msg || mode === 'new') return draft;
   draft.mode = mode;

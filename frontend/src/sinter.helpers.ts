@@ -111,6 +111,7 @@ export {
   currentView, folderView, mailboxView, sameView, folderName, viewTitle, badgeCount, mailboxKey, sidebarSections, sidebarOrder, mailTitle,
   toggled, refOf, isRef, urlRef, filterActive, markRange, neighbor, archiveMailbox, moveTargets, bulkOf,
   withFlag, flagBody, moveBody, bulkFlagsBody, bulkMoveBody, bulkBody, inTrash, emptyTrashDays, validTrashDays,
+  junkMailbox, inJunk, isDraft, spamBody,
   isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
   recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, signsInAtServer, jmapRedirectUri,

@@ -20,6 +20,15 @@ async function raw(message: Parameters<typeof buildProtectedMime>[0]): Promise<s
 }
 
 describe('buildProtectedMime', () => {
+  it('writes a draft\'s Message-ID and Bcc only when given', async () => {
+    const draft = await raw({ ...baseMessage, subject: 's', body: 'b', attachments: [], messageId: 'd-1@caley.local', draftBcc: ['eve@example.com'] });
+    expect(draft).toMatch(/^Message-ID: <d-1@caley\.local>\r$/m);
+    expect(draft).toMatch(/^Bcc: eve@example\.com\r$/m);
+    const sent = await raw({ ...baseMessage, subject: 's', body: 'b', attachments: [] });
+    expect(sent).toMatch(/^Message-ID: <[0-9a-f-]+@caley\.local>\r$/m);
+    expect(sent).not.toMatch(/^Bcc:/m);
+  });
+
   it('encodes non-ASCII headers and text body as ASCII MIME', async () => {
     const mime = await raw({
       ...baseMessage,

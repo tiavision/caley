@@ -15,13 +15,14 @@ pub use folders_db::{
 pub use messages_db::{
     AttachmentRow, MessageBodyRow, MessageHeader, MessageRow, PageCursor, PageDirection,
     SearchFilters, SearchScope, delete_attachments_by_uids, delete_attachments_for_mailbox,
-    delete_attachments_for_message, delete_message, delete_messages_by_uids, find_trash_mailbox,
-    get_attachment_by_cid, get_attachment_by_filename, get_cached_message_flags, get_cached_uids,
-    get_cached_uids_missing_body, get_cached_uids_sent_before, get_message,
-    get_message_render_body, insert_attachment, list_attachments, list_messages,
-    list_messages_virtual, list_thread_messages, recent_uids, replace_message_addresses,
-    search_messages, set_message_reply_to, suggest_addrs, update_message_body,
-    update_message_flags, upsert_message_header, upsert_message_render_body,
+    delete_attachments_for_message, delete_message, delete_messages_by_uids, find_mailbox_of_kind,
+    find_trash_mailbox, get_attachment_by_cid, get_attachment_by_filename,
+    get_cached_message_flags, get_cached_uids, get_cached_uids_missing_body,
+    get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
+    list_attachments, list_messages, list_messages_virtual, list_thread_messages, recent_uids,
+    replace_message_addresses, search_messages, set_message_reply_to, suggest_addrs,
+    uids_with_message_id, update_message_body, update_message_flags, upsert_message_header,
+    upsert_message_render_body,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────
@@ -455,6 +456,30 @@ pub fn shows_unread_by_default(name: &str) -> bool {
         || leaf.contains("spam"))
 }
 
+/// What a mailbox is by its name, as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part): `inbox`,
+/// `sent`, `drafts`, `trash`, `junk`, `archive` or `folder`. For IMAP accounts, whose cache keeps no special-use
+/// attributes; a JMAP account's mailboxes have roles (`jmap_db::jmap_mailbox_by_role`).
+pub fn mailbox_kind(name: &str) -> &'static str {
+    let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
+    let leaf = if leaf.is_empty() { name } else { leaf };
+    let leaf = leaf.trim().to_lowercase();
+    if leaf == "inbox" {
+        "inbox"
+    } else if leaf.contains("sent") {
+        "sent"
+    } else if leaf.contains("draft") {
+        "drafts"
+    } else if leaf.contains("trash") || leaf.contains("deleted") || leaf.contains("bin") {
+        "trash"
+    } else if leaf.contains("junk") || leaf.contains("spam") {
+        "junk"
+    } else if leaf.contains("archive") {
+        "archive"
+    } else {
+        "folder"
+    }
+}
+
 /// The stored choice (`cached_mailboxes.show_unread`), else the default.
 fn shows_unread(name: &str, stored: Option<i64>) -> bool {
     stored.map_or_else(|| shows_unread_by_default(name), |v| v != 0)
@@ -630,3 +655,14 @@ pub async fn get_unread_counts_virtual(
 
 #[cfg(test)]
 mod unread_tests;
+
+#[cfg(test)]
+#[test]
+fn mailbox_kinds_as_the_frontend_reads_them() {
+    assert_eq!(mailbox_kind("INBOX"), "inbox");
+    assert_eq!(mailbox_kind("INBOX.Junk"), "junk");
+    assert_eq!(mailbox_kind("[Gmail]/Spam"), "junk");
+    assert_eq!(mailbox_kind("Drafts"), "drafts");
+    assert_eq!(mailbox_kind("Sent Items"), "sent");
+    assert_eq!(mailbox_kind("Projects"), "folder");
+}
