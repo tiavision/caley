@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import type { DayEventsJson } from '../types/calendar.ts';
 import { farStep, hasDay, hasGrid, inWeek, monthCells, monthEnd, monthRange, nearMonths, shownDays, stepTo, swipeStep, weekDates } from './calendar.ts';
 import {
-  applySummarySuggestion, calendarKey, calendarsLabel, daysBetween, editEventDraft, endsBeforeStart, eventByKey, eventDay, eventFormBody, eventKey,
+  applySummarySuggestion, calendarGroups, calendarKey, calendarsLabel, daysBetween, editEventDraft, endsBeforeStart, eventByKey, eventDay, eventFormBody, eventKey,
   chipByKey, chipKey, movedEventBody, newCalendarBody, newCalendarDraft, newEventDraft, sameEvent, shiftIso, withAllDay, withStartTime,
 } from './events.ts';
 import { weekPositions } from './calendar.ts';
@@ -173,6 +173,16 @@ describe('events of several days', () => {
     expect([draft.date, draft.end_date, draft.span_days]).toEqual(['2026-11-12', '2026-11-12', 0]);
     expect(eventFormBody({ ...draft, end_date: '2026-11-14' }).end_date).toBe('2026-11-14');
     expect(eventFormBody({ ...draft, end_date: '' }).end_date).toBe('2026-11-12');
+  });
+
+  test('a task list is no calendar for events: not offered, not the default', () => {
+    const cal = (href: string, has_events: boolean, is_active = true) =>
+      ({ account_id: 'a', href, name: href, color: null, is_active, has_events, has_tasks: true });
+    const calendars = [cal('/tasks/', false), cal('/off/', true, false), cal('/work/', true)];
+    expect(newEventDraft(calendars, '2026-11-12', calendarKey(cal('/tasks/', false))).cal).toBe(calendarKey(cal('/work/', true)));
+    expect(newEventDraft([cal('/tasks/', false)], '2026-11-12', '').cal).toBe('');
+    const groups = calendarGroups(calendars, []);
+    expect(groups.flatMap((g) => g.calendars.map((c) => c.href))).toEqual(['/off/', '/work/']);
   });
 
   test('editing reads the last day: an all-day DTEND is the day after it, a timed event ends on its end\'s day', () => {

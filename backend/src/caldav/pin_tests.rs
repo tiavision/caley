@@ -77,6 +77,7 @@ async fn a_redirect_to_another_origin_is_refused_without_credentials_sent() {
         .put_event(
             &format!("{base}/cal/x.ics"),
             "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+            super::Precondition::Any,
         )
         .await;
     assert!(e.is_err());
@@ -109,7 +110,9 @@ async fn a_relative_redirect_on_the_same_origin_is_followed() {
         .await
         .unwrap();
     assert!(xml.contains("/new/"));
-    c.delete_event(&format!("{base}/new/a.ics")).await.unwrap();
+    c.delete_event(&format!("{base}/new/a.ics"), None)
+        .await
+        .unwrap();
     let seen = seen.lock().unwrap();
     let paths: Vec<&str> = seen.iter().map(|(_, p, _)| p.as_str()).collect();
     assert_eq!(paths, ["/old/", "/new/", "/new/a.ics", "/new/b.ics"]);
@@ -122,11 +125,15 @@ async fn a_stored_href_on_another_origin_is_never_requested() {
     let c = client(&base);
     let href = format!("{evil}/cal/x.ics");
     let e = c
-        .put_event(&href, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+        .put_event(
+            &href,
+            "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+            super::Precondition::Any,
+        )
         .await
         .unwrap_err();
     assert!(e.to_string().contains("refused"), "{e}");
-    assert!(c.delete_event(&href).await.is_err());
+    assert!(c.delete_event(&href, None).await.is_err());
     assert!(c.get_event(&href).await.is_err());
     assert!(
         c.register_push(
@@ -267,4 +274,81 @@ async fn an_absolute_href_on_another_origin_in_a_multistatus_is_skipped() {
     let all = c.fetch_all_raw(&work).await.unwrap();
     assert_eq!(all.len(), 1);
     assert!(evil_seen.lock().unwrap().is_empty());
+}
+
+/// Writes are conditional: `If-Match` the stored ETag (quoted again), `If-None-Match: *` for a new object; a
+/// 412 is a `PreconditionFailed`; a PUT's ETag is returned as the cache stores it.
+#[tokio::test]
+async fn conditional_writes_send_their_precondition() {
+    type Headers = (String, Option<String>, Option<String>);
+    let seen: Arc<Mutex<Vec<Headers>>> = Arc::default();
+    let log = seen.clone();
+    let app = axum::Router::new().fallback(move |req: Request<Body>| {
+        let log = log.clone();
+        async move {
+            let header = |name: &str| {
+                req.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let if_match = header("if-match");
+            log.lock().unwrap().push((
+                req.method().to_string(),
+                if_match.clone(),
+                header("if-none-match"),
+            ));
+            let status = match if_match.as_deref() {
+                Some("\"stale\"") => StatusCode::PRECONDITION_FAILED,
+                _ => StatusCode::CREATED,
+            };
+            Response::builder()
+                .status(status)
+                .header("etag", "\"v2\"")
+                .body(Body::empty())
+                .unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let c = client(&base);
+    let href = format!("{base}/cal/a.ics");
+    let ical = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+
+    let etag = c
+        .put_event(&href, ical, super::Precondition::New)
+        .await
+        .unwrap();
+    assert_eq!(etag.as_deref(), Some("v2"));
+    c.put_event(&href, ical, super::Precondition::Matches("v1"))
+        .await
+        .unwrap();
+    let e = c
+        .put_event(&href, ical, super::Precondition::Matches("stale"))
+        .await
+        .unwrap_err();
+    assert!(super::is_precondition_failed(&e), "{e}");
+    let e = c.delete_event(&href, Some("stale")).await.unwrap_err();
+    assert!(super::is_precondition_failed(&e), "{e}");
+    c.delete_event(&href, Some("W/\"weak")).await.unwrap();
+    c.put_event(&href, ical, super::Precondition::matching(None))
+        .await
+        .unwrap();
+
+    let seen = seen.lock().unwrap();
+    let h = |m: &str, a: Option<&str>, b: Option<&str>| {
+        (m.to_owned(), a.map(str::to_owned), b.map(str::to_owned))
+    };
+    assert_eq!(
+        *seen,
+        [
+            h("PUT", None, Some("*")),
+            h("PUT", Some("\"v1\""), None),
+            h("PUT", Some("\"stale\""), None),
+            h("DELETE", Some("\"stale\""), None),
+            h("DELETE", None, None),
+            h("PUT", None, None),
+        ]
+    );
 }

@@ -1,6 +1,7 @@
 // ICS import (src/components/import-dialog.html): the dialog's draft and pure formatting. The work is in src/actions/ics.ts.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CalDavAccountJson, CalendarJson } from '../types/calendar.ts';
+import { eventCalendars } from './events.ts';
 
 /** The calendar select's value for "new calendar". */
 export const NEW_CALENDAR = '__new__';
@@ -50,14 +51,15 @@ export function calendarValue(cal: Pick<CalendarJson, 'account_id' | 'href'>): s
   return `${cal.account_id}\0${cal.href}`;
 }
 
-/** A fresh draft: the remembered default calendar (`defaultCal`) while it is active, else the first active one, else a new one. */
+/** A fresh draft: the remembered default calendar (`defaultCal`) while it is active, else the first active one, else a new one
+ * (only calendars that take events). */
 export function importDraft(
   accounts: CalDavAccountJson[],
   stored: string | null,
   file: File | null = null,
   ctx: ImportContext | null = null,
 ): ImportDraft {
-  const calendars = accounts.flatMap((a) => a.calendars);
+  const calendars = accounts.flatMap((a) => eventCalendars(a.calendars));
   const storedCal = stored ? calendars.find((c) => calendarValue(c) === stored && c.is_active) : undefined;
   const cal = storedCal ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {

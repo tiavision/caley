@@ -120,6 +120,8 @@ pub async fn list_caldav_accounts(State(state): State<AppState>, user: CurrentUs
                 name: c.name.clone(),
                 color: c.color.clone(),
                 is_active: !deactivated.contains(&c.href),
+                has_events: c.has_events,
+                has_tasks: c.has_tasks,
             })
             .collect();
         let account_addressbooks: Vec<_> = addressbooks

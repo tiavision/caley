@@ -6,6 +6,10 @@ pub struct Calendar {
     pub name: String,
     pub href: String,
     pub color: Option<String>,
+    /// the collection takes VEVENTs (its supported-calendar-component-set; none given: both)
+    pub has_events: bool,
+    /// the collection takes VTODOs
+    pub has_tasks: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

@@ -873,9 +873,16 @@ async fn seed(state: &AppState) {
     ] {
         sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
     }
-    db::upsert_cached_calendar(pool, A_CAL, "/cal/", &format!("{SECRET} calendar"), None)
-        .await
-        .unwrap();
+    db::upsert_cached_calendar(
+        pool,
+        A_CAL,
+        "/cal/",
+        &format!("{SECRET} calendar"),
+        None,
+        crate::caldav::Components::BOTH,
+    )
+    .await
+    .unwrap();
     db::upsert_cached_event_raw(
         pool,
         CalDavAccountId::internal(A_CAL),

@@ -82,6 +82,10 @@ export interface CalendarJson {
   name: string;
   color: string | null;
   is_active: boolean;
+  /** the collection takes events (VEVENT; its supported component set, none: both) */
+  has_events: boolean;
+  /** the collection takes tasks (VTODO) */
+  has_tasks: boolean;
 }
 
 export interface MonthDayJson {

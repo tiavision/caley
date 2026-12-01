@@ -251,8 +251,16 @@ pub async fn import_ics(
     let calendar_href = match (calendar_href, new_calendar_name) {
         (Some(href), _) => href,
         (None, Some(name)) => {
-            match super::events::create_calendar(&state, &user, &client, account.id(), &name, None)
-                .await
+            match super::events::create_calendar(
+                &state,
+                &user,
+                &client,
+                account.id(),
+                &name,
+                None,
+                crate::caldav::Components::EVENTS,
+            )
+            .await
             {
                 Ok(href) => href,
                 Err(r) => return r,
@@ -273,16 +281,21 @@ pub async fn import_ics(
         let event_href =
             super::events::resolve_event_href(&state, account.id(), &calendar_href, &uid).await;
         match client
-            .put_event_with(&event_href, &wrapped_ical, no_scheduling.clone())
+            .put_event_with(
+                &event_href,
+                &wrapped_ical,
+                crate::caldav::Precondition::Any,
+                no_scheduling.clone(),
+            )
             .await
         {
-            Ok(_) => {
+            Ok(etag) => {
                 if let Err(e) = db::upsert_cached_event_raw(
                     &state.db,
                     account.id(),
                     &calendar_href,
                     &event_href,
-                    "",
+                    etag.as_deref().unwrap_or(""),
                     &wrapped_ical,
                     &state.search_mode,
                 )

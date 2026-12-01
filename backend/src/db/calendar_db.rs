@@ -22,6 +22,10 @@ pub struct CachedCalendar {
     pub href: String,
     pub name: String,
     pub color: Option<String>,
+    /// the collection takes VEVENTs
+    pub has_events: bool,
+    /// the collection takes VTODOs
+    pub has_tasks: bool,
 }
 
 pub struct CalDavAccount {
@@ -315,21 +319,26 @@ pub async fn upsert_cached_calendar(
     href: &str,
     name: &str,
     color: Option<&str>,
+    components: crate::caldav::Components,
 ) -> anyhow::Result<()> {
     let now = chrono::Utc::now().timestamp();
     sqlx::query(
-        "INSERT INTO cached_calendars (account_id, href, name, color, last_synced)
-         VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO cached_calendars (account_id, href, name, color, last_synced, has_events, has_tasks)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, href) DO UPDATE SET
             name = excluded.name,
             color = excluded.color,
-            last_synced = excluded.last_synced",
+            last_synced = excluded.last_synced,
+            has_events = excluded.has_events,
+            has_tasks = excluded.has_tasks",
     )
     .bind(account_id)
     .bind(href)
     .bind(name)
     .bind(color)
     .bind(now)
+    .bind(components.events)
+    .bind(components.tasks)
     .execute(pool)
     .await?;
     Ok(())
@@ -340,7 +349,7 @@ pub async fn get_cached_calendars(
     user_id: &str,
 ) -> anyhow::Result<Vec<CachedCalendar>> {
     let cals = sqlx::query_as::<_, CachedCalendar>(
-        "SELECT c.account_id, c.href, c.name, c.color
+        "SELECT c.account_id, c.href, c.name, c.color, c.has_events != 0 AS has_events, c.has_tasks != 0 AS has_tasks
          FROM cached_calendars c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
          WHERE ca.user_id = ?
@@ -712,6 +721,23 @@ pub async fn get_event_href(
 ) -> anyhow::Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT href FROM cached_events WHERE account_id = ? AND calendar_href = ? AND uid = ? AND href <> ''",
+    )
+    .bind(account.as_str())
+    .bind(calendar_href)
+    .bind(uid)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// The cached ETag of the event `uid` in `calendar_href` (keyed as `get_event_href`), when one is known.
+pub async fn get_event_etag(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+    uid: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT etag FROM cached_events WHERE account_id = ? AND calendar_href = ? AND uid = ? AND etag <> ''",
     )
     .bind(account.as_str())
     .bind(calendar_href)
@@ -1231,9 +1257,16 @@ mod object_tests {
         let acc = upsert_caldav_account(&db, "u@example", None, None, &settings, &[9; 32])
             .await
             .unwrap();
-        upsert_cached_calendar(&db, &acc, "/cal/", "Work", None)
-            .await
-            .unwrap();
+        upsert_cached_calendar(
+            &db,
+            &acc,
+            "/cal/",
+            "Work",
+            None,
+            crate::caldav::Components::BOTH,
+        )
+        .await
+        .unwrap();
         (db, acc)
     }
 
@@ -1324,6 +1357,68 @@ mod object_tests {
                 .await
                 .unwrap();
         assert_eq!(n, 2);
+    }
+
+    /// The full fetch asks for every component: objects without a VEVENT (tasks, journals) are no events.
+    #[tokio::test]
+    async fn objects_without_an_event_are_not_cached_as_events() {
+        let (db, acc) = calendar().await;
+        let mode = SearchMode::Default;
+        let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Task\r\nDUE:20261125T080000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        let journal = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:j1\r\nDTSTART:20261125\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+        let objects = vec![
+            ("/cal/t1.ics".into(), "1".into(), todo.to_owned()),
+            ("/cal/j1.ics".into(), "1".into(), journal.to_owned()),
+            (
+                "/cal/e.ics".into(),
+                "1".into(),
+                ics("e", "DTSTART:20261125T080000Z\r\n"),
+            ),
+        ];
+        replace_calendar_events(&db, &acc, "/cal/", objects.clone(), None, None, &mode)
+            .await
+            .unwrap();
+        apply_incremental_sync(&db, &acc, "/cal/", objects, vec![], "t", None, &mode)
+            .await
+            .unwrap();
+        upsert_cached_event_raw(
+            &db,
+            CalDavAccountId::internal(&acc),
+            "/cal/",
+            "/cal/t2.ics",
+            "",
+            &todo.replace("t1", "t2"),
+            &mode,
+        )
+        .await
+        .unwrap();
+        let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM cached_events ORDER BY uid")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(uids, ["e"]);
+    }
+
+    /// A collection's components are stored and read back; rediscovery updates them.
+    #[tokio::test]
+    async fn calendar_components_are_stored() {
+        let (db, acc) = calendar().await;
+        let read = |db: SqlitePool| async move {
+            let cals = get_cached_calendars(&db, "u@example").await.unwrap();
+            (cals[0].has_events, cals[0].has_tasks)
+        };
+        assert_eq!(read(db.clone()).await, (true, true));
+        upsert_cached_calendar(
+            &db,
+            &acc,
+            "/cal/",
+            "Work",
+            None,
+            crate::caldav::Components::TASKS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(read(db.clone()).await, (false, true));
     }
 
     /// An event the server named itself is addressed by that name (an edit or a re-import replaces it).

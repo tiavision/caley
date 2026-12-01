@@ -29,6 +29,10 @@ pub struct CalendarJson {
     #[schema(required)]
     pub color: Option<String>,
     pub is_active: bool,
+    /// the collection takes events (VEVENT)
+    pub has_events: bool,
+    /// the collection takes tasks (VTODO)
+    pub has_tasks: bool,
 }
 
 /// An alarm as the event form edits it.
@@ -454,6 +458,8 @@ pub async fn list_calendars(State(state): State<AppState>, user: CurrentUser) ->
             href: c.href,
             name: c.name,
             color: c.color,
+            has_events: c.has_events,
+            has_tasks: c.has_tasks,
         });
     }
 
