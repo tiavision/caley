@@ -39,13 +39,18 @@ fn check_event_span(
     if end < start {
         return Err("The event ends before it starts");
     }
-    if !is_all_day && end == start {
-        if let (Some(s), Some(e)) = (start_time, end_time) {
-            // HH:MM compares as text
-            if e < s {
-                return Err("The event ends before it starts");
-            }
-        }
+    // the times as `event_bounds` reads them (HH:MM or HH:MM:SS, unpadded too), not as text ("10:00" < "9:00")
+    let time = |t: &str| {
+        chrono::NaiveTime::parse_from_str(t, "%H:%M")
+            .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%H:%M:%S"))
+            .ok()
+    };
+    if !is_all_day
+        && end == start
+        && let (Some(s), Some(e)) = (start_time.and_then(time), end_time.and_then(time))
+        && e < s
+    {
+        return Err("The event ends before it starts");
     }
     Ok(())
 }
@@ -864,5 +869,11 @@ mod span_tests {
             .is_err()
         );
         assert!(check_event_span("2026-12-01", Some("soon"), None, None, true).is_err());
+        // times compare as times, not as text
+        let same_day =
+            |s, e| check_event_span("2026-12-01", Some("2026-12-01"), Some(s), Some(e), false);
+        assert!(same_day("9:00", "10:00").is_ok());
+        assert!(same_day("09:00:00", "10:00").is_ok());
+        assert!(same_day("10:00", "9:30").is_err());
     }
 }

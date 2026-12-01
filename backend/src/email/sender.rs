@@ -58,8 +58,8 @@ pub enum Known {
     Own,
     /// an address of one of the user's contacts
     Contact,
-    /// the user has written to it: a recipient (To, Cc) of a cached message from one of the user's own addresses
-    /// (not in Drafts) or in a Sent mailbox
+    /// the user has written to it: a recipient (To, Cc) of a cached message in one of the user's Sent mailboxes
+    /// (a From elsewhere is whatever its sender wrote)
     Written,
     /// another cached message is from it (not this message or a copy of it; Junk and Trash not counted)
     Received,
@@ -149,7 +149,7 @@ async fn facts(
         Known::Own
     } else if book.contact_addrs.contains(address) {
         Known::Contact
-    } else if written_to(&state.db, user_id, address, &book.own).await? {
+    } else if written_to(&state.db, user_id, address).await? {
         Known::Written
     } else if received_from(&state.db, user_id, address, msg).await? {
         Known::Received
@@ -163,7 +163,7 @@ async fn facts(
     let resembles = match address.rsplit_once('@').and_then(|(_, d)| ascii_domain(d)) {
         Some(domain) => {
             let mut trusted = book.domains();
-            trusted.extend(written_domains(&state.db, user_id, &book.own).await?);
+            trusted.extend(written_domains(&state.db, user_id).await?);
             resembles(&domain, &trusted)
         }
         None => None,
@@ -247,54 +247,58 @@ fn contact_emails(json: &str) -> Vec<String> {
         .collect()
 }
 
-/// The last part of a mailbox name (as `email_db::shows_unread_by_default` reads it), lowercased.
-fn mailbox_leaf(name: &str) -> String {
-    let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
-    let leaf = if leaf.is_empty() { name } else { leaf };
-    leaf.trim().to_lowercase()
-}
-
-/// `IN (…)` of `values`, `IN (NULL)` (nothing) for none.
-fn push_in(qb: &mut QueryBuilder<Sqlite>, values: &HashSet<String>) {
-    qb.push(" IN (");
-    if values.is_empty() {
-        qb.push("NULL");
-    }
-    let mut list = qb.separated(", ");
-    for v in values {
-        list.push_bind(v.as_str());
-    }
-    qb.push(")");
-}
-
-/// Whether the user has written to `address`: it is a recipient (To, Cc) of a cached message from one of the
-/// user's `own` addresses (not in Drafts), or of one in a Sent mailbox.
-async fn written_to(
+/// The user's Sent mailboxes (account id, name): a JMAP mailbox by its role, others by name
+/// (`email_db::mailbox_kind`). Only the user's own mail is there; a From in any other mailbox is whatever its sender
+/// wrote (an attacker's mail "from" the user to the attacker's address must not make that address one the user
+/// wrote to).
+async fn sent_mailboxes(
     db: &SqlitePool,
     user_id: &str,
-    address: &str,
-    own: &HashSet<String>,
-) -> anyhow::Result<bool> {
-    let mut qb = QueryBuilder::<Sqlite>::new(
-        "SELECT r.mailbox, MAX(f.addr IS NOT NULL)
+) -> anyhow::Result<HashSet<(String, String)>> {
+    let rows = sqlx::query(
+        "SELECT m.account_id, m.name, j.mailbox_id IS NOT NULL, j.role
+           FROM cached_mailboxes m
+           JOIN imap_accounts a ON a.account_id = m.account_id
+           LEFT JOIN jmap_mailboxes j ON j.account_id = m.account_id AND j.name = m.name
+          WHERE a.user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let name: String = row.get(1);
+            if row.get::<bool, _>(2) {
+                row.get::<Option<String>, _>(3).as_deref() == Some("sent")
+            } else {
+                email_db::mailbox_kind(&name) == "sent"
+            }
+        })
+        .map(|row| (row.get(0), row.get(1)))
+        .collect())
+}
+
+/// Whether the user has written to `address`: it is a recipient (To, Cc) of a cached message in one of the user's
+/// Sent mailboxes (`sent_mailboxes`).
+async fn written_to(db: &SqlitePool, user_id: &str, address: &str) -> anyhow::Result<bool> {
+    let sent = sent_mailboxes(db, user_id).await?;
+    if sent.is_empty() {
+        return Ok(false);
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT r.account_id, r.mailbox
            FROM message_addresses r
            JOIN imap_accounts a ON a.account_id = r.account_id
-           LEFT JOIN message_addresses f
-             ON f.account_id = r.account_id AND f.mailbox = r.mailbox AND f.uid = r.uid
-            AND f.field = 'from' AND f.addr",
-    );
-    push_in(&mut qb, own);
-    qb.push(" WHERE a.user_id = ")
-        .push_bind(user_id)
-        .push(" AND r.addr = ")
-        .push_bind(address)
-        .push(" AND r.field IN ('to', 'cc') GROUP BY r.account_id, r.mailbox");
-    let rows = qb.build().fetch_all(db).await?;
-    Ok(rows.iter().any(|row| {
-        let leaf = mailbox_leaf(&row.get::<String, _>(0));
-        let from_own = row.get::<Option<i64>, _>(1).unwrap_or(0) != 0;
-        leaf.contains("sent") || (from_own && !leaf.contains("draft"))
-    }))
+          WHERE a.user_id = ? AND r.addr = ? AND r.field IN ('to', 'cc')",
+    )
+    .bind(user_id)
+    .bind(address)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .iter()
+        .any(|row| sent.contains(&(row.get(0), row.get(1)))))
 }
 
 /// Whether another cached message of the user's is from `address`: not `msg` or a copy of it (the same
@@ -331,28 +335,29 @@ async fn received_from(
         .any(|row| email_db::shows_unread_by_default(&row.get::<String, _>(0))))
 }
 
-/// The domains the user wrote to most (recipients of the user's 2,000 last cached messages from the user's own
-/// addresses), at most 300, most first.
-async fn written_domains(
-    db: &SqlitePool,
-    user_id: &str,
-    own: &HashSet<String>,
-) -> anyhow::Result<Vec<String>> {
-    if own.is_empty() {
+/// The domains the user wrote to most (recipients of the 2,000 last cached messages in the user's Sent mailboxes,
+/// `sent_mailboxes`), at most 300, most first.
+async fn written_domains(db: &SqlitePool, user_id: &str) -> anyhow::Result<Vec<String>> {
+    let sent = sent_mailboxes(db, user_id).await?;
+    if sent.is_empty() {
         return Ok(Vec::new());
     }
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT substr(r.addr, instr(r.addr, '@') + 1) AS domain, COUNT(*) AS n
-           FROM (SELECT f.account_id, f.mailbox, f.uid
-                   FROM message_addresses f
-                   JOIN imap_accounts a ON a.account_id = f.account_id
-                  WHERE a.user_id = ",
+           FROM (SELECT m.account_id, m.mailbox, m.uid
+                   FROM cached_messages m
+                  WHERE (m.account_id, m.mailbox) IN (VALUES ",
     );
-    qb.push_bind(user_id)
-        .push(" AND f.field = 'from' AND f.addr");
-    push_in(&mut qb, own);
+    let mut list = qb.separated(", ");
+    for (account_id, mailbox) in &sent {
+        list.push("(")
+            .push_bind_unseparated(account_id.as_str())
+            .push_unseparated(", ")
+            .push_bind_unseparated(mailbox.as_str())
+            .push_unseparated(")");
+    }
     qb.push(
-        " ORDER BY f.rowid DESC LIMIT 2000) s
+        ") ORDER BY m.rowid DESC LIMIT 2000) s
            JOIN message_addresses r ON r.account_id = s.account_id AND r.mailbox = s.mailbox AND r.uid = s.uid
           WHERE r.field IN ('to', 'cc') AND instr(r.addr, '@') > 0
           GROUP BY domain ORDER BY n DESC LIMIT 300",
@@ -668,11 +673,13 @@ fn resembles(domain: &str, trusted: &[String]) -> Option<String> {
 const MAX_AR_FIELDS: usize = 50;
 const MAX_AR_LEN: usize = 16 * 1024;
 
-/// The values of the header section's `Authentication-Results` fields, topmost first, unfolded. None when the
-/// section does not end within `head`.
-fn ar_fields(head: &[u8]) -> Option<Vec<String>> {
+/// The values of the header section's `Authentication-Results` fields, topmost first, unfolded, each with the
+/// number of `Received` fields above it (its hop: a server writes its fields together, around its own `Received`).
+/// None when the section does not end within `head`.
+fn ar_fields(head: &[u8]) -> Option<Vec<(usize, String)>> {
     let mut fields = Vec::new();
-    let mut current: Option<Vec<u8>> = None;
+    let mut received = 0;
+    let mut current: Option<(usize, Vec<u8>)> = None;
     let mut ended = false;
     for line in head.split(|&b| b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -681,7 +688,7 @@ fn ar_fields(head: &[u8]) -> Option<Vec<String>> {
             break;
         }
         if matches!(line[0], b' ' | b'\t') {
-            if let Some(value) = current.as_mut() {
+            if let Some((_, value)) = current.as_mut() {
                 if value.len() + line.len() <= MAX_AR_LEN {
                     value.extend_from_slice(line);
                 } else {
@@ -700,11 +707,11 @@ fn ar_fields(head: &[u8]) -> Option<Vec<String>> {
         let Some(colon) = line.iter().position(|&b| b == b':') else {
             continue;
         };
-        if line[..colon]
-            .trim_ascii_end()
-            .eq_ignore_ascii_case(b"authentication-results")
-        {
-            current = Some(line[colon + 1..].to_vec());
+        let name = line[..colon].trim_ascii_end();
+        if name.eq_ignore_ascii_case(b"authentication-results") {
+            current = Some((received, line[colon + 1..].to_vec()));
+        } else if name.eq_ignore_ascii_case(b"received") {
+            received += 1;
         }
     }
     if !ended {
@@ -713,8 +720,8 @@ fn ar_fields(head: &[u8]) -> Option<Vec<String>> {
     Some(
         fields
             .into_iter()
-            .filter(|v| !v.contains(&0))
-            .map(|v| String::from_utf8_lossy(&v).into_owned())
+            .filter(|(_, v)| !v.contains(&0))
+            .map(|(hop, v)| (hop, String::from_utf8_lossy(&v).into_owned()))
             .collect(),
     )
 }
@@ -871,33 +878,35 @@ fn aligned(domain: &str, of: &str) -> bool {
 }
 
 /// The verdict of the account's own server (`ids`, its authserv-ids) on a message from `from_domain`: the fields
-/// with another authserv-id are ignored; for DMARC and for DKIM the topmost trusted field that reports the method
-/// counts (each hop prepends its fields, so the receiving server's are on top). `fail` when DMARC failed (or
+/// with another authserv-id are ignored. Each hop prepends its fields, so the receiving server's are on top, and a
+/// field further down with the same id may be the sender's own, also right below the server's (Gmail writes its
+/// field under its `Received`). So a pass is read from the topmost trusted field alone (a method it does not report
+/// is not looked up further down), and a failure from any trusted field of its hop (no `Received` between: one
+/// server's milters may each write a field; a forged failure only hurts the forger). `fail` when DMARC failed (or
 /// `reject`/`quarantine`; `temperror`/`permerror` are no failure); `pass` when DMARC passed for the From domain (or
 /// a parent of it) or, without a DMARC pass or failure, a DKIM signature of it passed (`header.d`, else the domain
 /// of `header.i`); `none` otherwise. None when no field is the server's, or the section does not end in `head`.
 fn auth_verdict(head: &[u8], ids: &[&str], from_domain: &str) -> Option<SenderAuth> {
     let from_domain = ascii_domain(from_domain)?;
+    let mut hop = None;
     let trusted: Vec<ArField> = ar_fields(head)?
         .iter()
-        .filter_map(|v| parse_ar(v))
-        .filter(|f| ids.iter().any(|id| id.eq_ignore_ascii_case(&f.authserv_id)))
+        .filter_map(|(h, v)| Some((*h, parse_ar(v)?)))
+        .filter(|(_, f)| ids.iter().any(|id| id.eq_ignore_ascii_case(&f.authserv_id)))
+        .filter(|(h, _)| *hop.get_or_insert(*h) == *h)
+        .map(|(_, f)| f)
         .collect();
     if trusted.is_empty() {
         return None;
     }
+    let top = &trusted[0];
     let of_method = |method: &str| -> Vec<&ResInfo> {
-        trusted
-            .iter()
-            .find(|f| f.results.iter().any(|r| r.method == method))
-            .map(|f| f.results.iter().filter(|r| r.method == method).collect())
-            .unwrap_or_default()
+        top.results.iter().filter(|r| r.method == method).collect()
     };
     let dmarc = of_method("dmarc");
-    if dmarc
-        .iter()
-        .any(|r| matches!(r.result.as_str(), "fail" | "reject" | "quarantine"))
-    {
+    if trusted.iter().flat_map(|f| &f.results).any(|r| {
+        r.method == "dmarc" && matches!(r.result.as_str(), "fail" | "reject" | "quarantine")
+    }) {
         return Some(SenderAuth {
             result: AuthResult::Fail,
             domain: None,
@@ -937,7 +946,7 @@ fn auth_verdict(head: &[u8], ids: &[&str], from_domain: &str) -> Option<SenderAu
 fn top_authserv_id(head: &[u8]) -> Option<String> {
     ar_fields(head)?
         .iter()
-        .find_map(|v| parse_ar(v))
+        .find_map(|(_, v)| parse_ar(v))
         .map(|f| f.authserv_id)
 }
 

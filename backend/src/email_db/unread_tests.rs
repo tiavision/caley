@@ -87,6 +87,9 @@ fn junk_and_trash_are_not_counted_by_default() {
         "Rejects",
         "Work/Projects",
         "INBOX.Sent Items",
+        "Projects/Cabinet",
+        "Robin",
+        "Spam Rules",
     ] {
         assert!(shows_unread_by_default(name), "{name}");
     }

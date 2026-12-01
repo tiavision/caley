@@ -1426,14 +1426,7 @@ pub async fn empty_trash(
 }
 
 fn is_trash_mailbox_name(mailbox: &str) -> bool {
-    let mailbox_leaf = mailbox
-        .rsplit(|c| c == '/' || c == '.')
-        .next()
-        .unwrap_or(mailbox)
-        .to_ascii_lowercase();
-    mailbox_leaf.contains("trash")
-        || mailbox_leaf.contains("deleted")
-        || mailbox_leaf.contains("bin")
+    email_db::mailbox_kind(mailbox) == "trash"
 }
 
 fn imap_savedbefore_date(days: i64) -> String {
