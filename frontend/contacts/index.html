@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- sel: the contact the detail dialog shows (looked up in `contacts`, so it follows server events);
+<!-- The detail dialog shows the contact the URL's `contact` names (contactParam(); looked up in `contacts`, so it
+     follows server events): Back closes it, a reload opens it again (<dialog-shown>).
      draft: the form dialog's ContactDraft (src/lib/contacts.ts); hiddenBooks: addressbookKey()s filtered out.
      Shortcuts: c = new contact, e = edit the open contact (data-shortcut on those buttons).
      `contact-saved` {detail: the contact}: the form saved it, the detail dialog shows it. -->
@@ -7,7 +8,6 @@
             data-sn-state="{
               q: '',
               hiddenBooks: /** @type {string[]} */ ([]),
-              sel: /** @type {ContactJson|null} */ (null),
               draft: newDraft([]),
               formError: '',
               saving: false,
@@ -23,11 +23,11 @@
     <sn-event name="contact_updated" resource="contacts" op="refresh" when="!$event.contact" type="ContactUpdatedEvent"></sn-event>
     <!-- Removed elsewhere while its detail dialog is open: close the dialog. -->
     <sn-event name="contact_removed" resource="contacts" op="remove" type="ContactRemovedEvent"
-              then="sel = sameContact(sel, $event) ? null : sel; !sel && closeDialog('contact-detail')"></sn-event>
+              then="$url.contact === contactParam($event) && ($url.contact = null)"></sn-event>
     <sn-event name="contacts_refetch" resource="contacts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="addressbooks" op="refresh"></sn-event>
   </sn-sync>
-  <main data-tm-gutter data-sn-on-contact-saved="sel = $event.detail; openDialog('contact-detail')">
+  <main data-tm-gutter data-sn-on-contact-saved="$url.contact = contactParam($event.detail)">
     <div data-tm-density="compact"
          data-sn-let="{
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
@@ -101,7 +101,7 @@
                   </span>
                   <span class="contact-who" data-tm-layout="stack" data-tm-gap="none">
                     <button type="button" data-tm-stretch data-tm-variant="link" data-tm-truncate
-                            commandfor="contact-detail" command="show-modal" data-sn-on-click="sel = c"><strong data-sn-text="c.fn_name || '—'"></strong></button>
+                            data-sn-on-click="$url.contact = contactParam(c)"><strong data-sn-text="c.fn_name || '—'"></strong></button>
                     <template data-sn-if="c.org">
                       <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
                     </template>
@@ -130,8 +130,10 @@
               commandfor="contact-form" command="show-modal"
               data-sn-on-click="draft = newDraft(addressbooks); formError = ''"></button>
 
+      <dialog-shown data-sn-with="{ dialog: 'contact-detail', open: !!$url.contact && contacts.some(x => contactParam(x) === $url.contact) }"
+                    data-sn-on-dialog-dismiss="$url.contact = null"></dialog-shown>
       <dialog id="contact-detail" closedby="any"
-              data-sn-let="{ c: contacts.find(x => sameContact(x, sel)) }">
+              data-sn-let="{ c: contacts.find(x => contactParam(x) === $url.contact) }">
         <header>
           <h2 data-sn-text="c?.fn_name || ''"></h2>
           <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">

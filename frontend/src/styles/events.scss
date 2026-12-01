@@ -6,6 +6,15 @@
   overflow-wrap: anywhere;
 }
 
+// On phones the description takes the dialog's whole width, under its label (beside it, long text was a narrow column).
+@media (width < 40rem) {
+  dl[data-tm-pairs] > .event-description-row {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: var(--tm-space-xs);
+  }
+}
+
 // Form: narrow number inputs and selects beside growing fields in the reminder, attendee and repeat rows.
 .event-num { inline-size: 5rem; }
 .event-unit { inline-size: 7rem; }

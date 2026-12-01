@@ -156,15 +156,24 @@ export function linkifySegments(text: string): BodySegment[] {
 
 // ── Folder utilities ──────────────────────────────────────────────────────────
 
+/** The words a folder's name may have for each kind: at least one of the first list, the others only from both
+ *  ("Junk E-mail", "Deleted Items"), so a folder whose name merely contains one ("Cabinet", "Spam Rules") is a
+ *  folder. The backend's `email_db::mailbox_kind` reads names the same way. */
+const KIND_WORDS: [FolderKind, string[], string[]][] = [
+  ['sent', ['sent'], ['items', 'mail', 'messages']],
+  ['drafts', ['draft', 'drafts'], []],
+  ['trash', ['trash', 'deleted', 'bin'], ['items', 'messages', 'recycle']],
+  ['junk', ['junk', 'spam', 'bulk'], ['e', 'mail', 'email']],
+];
+
 export function folderKind(name: string): FolderKind {
   const leaf = (name.split(/[\/.]/).pop() || name).toLowerCase().trim();
   if (leaf === 'inbox') return 'inbox';
-  if (leaf.includes('sent')) return 'sent';
-  if (leaf.includes('draft')) return 'drafts';
-  if (leaf.includes('trash') || leaf.includes('deleted') || leaf.includes('bin')) return 'trash';
-  if (leaf.includes('junk') || leaf.includes('spam')) return 'junk';
-  if (leaf.includes('archive')) return 'archive';
-  return 'folder';
+  const words = leaf.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  for (const [kind, core, extra] of KIND_WORDS) {
+    if (words.some((w) => core.includes(w)) && words.every((w) => core.includes(w) || extra.includes(w))) return kind;
+  }
+  return words.some((w) => w === 'archive' || w === 'archives') ? 'archive' : 'folder';
 }
 
 export const FOLDER_PRIORITY: Record<FolderKind, number> = {

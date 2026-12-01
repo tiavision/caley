@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- The search is the URL: ?q=&start=&end=&cal=… (`cal` repeated: the checked calendars, none for every calendar).
-     q: the search box (the URL's q once submitted); detail: the event <event-detail> shows.
+     q: the search box (the URL's q once submitted); detail: the event <event-detail> shows, open while the URL's
+     `event` names it (eventParam()).
      <event-form> wraps the page content that opens it. -->
 <app-layout data-sn-with="{ here: '/search/', title: 'Caley - Search' }"
             data-sn-state="{
@@ -10,6 +11,10 @@
   <!-- It reads only $url: the server embeds the results in the page, and the early file requests them on a reload. -->
   <sn-resource name="results" when="$url.q"
                src="/search?q={$url.q}&start={$url.start}&end={$url.end}&cal={$url.cal}" order="-dtstart"></sn-resource>
+  <!-- the event the URL's `event` names (eventParam(): <event-detail> is open), on a reload: its day's events -->
+  <sn-resource name="openDay" when="eventParamDay($url.event) && !isOpenEvent(detail, $url.event)"
+               src="/events?start={eventParamDay($url.event)}&end={eventParamDay($url.event)}&tz={userTz()}"
+               then="detail = eventByParam($result, $url.event) ?? detail"></sn-resource>
   <main data-tm-gutter data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-calendar-chosen="defaultCal = $event.detail">
     <event-form data-tm-density="compact"
@@ -73,7 +78,7 @@
           <template data-sn-for="item in results">
             <li data-tm-pad="none">
               <button type="button" class="search-result" data-tm-variant="item" data-tm-layout="stack" data-tm-gap="none"
-                      data-sn-on-click="detail = item; openDialog('event-detail')">
+                      data-sn-on-click="detail = item; $url.event = eventParam(item)">
                 <strong data-sn-text="item.summary"></strong>
                 <small data-tm-muted data-sn-text="eventDateLong(item.dtstart, $locale) + (item.location ? ` · ${item.location}` : '')"></small>
                 <template data-sn-if="item.description">
@@ -91,7 +96,10 @@
         </ul>
       </div>
 
-      <event-detail data-sn-with="{ event: detail }"></event-detail>
+      <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
+      <dialog-shown data-sn-with="{ dialog: 'event-detail', open: isOpenEvent(detail, $url.event) }"
+                    data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
+      <event-detail data-sn-with="{ event: detail, deletable: true }"></event-detail>
     </event-form>
   </main>
   <script type="module" src="/src/main/search.ts"></script>

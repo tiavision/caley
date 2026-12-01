@@ -30,3 +30,8 @@ export function browserTimeZone(): string {
   }
   return zone;
 }
+
+/** The viewer's time zone for the `tz` parameter of /api/events, /api/calendar and /api/tasks ('' when unknown). */
+export function userTz(): string {
+  return browserTimeZone();
+}

@@ -16,12 +16,13 @@ pub use messages_db::{
     AttachmentRow, MessageBodyRow, MessageHeader, MessageRow, PageCursor, PageDirection,
     SearchFilters, SearchScope, delete_attachments_by_uids, delete_attachments_for_mailbox,
     delete_attachments_for_message, delete_message, delete_messages_by_uids, find_by_message_id,
-    find_trash_mailbox, get_attachment_by_cid, get_attachment_by_filename,
+    find_mailbox_of_kind, find_trash_mailbox, get_attachment_by_cid, get_attachment_by_filename,
     get_cached_message_flags, get_cached_uids, get_cached_uids_missing_body,
     get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
     list_attachments, list_messages, list_messages_virtual, list_thread_messages, recent_uids,
     replace_message_addresses, search_messages, set_message_reply_to, suggest_addrs,
-    update_message_body, update_message_flags, upsert_message_header, upsert_message_render_body,
+    uids_with_message_id, update_message_body, update_message_flags, upsert_message_header,
+    upsert_message_render_body,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────
@@ -439,20 +440,52 @@ pub struct MailboxRow {
 }
 
 /// Whether a mailbox's unread messages are counted when the user has not chosen: not in Junk and Trash, by the
-/// mailbox's name as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part; inbox, sent and drafts
-/// first, so "Sent (deleted)" stays counted).
+/// mailbox's name (`mailbox_kind`).
 pub fn shows_unread_by_default(name: &str) -> bool {
+    !matches!(mailbox_kind(name), "trash" | "junk")
+}
+
+/// The words a mailbox's name may have for each kind: at least one of the first list, the others only from both
+/// lists ("Junk E-mail", "Deleted Items"), so a folder whose name merely contains one ("Cabinet", "Spam Rules",
+/// "Consent") is a folder.
+const KIND_WORDS: [(&str, &[&str], &[&str]); 4] = [
+    ("sent", &["sent"], &["items", "mail", "messages"]),
+    ("drafts", &["draft", "drafts"], &[]),
+    (
+        "trash",
+        &["trash", "deleted", "bin"],
+        &["items", "messages", "recycle"],
+    ),
+    ("junk", &["junk", "spam", "bulk"], &["e", "mail", "email"]),
+];
+
+/// What a mailbox is by its name, as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part,
+/// in words: `KIND_WORDS`): `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive` or `folder`. For IMAP accounts,
+/// whose cache keeps no special-use attributes; a JMAP account's mailboxes have roles
+/// (`jmap_db::jmap_mailbox_by_role`).
+pub fn mailbox_kind(name: &str) -> &'static str {
     let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
     let leaf = if leaf.is_empty() { name } else { leaf };
     let leaf = leaf.trim().to_lowercase();
-    if leaf == "inbox" || leaf.contains("sent") || leaf.contains("draft") {
-        return true;
+    if leaf == "inbox" {
+        return "inbox";
     }
-    !(leaf.contains("trash")
-        || leaf.contains("deleted")
-        || leaf.contains("bin")
-        || leaf.contains("junk")
-        || leaf.contains("spam"))
+    let words: Vec<&str> = leaf
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (kind, core, extra) in KIND_WORDS {
+        if words.iter().any(|w| core.contains(w))
+            && words.iter().all(|w| core.contains(w) || extra.contains(w))
+        {
+            return kind;
+        }
+    }
+    if words.iter().any(|w| matches!(*w, "archive" | "archives")) {
+        "archive"
+    } else {
+        "folder"
+    }
 }
 
 /// The stored choice (`cached_mailboxes.show_unread`), else the default.
@@ -630,3 +663,29 @@ pub async fn get_unread_counts_virtual(
 
 #[cfg(test)]
 mod unread_tests;
+
+#[cfg(test)]
+#[test]
+fn mailbox_kinds_as_the_frontend_reads_them() {
+    assert_eq!(mailbox_kind("INBOX"), "inbox");
+    assert_eq!(mailbox_kind("INBOX.Junk"), "junk");
+    assert_eq!(mailbox_kind("[Gmail]/Spam"), "junk");
+    assert_eq!(mailbox_kind("Drafts"), "drafts");
+    assert_eq!(mailbox_kind("Sent Items"), "sent");
+    assert_eq!(mailbox_kind("Projects"), "folder");
+    assert_eq!(mailbox_kind("Junk E-mail"), "junk");
+    assert_eq!(mailbox_kind("INBOX.Deleted Items"), "trash");
+    assert_eq!(mailbox_kind("[Gmail]/Sent Mail"), "sent");
+    // a word inside another, or among other words, is a folder
+    for name in [
+        "Projects/Cabinet",
+        "Robin",
+        "Combined",
+        "Spam Rules",
+        "Spam reports",
+        "Consent",
+        "Sent (deleted)",
+    ] {
+        assert_eq!(mailbox_kind(name), "folder", "{name}");
+    }
+}

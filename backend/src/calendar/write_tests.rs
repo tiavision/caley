@@ -406,3 +406,97 @@ async fn an_event_changed_twice_while_moved_stays_where_it_was() {
         ]
     );
 }
+
+/// One occurrence edited while another client changes the series (412): the override is added to the
+/// fresh copy, and its RECURRENCE-ID takes the form of that copy's master DTSTART (its TZID), whatever
+/// zone the client sent.
+#[tokio::test]
+async fn an_occurrence_edited_after_a_412_is_named_in_the_fresh_masters_form() {
+    let series = |extra: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=Europe/Berlin:20260105T110000\r\nDTEND;TZID=Europe/Berlin:20260105T120000\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Old\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let log = seen.clone();
+    let app = axum::Router::new().fallback(move |req: Request<Body>| {
+        let log = log.clone();
+        let series = series.clone();
+        async move {
+            let method = req.method().to_string();
+            let if_match = req
+                .headers()
+                .get("if-match")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let path = req.uri().path().to_owned();
+            let body = axum::body::to_bytes(req.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let mut log = log.lock().unwrap();
+            let puts = log.iter().filter(|s| s.0 == "PUT").count();
+            log.push((method.clone(), path, if_match.clone(), None, body));
+            let (status, etag, body) = match method.as_str() {
+                "GET" if puts == 0 => (200, "\"v1\"", series("")),
+                "GET" => (200, "\"v2\"", series("X-OTHER:changed\r\n")),
+                "PUT" if if_match.as_deref() == Some("\"v2\"") => (204, "\"v3\"", String::new()),
+                "PUT" => (412, "\"v2\"", String::new()),
+                _ => (404, "", String::new()),
+            };
+            let mut resp = Response::builder().status(StatusCode::from_u16(status).unwrap());
+            if !etag.is_empty() {
+                resp = resp.header("etag", etag);
+            }
+            resp.body(Body::from(body)).unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let state = app_state().await;
+    let account_id = db::upsert_caldav_account(
+        &state.db,
+        USER,
+        None,
+        None,
+        &db::UserSettings {
+            caldav_base_url: format!("{base}/"),
+            caldav_username: "u".into(),
+            caldav_password: "p".into(),
+        },
+        &state.encryption_key,
+    )
+    .await
+    .unwrap();
+    let calendar = format!("{base}/cal/");
+    let mut edit = form(&account_id, &calendar);
+    edit.scope = Some(super::EventScope::ThisInstance);
+    edit.date = "2026-01-07".into();
+    edit.start_time = Some("12:00".into());
+    edit.end_time = Some("13:00".into());
+    edit.original_dtstart = Some("2026-01-07T11:00:00".into());
+    edit.original_tz = Some("UTC".into());
+    let resp = save_event(
+        State(state),
+        CurrentUser {
+            user_id: USER.into(),
+            display_name: None,
+        },
+        Form(edit),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    let puts: Vec<&Seen> = seen.iter().filter(|s| s.0 == "PUT").collect();
+    assert_eq!(puts.len(), 2);
+    let last = &puts[1].4;
+    assert_eq!(puts[1].2.as_deref(), Some("\"v2\""));
+    assert!(last.contains("X-OTHER:changed"), "{last}");
+    assert!(
+        last.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260107T110000"),
+        "{last}"
+    );
+    assert!(last.contains("SUMMARY:New"), "{last}");
+}

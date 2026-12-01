@@ -20,6 +20,11 @@ export interface ProtectedComposeMessage {
   sign: boolean;
   encryptionKeys: openpgp.PublicKey[];
   signingKey: openpgp.PrivateKey | null;
+  /** the Message-ID (bare, without `<>`): a draft's, kept across its saves and when it is sent; a new one without */
+  messageId?: string | null;
+  /** written only into a draft (kept on the user's own server, where the Bcc is read back when it is edited): a
+   * message to send never has a Bcc header */
+  draftBcc?: string[];
 }
 
 const encoder = new TextEncoder();
@@ -149,6 +154,7 @@ function messageHeaderLines(message: ProtectedComposeMessage, date: string, mess
     `From: ${mailbox(message.identity)}`,
     `To: ${addressListHeader(message.to)}`,
     ...(message.cc.length ? [`Cc: ${addressListHeader(message.cc)}`] : []),
+    ...(message.draftBcc?.length ? [`Bcc: ${addressListHeader(message.draftBcc)}`] : []),
     `Subject: ${encodedWord(message.subject)}`,
     'MIME-Version: 1.0',
   ];
@@ -261,11 +267,12 @@ async function innerEntity(message: ProtectedComposeMessage, protectedHeaderFiel
 
 export async function buildProtectedMime(message: ProtectedComposeMessage): Promise<Uint8Array> {
   const date = new Date().toUTCString();
-  const messageId = `<${crypto.randomUUID()}@caley.local>`;
+  const messageId = `<${message.messageId ? asciiHeader(message.messageId).replace(/[<>\s]/g, '') : `${crypto.randomUUID()}@caley.local`}>`;
   const headerLines = messageHeaderLines(message, date, messageId);
   // An encrypted message keeps its real headers inside the ciphertext (the payload's root, protected-headers="v1"):
   // outside, the Subject is "[...]", so a reply to or forward of a protected subject does not send it in clear.
-  // The transport needs the rest (From, To, Cc, Date, Message-ID, In-Reply-To, References); Bcc is never written.
+  // The transport needs the rest (From, To, Cc, Date, Message-ID, In-Reply-To, References); Bcc is written only into
+  // a draft (draftBcc), which is never sent as it is.
   const headers = messageHeaders(message.encrypt ? messageHeaderLines({ ...message, subject: HIDDEN_SUBJECT }, date, messageId) : headerLines);
   const hasAttachments = message.attachments.length > 0;
   const inner = await innerEntity(

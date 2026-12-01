@@ -587,6 +587,26 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
     encryptionKeys = encryptionRecords(records, [...to, ...cc, ...bcc], ownMatches).flatMap((r) => parsed.get(r.fingerprint) ?? []);
   }
 
+  const raw = await buildProtectedMime({
+    ...await plainMessage(draft, identity, to, cc),
+    encrypt: draft.encrypt,
+    sign,
+    encryptionKeys,
+    signingKey,
+  });
+  const form = new FormData();
+  form.append('identity_id', draft.identity_id);
+  form.append('envelope_to', JSON.stringify(to));
+  form.append('envelope_cc', JSON.stringify(cc));
+  form.append('envelope_bcc', JSON.stringify(bcc));
+  form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'message.eml');
+  if (draft.message_id) form.append('draft_message_id', draft.message_id);
+  await ctx.request('/api/email/send-raw', { method: 'POST', body: form });
+  return null;
+}
+
+/** The parts of a draft's message that do not depend on OpenPGP: headers, bodies, a forward's images, attachments. */
+async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[]) {
   const inlineImages: { cid: string; contentType: string; bytes: Uint8Array }[] = [];
   if (draft.forwardHtml && draft.forwardRef) {
     for (const cid of cidReferencesFromHtml(draft.forwardHtml)) {
@@ -599,7 +619,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   }
 
   const intro = draft.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
-  const raw = await buildProtectedMime({
+  return {
     identity, to, cc,
     subject: draft.subject,
     body: draft.forwardText !== null ? draft.body + draft.forwardText : draft.body,
@@ -608,19 +628,74 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
     inReplyTo: draft.in_reply_to,
     references: draft.references,
     attachments: draft.files,
-    encrypt: draft.encrypt,
-    sign,
-    encryptionKeys,
-    signingKey,
+    messageId: draft.message_id,
+  };
+}
+
+/**
+ * A draft's Message-ID when the server can find the draft by it (as its `bare_message_id`: printable ASCII without
+ * spaces, quotes, backslashes or `<>`, an `@`, at most 250 characters); null otherwise, and saving gives it a new one.
+ */
+export function draftId(id: string | null): string | null {
+  const bare = id?.trim().replace(/^<(.*)>$/, '$1') ?? '';
+  return bare.length <= 250 && bare.includes('@') && /^[\x21-\x7e]+$/.test(bare) && !/["\\<>]/.test(bare) ? bare : null;
+}
+
+/** Where a draft was kept (POST /api/email/draft). */
+export interface DraftSaved { mailbox: string; message_id: string }
+
+/**
+ * Keeps the draft in its identity's account's Drafts folder (POST /api/email/draft), replacing the copy saved before
+ * (`message_id`, which the markup keeps from the result). Never an encrypted draft, nor one with decrypted content: the
+ * server would keep it in clear (the compose dialog does not offer it then).
+ */
+export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx: CallContext): Promise<DraftSaved> {
+  if (draft.encrypt || draft.decrypted) throw new Error(m.mail_draftNotEncrypted());
+  const identity = identities.find((i) => i.identity_id === draft.identity_id);
+  if (!identity) throw new Error(m.pgp_composeIdentityMissing());
+  const message_id = draft.message_id ?? `${crypto.randomUUID()}@caley.local`;
+  const raw = await buildProtectedMime({
+    ...await plainMessage({ ...draft, message_id }, identity, parseEnvelopeAddresses(draft.to), parseEnvelopeAddresses(draft.cc)),
+    draftBcc: parseEnvelopeAddresses(draft.bcc),
+    encrypt: false,
+    sign: false,
+    encryptionKeys: [],
+    signingKey: null,
   });
   const form = new FormData();
   form.append('identity_id', draft.identity_id);
-  form.append('envelope_to', JSON.stringify(to));
-  form.append('envelope_cc', JSON.stringify(cc));
-  form.append('envelope_bcc', JSON.stringify(bcc));
-  form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'message.eml');
-  await ctx.request('/api/email/send-raw', { method: 'POST', body: form });
-  return null;
+  form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'draft.eml');
+  return await ctx.request('/api/email/draft', { method: 'POST', body: form }) as DraftSaved;
+}
+
+/**
+ * A saved draft (a message of a Drafts folder) as the compose dialog's draft: its recipients (the Bcc from
+ * Message.draft), subject, text (the reader's, `b.text`), the message it answers, its attachments as files, and its
+ * Message-ID, so saving it again replaces it and sending it deletes it. From the identity of its sender's address.
+ */
+export async function editDraft(msg: Message, b: { text: string; decrypted?: boolean } | null, identities: Identity[]): Promise<ComposeDraft> {
+  // the draft's own account's identity: saving or sending it from another account would leave it behind
+  const own = identities.filter((i) => i.account_id === msg.account_id);
+  const from = msg.from_address?.toLowerCase() ?? '';
+  const identity = own.find((i) => i.email.toLowerCase() === from) ?? own.find((i) => i.is_default) ?? own[0];
+  const files: File[] = [];
+  for (const att of msg.attachments) {
+    try {
+      files.push(new File([await bytes(attachmentUrl(msg, att.filename)) as BlobPart], att.filename, { type: att.content_type || 'application/octet-stream' }));
+    } catch { /* leave the attachment out */ }
+  }
+  const cc = msg.cc.join(', ');
+  const bcc = (msg.draft?.bcc ?? []).join(', ');
+  const encrypted = msg.is_encrypted || !!b?.decrypted;
+  return {
+    mode: 'new', identity_id: identity?.identity_id ?? '',
+    to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: (b?.text ?? '').replace(/\s+$/, ''), ccOpen: !!(cc || bcc),
+    in_reply_to: msg.draft?.in_reply_to ?? null, references: msg.draft?.references ?? null,
+    forwardHtml: null, forwardText: null, forwardRef: null, files,
+    // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
+    encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
+    message_id: draftId(msg.message_id),
+  };
 }
 
 /** A message another page asked to compose (share as e-mail: subject and one attachment), once. */

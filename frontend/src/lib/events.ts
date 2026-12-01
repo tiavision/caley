@@ -114,6 +114,8 @@ export interface EventDraft {
   span_days: number;
   /** the end time was filled in by the form (withStartTime()), not given: a new start time fills it in again */
   auto_end: boolean;
+  /** the event as stored repeats (not the recurrence as edited in the form): what Delete removes, the series */
+  repeats: boolean;
   is_all_day: boolean;
   start_time: string;
   end_time: string;
@@ -212,7 +214,7 @@ export function newEventDraft(allCalendars: readonly CalendarJson[], date: strin
   const stored = defaultCal ? calendars.find((c) => calendarKey(c) === defaultCal && c.is_active) : undefined;
   const selected = stored ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {
-    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, is_all_day: true, start_time: '', end_time: '',
+    mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, repeats: false, is_all_day: true, start_time: '', end_time: '',
     location: '', description: '', tz: userTz(), original_tz: '', original_dtstart: '', original_calendar_href: '',
     original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], rec: emptyRecurrence(),
   };
@@ -221,6 +223,16 @@ export function newEventDraft(allCalendars: readonly CalendarJson[], date: strin
 /** Today in the viewer's zone as YYYY-MM-DD (pass `$now`). */
 export function todayIso(now: Date): string {
   return localDateIso(now);
+}
+
+/** An occurrence's original start (an override moved elsewhere: its RECURRENCE-ID), naming it to the server. */
+export function occurrenceStart(ev: EventJson): string {
+  return ev.recurrence_id || ev.dtstart;
+}
+
+/** The zone of `occurrenceStart(ev)`. */
+export function occurrenceTz(ev: EventJson): string {
+  return ev.recurrence_id ? ev.recurrence_tz : ev.tz || '';
 }
 
 /**
@@ -246,11 +258,11 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
     if (e && occStart) span = Math.max(0, daysBetween(localDateIso(occStart), localDateIso(e)));
   }
   return {
-    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false,
+    mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false, repeats: ev.is_recurring,
     is_all_day: ev.is_all_day, start_time: start, end_time: end,
     // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
-    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
-    original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
+    location: ev.location, description: ev.description, tz: userTz(), original_tz: occurrenceTz(ev),
+    original_dtstart: occurrenceStart(ev), original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
     attendees: ev.attendees.map((a) => ({ ...a })),
@@ -296,6 +308,32 @@ export function eventDay(ev: EventJson): string {
 }
 
 /**
+ * The URL's `event` parameter for an open event (the calendar and search pages: Back closes it, a reload opens it
+ * again): the day it starts on (eventDay(), which GET /events is asked for on a reload), then the event, as eventKey()
+ * names it.
+ */
+export function eventParam(ev: EventJson): string {
+  return `${eventDay(ev)}|${ev.account_id}|${ev.calendar_href}|${ev.uid}|${ev.dtstart}`;
+}
+
+/** The day a URL's `event` parameter (eventParam()) names, or '' (a hand-written one). */
+export function eventParamDay(param: string | undefined): string {
+  const day = (param ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : '';
+}
+
+/** The event `param` (eventParam()) names among `days`, or null. */
+export function eventByParam(days: readonly DayEventsJson[] | null, param: string | undefined): EventJson | null {
+  for (const day of days ?? []) for (const ev of day.events) if (eventParam(ev) === param) return ev;
+  return null;
+}
+
+/** Whether `ev` is the event the URL's `event` parameter names (its dialog is open). */
+export function isOpenEvent(ev: EventJson | null, param: string | undefined): boolean {
+  return !!ev && !!param && eventParam(ev) === param;
+}
+
+/**
  * The save of an event whose chip on `chip.day` was dropped on `date` (POST /event, the form's fields): the event
  * moves by as many days as the chip did (an event of several days dragged by its second day's chip onto the next
  * day moves one day), its times, length in days and everything else kept.
@@ -311,16 +349,20 @@ export function movedEventBody(chip: MovingChip | null, date: string): Record<st
 
 /**
  * The draft with the start time `start` (HH:MM): an empty end time, or one the form filled in itself (`auto_end`),
- * becomes half an hour later, on the next day when that is past midnight (23:45 to 00:15) and on the start's day
- * otherwise. An end time the user gave stays as it is: one before the start is shown as an error
+ * becomes half an hour later, on the next day when that is past midnight (23:45 to 00:15) of a one-day event. The
+ * days the event spans stay (an end date the user picked); only the day the form added for a filled-in end past
+ * midnight goes again. An end time the user gave stays as it is: one before the start is shown as an error
  * (endsBeforeStart()), never moved to another day unasked.
  */
 export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time' | 'auto_end'>>(d: D, start: string): D {
   const next = { ...d, start_time: start };
   if (!start || (next.end_time && !next.auto_end)) return next;
+  // the span without the day the form added for its own end past midnight
+  const added = d.auto_end && !!d.end_time && !!d.start_time && d.end_time < d.start_time && d.span_days === 1;
+  const span = added ? 0 : d.span_days;
   next.end_time = halfHourAfter(start);
   next.auto_end = true;
-  next.span_days = next.end_time < start ? 1 : 0;
+  next.span_days = span === 0 && next.end_time < start ? 1 : span;
   next.end_date = shiftIso(next.date, next.span_days);
   return next;
 }

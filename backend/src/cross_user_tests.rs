@@ -325,6 +325,11 @@ fn cases() -> Vec<Case> {
         ),
         case(
             "POST",
+            "/api/email/messages/spam",
+            Payload::Json(json!({ "messages": [msg_ref], "spam": true })),
+        ),
+        case(
+            "POST",
             "/api/email/trash/empty",
             Payload::Json(json!({ "account_id": A_MAIL, "mailbox": "Trash", "days": 0 })),
         ),
@@ -389,6 +394,17 @@ fn cases() -> Vec<Case> {
                 ("identity_id", A_IDENTITY.into()),
                 ("envelope_to", "[\"m@example.com\"]".into()),
                 ("raw_mime", "Subject: x\r\n\r\nx".into()),
+            ]),
+        ),
+        case(
+            "POST",
+            "/api/email/draft",
+            Payload::Multipart(vec![
+                ("identity_id", A_IDENTITY.into()),
+                (
+                    "raw_mime",
+                    "From: a@example.com\r\nMessage-ID: <d@x>\r\nSubject: x\r\n\r\nx".into(),
+                ),
             ]),
         ),
         case("GET", "/api/email/folders", Payload::None),

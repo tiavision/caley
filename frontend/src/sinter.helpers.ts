@@ -31,6 +31,7 @@ export {
   filterContacts,
   groupByLetter,
   contactKey,
+  contactParam,
   addressbookName,
   contactInitial,
   contactSeed,
@@ -63,6 +64,8 @@ export {
   weekdays,
   newEventDraft,
   editEventDraft,
+  occurrenceStart,
+  occurrenceTz,
   todayIso,
   newAlarm,
   newAttendee,
@@ -77,6 +80,10 @@ export {
   eventFormBody,
   eventByKey,
   eventDay,
+  eventParam,
+  eventParamDay,
+  eventByParam,
+  isOpenEvent,
   movedEventBody,
   intervalUnit,
   calendarGroups,
@@ -112,6 +119,7 @@ export {
   currentView, folderView, mailboxView, sameView, folderName, viewTitle, badgeCount, mailboxKey, sidebarSections, sidebarOrder, mailTitle,
   toggled, refOf, isRef, urlRef, filterActive, markRange, neighbor, archiveMailbox, moveTargets, bulkOf,
   withFlag, flagBody, moveBody, bulkFlagsBody, bulkMoveBody, bulkBody, inTrash, emptyTrashDays, validTrashDays,
+  junkMailbox, inJunk, isDraft, spamBody,
   isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
   recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, signsInAtServer, jmapRedirectUri,
@@ -132,8 +140,9 @@ export {
 } from './lib/mail-checks.ts';
 
 // Calendar page.
+export { userTz } from './lib/date-format.ts';
 export {
-  userTz, addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
+  addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
   weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
   cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthEnd, nearMonths, shownDays, hasGrid, stepTo, weekDates, hasDay,
 } from './lib/calendar.ts';

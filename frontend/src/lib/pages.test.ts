@@ -212,6 +212,10 @@ describe('events of several days', () => {
     expect([corrected.end_time, corrected.end_date, corrected.span_days]).toEqual(['10:30', '2026-11-12', 0]);
     const later = withStartTime({ ...draft, start_time: '10:00', end_time: '11:00' }, '14:00');
     expect([later.end_time, later.end_date, endsBeforeStart(later)]).toEqual(['11:00', '2026-11-12', true]);
+    // an end date the user picked stays when the start time fills in the end time, also when it is changed again
+    const span = withStartTime({ ...draft, end_date: '2026-11-14', span_days: 2 }, '09:00');
+    expect([span.end_time, span.end_date, span.span_days]).toEqual(['09:30', '2026-11-14', 2]);
+    expect(withStartTime(span, '23:45').end_date).toBe('2026-11-14');
     const night = applySummarySuggestion({ ...draft, summary: '23:30 Train' }, { label: '', prefixLen: 5, h: 23, m: 30 });
     expect([night.summary, night.end_time, night.end_date]).toEqual(['Train', '00:00', '2026-11-13']);
   });
@@ -277,4 +281,19 @@ test('elementIn finds a descendant as an HTMLElement', () => {
   document.body.innerHTML = '<div class="pane"><button data-pos="0:1"></button></div>';
   expect(elementIn(document.body, "[data-pos='0:1']")?.tagName).toBe('BUTTON');
   expect(elementIn(document.body, '.missing')).toBeNull();
+});
+
+test('Delete asks about the event as stored, not the recurrence as edited in the form', () => {
+  const ev = {
+    account_id: 'acc', uid: 'g1', time_range: '', summary: 'Gym', color: '', dtstart: '2026-11-11T06:30:00', dtend: '2026-11-11T07:30:00',
+    is_all_day: false, tz: '', location: '', description: '', is_recurring: true, calendar_href: '/cal/', master_dtstart: '2026-11-09T06:30:00',
+    recurrence: { freq: 'DAILY', interval: 1, until: null, count: null, by_day: [], by_month_day: [], by_month: [], by_set_pos: [] },
+    recurrence_id: '2026-11-11T06:30:00', recurrence_tz: '', alarms: [], attendees: [], start_date: '2026-11-11', end_date: '2026-11-11',
+  } as unknown as EventJson;
+  const series = editEventDraft(ev, 'series');
+  expect(series.repeats).toBe(true);
+  // the repeat cleared in the form: still the series that Delete removes
+  expect({ ...series, rec: { ...series.rec, freq: '' } }.repeats).toBe(true);
+  expect(editEventDraft({ ...ev, is_recurring: false, recurrence: null }, 'series').repeats).toBe(false);
+  expect(newEventDraft([], '2026-11-12', '').repeats).toBe(false);
 });

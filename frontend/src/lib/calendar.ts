@@ -13,10 +13,8 @@ function parse(iso: string): Date {
   return new Date(y!, (mo ?? 1) - 1, d ?? 1);
 }
 
-/** The viewer's time zone for the `tz` parameter of /api/events and /api/calendar ('' when unknown). */
-export function userTz(): string {
-  return browserTimeZone();
-}
+// userTz (the `tz` parameter) is in date-format.ts: pages without the calendar (mail's task form) call it early.
+export { userTz } from './date-format.ts';
 
 export function addDays(iso: string, n: number): string {
   const d = parse(iso);

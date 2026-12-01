@@ -6,16 +6,21 @@
      out of reach) is refused, with a note in the dialog: send it or discard it first. An event runs only the
      nearest handler, so a field with its own input or change handler sets `edited` there too.
      Sending builds the MIME message here (signed/encrypted with OpenPGP when chosen) and posts it raw.
+     "Save draft" keeps it in the account's Drafts folder (POST /email/draft; not while it is encrypted or holds decrypted
+     text, which the server would keep in clear): its Message-ID (compose.message_id) stays the same, so saving again
+     replaces the copy and sending deletes it. The reader's "Edit draft" opens a saved one here.
      Resources: identities. -->
 <template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft }">
   <div data-sn-state="{
          compose: /** @type {ComposeDraft|null} */ (null),
          composeError: '',
          sending: false,
+         savingDraft: false,
+         draftNote: '',
          edited: false,
          rcpt: { field: '', token: '' },
        }"
-       data-sn-on-compose="compose = structuredClone($event.detail); edited = false; openDialog('email-compose')"
+       data-sn-on-compose="compose = structuredClone($event.detail); edited = false; draftNote = ''; openDialog('email-compose')"
        data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (composeError = m.mail_leaveDraft())">
     <sn-resource name="composeKeys" call="mail.composeKeys()" when="!!compose"></sn-resource>
     <sn-resource name="recipientAddrs" src="/email/suggest-addrs?q={rcpt.token}" when="rcpt.token.length >= 2"></sn-resource>
@@ -28,7 +33,7 @@
     <slot></slot>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
-            data-sn-on-close="composeError = ''; sending = false; edited = false"
+            data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
             data-sn-on-drop="compose && hasFiles($event) && $event.preventDefault(); compose && hasFiles($event) && (edited = true); compose && (compose.files = [...compose.files, ...droppedFiles($event)])">
       <template data-sn-if="compose">
@@ -164,16 +169,28 @@
               <template data-sn-if="compose.decrypted && !compose.encrypt">
                 <p class="compose-error" data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_composeDecryptedInClear()"></p>
               </template>
+              <template data-sn-if="draftNote && !edited">
+                <p class="compose-note" data-tm-muted data-sn-text="draftNote"></p>
+              </template>
             </div>
             <template data-sn-if="composeError">
               <p class="compose-error" data-tm-tone="danger" role="alert" data-sn-text="composeError"></p>
             </template>
             <footer class="compose-footer" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-pad="sm">
-              <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip"
-                      data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()" data-sn-text="m.mail_attach()"></button>
               <div data-tm-layout="row" data-tm-gap="sm">
-                <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="m.mail_discard()"></button>
-                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending, 'aria-busy': sending ? 'true' : null}"
+                <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip"
+                        data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()" data-sn-text="m.mail_attach()"></button>
+                <button type="button" data-tm-variant="ghost" data-tm-icon="save"
+                        data-sn-attr="{disabled: sending || savingDraft || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
+                        data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''; edited = false"
+                        data-sn-call="mail.saveDraft(compose, identities)"
+                        data-sn-then="savingDraft = false; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
+                        data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"
+                        data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></button>
+              </div>
+              <div data-tm-layout="row" data-tm-gap="sm">
+                <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="compose.message_id ? m.mail_close() : m.mail_discard()"></button>
+                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending || savingDraft, 'aria-busy': sending ? 'true' : null}"
                         data-sn-text="sending ? m.mail_sending() : m.mail_send()"></button>
               </div>
             </footer>
