@@ -949,86 +949,265 @@ fn at_utc(y: i32, m: u32, d: u32, h: u32, min: u32) -> TaskTime {
     }
 }
 
-/// The dates shown of a task with overrides are its current occurrence's: an edit of them moves the series by as
-/// much, never writes the occurrence's date into the master.
+/// The weekly series on Mondays (`BYDAY=MO`, as jtx Board and Thunderbird write it) with two occurrences done.
+fn mondays_with_done_overrides() -> String {
+    weekly_with_done_overrides().replace("RRULE:FREQ=WEEKLY\r\n", "RRULE:FREQ=WEEKLY;BYDAY=MO\r\n")
+}
+
+/// The object's VTODOs, each as its lines.
+fn vtodos(raw: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut cur: Option<Vec<String>> = None;
+    for l in lines(raw) {
+        if l == "BEGIN:VTODO" {
+            cur = Some(Vec::new());
+        } else if l == "END:VTODO" {
+            out.extend(cur.take());
+        } else if let Some(c) = cur.as_mut() {
+            c.push(l);
+        }
+    }
+    out
+}
+
+/// The dates of a task with overrides are its current occurrence's: a form's edit of them is written into that
+/// occurrence's override (made for it); the master, its rule and EXDATEs, the other overrides stay.
 #[test]
-fn a_due_edited_on_a_series_with_overrides_moves_the_series() {
-    let raw = weekly_with_done_overrides();
+fn a_date_edit_on_a_series_with_overrides_moves_the_current_occurrence_only() {
+    let raw = mondays_with_done_overrides();
     let t = parse_task(&raw).unwrap();
+    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 19, 9, 0)));
     assert_eq!(t.due, Some(at_utc(2026, 1, 19, 17, 0)));
 
-    // the same value sent back changes nothing of the dates
+    // the same values sent back change nothing
     let same = TaskEdit {
         due: Some(t.due.clone()),
         dtstart: Some(t.dtstart.clone()),
         ..TaskEdit::default()
     };
     let out = apply_edit(&raw, &same, now()).unwrap();
-    assert!(out.contains("\r\nDUE:20260105T170000Z\r\n"), "{out}");
-    assert_eq!(parse_task(&out).unwrap().due, t.due);
+    assert_eq!(vtodos(&out)[1..], vtodos(&raw)[1..]);
+    assert_eq!(count(&out, "BEGIN:VTODO"), 3);
 
-    // an hour later: every occurrence is due an hour later, its start and the occurrences done stay
-    let later = TaskEdit {
-        due: Some(Some(at_utc(2026, 1, 19, 18, 0))),
-        ..TaskEdit::default()
-    };
-    let out = apply_edit(&raw, &later, now()).unwrap();
-    let master: Vec<String> = lines(&out).into_iter().take(12).collect();
-    assert!(
-        master.contains(&"DUE:20260105T180000Z".to_string()),
-        "{out}"
-    );
-    assert!(master.contains(&"DTSTART:20260105T090000Z".to_string()));
-    assert!(out.contains("RECURRENCE-ID:20260105T090000Z\r\n"));
-    assert!(out.contains("RECURRENCE-ID:20260112T090000Z\r\n"));
-    let t = parse_task(&out).unwrap();
-    assert_eq!(t.status, TaskStatus::NeedsAction);
-    assert_eq!(t.due, Some(at_utc(2026, 1, 19, 18, 0)));
-    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 19, 9, 0)));
-
-    // a day later, start and due (the form's date): the occurrences done move along and stay done
-    let next_day = TaskEdit {
-        due: Some(Some(at_utc(2026, 1, 20, 17, 0))),
+    // the form: this Monday's occurrence on Tuesday
+    let tuesday = TaskEdit {
         dtstart: Some(Some(at_utc(2026, 1, 20, 9, 0))),
+        due: Some(Some(at_utc(2026, 1, 20, 17, 0))),
         ..TaskEdit::default()
     };
-    let out = apply_edit(&raw, &next_day, now()).unwrap();
-    assert!(out.contains("RECURRENCE-ID:20260106T090000Z\r\n"), "{out}");
-    assert!(out.contains("RECURRENCE-ID:20260113T090000Z\r\n"));
-    assert!(out.contains("EXDATE:20260210T090000Z,20260217T090000Z\r\n"));
+    let out = apply_edit(&raw, &tuesday, now()).unwrap();
+    let before = vtodos(&raw);
+    let after = vtodos(&out);
+    assert_eq!(after.len(), 4, "{out}");
+    assert_eq!(after[..3], before[..], "the master and the overrides stay");
+    let over = &after[3];
+    assert!(over.contains(&"UID:wk".to_string()), "{out}");
+    assert!(over.contains(&"RECURRENCE-ID:20260119T090000Z".to_string()));
+    assert!(over.contains(&"DTSTART:20260120T090000Z".to_string()));
+    assert!(over.contains(&"DUE:20260120T170000Z".to_string()));
+    assert!(over.contains(&"SUMMARY:Report".to_string()));
+    assert!(!over.iter().any(|l| l.starts_with("STATUS:COMPLETED")));
+    assert!(out.contains("EXDATE:20260209T090000Z,20260216T090000Z\r\n"));
     let t = parse_task(&out).unwrap();
     assert_eq!(t.status, TaskStatus::NeedsAction);
     assert_eq!(t.dtstart, Some(at_utc(2026, 1, 20, 9, 0)));
     assert_eq!(t.due, Some(at_utc(2026, 1, 20, 17, 0)));
+
+    // edited again: the same override, in place
+    let again = apply_edit(
+        &out,
+        &TaskEdit {
+            due: Some(Some(at_utc(2026, 1, 20, 18, 0))),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert_eq!(count(&again, "BEGIN:VTODO"), 4);
+    assert_eq!(vtodos(&again)[..3], before[..]);
+    assert_eq!(
+        parse_task(&again).unwrap().due,
+        Some(at_utc(2026, 1, 20, 18, 0))
+    );
+
+    // done: the moved occurrence is done, the next Monday is current; the occurrences done stay done
+    let done = complete(&out, now()).unwrap();
+    assert_eq!(count(&done, "BEGIN:VTODO"), 4);
+    let t = parse_task(&done).unwrap();
+    assert_eq!(t.status, TaskStatus::NeedsAction);
+    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 26, 9, 0)));
+    assert_eq!(t.due, Some(at_utc(2026, 1, 26, 17, 0)));
 }
 
-/// jtx Board: DATE values, a completed override with its own copies of DTSTART and DUE.
+/// A task dragged to another day in the calendar: the drag sends DUE alone; the occurrence keeps its start.
 #[test]
-fn jtx_dates_edited_move_the_series_keeping_dates() {
-    let raw = jtx();
+fn a_dragged_occurrence_of_a_series_with_overrides_gets_its_own_due() {
+    let raw = mondays_with_done_overrides();
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(Some(at_utc(2026, 1, 21, 17, 0))),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    let after = vtodos(&out);
+    assert_eq!(after[..3], vtodos(&raw)[..], "{out}");
+    let over = &after[3];
+    assert!(over.contains(&"RECURRENCE-ID:20260119T090000Z".to_string()));
+    assert!(over.contains(&"DTSTART:20260119T090000Z".to_string()));
+    assert!(over.contains(&"DUE:20260121T170000Z".to_string()));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 19, 9, 0)));
+    assert_eq!(t.due, Some(at_utc(2026, 1, 21, 17, 0)));
+    // the occurrences done stay done: the series is not open on an earlier Monday
+    assert_eq!(t.status, TaskStatus::NeedsAction);
+}
+
+/// jtx Board: a date-only weekly series on Mondays; a time given to the current occurrence is written there, as a
+/// DATE-TIME (the series keeps its DATE values).
+#[test]
+fn a_time_given_to_a_date_only_occurrence_is_kept() {
+    let raw = crlf(&[
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:+//IDN bitfire.at//jtx Board//EN",
+        "BEGIN:VTODO",
+        "UID:jtx-mo",
+        "DTSTAMP:20260101T000000Z",
+        "SUMMARY:Bins out",
+        "DTSTART;VALUE=DATE:20260105",
+        "DUE;VALUE=DATE:20260105",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO",
+        "EXDATE;VALUE=DATE:20260126",
+        "X-JTX-SOMETHING:keep",
+        "END:VTODO",
+        "BEGIN:VTODO",
+        "UID:jtx-mo",
+        "RECURRENCE-ID;VALUE=DATE:20260105",
+        "DTSTART;VALUE=DATE:20260105",
+        "DUE;VALUE=DATE:20260105",
+        "STATUS:COMPLETED",
+        "COMPLETED:20260105T180000Z",
+        "PERCENT-COMPLETE:100",
+        "END:VTODO",
+        "END:VCALENDAR",
+    ]);
+    let t = parse_task(&raw).unwrap();
+    assert_eq!(t.due.as_ref().unwrap().date, date(2026, 1, 12));
+    let berlin = TaskTime {
+        date: date(2026, 1, 13),
+        time: Some(time(14, 0)),
+        zone: TaskZone::Named("Europe/Berlin".into()),
+    };
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(Some(berlin.clone())),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    let after = vtodos(&out);
+    assert_eq!(after[..2], vtodos(&raw)[..], "{out}");
+    let over = &after[2];
+    assert!(over.contains(&"RECURRENCE-ID;VALUE=DATE:20260112".to_string()));
+    assert!(over.contains(&"DTSTART;VALUE=DATE:20260112".to_string()));
+    assert!(over.contains(&"DUE;TZID=Europe/Berlin:20260113T140000".to_string()));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.due, Some(berlin));
+    assert_eq!(t.dtstart.unwrap().date, date(2026, 1, 12));
+    assert!(out.contains("EXDATE;VALUE=DATE:20260126\r\n"));
+
+    // done, the next Monday is current; the EXDATE still skips 01-26
+    let done = complete(&out, now()).unwrap();
+    let t = parse_task(&done).unwrap();
+    assert_eq!(t.due.unwrap().date, date(2026, 1, 19));
+    let done = complete(&done, now()).unwrap();
+    assert_eq!(
+        parse_task(&done).unwrap().due.unwrap().date,
+        date(2026, 2, 2)
+    );
+}
+
+/// Thunderbird: overrides named in UTC, the rule in Europe/Berlin on Mondays. The current occurrence moved gets an
+/// override named as the master names its start.
+#[test]
+fn a_thunderbird_occurrence_moved_keeps_the_series() {
+    let raw = thunderbird();
+    let tuesday = TaskTime {
+        date: date(2026, 4, 7),
+        time: Some(time(10, 0)),
+        zone: TaskZone::Named("Europe/Berlin".into()),
+    };
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(Some(tuesday.clone())),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    let after = vtodos(&out);
+    assert_eq!(after[..3], vtodos(&raw)[..], "{out}");
+    assert!(after[3].contains(&"RECURRENCE-ID;TZID=Europe/Berlin:20260406T090000".to_string()));
+    assert!(after[3].contains(&"DUE;TZID=Europe/Berlin:20260407T100000".to_string()));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.due, Some(tuesday));
+    assert_eq!(t.dtstart.unwrap().date, date(2026, 4, 6));
+    // done: the next Monday
+    let done = complete(&out, now()).unwrap();
+    assert_eq!(
+        parse_task(&done).unwrap().dtstart.unwrap().date,
+        date(2026, 4, 13)
+    );
+}
+
+/// An open override without dates of its own (read with the master's, moved) is edited in place and gets both.
+#[test]
+fn an_open_override_edited_gets_its_dates() {
+    let raw = jtx().replace(
+        "END:VCALENDAR\r\n",
+        &crlf(&[
+            "BEGIN:VTODO",
+            "UID:jtx-1",
+            "RECURRENCE-ID;VALUE=DATE:20261129",
+            "STATUS:IN-PROCESS",
+            "END:VTODO",
+            "END:VCALENDAR",
+        ]),
+    );
     let day = |d: u32| TaskTime {
         date: date(2026, 12, d),
         time: None,
         zone: TaskZone::Floating,
     };
-    let edit = TaskEdit {
-        dtstart: Some(Some(day(1))),
-        due: Some(Some(day(2))),
-        ..TaskEdit::default()
-    };
-    let out = apply_edit(&raw, &edit, now()).unwrap();
-    assert!(
-        out.contains("DTSTART;VALUE=DATE:20261130\r\nDUE;VALUE=DATE:20261201\r\n"),
-        "{out}"
-    );
-    assert!(out.contains("RECURRENCE-ID;VALUE=DATE:20261130\r\n"));
-    assert!(out.contains("X-JTX-SOMETHING:keep\r\n"));
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(Some(day(3))),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert_eq!(count(&out, "BEGIN:VTODO"), 3);
+    let after = vtodos(&out);
+    assert_eq!(after[..2], vtodos(&raw)[..2], "{out}");
+    assert!(after[2].contains(&"DUE;VALUE=DATE:20261203".to_string()));
+    assert!(after[2].contains(&"DTSTART;VALUE=DATE:20261129".to_string()));
     let t = parse_task(&out).unwrap();
-    assert_eq!(t.status, TaskStatus::NeedsAction);
-    assert_eq!(t.dtstart, Some(day(1)));
-    assert_eq!(t.due, Some(day(2)));
+    assert_eq!(t.due, Some(day(3)));
+    assert_eq!(t.status, TaskStatus::InProcess);
+}
 
-    // a DUE removed is removed from the whole series
+/// Removing a date of a series with overrides: DUE from every VTODO; the date the rule repeats cannot go.
+#[test]
+fn removing_dates_of_a_series_with_overrides() {
+    let raw = jtx();
     let out = apply_edit(
         &raw,
         &TaskEdit {
@@ -1040,6 +1219,17 @@ fn jtx_dates_edited_move_the_series_keeping_dates() {
     .unwrap();
     assert_eq!(count(&out, "DUE"), 0);
     assert_eq!(parse_task(&out).unwrap().due, None);
+    assert!(
+        apply_edit(
+            &raw,
+            &TaskEdit {
+                dtstart: Some(None),
+                ..TaskEdit::default()
+            },
+            now(),
+        )
+        .is_err()
+    );
 }
 
 /// A repeating task without overrides (moved forward when completed) shows the master's dates: written as sent.
@@ -1073,9 +1263,8 @@ fn a_task_moved_forward_gets_its_dates_as_sent() {
     );
 }
 
-#[test]
-fn thunderbird_overrides_in_utc_match_a_zoned_rule() {
-    let raw = crlf(&[
+fn thunderbird() -> String {
+    crlf(&[
         "BEGIN:VCALENDAR",
         "PRODID:-//Mozilla.org/NONSGML Mozilla Calendar V1.1//EN",
         "VERSION:2.0",
@@ -1117,7 +1306,12 @@ fn thunderbird_overrides_in_utc_match_a_zoned_rule() {
         "STATUS:CANCELLED",
         "END:VTODO",
         "END:VCALENDAR",
-    ]);
+    ])
+}
+
+#[test]
+fn thunderbird_overrides_in_utc_match_a_zoned_rule() {
+    let raw = thunderbird();
     let t = parse_task(&raw).unwrap();
     let start = t.dtstart.unwrap();
     assert_eq!(start.date, date(2026, 4, 6));

@@ -1270,8 +1270,8 @@ async fn a_task_made_from_a_mail_keeps_its_link() {
 // ── review fixes ──────────────────────────────────────────────────────────────
 
 /// A Thunderbird task (Europe/Berlin, overrides in UTC for the Mondays done) dragged in the calendar two days on:
-/// the drag sends the current occurrence's due date in the viewer's zone; the series' DUE moves two days, its
-/// start and the occurrences done stay.
+/// the drag sends the current occurrence's due date in the viewer's zone; that occurrence gets an override due two
+/// days later, the master and the occurrences done stay.
 #[tokio::test]
 async fn a_repeating_task_with_overrides_dragged_in_the_calendar() {
     let (state, account) = demo_state().await;
@@ -1320,13 +1320,17 @@ async fn a_repeating_task_with_overrides_dragged_in_the_calendar() {
         .unwrap();
     assert!(
         row.raw_ical
-            .contains("DUE;TZID=Europe/Berlin:20260325T100000\r\n"),
-        "{}",
+            .starts_with(&raw[..raw.find("BEGIN:VTODO\r\nUID:tb\r\nRECURRENCE-ID").unwrap()]),
+        "the master stays: {}",
         row.raw_ical
     );
     assert!(
         row.raw_ical
-            .contains("DTSTART;TZID=Europe/Berlin:20260323T090000\r\n")
+            .contains("RECURRENCE-ID;TZID=Europe/Berlin:20260406T090000\r\n")
+    );
+    assert!(
+        row.raw_ical
+            .contains("DUE;TZID=Europe/Berlin:20260408T100000\r\n")
     );
     assert!(row.raw_ical.contains("RECURRENCE-ID:20260330T070000Z\r\n"));
 }

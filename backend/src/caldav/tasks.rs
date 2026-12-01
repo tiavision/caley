@@ -9,6 +9,8 @@
 //! lowered by one, the last occurrence completes it), unless the object already has override VTODOs
 //! (RECURRENCE-ID: jtx Board, Thunderbird), which keep that style: completing adds a completed
 //! override for the current occurrence, the first one without a completed or cancelled override.
+//! There a DUE/DTSTART edit changes the current occurrence alone, in its override (made for it when
+//! it has none); the master and its rule stay.
 //!
 //! Calendar data comes from anyone, so reading is bounded as the events' is (`parsing.rs`): its rule
 //! limits and `catch_unwind` around the rrule crate, at most `MAX_RELATED` RELATED-TO lines and
@@ -662,41 +664,6 @@ fn time_line(name: &str, t: &TaskTime) -> String {
     }
 }
 
-/// How far `new` is from `old`: by the wall clock when both read the same way (the same zone, or a date or floating
-/// time on either side), else between the instants.
-fn moved_by(old: &TaskTime, new: &TaskTime) -> TimeDelta {
-    let wall = old.zone == new.zone
-        || old.time.is_none()
-        || new.time.is_none()
-        || old.zone == TaskZone::Floating
-        || new.zone == TaskZone::Floating;
-    if wall {
-        new.naive() - old.naive()
-    } else {
-        new.to_utc(chrono_tz::UTC) - old.to_utc(chrono_tz::UTC)
-    }
-}
-
-/// A date property's line with each of its values moved by `delta`, its parameters and value types kept; None
-/// when a value cannot be read.
-fn shifted_line(p: &Prop, delta: TimeDelta) -> Option<String> {
-    let values = p
-        .value
-        .split(',')
-        .map(|value| {
-            let one = Prop {
-                name: String::new(),
-                params: p.params.clone(),
-                head: "",
-                value,
-            };
-            let t = RawTime::parse(&one)?;
-            Some(t.format(t.naive.checked_add_signed(delta)?))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(format!("{}:{}", p.head, values.join(",")))
-}
-
 /// A rule as the edit gives it, checked: ASCII, one line, with a FREQ Caley expands.
 pub(crate) fn rule_value(rule: &str) -> anyhow::Result<String> {
     let rule = rule.trim();
@@ -1230,7 +1197,7 @@ impl<'a> Edit<'a> {
                 self.mark_completed(s.overrides[i].comp.ord, now)
             }
             Plan::Overrides(Current::Open { at, over: None }) => {
-                self.add_override(&s, at, now);
+                self.add_override(&s, at, now, true);
             }
             Plan::Overrides(Current::AllDone { .. }) => {}
         }
@@ -1263,11 +1230,18 @@ impl<'a> Edit<'a> {
         })
     }
 
-    /// A completed override for the occurrence `at`, after the task's last VTODO: the master's
-    /// RECURRENCE-ID shape (DATE or DATE-TIME, its TZID), its texts copied.
-    fn add_override(&mut self, s: &Series, at: NaiveDateTime, now: DateTime<Utc>) {
+    /// An override for the occurrence `at`, after the task's last VTODO: the master's RECURRENCE-ID shape (DATE
+    /// or DATE-TIME, its TZID), its texts and dates (moved to the occurrence) copied; completed when `completed`,
+    /// else with the master's status and percent unless it is done. Its `Comp::ord`.
+    fn add_override(
+        &mut self,
+        s: &Series,
+        at: NaiveDateTime,
+        now: DateTime<Utc>,
+        completed: bool,
+    ) -> Option<usize> {
         let m = &s.master;
-        let Some(anchor) = m.anchor() else { return };
+        let anchor = m.anchor()?;
         let delta = at - anchor.naive;
         let anchor_name = if m.dtstart.is_some() {
             "DTSTART"
@@ -1323,9 +1297,18 @@ impl<'a> Edit<'a> {
         let stamp = utc_value(now);
         lines.push(format!("DTSTAMP:{stamp}"));
         lines.push(format!("LAST-MODIFIED:{stamp}"));
-        lines.push("STATUS:COMPLETED".into());
-        lines.push(format!("COMPLETED:{stamp}"));
-        lines.push("PERCENT-COMPLETE:100".into());
+        if completed {
+            lines.push("STATUS:COMPLETED".into());
+            lines.push(format!("COMPLETED:{stamp}"));
+            lines.push("PERCENT-COMPLETE:100".into());
+        } else if !m.status().is_done() {
+            if let Some(status) = m.status {
+                lines.push(format!("STATUS:{}", status.ical()));
+            }
+            if let Some(p) = m.percent.filter(|p| *p > 0) {
+                lines.push(format!("PERCENT-COMPLETE:{p}"));
+            }
+        }
         lines.push("END:VTODO".into());
         let after = std::iter::once(&s.master)
             .chain(&s.overrides)
@@ -1333,6 +1316,10 @@ impl<'a> Edit<'a> {
             .max()
             .unwrap_or(m.comp.end);
         self.doc.insert(after + 1, lines);
+        scan(&self.doc)
+            .into_iter()
+            .find(|c| c.begin == after + 1)
+            .map(|c| c.ord)
     }
 
     fn reopen(&mut self) -> anyhow::Result<()> {
@@ -1391,80 +1378,81 @@ impl<'a> Edit<'a> {
         Ok(())
     }
 
-    /// An edit of DUE or DTSTART (`name`) of a task with overrides, whose dates are its current occurrence's
-    /// (`shown`): the master's value and the overrides' move by as much as the edit moves the shown one, each
-    /// keeping its value type and TZID; when it is the value the rule repeats, the overrides' RECURRENCE-IDs and
-    /// the master's EXDATEs move along (as Thunderbird moves a series), so the occurrences done stay done. A
-    /// master without the value gets the sent one moved back by `offset` (the current occurrence's distance from
-    /// the first); removing it removes it from every VTODO of the series.
-    fn move_series(
-        &mut self,
-        name: &str,
-        sent: Option<&Option<TaskTime>>,
-        shown: Option<&TaskTime>,
-        offset: TimeDelta,
-    ) -> anyhow::Result<()> {
-        let Some(sent) = sent else { return Ok(()) };
+    /// An edit of DUE or DTSTART of a task with overrides (jtx Board, Thunderbird), whose dates shown are its
+    /// current occurrence's: written into that occurrence's override (RFC 5545's way), made for it when it has none,
+    /// each value as sent (its value type and zone); the master, its rule, its EXDATEs and the other overrides stay
+    /// as they are. A value sent as shown changes nothing. Removing a value removes it from every VTODO of the
+    /// series; the value the rule repeats (DTSTART, else DUE) cannot be removed.
+    fn occurrence_dates(&mut self, e: &TaskEdit, now: DateTime<Utc>) -> anyhow::Result<()> {
+        if e.due.is_none() && e.dtstart.is_none() {
+            return Ok(());
+        }
         let s = self.series()?;
-        let ords: Vec<usize> = std::iter::once(&s.master)
-            .chain(&s.overrides)
-            .map(|t| t.comp.ord)
-            .collect();
-        let Some(new) = sent else {
+        for (name, sent) in [("DUE", &e.due), ("DTSTART", &e.dtstart)] {
+            if !matches!(sent, Some(None)) {
+                continue;
+            }
+            let is_anchor = match name {
+                "DTSTART" => s.master.dtstart.is_some(),
+                _ => s.master.dtstart.is_none() && s.master.due.is_some(),
+            };
+            if is_anchor {
+                bail!("the date a repeating task repeats by cannot be removed");
+            }
+            let ords: Vec<usize> = std::iter::once(&s.master)
+                .chain(&s.overrides)
+                .map(|t| t.comp.ord)
+                .collect();
             for ord in ords {
                 self.set(ord, name, None);
             }
-            return Ok(());
-        };
-        let master_has = match name {
-            "DUE" => s.master.due.is_some(),
-            _ => s.master.dtstart.is_some(),
-        };
-        let is_anchor = master_has && (name == "DTSTART" || s.master.dtstart.is_none());
-        let delta = shown.map(|old| moved_by(old, new));
-        if !master_has {
-            let first = new
-                .naive()
-                .checked_sub_signed(offset)
-                .unwrap_or(new.naive());
-            let line = time_line(
-                name,
-                &TaskTime {
-                    date: first.date(),
-                    time: new.time.map(|_| first.time()),
-                    zone: new.zone.clone(),
-                },
-            );
-            self.set(s.master.comp.ord, name, Some(line));
         }
-        let Some(delta) = delta.filter(|d| !d.is_zero()) else {
-            return Ok(());
-        };
         let s = self.series()?;
-        // one line for one line: the line numbers read stay right
-        let mut lines: Vec<(usize, usize, String)> = Vec::new();
-        for todo in std::iter::once(&s.master).chain(&s.overrides) {
-            let is_master = todo.comp.ord == s.master.comp.ord;
-            for &i in &todo.comp.props {
-                let Some(p) = Prop::parse(&self.doc.lines[i].text) else {
-                    continue;
-                };
-                let moves = (p.name == name && (master_has || !is_master))
-                    || (is_anchor && !is_master && p.name == "RECURRENCE-ID")
-                    || (is_anchor && is_master && p.name == "EXDATE");
-                if moves && let Some(text) = shifted_line(&p, delta) {
-                    lines.push((todo.comp.ord, i, text));
+        let plan = plan(&s, &self.zones);
+        let shown = info(&s, &self.zones, &plan);
+        let changes: Vec<(&str, &TaskTime)> = [
+            ("DUE", &e.due, &shown.due),
+            ("DTSTART", &e.dtstart, &shown.dtstart),
+        ]
+        .into_iter()
+        .filter_map(|(name, sent, shown)| match sent {
+            Some(Some(new)) if shown.as_ref() != Some(new) => Some((name, new)),
+            _ => None,
+        })
+        .collect();
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let (ord, existing) = match plan {
+            Plan::Overrides(Current::Open { over: Some(i), .. })
+            | Plan::Overrides(Current::AllDone { last: i }) => (s.overrides[i].comp.ord, Some(i)),
+            Plan::Overrides(Current::Open { at, over: None }) => {
+                match self.add_override(&s, at, now, false) {
+                    Some(ord) => (ord, None),
+                    None => return Ok(()),
+                }
+            }
+            _ => return Ok(()),
+        };
+        // an override read without one of the dates shows the master's, moved: it gets it written
+        if let Some(i) = existing {
+            let o = &s.overrides[i];
+            for (name, has, value) in [
+                ("DUE", o.due.is_some(), &shown.due),
+                ("DTSTART", o.dtstart.is_some(), &shown.dtstart),
+            ] {
+                if let Some(value) = value.as_ref().filter(|_| !has) {
+                    self.set(ord, name, Some(time_line(name, value)));
                 }
             }
         }
-        for (ord, i, text) in lines {
-            self.doc.lines[i] = Line::new(text);
-            self.touched.insert(ord);
+        for (name, new) in changes {
+            self.set(ord, name, Some(time_line(name, new)));
         }
         Ok(())
     }
 
-    fn fields(&mut self, e: &TaskEdit) -> anyhow::Result<()> {
+    fn fields(&mut self, e: &TaskEdit, now: DateTime<Utc>) -> anyhow::Result<()> {
         let rule = match &e.rrule {
             Some(Some(r)) => Some(Some(rule_value(r)?)),
             Some(None) => Some(None),
@@ -1493,26 +1481,8 @@ impl<'a> Edit<'a> {
             };
             self.set(ord, "PRIORITY", p.map(|p| format!("PRIORITY:{p}")));
         }
-        let plan = plan(&s, &self.zones);
-        if matches!(plan, Plan::Overrides(_)) {
-            // the dates shown are the current occurrence's: the series moves by what the edit moves them
-            let shown = info(&s, &self.zones, &plan);
-            // the current occurrence's distance from the first one, in the master's wall clock
-            let offset = match (&plan, s.master.anchor()) {
-                (Plan::Overrides(Current::Open { at, .. }), Some(a)) => *at - a.naive,
-                (Plan::Overrides(Current::AllDone { last }), Some(a)) => s.overrides[*last]
-                    .recurrence_id
-                    .as_ref()
-                    .map_or(TimeDelta::zero(), |r| r.naive - a.naive),
-                _ => TimeDelta::zero(),
-            };
-            self.move_series("DUE", e.due.as_ref(), shown.due.as_ref(), offset)?;
-            self.move_series(
-                "DTSTART",
-                e.dtstart.as_ref(),
-                shown.dtstart.as_ref(),
-                offset,
-            )?;
+        if matches!(plan(&s, &self.zones), Plan::Overrides(_)) {
+            self.occurrence_dates(e, now)?;
         } else {
             if let Some(t) = &e.due {
                 self.set(ord, "DUE", t.as_ref().map(|t| time_line("DUE", t)));
@@ -1583,8 +1553,10 @@ impl<'a> Edit<'a> {
                 (p > 0).then(|| format!("PERCENT-COMPLETE:{p}")),
             );
         }
-        // the master is changed by any edit
-        self.touched.insert(ord);
+        // an edit that changed nothing else stamps the master
+        if self.touched.is_empty() {
+            self.touched.insert(ord);
+        }
         Ok(())
     }
 
@@ -1631,7 +1603,7 @@ impl<'a> Edit<'a> {
 /// master. A percent goes where a status goes; every other field to the master.
 pub fn apply_edit(raw: &str, edit: &TaskEdit, now: DateTime<Utc>) -> anyhow::Result<String> {
     let mut e = Edit::new(raw);
-    e.fields(edit)?;
+    e.fields(edit, now)?;
     if let Some(status) = edit.status {
         e.set_status(status, now)?;
     }
