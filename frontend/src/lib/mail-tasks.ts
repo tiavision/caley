@@ -37,6 +37,8 @@ export interface MailFacts {
   from: string;
   /** the date as shown */
   date: string;
+  /** the mail was encrypted (its subject and sender were protected): the form says the task is not */
+  encrypted?: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ export function mailTaskDraft(msg: { message_id: string | null }, facts: MailFac
     description: m.mail_taskDescription({ from: facts.from, date: facts.date, subject }),
     list: cal ? listKey(cal) : '',
     dueDate: '', dueTime: '', startDate: '', startTime: '', priority: '0', percent: 0, tags: '', repeat: 'none', parent: '',
+    ...(facts.encrypted ? { fromEncrypted: true } : {}),
   };
 }
 

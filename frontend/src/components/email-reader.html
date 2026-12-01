@@ -36,7 +36,7 @@
       <template data-sn-for="msg in shownMessages(message, body, open)" data-sn-key="messageKey(msg)">
         <div class="reader" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
              data-sn-attr="{'aria-busy': open && !isRef(msg, open) ? 'true' : null}"
-             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false }"
+             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false, taskError: false }"
              data-sn-let="{
                b: bodyOf(body, msg),
                sent: isSentMailbox(msg.mailbox),
@@ -96,6 +96,7 @@
                             subject: b?.subject || msg.subject || '',
                             from: sent ? (msg.from || '') : (b?.sender || msg.from || ''),
                             date: messageDateTime(msg.sent_at),
+                            encrypted: encrypted,
                           }, lists, taskList ?? '', pageOrigin()))"
                           data-sn-text="m.mail_makeTask()"></button>
                   <hr>
@@ -219,10 +220,12 @@
                 <span data-sn-text="m.mail_replyToLine({ address: replyTo.addresses })"></span>
               </small>
             </template>
-            <!-- The tasks made from this mail (GET /tasks?mid=): ticked here, each leading to its list; nothing when none. -->
+            <!-- The tasks made from this mail (GET /tasks?mid=): ticked here, each leading to its list; nothing when none.
+                 A tick that failed (the row's `task-error`) is said under them. -->
             <template data-sn-if="linked.length > 0">
               <div class="mail-tasks" role="group" data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"
-                   data-sn-attr="{ 'aria-label': m.mail_tasksFromMail() }">
+                   data-sn-attr="{ 'aria-label': m.mail_tasksFromMail() }"
+                   data-sn-on-task-saved="taskError = false" data-sn-on-task-error="taskError = true">
                 <small class="mail-tasks-label" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                   <span data-tm-icon="list-checks" aria-hidden="true"></span><span data-sn-text="m.mail_tasksFromMail()"></span>
                 </small>
@@ -230,6 +233,7 @@
                   <calendar-task data-sn-with="{ task: t }" data-sn-on-task-saved="refresh(mailTasks)"></calendar-task>
                 </template>
               </div>
+              <template data-sn-if="taskError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
             </template>
             <!-- What is wrong with the sender, each finding one sentence with its values; nothing for an ordinary message. -->
             <template data-sn-if="hints.length > 0">

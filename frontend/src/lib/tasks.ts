@@ -407,6 +407,14 @@ export interface TaskDraft extends TaskFields {
   href: string | null;
   /** the task's RRULE as it is (shown read-only while `repeat` is 'custom') */
   rrule: string | null;
+  /**
+   * The zone of the task's timed DUE / DTSTART as the API gave it (the viewer's, null for a floating time), sent
+   * back with a changed time so a floating time stays floating; absent (a date, no value, a new task): the viewer's.
+   */
+  dueTz?: string | null;
+  startTz?: string | null;
+  /** made from an encrypted mail: the form notes that the task (its title, notes) is stored unencrypted */
+  fromEncrypted?: boolean;
   orig: TaskFields | null;
   /** its list is read-only: the form shows it, changes nothing */
   readOnly: boolean;
@@ -453,6 +461,7 @@ export function editTaskDraft(t: Task): TaskDraft {
   };
   return {
     ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, url: t.url ?? '', orig: { ...fields },
+    ...(t.due?.time ? { dueTz: t.due.tz } : {}), ...(t.dtstart?.time ? { startTz: t.dtstart.tz } : {}),
     readOnly: t.read_only, listName: t.list_name,
   };
 }
@@ -461,14 +470,15 @@ function tags(text: string): string[] {
   return [...new Set(text.split(',').map((s) => s.trim()).filter(Boolean))];
 }
 
-function time(date: string, timeOfDay: string, tz: string): TaskTime | null {
+function time(date: string, timeOfDay: string, tz: string | null): TaskTime | null {
   if (!date) return null;
   return timeOfDay ? { date, time: timeOfDay, tz: tz || null } : { date, time: null, tz: null };
 }
 
 /**
  * The body of `POST /api/task?tz=` for a draft: a new task with its filled fields; an edit with only the fields
- * changed (sending an unchanged time back would move its zone to the viewer's). `tz`: the viewer's zone, for times.
+ * changed (sending an unchanged time back would move its zone to the viewer's). `tz`: the viewer's zone, for times
+ * that had none (a changed time keeps the zone it had: floating stays floating).
  */
 export function taskBody(d: TaskDraft, lists: readonly CalendarJson[], tz: string): TaskBody {
   const cal = listByKey(lists, d.list);
@@ -480,8 +490,8 @@ export function taskBody(d: TaskDraft, lists: readonly CalendarJson[], tz: strin
   if (cal && (!o || d.list !== o.list)) { body.account_id = cal.account_id; body.calendar_href = cal.href; }
   if (changed('summary')) body.summary = d.summary.trim();
   if (changed('description') && (o || d.description)) body.description = d.description;
-  if (changed('dueDate', 'dueTime') && (o || d.dueDate)) body.due = time(d.dueDate, d.dueTime, tz);
-  if (changed('startDate', 'startTime') && (o || d.startDate)) body.dtstart = time(d.startDate, d.startTime, tz);
+  if (changed('dueDate', 'dueTime') && (o || d.dueDate)) body.due = time(d.dueDate, d.dueTime, d.dueTz === undefined ? tz : d.dueTz);
+  if (changed('startDate', 'startTime') && (o || d.startDate)) body.dtstart = time(d.startDate, d.startTime, d.startTz === undefined ? tz : d.startTz);
   if (changed('priority') && (o || d.priority !== '0')) body.priority = Number(d.priority);
   if (changed('percent') && (o || d.percent)) body.percent = Math.max(0, Math.min(100, Math.round(Number(d.percent) || 0)));
   if (changed('tags') && (o || d.tags.trim()) && (!o || tags(d.tags).join('\0') !== tags(o.tags).join('\0'))) body.categories = tags(d.tags);

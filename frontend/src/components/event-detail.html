@@ -46,7 +46,7 @@
     </div>
 
     <template data-sn-if="event?.read_only">
-      <p class="read-only-note" data-tm-muted data-tm-icon="lock" data-sn-text="m.event_readOnly()"></p>
+      <p class="read-only-note" data-tm-muted data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.event_readOnly()"></span></p>
     </template>
 
     <template data-sn-if="event">

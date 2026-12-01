@@ -80,11 +80,23 @@ test('an edit sends only what changed: an unchanged time is never sent back', ()
   d.repeat = 'none';
   (d as { percent: unknown }).percent = '60';   // a range input's value
   expect(taskBody(d, lists, 'UTC')).toEqual({
-    account_id: 'acc', href: '/work/r.ics', due: { date: '2026-12-01', time: '18:00', tz: 'UTC' }, categories: ['b', 'a', 'c'], rrule: null,
+    account_id: 'acc', href: '/work/r.ics', due: { date: '2026-12-01', time: '18:00', tz: 'Europe/Berlin' }, categories: ['b', 'a', 'c'], rrule: null,
   });
   d.list = 'acc|/home/';
   d.dueDate = '';
   expect(taskBody(d, lists, 'UTC')).toMatchObject({ calendar_href: '/home/', due: null });
+});
+
+test('a changed time keeps the zone it had: a floating time stays floating; a time added gets the viewer\'s', () => {
+  const t = task('f', { due: { date: '2026-12-01', time: '17:00', tz: null }, dtstart: { date: '2026-11-30', time: null, tz: null } });
+  const d = editTaskDraft(t);
+  d.dueDate = '2026-12-03';
+  d.startTime = '09:00';
+  expect(taskBody(d, lists, 'Europe/Berlin')).toEqual({
+    account_id: 'acc', href: '/work/f.ics',
+    due: { date: '2026-12-03', time: '17:00', tz: null },
+    dtstart: { date: '2026-11-30', time: '09:00', tz: 'Europe/Berlin' },
+  });
 });
 
 test('the repeat select: plain FREQs, else custom', () => {

@@ -46,14 +46,14 @@ function taskDate(t: Pick<TaskJson, 'due' | 'dtstart'>): TaskTimeJson | null {
   return t.due ?? t.dtstart;
 }
 
-/** The time an open task is due ("17:00", in the page's time format), '' for a date or a done task. */
-export function taskTime(t: Pick<TaskJson, 'due' | 'dtstart' | 'status'>): string {
+/** The time an open task is due ("17:00", in the time format of `locale`, the page's language), '' for a date or a done task. */
+export function taskTime(t: Pick<TaskJson, 'due' | 'dtstart' | 'status'>, locale: string): string {
   const d = taskDate(t);
   if (!d?.time || t.status === 'completed') return '';
   const [y, mo, day] = d.date.split('-').map(Number);
   const [h, min] = d.time.split(':').map(Number);
   const at = new Date(y!, (mo ?? 1) - 1, day ?? 1, h ?? 0, min ?? 0);
-  return dateFormat(typeof navigator === 'undefined' ? 'en' : navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(at);
+  return dateFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
 /** "· 3 days late" for an overdue task (shown on today), else ''. */

@@ -908,6 +908,171 @@ fn an_open_override_is_the_current_occurrence() {
     assert_eq!(t.dtstart.unwrap().date, date(2026, 11, 30));
 }
 
+/// A weekly task with two occurrences done (the overrides style): DTSTART 09:00, DUE 17:00 on Mondays.
+fn weekly_with_done_overrides() -> String {
+    crlf(&[
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:+//IDN bitfire.at//jtx Board//EN",
+        "BEGIN:VTODO",
+        "UID:wk",
+        "DTSTAMP:20260101T000000Z",
+        "SUMMARY:Report",
+        "DTSTART:20260105T090000Z",
+        "DUE:20260105T170000Z",
+        "RRULE:FREQ=WEEKLY",
+        "EXDATE:20260209T090000Z,20260216T090000Z",
+        "END:VTODO",
+        "BEGIN:VTODO",
+        "UID:wk",
+        "RECURRENCE-ID:20260105T090000Z",
+        "DTSTART:20260105T090000Z",
+        "DUE:20260105T170000Z",
+        "STATUS:COMPLETED",
+        "COMPLETED:20260105T160000Z",
+        "END:VTODO",
+        "BEGIN:VTODO",
+        "UID:wk",
+        "RECURRENCE-ID:20260112T090000Z",
+        "STATUS:COMPLETED",
+        "COMPLETED:20260112T160000Z",
+        "END:VTODO",
+        "END:VCALENDAR",
+    ])
+}
+
+fn at_utc(y: i32, m: u32, d: u32, h: u32, min: u32) -> TaskTime {
+    TaskTime {
+        date: date(y, m, d),
+        time: Some(time(h, min)),
+        zone: TaskZone::Utc,
+    }
+}
+
+/// The dates shown of a task with overrides are its current occurrence's: an edit of them moves the series by as
+/// much, never writes the occurrence's date into the master.
+#[test]
+fn a_due_edited_on_a_series_with_overrides_moves_the_series() {
+    let raw = weekly_with_done_overrides();
+    let t = parse_task(&raw).unwrap();
+    assert_eq!(t.due, Some(at_utc(2026, 1, 19, 17, 0)));
+
+    // the same value sent back changes nothing of the dates
+    let same = TaskEdit {
+        due: Some(t.due.clone()),
+        dtstart: Some(t.dtstart.clone()),
+        ..TaskEdit::default()
+    };
+    let out = apply_edit(&raw, &same, now()).unwrap();
+    assert!(out.contains("\r\nDUE:20260105T170000Z\r\n"), "{out}");
+    assert_eq!(parse_task(&out).unwrap().due, t.due);
+
+    // an hour later: every occurrence is due an hour later, its start and the occurrences done stay
+    let later = TaskEdit {
+        due: Some(Some(at_utc(2026, 1, 19, 18, 0))),
+        ..TaskEdit::default()
+    };
+    let out = apply_edit(&raw, &later, now()).unwrap();
+    let master: Vec<String> = lines(&out).into_iter().take(12).collect();
+    assert!(
+        master.contains(&"DUE:20260105T180000Z".to_string()),
+        "{out}"
+    );
+    assert!(master.contains(&"DTSTART:20260105T090000Z".to_string()));
+    assert!(out.contains("RECURRENCE-ID:20260105T090000Z\r\n"));
+    assert!(out.contains("RECURRENCE-ID:20260112T090000Z\r\n"));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.status, TaskStatus::NeedsAction);
+    assert_eq!(t.due, Some(at_utc(2026, 1, 19, 18, 0)));
+    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 19, 9, 0)));
+
+    // a day later, start and due (the form's date): the occurrences done move along and stay done
+    let next_day = TaskEdit {
+        due: Some(Some(at_utc(2026, 1, 20, 17, 0))),
+        dtstart: Some(Some(at_utc(2026, 1, 20, 9, 0))),
+        ..TaskEdit::default()
+    };
+    let out = apply_edit(&raw, &next_day, now()).unwrap();
+    assert!(out.contains("RECURRENCE-ID:20260106T090000Z\r\n"), "{out}");
+    assert!(out.contains("RECURRENCE-ID:20260113T090000Z\r\n"));
+    assert!(out.contains("EXDATE:20260210T090000Z,20260217T090000Z\r\n"));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.status, TaskStatus::NeedsAction);
+    assert_eq!(t.dtstart, Some(at_utc(2026, 1, 20, 9, 0)));
+    assert_eq!(t.due, Some(at_utc(2026, 1, 20, 17, 0)));
+}
+
+/// jtx Board: DATE values, a completed override with its own copies of DTSTART and DUE.
+#[test]
+fn jtx_dates_edited_move_the_series_keeping_dates() {
+    let raw = jtx();
+    let day = |d: u32| TaskTime {
+        date: date(2026, 12, d),
+        time: None,
+        zone: TaskZone::Floating,
+    };
+    let edit = TaskEdit {
+        dtstart: Some(Some(day(1))),
+        due: Some(Some(day(2))),
+        ..TaskEdit::default()
+    };
+    let out = apply_edit(&raw, &edit, now()).unwrap();
+    assert!(
+        out.contains("DTSTART;VALUE=DATE:20261130\r\nDUE;VALUE=DATE:20261201\r\n"),
+        "{out}"
+    );
+    assert!(out.contains("RECURRENCE-ID;VALUE=DATE:20261130\r\n"));
+    assert!(out.contains("X-JTX-SOMETHING:keep\r\n"));
+    let t = parse_task(&out).unwrap();
+    assert_eq!(t.status, TaskStatus::NeedsAction);
+    assert_eq!(t.dtstart, Some(day(1)));
+    assert_eq!(t.due, Some(day(2)));
+
+    // a DUE removed is removed from the whole series
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(None),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert_eq!(count(&out, "DUE"), 0);
+    assert_eq!(parse_task(&out).unwrap().due, None);
+}
+
+/// A repeating task without overrides (moved forward when completed) shows the master's dates: written as sent.
+#[test]
+fn a_task_moved_forward_gets_its_dates_as_sent() {
+    let raw = crlf(&[
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VTODO",
+        "UID:fw",
+        "DTSTART:20260105T090000Z",
+        "DUE:20260105T170000Z",
+        "RRULE:FREQ=WEEKLY",
+        "END:VTODO",
+        "END:VCALENDAR",
+    ]);
+    let out = apply_edit(
+        &raw,
+        &TaskEdit {
+            due: Some(Some(at_utc(2026, 1, 7, 18, 0))),
+            ..TaskEdit::default()
+        },
+        now(),
+    )
+    .unwrap();
+    assert!(out.contains("DUE:20260107T180000Z\r\n"), "{out}");
+    assert!(out.contains("DTSTART:20260105T090000Z\r\n"));
+    assert_eq!(
+        parse_task(&out).unwrap().due,
+        Some(at_utc(2026, 1, 7, 18, 0))
+    );
+}
+
 #[test]
 fn thunderbird_overrides_in_utc_match_a_zoned_rule() {
     let raw = crlf(&[

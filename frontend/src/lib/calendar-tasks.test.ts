@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { movedTaskBody, type TaskJson } from './calendar-tasks.ts';
+import { movedTaskBody, taskTime, type TaskJson } from './calendar-tasks.ts';
 
 const task = (due: TaskJson['due'], dtstart: TaskJson['dtstart']): TaskJson => ({
   key: 'acc|/l/t.ics', account_id: 'acc', calendar_href: '/l/', href: '/l/t.ics', summary: 'T', status: 'needs-action',
@@ -26,4 +26,16 @@ test('a DTSTART that would come after the new DUE moves along by as many days', 
   // across the end of daylight saving time: whole days
   const d = task({ date: '2026-11-02', time: null, tz: null }, { date: '2026-10-30', time: null, tz: null });
   expect(movedTaskBody({ task: d, day: '2026-11-02' }, '2026-10-20').dtstart).toEqual({ date: '2026-10-17', time: null, tz: null });
+});
+
+test("a task's time is in the page's language, not the browser's", () => {
+  const t = task({ date: '2026-12-10', time: '17:00', tz: 'Europe/Berlin' }, null);
+  Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true });
+  try {
+    expect(taskTime(t, 'de')).toBe('17:00');
+    expect(taskTime(t, 'en-US')).toMatch(/^05:00\sPM$/);
+  } finally {
+    delete (navigator as { language?: string }).language;
+  }
+  expect(taskTime({ ...t, status: 'completed' }, 'de')).toBe('');
 });

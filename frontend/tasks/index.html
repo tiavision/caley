@@ -233,7 +233,7 @@
                  data-sn-let="{ target: listByKey(writable, newTaskDraft($url.list, writable, today).list), locked: !!listByKey(lists, sel)?.read_only }">
               <!-- quick add into the list shown (a smart list: the first writable list); a read-only list: a note instead -->
               <template data-sn-if="locked">
-                <p class="read-only-note" data-tm-muted data-tm-grow data-tm-icon="lock" data-sn-text="m.tasks_readOnly()"></p>
+                <p class="read-only-note" data-tm-muted data-tm-grow data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.tasks_readOnly()"></span></p>
               </template>
               <template data-sn-if="!locked && !!target">
                 <!-- (no data-sn-when here: in the built page one kept this form's request from going out; the field is
