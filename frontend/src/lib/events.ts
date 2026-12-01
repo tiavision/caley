@@ -304,16 +304,20 @@ export function movedEventBody(chip: MovingChip | null, date: string): Record<st
 
 /**
  * The draft with the start time `start` (HH:MM): an empty end time, or one the form filled in itself (`auto_end`),
- * becomes half an hour later, on the next day when that is past midnight (23:45 to 00:15) and on the start's day
- * otherwise. An end time the user gave stays as it is: one before the start is shown as an error
+ * becomes half an hour later, on the next day when that is past midnight (23:45 to 00:15) of a one-day event. The
+ * days the event spans stay (an end date the user picked); only the day the form added for a filled-in end past
+ * midnight goes again. An end time the user gave stays as it is: one before the start is shown as an error
  * (endsBeforeStart()), never moved to another day unasked.
  */
 export function withStartTime<D extends Pick<EventDraft, 'date' | 'end_date' | 'span_days' | 'start_time' | 'end_time' | 'auto_end'>>(d: D, start: string): D {
   const next = { ...d, start_time: start };
   if (!start || (next.end_time && !next.auto_end)) return next;
+  // the span without the day the form added for its own end past midnight
+  const added = d.auto_end && !!d.end_time && !!d.start_time && d.end_time < d.start_time && d.span_days === 1;
+  const span = added ? 0 : d.span_days;
   next.end_time = halfHourAfter(start);
   next.auto_end = true;
-  next.span_days = next.end_time < start ? 1 : 0;
+  next.span_days = span === 0 && next.end_time < start ? 1 : span;
   next.end_date = shiftIso(next.date, next.span_days);
   return next;
 }
