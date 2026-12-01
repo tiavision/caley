@@ -1065,6 +1065,74 @@ fn a_dragged_occurrence_of_a_series_with_overrides_gets_its_own_due() {
     assert_eq!(t.status, TaskStatus::NeedsAction);
 }
 
+/// One save that changes the repeat rule and a date of a series with overrides: a series change, written into the
+/// master (the series then starts at the occurrence shown), so the task shows the date sent; no override is made.
+#[test]
+fn a_rule_change_with_a_date_edit_goes_to_the_master() {
+    let cases = [
+        (
+            mondays_with_done_overrides(),
+            at_utc(2026, 1, 19, 9, 0),
+            at_utc(2026, 1, 21, 17, 0),
+        ),
+        (
+            thunderbird(),
+            TaskTime {
+                date: date(2026, 4, 6),
+                time: Some(time(9, 0)),
+                zone: TaskZone::Named("Europe/Berlin".into()),
+            },
+            TaskTime {
+                date: date(2026, 4, 8),
+                time: Some(time(10, 0)),
+                zone: TaskZone::Named("Europe/Berlin".into()),
+            },
+        ),
+    ];
+    for (raw, start, due) in cases {
+        let before = count(&raw, "BEGIN:VTODO");
+        assert_eq!(parse_task(&raw).unwrap().dtstart, Some(start.clone()));
+        for (rule, repeats) in [(None, None), (Some("FREQ=MONTHLY"), Some("FREQ=MONTHLY"))] {
+            let out = apply_edit(
+                &raw,
+                &TaskEdit {
+                    rrule: Some(rule.map(String::from)),
+                    due: Some(Some(due.clone())),
+                    ..TaskEdit::default()
+                },
+                now(),
+            )
+            .unwrap();
+            assert_eq!(
+                count(&out, "BEGIN:VTODO"),
+                before,
+                "no override made: {out}"
+            );
+            let t = parse_task(&out).unwrap();
+            assert_eq!(t.due, Some(due.clone()), "{rule:?}: {out}");
+            assert_eq!(t.dtstart, Some(start.clone()), "{rule:?}: {out}");
+            assert_eq!(t.status, TaskStatus::NeedsAction);
+            assert_eq!(t.rrule.as_deref(), repeats);
+            let master = &vtodos(&out)[0];
+            assert!(master.contains(&time_line_for_test("DUE", &due)), "{out}");
+        }
+    }
+}
+
+fn time_line_for_test(name: &str, t: &TaskTime) -> String {
+    match (&t.time, &t.zone) {
+        (Some(h), TaskZone::Named(z)) => format!(
+            "{name};TZID={z}:{}T{}",
+            t.date.format("%Y%m%d"),
+            h.format("%H%M%S")
+        ),
+        (Some(h), TaskZone::Utc) => {
+            format!("{name}:{}T{}Z", t.date.format("%Y%m%d"), h.format("%H%M%S"))
+        }
+        _ => unreachable!(),
+    }
+}
+
 /// jtx Board: a date-only weekly series on Mondays; a time given to the current occurrence is written there, as a
 /// DATE-TIME (the series keeps its DATE values).
 #[test]

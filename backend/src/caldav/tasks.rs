@@ -1481,7 +1481,25 @@ impl<'a> Edit<'a> {
             };
             self.set(ord, "PRIORITY", p.map(|p| format!("PRIORITY:{p}")));
         }
-        if matches!(plan(&s, &self.zones), Plan::Overrides(_)) {
+        let series_plan = plan(&s, &self.zones);
+        let rule_changed = rule
+            .as_ref()
+            .is_some_and(|r| r.as_deref() != s.master.rrule.as_deref().map(str::trim));
+        if matches!(series_plan, Plan::Overrides(_)) && rule_changed {
+            // a new rule is a change of the series: it starts at the occurrence shown, with the dates sent, in the
+            // master (an override for the old rule's occurrence would be no occurrence of the new one)
+            let shown = info(&s, &self.zones, &series_plan);
+            for (name, sent, shown) in [
+                ("DUE", &e.due, shown.due),
+                ("DTSTART", &e.dtstart, shown.dtstart),
+            ] {
+                let value = match sent {
+                    Some(v) => v.clone(),
+                    None => shown,
+                };
+                self.set(ord, name, value.map(|t| time_line(name, &t)));
+            }
+        } else if matches!(series_plan, Plan::Overrides(_)) {
             self.occurrence_dates(e, now)?;
         } else {
             if let Some(t) = &e.due {
