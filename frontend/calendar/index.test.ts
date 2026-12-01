@@ -39,7 +39,7 @@ const grid = (month: string) => ({
 beforeEach(() => configure({ confirm: () => true, urlSchemes: ['geo:'] }));
 afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
-async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
+async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), url?: string) {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
@@ -62,7 +62,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
   };
   const r = await render(page, { ...app,
-    messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream },
+    messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream }, url,
   });
   await r.settle();
   return { ...r, requests, stream, storage };
@@ -365,6 +365,48 @@ test('a removed event closes its detail; server changes reload the week', async 
   await settle();
   expect(detail.open).toBe(false);
   expect(requests.calls.slice(before).some((c) => c.path === '/api/events')).toBe(true);
+});
+
+test('the open event is in the URL: Back closes its detail, a reload opens it again, closing it clears the URL', async () => {
+  const { root, flush, settle, url, history, back } = await show();
+  root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
+  await flush();
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(detail.open).toBe(true);
+  const param = new URL(url()).searchParams.get('event');
+  expect(param).toBe('2026-11-11|acc|/cal/work/|l1|2026-11-11');
+  expect(history()).toHaveLength(2);
+  await back();
+  await settle();
+  expect(detail.open).toBe(false);
+
+  // a reload of that URL: the event's day is asked for and its detail opens
+  const again = await show({}, memoryStorage(), `/calendar/?event=${encodeURIComponent(param!)}`);
+  const reopened = again.root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(again.requests.calls.some((c) => c.path === '/api/events' && /start=2026-11-11&end=2026-11-11&/.test(c.url))).toBe(true);
+  expect(reopened.open).toBe(true);
+  expect(reopened.querySelector('h2')!.textContent).toBe('Lunch');
+  // closed (no entry of this page before it to go back to): the parameter goes, in this entry
+  reopened.close();
+  await again.settle();
+  expect(new URL(again.url()).searchParams.has('event')).toBe(false);
+  expect(again.history()).toHaveLength(1);
+});
+
+test('a reload with the day list and an event in the URL opens both; closing the event keeps the day', async () => {
+  const param = '2026-11-11|acc|/cal/work/|l1|2026-11-11';
+  const { root, settle, url, requests } = await show({}, memoryStorage(), `/calendar/?day=2026-11-11&event=${encodeURIComponent(param)}`);
+  const day = root.querySelector<HTMLDialogElement>('#day-events')!, detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(day.open).toBe(true);
+  expect(detail.open).toBe(true);
+  expect([...day.querySelectorAll('[data-tm-list] button span')].map((s) => s.textContent)).toEqual(['Lunch']);
+  expect(requests.calls.some((c) => c.path === '/api/events' && /start=2026-11-11&end=2026-11-11&/.test(c.url))).toBe(true);
+  // closed by the user (no entry of this page before it): its parameter goes in place, the day list stays
+  detail.close();
+  await settle();
+  expect(day.open).toBe(true);
+  expect(new URL(url()).searchParams.has('event')).toBe(false);
+  expect(new URL(url()).searchParams.get('day')).toBe('2026-11-11');
 });
 
 test('an event from a mail opens its conversation', async () => {

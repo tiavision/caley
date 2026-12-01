@@ -43,5 +43,7 @@ const lazyHelpers = {
 
 export const app = {
   components, layouts: layoutFiles, apis: apis(spec), lazyHelpers,
-  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide') },
+  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide'),
+    // <dialog-shown> only opens and closes a dialog (the event detail kept in the URL), which jsdom does (test-dom.ts)
+    'dialog-shown': scripts['dialog-shown'] },
 };

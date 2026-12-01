@@ -1,6 +1,7 @@
-// Browser work every page shares (imported by src/sinter.config.ts): keyboard shortcuts, the drawer on page swap and the language pickers.
+// Browser work every page shares (imported by src/sinter.config.ts): keyboard shortcuts, dialogs in the history, the drawer on page swap and the language pickers.
 // Components with a script (src/components/*.ts) hold the per-element work: <email-notifier>, <close-after>, …
 import { shortcutMatches, typingTarget } from '../lib/shortcuts.ts';
+import { installDialogHistory } from '../lib/dialog-history.ts';
 
 /**
  * Keyboard shortcuts of visible controls: a keydown that matches a `data-shortcut` (src/lib/shortcuts.ts) clicks
@@ -32,6 +33,9 @@ function shown(el: HTMLElement): boolean {
 }
 
 document.addEventListener('keydown', clickShortcut);
+
+// Back closes an open dialog (src/lib/dialog-history.ts).
+installDialogHistory();
 
 /**
  * Page transitions (src/styles/app.scss): on narrow screens the nav rail is a popover drawer, and a tap on one of
