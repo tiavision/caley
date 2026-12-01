@@ -1,9 +1,9 @@
-<!-- Keeps the <dialog> of id `dialog` open while `open` is true and closed while it is false (dialog-shown.ts), so a
-     page can keep a dialog in the URL (Back closes it, a reload opens it again: the event detail's `event` parameter).
-     A dialog the user closes (Esc, its close button, the backdrop, a handler's closeDialog()) while `open` is still
-     true goes back in the history when the entry before is the page without the dialog (it was opened from there),
-     else it emits `dialog-dismiss` for the page to clear its parameter (a replace: the event is not the user's).
-     Put it outside the dialog (a closed dialog's contents are not rendered). -->
+<!-- Keeps the <dialog> of id `dialog` open while `open` is true and closed while it is false (dialog-shown.ts), for a
+     dialog the page keeps in its URL: Back removes the parameter and closes it, a reload opens it again (the event
+     detail's `?event=`, the calendar's day `?day=`, the contact's `?contact=`). A close by the user goes Back
+     (src/lib/dialog-history.ts), or, when the entry before is not this page without it (a reload) or another dialog
+     takes the entry over, emits `dialog-dismiss`: the page clears its parameter (a replace).
+     Put it outside the dialog (a closed dialog's contents are not rendered), before it. -->
 <template data-sn-props="{ dialog: string; open: boolean }" data-sn-emits="{ 'dialog-dismiss': void }">
   <span hidden></span>
 </template>

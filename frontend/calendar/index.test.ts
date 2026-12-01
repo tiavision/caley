@@ -393,6 +393,22 @@ test('the open event is in the URL: Back closes its detail, a reload opens it ag
   expect(again.history()).toHaveLength(1);
 });
 
+test('a reload with the day list and an event in the URL opens both; closing the event keeps the day', async () => {
+  const param = '2026-11-11|acc|/cal/work/|l1|2026-11-11';
+  const { root, settle, url, requests } = await show({}, memoryStorage(), `/calendar/?day=2026-11-11&event=${encodeURIComponent(param)}`);
+  const day = root.querySelector<HTMLDialogElement>('#day-events')!, detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(day.open).toBe(true);
+  expect(detail.open).toBe(true);
+  expect([...day.querySelectorAll('[data-tm-list] button span')].map((s) => s.textContent)).toEqual(['Lunch']);
+  expect(requests.calls.some((c) => c.path === '/api/events' && /start=2026-11-11&end=2026-11-11&/.test(c.url))).toBe(true);
+  // closed by the user (no entry of this page before it): its parameter goes in place, the day list stays
+  detail.close();
+  await settle();
+  expect(day.open).toBe(true);
+  expect(new URL(url()).searchParams.has('event')).toBe(false);
+  expect(new URL(url()).searchParams.get('day')).toBe('2026-11-11');
+});
+
 test('an event from a mail opens its conversation', async () => {
   const email = { account_id: 'm', mailbox: 'INBOX', uid: 7, from: 'Ada <ada@example.com>', subject: 'Invite', sent_at: 1 };
   const msg = (uid: number, message_id: string, parent: string | null, from: string) =>

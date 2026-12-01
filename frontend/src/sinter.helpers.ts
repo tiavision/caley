@@ -31,6 +31,7 @@ export {
   filterContacts,
   groupByLetter,
   contactKey,
+  contactParam,
   addressbookName,
   contactInitial,
   contactSeed,

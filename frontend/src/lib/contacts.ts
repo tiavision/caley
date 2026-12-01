@@ -51,6 +51,11 @@ export function groupByLetter(contacts: readonly ContactJson[]): { letter: strin
 }
 
 /** Row key of a contact in a list. */
+/** The contacts page's URL parameter `contact` for an open contact (its detail dialog). */
+export function contactParam(c: ContactId): string {
+  return `${c.account_id}|${c.addressbook_href}|${c.uid}`;
+}
+
 export function contactKey(c: ContactJson): string {
   return `${c.account_id}\n${c.addressbook_href}\n${c.uid}`;
 }
