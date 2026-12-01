@@ -32,7 +32,7 @@ export default defineConfig({
     // Only existing paths: temper stops the build on a missing one (components and layouts are under src/).
     // `inspect`: the dev server also audits the rendered page (overflow, contrast, clipped text, opened dialogs) and
     // prints findings in its terminal; agents check the build with `npm run inspect` instead.
-    temper({ paths: ['src', 'index.html', 'calendar', 'contacts', 'mail', 'search', 'settings', 'node_modules/@tiavision/sinter-alloy/sinter/components'].map((p) => resolve(root, p)).filter(existsSync), icons: { lucide: true }, prune: true, inspect: true }),
+    temper({ paths: ['src', 'index.html', 'calendar', 'tasks', 'contacts', 'mail', 'search', 'settings', 'node_modules/@tiavision/sinter-alloy/sinter/components'].map((p) => resolve(root, p)).filter(existsSync), icons: { lucide: true }, prune: true, inspect: true }),
   ],
   // one sinter and one temper for the app and its libraries (sinter-alloy's components find the page's app through
   // sinter's instance())
@@ -47,6 +47,7 @@ export default defineConfig({
       input: {
         index: resolve(root, 'index.html'),
         calendar: resolve(root, 'calendar/index.html'),
+        tasks: resolve(root, 'tasks/index.html'),
         settings: resolve(root, 'settings/index.html'),
         search: resolve(root, 'search/index.html'),
         contacts: resolve(root, 'contacts/index.html'),

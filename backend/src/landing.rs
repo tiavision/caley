@@ -21,6 +21,7 @@ const FALLBACK: &str = "/calendar/";
 /// The app's pages (each answers at its directory URL).
 const PAGES: &[&str] = &[
     "/calendar/",
+    "/tasks/",
     "/mail/",
     "/contacts/",
     "/search/",
@@ -165,6 +166,7 @@ mod tests {
     #[test]
     fn only_pages_are_remembered() {
         assert!(is_landing_page("/contacts/"));
+        assert!(is_landing_page("/tasks/"));
         assert!(is_landing_page("/de/contacts/"));
         assert!(!is_landing_page("/de/mail/view/"));
         assert!(!is_landing_page("/mail/view/"));

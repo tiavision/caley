@@ -32,6 +32,7 @@ export function apis<T>(openapi: T) {
         'GET /calendar/event-emails': { key: 'account_id,mailbox,uid' },
         'GET /calendars': { key: 'account_id,href' },
         'GET /pgp/keys': { key: 'fingerprint' },
+        'GET /tasks': { key: 'key' },
       },
     },
     // the demo's sign-in (DEMO_MODE only), outside /api (backend/src/local_auth.rs)

@@ -62,6 +62,9 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         for resource in ["thread", "threadEvents"] {
             embed = embed.skip(format!("{dir}mail/index.html:{resource}"));
         }
+        // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
+        // helper), which only the browser knows.
+        embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));
     }
     Ok(Some(embed.build()?))
 }

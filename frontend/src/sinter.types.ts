@@ -69,3 +69,6 @@ export interface EventRemovedEvent {
   uid: string;
   calendar_href: string;
 }
+
+// Tasks page (tasks/index.html, src/components/task-*.html).
+export type { Task, TaskDraft, ListDraft } from './lib/tasks.ts';

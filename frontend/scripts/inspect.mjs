@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const base = (process.env.INSPECT_BASE ?? 'http://localhost:3000').replace(/\/$/, '');
-const APP_PAGES = ['/calendar/', '/contacts/', '/search/', '/settings/', '/mail/'];
+const APP_PAGES = ['/calendar/', '/tasks/', '/contacts/', '/search/', '/settings/', '/mail/'];
 
 const args = process.argv.slice(2);
 // temper-inspect's options that take a value (`--sheet /tmp/x`); the others (`--no-overlays`) are switches.
