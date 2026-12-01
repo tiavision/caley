@@ -226,7 +226,7 @@ pub fn generate_ical_event(
     end_time: Option<&str>,
     tz: &str,
     is_all_day: bool,
-    recurrence_id: Option<(&str, &str)>,
+    recurrence_id: Option<(&str, &StartForm)>,
     recurrence: Option<&RecurrenceInfo>,
     alarms: &[Alarm],
     attendees: &[Attendee],
@@ -264,35 +264,9 @@ pub fn generate_ical_event(
         }
     }
 
-    if let Some((rid_date, rid_tz)) = recurrence_id {
-        let is_date = rid_date.len() <= 10;
-        // Keep only the local part: a trailing `Z`/`±HH:MM` offset must not
-        // leak into the compacted RECURRENCE-ID value.
-        let rid_local = rid_date.get(..19).unwrap_or(rid_date);
-        let rid_ical = if is_date {
-            rid_date.replace('-', "")
-        } else if rid_tz.is_empty() || rid_tz == "UTC" {
-            format!("{}Z", rid_local.replace('-', "").replace(':', ""))
-        } else {
-            rid_local.replace('-', "").replace(':', "")
-        };
-        if is_date && is_all_day {
-            ical.push_str(&format!("RECURRENCE-ID;VALUE=DATE:{}\r\n", rid_ical));
-        } else if is_date {
-            // Timed override of an all-day master: use midnight to keep same type as DTSTART
-            if rid_tz.is_empty() || rid_tz == "UTC" {
-                ical.push_str(&format!("RECURRENCE-ID:{}T000000Z\r\n", rid_ical));
-            } else {
-                ical.push_str(&format!(
-                    "RECURRENCE-ID;TZID={}:{}T000000\r\n",
-                    rid_tz, rid_ical
-                ));
-            }
-        } else if rid_tz.is_empty() || rid_tz == "UTC" {
-            ical.push_str(&format!("RECURRENCE-ID:{}\r\n", rid_ical));
-        } else {
-            ical.push_str(&format!("RECURRENCE-ID;TZID={}:{}\r\n", rid_tz, rid_ical));
-        }
+    if let Some((rid, form)) = recurrence_id {
+        ical.push_str(&form.property("RECURRENCE-ID", rid));
+        ical.push_str("\r\n");
     }
 
     ical.push_str(&format!("SUMMARY:{}\r\n", escape_ical_text(summary)));
@@ -542,32 +516,140 @@ pub fn add_recurrence_override(
     result.replace('\n', "\r\n")
 }
 
+/// How a series' master VEVENT writes its DTSTART. An EXDATE or a RECURRENCE-ID names an occurrence
+/// in that same form (RFC 5545 3.8.4.4, 3.8.5.1): dates for an all-day series, its TZID for a zoned
+/// one, `Z` for a UTC one, and no zone for a floating one. Another form names another instant (06:30
+/// floating is not 06:30 UTC), which other clients and servers do not match to the occurrence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartForm {
+    Date,
+    Utc,
+    Zoned(String),
+    Floating,
+}
+
+impl StartForm {
+    /// The form the client's values say, for an object without a master (only overrides):
+    /// a date, else `tz` (`""`/`UTC`, or a `Z` value: UTC).
+    pub fn from_client(occurrence: &str, tz: &str) -> Self {
+        if !occurrence.contains('T') {
+            StartForm::Date
+        } else if occurrence.ends_with('Z') || tz.is_empty() || tz == "UTC" {
+            StartForm::Utc
+        } else {
+            StartForm::Zoned(tz.to_string())
+        }
+    }
+
+    /// The property `name` naming the occurrence that starts at `occurrence` (`YYYY-MM-DD` or
+    /// `YYYY-MM-DDTHH:MM:SS`, any `Z`/offset after it ignored: the wall clock in the series' zone,
+    /// as `GET /api/events` gives it), e.g. `EXDATE;TZID=Europe/Berlin:20261203T100000`.
+    pub fn property(&self, name: &str, occurrence: &str) -> String {
+        let (date_part, time_part) = occurrence.split_once('T').unwrap_or((occurrence, ""));
+        let date: String = date_part
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(8)
+            .collect();
+        let time: String = time_part
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == ':')
+            .filter(char::is_ascii_digit)
+            .chain(std::iter::repeat('0'))
+            .take(6)
+            .collect();
+        match self {
+            StartForm::Date => format!("{name};VALUE=DATE:{date}"),
+            StartForm::Utc => format!("{name}:{date}T{time}Z"),
+            StartForm::Floating => format!("{name}:{date}T{time}"),
+            StartForm::Zoned(tz) => {
+                let tz = if tz.contains([':', ';', ',']) {
+                    format!("\"{}\"", tz.replace('"', ""))
+                } else {
+                    tz.clone()
+                };
+                format!("{name};TZID={tz}:{date}T{time}")
+            }
+        }
+    }
+}
+
+/// The DTSTART form of the series' master (its VEVENT without RECURRENCE-ID); `None` without one.
+pub fn master_start_form(ical: &str) -> Option<StartForm> {
+    let text = unfold_lines(ical);
+    let mut in_event = false;
+    let mut is_override = false;
+    let mut dtstart: Option<&str> = None;
+    for line in text.lines() {
+        let line = line.trim_end();
+        if line == "BEGIN:VEVENT" {
+            (in_event, is_override, dtstart) = (true, false, None);
+        } else if line == "END:VEVENT" {
+            if in_event
+                && !is_override
+                && let Some(d) = dtstart
+            {
+                return Some(parse_start_form(d));
+            }
+            in_event = false;
+        } else if in_event {
+            let upper = line.get(..14).unwrap_or(line).to_ascii_uppercase();
+            if upper.starts_with("RECURRENCE-ID:") || upper.starts_with("RECURRENCE-ID;") {
+                is_override = true;
+            } else if dtstart.is_none()
+                && (upper.starts_with("DTSTART:") || upper.starts_with("DTSTART;"))
+            {
+                dtstart = Some(line);
+            }
+        }
+    }
+    None
+}
+
+/// The form of a DTSTART line (`DTSTART;TZID="X":20261201T100000`).
+fn parse_start_form(line: &str) -> StartForm {
+    // the value starts at the first ':' outside a quoted parameter value
+    let mut quoted = false;
+    let split = line
+        .char_indices()
+        .find(|&(_, c)| {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            c == ':' && !quoted
+        })
+        .map_or(line.len(), |(i, _)| i);
+    let (head, value) = (&line[..split], line.get(split + 1..).unwrap_or("").trim());
+    let mut tzid = None;
+    let mut is_date = !value.contains('T');
+    for param in head.split(';').skip(1) {
+        let Some((k, v)) = param.split_once('=') else {
+            continue;
+        };
+        if k.eq_ignore_ascii_case("VALUE") && v.eq_ignore_ascii_case("DATE") {
+            is_date = true;
+        } else if k.eq_ignore_ascii_case("TZID") {
+            tzid = Some(v.trim_matches('"').to_string());
+        }
+    }
+    if is_date {
+        StartForm::Date
+    } else if value.ends_with('Z') || value.ends_with('z') {
+        StartForm::Utc
+    } else if let Some(tz) = tzid.filter(|t| !t.is_empty()) {
+        StartForm::Zoned(tz)
+    } else {
+        StartForm::Floating
+    }
+}
+
 /// Add EXDATE for one occurrence to the master VEVENT and drop any existing
 /// override VEVENT for the same date.
 pub fn add_exdate(ical_data: &str, occurrence_dtstart: &str, tz: &str) -> String {
     let ical = ical_data.replace("\r\n", "\n");
-    let is_all_day = !occurrence_dtstart.contains('T');
-
-    let exdate_line = if is_all_day {
-        let date_compact = occurrence_dtstart.replace('-', "");
-        format!("EXDATE;VALUE=DATE:{}", date_compact)
-    } else {
-        let parts: Vec<&str> = occurrence_dtstart.splitn(2, 'T').collect();
-        let date_compact = parts[0].replace('-', "");
-        let time_str = parts.get(1).copied().unwrap_or("000000Z");
-        // "09:00:00-05:00" → "090000": drop separators and stop before any
-        // trailing offset digits.
-        let time_compact: String = time_str
-            .chars()
-            .filter(|c| c.is_ascii_digit())
-            .take(6)
-            .collect();
-        if occurrence_dtstart.ends_with('Z') || tz.is_empty() || tz == "UTC" {
-            format!("EXDATE:{}T{}Z", date_compact, time_compact)
-        } else {
-            format!("EXDATE;TZID={}:{}T{}", tz, date_compact, time_compact)
-        }
-    };
+    let form =
+        master_start_form(&ical).unwrap_or_else(|| StartForm::from_client(occurrence_dtstart, tz));
+    let exdate_line = form.property("EXDATE", occurrence_dtstart);
 
     let rid_date: String = occurrence_dtstart
         .replace('-', "")
@@ -801,7 +883,7 @@ fn rebuild_vevent(
     tz: &str,
     is_all_day: bool,
     new_sequence: u32,
-    target_recurrence_id: Option<(&str, &str)>,
+    target_recurrence_id: Option<(&str, &StartForm)>,
     recurrence: Option<&RecurrenceInfo>,
     alarms: &[Alarm],
     attendees: &[Attendee],
@@ -883,34 +965,9 @@ fn rebuild_vevent(
         }
     }
 
-    if let Some((rid_date, rid_tz)) = target_recurrence_id {
-        let is_date = rid_date.len() <= 10;
-        // Keep only the local part: a trailing `Z`/`±HH:MM` offset must not
-        // leak into the compacted RECURRENCE-ID value.
-        let rid_local = rid_date.get(..19).unwrap_or(rid_date);
-        let rid_ical = if is_date {
-            rid_date.replace('-', "")
-        } else if rid_tz.is_empty() || rid_tz == "UTC" {
-            format!("{}Z", rid_local.replace('-', "").replace(':', ""))
-        } else {
-            rid_local.replace('-', "").replace(':', "")
-        };
-        if is_date && is_all_day {
-            out.push_str(&format!("RECURRENCE-ID;VALUE=DATE:{}\n", rid_ical));
-        } else if is_date {
-            if rid_tz.is_empty() || rid_tz == "UTC" {
-                out.push_str(&format!("RECURRENCE-ID:{}T000000Z\n", rid_ical));
-            } else {
-                out.push_str(&format!(
-                    "RECURRENCE-ID;TZID={}:{}T000000\n",
-                    rid_tz, rid_ical
-                ));
-            }
-        } else if rid_tz.is_empty() || rid_tz == "UTC" {
-            out.push_str(&format!("RECURRENCE-ID:{}\n", rid_ical));
-        } else {
-            out.push_str(&format!("RECURRENCE-ID;TZID={}:{}\n", rid_tz, rid_ical));
-        }
+    if let Some((rid, form)) = target_recurrence_id {
+        out.push_str(&form.property("RECURRENCE-ID", rid));
+        out.push('\n');
     }
 
     out.push_str(&format!("SUMMARY:{}\n", escape_ical_text(summary)));
@@ -1004,7 +1061,7 @@ pub fn update_vcalendar_event(
     end_time: Option<&str>,
     tz: &str,
     is_all_day: bool,
-    target_recurrence_id: Option<(&str, &str)>,
+    target_recurrence_id: Option<(&str, &StartForm)>,
     recurrence: Option<&RecurrenceInfo>,
     alarms: &[Alarm],
     attendees: &[Attendee],
@@ -1318,5 +1375,113 @@ mod bounds_tests {
             night,
             ("20261201T220000Z".into(), "20261202T020000Z".into())
         );
+    }
+}
+
+/// Naming one occurrence of a series: EXDATE (deleting it) and RECURRENCE-ID (editing it).
+#[cfg(test)]
+mod occurrence_tests {
+    use super::*;
+
+    fn series(dtstart: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:u\r\n{dtstart}\r\n\
+             RRULE:FREQ=DAILY\r\nSUMMARY:S\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    }
+
+    fn exdates(ical: &str) -> Vec<&str> {
+        ical.lines().filter(|l| l.starts_with("EXDATE")).collect()
+    }
+
+    #[test]
+    fn an_exdate_takes_the_form_of_the_series_start() {
+        // floating: the client sends no zone (the server's default is UTC), the EXDATE stays floating
+        let ical = add_exdate(
+            &series("DTSTART:20261202T063000"),
+            "2026-12-04T06:30:00",
+            "UTC",
+        );
+        assert_eq!(exdates(&ical), ["EXDATE:20261204T063000"]);
+        let ical = add_exdate(
+            &series("DTSTART;TZID=Europe/Berlin:20261201T100000"),
+            "2026-12-03T10:00:00+01:00",
+            "Europe/Berlin",
+        );
+        assert_eq!(
+            exdates(&ical),
+            ["EXDATE;TZID=Europe/Berlin:20261203T100000"]
+        );
+        // the master's TZID, not the zone the client names
+        let ical = add_exdate(
+            &series("DTSTART;TZID=\"W. Europe Standard Time\":20261201T100000"),
+            "2026-12-03T10:00:00+01:00",
+            "Europe/Berlin",
+        );
+        assert_eq!(
+            exdates(&ical),
+            ["EXDATE;TZID=W. Europe Standard Time:20261203T100000"]
+        );
+        let ical = add_exdate(
+            &series("DTSTART:20261201T100000Z"),
+            "2026-12-03T10:00:00Z",
+            "UTC",
+        );
+        assert_eq!(exdates(&ical), ["EXDATE:20261203T100000Z"]);
+        let ical = add_exdate(&series("DTSTART;VALUE=DATE:20261201"), "2026-12-03", "");
+        assert_eq!(exdates(&ical), ["EXDATE;VALUE=DATE:20261203"]);
+    }
+
+    fn starts(ical: &str) -> Vec<(String, String)> {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        crate::caldav::CalDavClient::events_from_raw_ical(ical, day(1), day(10))
+            .into_iter()
+            .map(|e| (e.summary, e.dtstart))
+            .collect()
+    }
+
+    #[test]
+    fn an_override_of_a_floating_series_replaces_its_occurrence() {
+        let master = series("DTSTART:20261208T063000");
+        let form = master_start_form(&master).unwrap();
+        assert_eq!(form, StartForm::Floating);
+        // saved in the browser's zone, it is still named in floating time
+        let override_ical = generate_ical_event(
+            "u",
+            "Moved",
+            "",
+            "",
+            "2026-12-09",
+            None,
+            Some("08:00"),
+            Some("09:00"),
+            "Europe/Berlin",
+            false,
+            Some(("2026-12-09T06:30:00", &form)),
+            None,
+            &[],
+            &[],
+        );
+        assert!(
+            override_ical.contains("\r\nRECURRENCE-ID:20261209T063000\r\n"),
+            "{override_ical}"
+        );
+        let vevent = extract_vevent_block(&override_ical);
+        let ical = add_recurrence_override(&master, &vevent, "2026-12-09T06:30:00");
+        let got = starts(&ical);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0], ("S".into(), "2026-12-08T06:30:00".into()));
+        assert_eq!(got[1].0, "Moved");
+        assert_eq!(got[2], ("S".into(), "2026-12-10T06:30:00".into()));
+        // deleting that occurrence drops the override and names it floating
+        let ical = add_exdate(&ical, "2026-12-09T06:30:00", "");
+        assert_eq!(exdates(&ical), ["EXDATE:20261209T063000"]);
+        assert_eq!(starts(&ical).len(), 2);
+    }
+
+    fn extract_vevent_block(ical: &str) -> String {
+        let start = ical.find("BEGIN:VEVENT").unwrap();
+        let end = ical.find("END:VEVENT").unwrap() + "END:VEVENT".len();
+        ical[start..end].to_string()
     }
 }
