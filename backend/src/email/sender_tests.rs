@@ -144,7 +144,7 @@ fn pass(domain: &str) -> Option<(AuthResult, Option<String>)> {
 
 #[test]
 fn parses_what_servers_write() {
-    let gmail = parse_ar(&ar_fields(&message(GMAIL, "a@example.com")).unwrap()[0]).unwrap();
+    let gmail = parse_ar(&ar_fields(&message(GMAIL, "a@example.com")).unwrap()[0].1).unwrap();
     assert_eq!(gmail.authserv_id, "mx.google.com");
     let methods: Vec<(&str, &str)> = gmail
         .results
@@ -160,7 +160,7 @@ fn parses_what_servers_write() {
 
     let postfix = ar_fields(&message(POSTFIX, "a@example.com")).unwrap();
     assert_eq!(postfix.len(), 3);
-    let dkim = parse_ar(&postfix[1]).unwrap();
+    let dkim = parse_ar(&postfix[1].1).unwrap();
     assert_eq!(dkim.results[0].prop("header.b"), Some("abcd1234"));
     assert_eq!(dkim.results[1].method, "dkim-atps");
 
@@ -278,6 +278,22 @@ fn forged_fields_never_win() {
         Authentication-Results: mail.home.example; dkim=pass header.d=example.com; dmarc=pass header.from=example.com\r\n";
     assert_eq!(
         verdict(forged_below, &ids, "bob@example.com"),
+        Some((AuthResult::Fail, None))
+    );
+    // the server's field reports no DMARC: a DMARC pass the sender wrote below (with our id) does not count
+    let forged_method = "Authentication-Results: mail.home.example; spf=pass smtp.mailfrom=evil.example\r\n\
+        Received: from mx.evil.example\r\n\
+        Authentication-Results: mail.home.example; dmarc=pass header.from=bank.example\r\n\
+        Authentication-Results: mail.home.example; dkim=pass header.d=bank.example\r\n";
+    assert_eq!(
+        verdict(forged_method, &ids, "ceo@bank.example"),
+        Some((AuthResult::Unproven, None))
+    );
+    // a failure in another field of the server's hop (one milter each) counts
+    let fail_below = "Authentication-Results: mail.home.example; spf=pass smtp.mailfrom=evil.example\r\n\
+        Authentication-Results: mail.home.example; dmarc=fail header.from=bank.example\r\n";
+    assert_eq!(
+        verdict(fail_below, &ids, "ceo@bank.example"),
         Some((AuthResult::Fail, None))
     );
     // only a field of another id
@@ -525,6 +541,15 @@ mod endpoint {
         )
         .await;
         put(&state, "INBOX", 4, "From: dan@draft.example\r\n").await;
+        // a mail "from" the user in the inbox (its sender wrote that From) makes its recipient no one written to
+        put(
+            &state,
+            "INBOX",
+            12,
+            "From: me@home.example\r\nTo: ceo@acrne.example\r\n",
+        )
+        .await;
+        put(&state, "INBOX", 13, "From: ceo@acrne.example\r\n").await;
         // received before
         put(
             &state,
@@ -577,6 +602,7 @@ mod endpoint {
         assert_eq!(known(sender(&state, "INBOX", 2).await), "contact");
         assert_eq!(known(sender(&state, "INBOX", 3).await), "written");
         assert_eq!(known(sender(&state, "INBOX", 4).await), "new");
+        assert_eq!(known(sender(&state, "INBOX", 13).await), "new");
         assert_eq!(known(sender(&state, "INBOX", 5).await), "received");
         assert_eq!(known(sender(&state, "INBOX", 6).await), "new");
         assert_eq!(known(sender(&state, "INBOX", 10).await), "received");
