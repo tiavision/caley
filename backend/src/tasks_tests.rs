@@ -914,3 +914,58 @@ async fn a_task_changed_twice_is_a_conflict() {
     // the list is cached as LIST, not under the server's URL
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
+
+/// A time sent back in the viewer's zone (a task dragged to another day) keeps the task's own TZID.
+#[test]
+fn sent_times_keep_the_stored_zone() {
+    let raw = vtodo(
+        "z",
+        &[
+            "DUE;TZID=America/New_York:20261201T100000",
+            "DTSTART:20261130",
+        ],
+    );
+    let berlin: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let sent = |date: &str, time: Option<&str>, zone: TaskZone| TaskTime {
+        date: NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap(),
+        time: time.map(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").unwrap()),
+        zone,
+    };
+    let edit = TaskEdit {
+        // 10:00 New York is 16:00 Berlin; a day later
+        due: Some(Some(sent(
+            "2026-12-02",
+            Some("16:00"),
+            TaskZone::Named("Europe/Berlin".into()),
+        ))),
+        // a DATE start stays a DATE
+        dtstart: Some(Some(sent("2026-12-01", None, TaskZone::Floating))),
+        ..TaskEdit::default()
+    };
+    let kept = in_stored_zones(&edit, &raw, berlin);
+    assert_eq!(
+        kept.due,
+        Some(Some(sent(
+            "2026-12-02",
+            Some("10:00"),
+            TaskZone::Named("America/New_York".into())
+        )))
+    );
+    assert_eq!(kept.dtstart, edit.dtstart);
+    let written = apply_edit(&raw, &kept, Utc::now()).unwrap();
+    assert!(
+        written.contains("DUE;TZID=America/New_York:20261202T100000"),
+        "{written}"
+    );
+
+    // a time in another zone than the viewer's is the caller's choice: written as sent
+    let other = TaskEdit {
+        due: Some(Some(sent(
+            "2026-12-02",
+            Some("09:00"),
+            TaskZone::Named("Asia/Tokyo".into()),
+        ))),
+        ..TaskEdit::default()
+    };
+    assert_eq!(in_stored_zones(&other, &raw, berlin).due, other.due);
+}

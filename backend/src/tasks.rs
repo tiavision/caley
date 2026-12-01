@@ -195,6 +195,49 @@ fn time_json(t: &TaskTime, tz: chrono_tz::Tz) -> TaskTimeJson {
     }
 }
 
+/// The edit with each sent date-time in the zone the stored value has: times are answered in the viewer's zone
+/// (`time_json`), so a time sent back (a task dragged to another day) would otherwise replace a task's own TZID
+/// with the viewer's. A sent time in the viewer's zone (or UTC) is turned into the same instant in the stored
+/// value's zone (UTC or a named zone); DATE values, floating times, and values with no stored date-time stay as sent.
+fn in_stored_zones(edit: &TaskEdit, raw: &str, viewer: chrono_tz::Tz) -> TaskEdit {
+    let Some(stored) = crate::caldav::tasks::parse_task(raw) else {
+        return edit.clone();
+    };
+    let keep =
+        |sent: &Option<Option<TaskTime>>, old: &Option<TaskTime>| -> Option<Option<TaskTime>> {
+            let (Some(Some(new)), Some(old)) = (sent, old) else {
+                return sent.clone();
+            };
+            let sent_in_viewer = match &new.zone {
+                TaskZone::Utc => true,
+                TaskZone::Named(name) => name == viewer.name(),
+                TaskZone::Floating => false,
+            };
+            if new.time.is_none() || old.time.is_none() || !sent_in_viewer || old.zone == new.zone {
+                return sent.clone();
+            }
+            let instant = new.to_utc(viewer);
+            let moved = match &old.zone {
+                TaskZone::Utc => instant.naive_utc(),
+                TaskZone::Named(name) => match name.parse::<chrono_tz::Tz>() {
+                    Ok(tz) => instant.with_timezone(&tz).naive_local(),
+                    Err(_) => return sent.clone(),
+                },
+                TaskZone::Floating => return sent.clone(),
+            };
+            Some(Some(TaskTime {
+                date: moved.date(),
+                time: Some(moved.time()),
+                zone: old.zone.clone(),
+            }))
+        };
+    TaskEdit {
+        due: keep(&edit.due, &stored.due),
+        dtstart: keep(&edit.dtstart, &stored.dtstart),
+        ..edit.clone()
+    }
+}
+
 /// A time as sent: 400 text for one that cannot be read.
 fn parse_time_json(t: &TaskTimeJson) -> Result<TaskTime, String> {
     let date = NaiveDate::parse_from_str(&t.date, "%Y-%m-%d")
@@ -1033,7 +1076,7 @@ pub async fn save_task(
         Ok(None) => return not_found("no such task"),
         Err(e) => return database_error(e),
     };
-    let build = |raw: &str| apply_edit(raw, &edit, now);
+    let build = |raw: &str| apply_edit(raw, &in_stored_zones(&edit, raw, viewer.tz), now);
     match body
         .calendar_href
         .as_deref()
