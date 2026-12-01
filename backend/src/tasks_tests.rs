@@ -301,6 +301,37 @@ async fn a_collection_without_tasks_stores_none() {
 
 // ── lists ─────────────────────────────────────────────────────────────────────
 
+/// A list without a manual order (no X-APPLE-SORT-ORDER, as other apps leave it): tasks without a date are
+/// in the order they were made in, not by title, so tasks added one after another stay in that order.
+#[tokio::test]
+async fn a_list_without_sort_orders_keeps_the_order_tasks_were_made_in() {
+    let (state, account) = demo_state().await;
+    for (uid, summary, created) in [
+        ("w", "Write report", "20261201T191633Z"),
+        ("c", "Call the bank", "20261201T191634Z"),
+        ("p", "Plan trip", "20261201T191635Z"),
+    ] {
+        put(
+            &state,
+            &account,
+            uid,
+            &[&format!("SUMMARY:{summary}"), &format!("CREATED:{created}")],
+        )
+        .await;
+    }
+    put(
+        &state,
+        &account,
+        "dated",
+        &["SUMMARY:Dated", "DUE;VALUE=DATE:20261205"],
+    )
+    .await;
+    assert_eq!(
+        summaries(&list(&state, None, Some(format!("{account}|{LIST}"))).await),
+        ["Dated", "Write report", "Call the bank", "Plan trip"]
+    );
+}
+
 #[tokio::test]
 async fn smart_lists() {
     let (state, account) = demo_state().await;

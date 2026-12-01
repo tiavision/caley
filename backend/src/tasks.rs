@@ -469,7 +469,8 @@ pub(crate) struct TasksQuery {
     tz: Option<chrono_tz::Tz>,
 }
 
-/// Open tasks: by date (instant; none last), then priority (high first, none last), then summary.
+/// Open tasks: by date (instant; none last), then priority (high first, none last), then the order they were
+/// made in (CREATED: tasks added one after another stay in that order), then summary.
 fn by_date(a: &TaskRow, b: &TaskRow, tz: chrono_tz::Tz) -> std::cmp::Ordering {
     let instant = |r: &TaskRow| r.due().or_else(|| r.dtstart()).map(|t| t.to_utc(tz));
     let prio = |r: &TaskRow| if r.priority <= 0 { 10 } else { r.priority };
@@ -480,6 +481,7 @@ fn by_date(a: &TaskRow, b: &TaskRow, tz: chrono_tz::Tz) -> std::cmp::Ordering {
         (None, None) => std::cmp::Ordering::Equal,
     }
     .then_with(|| prio(a).cmp(&prio(b)))
+    .then_with(|| a.created_utc.cmp(&b.created_utc))
     .then_with(|| a.summary.cmp(&b.summary))
 }
 
@@ -492,7 +494,6 @@ fn by_sort_order(a: &TaskRow, b: &TaskRow, tz: chrono_tz::Tz) -> std::cmp::Order
         (None, None) => std::cmp::Ordering::Equal,
     }
     .then_with(|| by_date(a, b, tz))
-    .then_with(|| a.created_utc.cmp(&b.created_utc))
 }
 
 /// The latest completed first (cancelled ones, without a completion, last).
