@@ -227,7 +227,7 @@ Vite builds one HTML entry per page, each a sinter page (markup in the HTML file
 
 Calendar:
 
-- Month/week-style calendar UI, active-calendar filtering, event create/edit/delete, events of several days (the form's start and end date, `end_date` of `POST /api/event`: an all-day event's last day, the day a timed one ends; an event is in each day's list of `GET /api/events` it covers, with its `start_date`/`end_date` in the viewer's zone, chips labelled "from 14:00" / "Day 2 of 3" / "until 12:00"; a recurring occurrence that began before the range shown is in it too), recurring event override support (an occurrence is named by its `recurrence_id`, the RECURRENCE-ID, also once moved), events dragged to another day, ICS import/preview (also a file dropped on the calendar), location map fallback.
+- Month/week-style calendar UI, active-calendar filtering, event create/edit/delete, events of several days (the form's start and end date, `end_date` of `POST /api/event`: an all-day event's last day, the day a timed one ends; an event is in each day's list of `GET /api/events` it covers, with its `start_date`/`end_date` in the viewer's zone, chips labelled "from 14:00" / "Day 2 of 3" / "until 12:00"; a recurring occurrence that began before the range shown is in it too), recurring event override support (an occurrence is named by its `recurrence_id`, the RECURRENCE-ID, also once moved), deleting from the event's detail (`<event-detail>`'s `deletable`, calendar and search: a recurring event asks for this occurrence or the whole series), events dragged to another day, ICS import/preview (also a file dropped on the calendar), location map fallback.
 
 Contacts:
 

@@ -280,7 +280,7 @@
             <template data-sn-if="draft.mode === 'edit'">
               <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                       data-sn-delete="/event?account_id={draft.cal.split('\0')[0]}&uid={draft.uid}&calendar_href={draft.cal.split('\0')[1]}&scope={draft.scope === 'this_instance' && draft.original_dtstart ? 'this_instance' : null}&original_dtstart={draft.scope === 'this_instance' && draft.original_dtstart ? draft.original_dtstart : null}&tz={draft.scope === 'this_instance' && draft.original_dtstart ? draft.original_tz : null}"
-                      data-sn-confirm="m.event_deleteConfirm()"
+                      data-sn-confirm="draft.scope === 'this_instance' && draft.original_dtstart ? m.event_deleteInstanceConfirm() : draft.rec.freq ? m.event_deleteSeriesConfirm() : m.event_deleteConfirm()"
                       data-sn-then="closeDialog('event-form'); emit('event-deleted', draft)"
                       data-sn-catch="eventError = $error.detail ?? m.event_error()"
                       data-sn-text="m.event_delete()"></button>

@@ -324,7 +324,7 @@
 
         <event-reminders data-sn-with="{ days: weekDays }"></event-reminders>
 
-        <event-detail data-sn-with="{ event: detail, threads: true }"
+        <event-detail data-sn-with="{ event: detail, threads: true, deletable: true }"
                       data-sn-on-event-threads="threadRef = threadOfEmail($event.detail.email, $event.detail.event); openDialog('thread-dialog')"></event-detail>
         <thread-dialog data-sn-with="{ nodes: threadNodes, eventGroups: threadEventGroups, current: threadRef, links: true,
                                        loading: $meta.threadNodes.loading || $meta.threadEventGroups.loading }"

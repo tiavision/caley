@@ -406,3 +406,51 @@ test('a view saved by the old page (its whole <html> state, under calendar-view)
   expect(root.querySelector<HTMLInputElement>('input[name=cal-view]:checked')!.value).toBe('week');
   expect(root.querySelectorAll('.month-cell')).toHaveLength(0);
 });
+
+test('the detail deletes an event; a recurring one asks: this occurrence or the whole series', async () => {
+  const gym = event('g1', 'Gym', '2026-11-11T06:30:00', {
+    is_all_day: false, is_recurring: true, recurrence_id: '2026-11-11T06:30:00', recurrence_tz: '', master_dtstart: '2026-11-09T06:30:00',
+    recurrence: { freq: 'DAILY', interval: 1, until: null, count: null, by_day: [], by_month_day: [], by_month: [], by_set_pos: [] },
+  });
+  const { root, settle, flush, requests } = await show({
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-11': [lunch, gym] }, n);
+    },
+    'DELETE /api/event': '',
+  });
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  const open = async (summary: string) => {
+    [...root.querySelectorAll<HTMLElement>('.week .event-trigger')].find((t) => t.textContent!.includes(summary))!.click();
+    await flush();
+    expect(detail.open).toBe(true);
+  };
+  const deletes = () => requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
+
+  // one occurrence
+  await open('Gym');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await flush();
+  const menu = root.querySelector<HTMLElement>('#event-delete-choice')!;
+  expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual([m.event_deleteInstance(), m.event_deleteSeries()]);
+  menu.querySelectorAll<HTMLButtonElement>('button')[0]!.click();
+  await settle();
+  expect(deletes()).toEqual(['/api/event?account_id=acc&uid=g1&calendar_href=%2Fcal%2Fwork%2F&scope=this_instance&original_dtstart=2026-11-11T06%3A30%3A00&tz=']);
+  expect(detail.open).toBe(false);
+
+  // the whole series
+  await open('Gym');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await flush();
+  menu.querySelectorAll<HTMLButtonElement>('button')[1]!.click();
+  await settle();
+  expect(deletes()[1]).toBe('/api/event?account_id=acc&uid=g1&calendar_href=%2Fcal%2Fwork%2F');
+
+  // a single event: no menu
+  await open('Lunch');
+  detail.querySelector<HTMLButtonElement>('.event-delete')!.click();
+  await settle();
+  expect(deletes()[2]).toBe('/api/event?account_id=acc&uid=l1&calendar_href=%2Fcal%2Fwork%2F');
+  expect(detail.open).toBe(false);
+});

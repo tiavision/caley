@@ -216,6 +216,16 @@ export function todayIso(now: Date): string {
   return localDateIso(now);
 }
 
+/** An occurrence's original start (an override moved elsewhere: its RECURRENCE-ID), naming it to the server. */
+export function occurrenceStart(ev: EventJson): string {
+  return ev.recurrence_id || ev.dtstart;
+}
+
+/** The zone of `occurrenceStart(ev)`. */
+export function occurrenceTz(ev: EventJson): string {
+  return ev.recurrence_id ? ev.recurrence_tz : ev.tz || '';
+}
+
 /**
  * Edits `ev`, the whole series or this one occurrence. The event is always saved in the browser's zone
  * (re-anchoring it); the master's original zone is kept only for RECURRENCE-ID/EXDATE targeting.
@@ -242,8 +252,8 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
     mode: 'edit', scope, uid: ev.uid, summary: ev.summary, date, end_date: shiftIso(date, span), span_days: span, auto_end: false,
     is_all_day: ev.is_all_day, start_time: start, end_time: end,
     // an occurrence names its original start (an override moved it elsewhere: its dtstart is where it is now)
-    location: ev.location, description: ev.description, tz: userTz(), original_tz: ev.recurrence_id ? ev.recurrence_tz : ev.tz || '',
-    original_dtstart: ev.recurrence_id || ev.dtstart, original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
+    location: ev.location, description: ev.description, tz: userTz(), original_tz: occurrenceTz(ev),
+    original_dtstart: occurrenceStart(ev), original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
     attendees: ev.attendees.map((a) => ({ ...a })),
