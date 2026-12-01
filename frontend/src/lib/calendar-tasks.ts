@@ -121,13 +121,20 @@ export function taskByDragKey(days: readonly TaskDayJson[] | null | undefined, k
 
 /**
  * POST /task's body for a task dropped on `date`: its DUE on that date, its time and zone kept (a task with only
- * DTSTART: its DTSTART). Only the changed field is sent: one sent back unchanged would be written again.
+ * DTSTART: its DTSTART). Only the changed field is sent: one sent back unchanged would be written again. A DTSTART
+ * that would come after the new DUE's day moves along by as many days (RFC 5545: DUE is after DTSTART; servers
+ * store what they get, other apps read such a task as starting after it is due).
  */
 export function movedTaskBody(moving: MovingTask | null, date: string): { account_id: string; href: string; due?: TaskTimeJson; dtstart?: TaskTimeJson } {
   if (!moving) return { account_id: '', href: '' };
   const t = moving.task;
   const body = { account_id: t.account_id, href: t.href };
-  if (t.due) return { ...body, due: { date, time: t.due.time, tz: t.due.tz } };
+  if (t.due) {
+    const due = { date, time: t.due.time, tz: t.due.tz };
+    if (!t.dtstart || t.dtstart.date <= date) return { ...body, due };
+    const days = Math.round((Date.parse(date) - Date.parse(t.due.date)) / 86_400_000);
+    return { ...body, due, dtstart: { ...t.dtstart, date: addDays(t.dtstart.date, days) } };
+  }
   if (t.dtstart) return { ...body, dtstart: { date, time: t.dtstart.time, tz: t.dtstart.tz } };
   return body;
 }

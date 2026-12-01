@@ -821,7 +821,9 @@ pub async fn apply_incremental_sync(
     stored_ctag: Option<&str>,
     mode: &SearchMode,
 ) -> anyhow::Result<SyncApplyResult> {
-    let mut tx = pool.begin().await?;
+    // IMMEDIATE: the first statement reads (`takes_tasks`); begun deferred, a commit of another connection
+    // before the first write would fail it at once (SQLITE_BUSY, no busy wait) instead of waiting.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = chrono::Utc::now().timestamp();
 
     let (mut tasks_changed, mut tasks_deleted) = (Vec::new(), Vec::new());
@@ -946,7 +948,7 @@ pub async fn replace_calendar_events(
     new_token: Option<&str>,
     mode: &SearchMode,
 ) -> anyhow::Result<bool> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let now = chrono::Utc::now().timestamp();
 
     super::task_db::clear_collection_tasks(&mut tx, account_id, calendar_href).await?;
@@ -1485,5 +1487,49 @@ mod object_tests {
             get_event_href(&db, acc, "/cal/", "other").await.unwrap(),
             None
         );
+    }
+
+    /// A sync that starts while another connection writes waits for it: its transaction takes the write
+    /// lock first (`BEGIN IMMEDIATE`). Begun deferred, its first read (does the collection take tasks?) held
+    /// a snapshot that the other commit made stale, and its first write failed at once with
+    /// SQLITE_BUSY_SNAPSHOT ("database is locked", code 517), which a CalDAV server's push made common.
+    #[tokio::test]
+    async fn a_sync_waits_for_another_writer() {
+        let (db, acc) = calendar().await;
+        let mut other = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("UPDATE cached_calendars SET ctag = 'other'")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let sync = tokio::spawn({
+            let (db, acc) = (db.clone(), acc.clone());
+            async move {
+                let objects = vec![(
+                    "/cal/e.ics".to_string(),
+                    "1".to_string(),
+                    ics("e", "DTSTART:20261125T080000Z\r\n"),
+                )];
+                apply_incremental_sync(
+                    &db,
+                    &acc,
+                    "/cal/",
+                    objects,
+                    vec![],
+                    "t",
+                    None,
+                    &SearchMode::Default,
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        other.commit().await.unwrap();
+        sync.await.unwrap().unwrap();
+        let token: Option<String> =
+            sqlx::query_scalar("SELECT sync_token FROM cached_calendars WHERE href = '/cal/'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(token.as_deref(), Some("t"));
     }
 }
