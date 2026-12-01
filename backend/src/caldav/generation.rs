@@ -204,7 +204,7 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
     split
 }
 
-fn escape_ical_text(s: &str) -> String {
+pub(super) fn escape_ical_text(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\n', "\\n")
         .replace(';', "\\;")
@@ -637,7 +637,7 @@ fn unfold_lines(ical: &str) -> String {
 }
 
 /// Re-fold lines to ≤75 bytes each, using CRLF + SP continuation per RFC 5545.
-fn fold_lines(ical: &str) -> String {
+pub(super) fn fold_lines(ical: &str) -> String {
     let mut out = String::with_capacity(ical.len() + ical.len() / 32);
     for line in ical.split('\n') {
         if line.is_empty() {
@@ -674,7 +674,7 @@ fn fold_lines(ical: &str) -> String {
 
 /// The parts of a property line's name and parameters split at `;` outside quotes, and the rest from the
 /// first `:` outside quotes (the value with its `:`); `None` for a line without value.
-fn split_property(line: &str) -> Option<(Vec<&str>, &str)> {
+pub(super) fn split_property(line: &str) -> Option<(Vec<&str>, &str)> {
     let mut quoted = false;
     let mut parts = Vec::new();
     let mut start = 0;

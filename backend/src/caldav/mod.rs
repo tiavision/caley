@@ -13,6 +13,7 @@ use crate::version;
 pub(crate) mod generation;
 pub(crate) mod parsing;
 pub(crate) mod pin;
+pub mod tasks;
 pub mod types;
 pub(crate) mod windows_tz;
 

@@ -42,7 +42,7 @@ struct RawIcalEvent {
 /// A resolved iCalendar TZID, produced by `resolve_tzid` and reused by every
 /// downstream formatting/matching/expansion step for a given date value.
 #[derive(Clone, Debug)]
-enum ResolvedTz {
+pub(super) enum ResolvedTz {
     /// Resolved to a real IANA zone, either matched directly against the raw
     /// TZID or via the Windows/CLDR timezone name table.
     Named(chrono_tz::Tz),
@@ -81,7 +81,7 @@ impl ResolvedTz {
 
 /// Resolves the TZIDs of one calendar object, with the transitions of its VTIMEZONEs computed once per
 /// year (an Outlook VTIMEZONE's rules start in 1601, and an event may name it in thousands of EXDATEs).
-struct TzResolver {
+pub(super) struct TzResolver {
     timezones: Vec<ical::parser::ical::component::IcalTimeZone>,
     /// A VTIMEZONE's transitions (sorted) around one year, keyed by its index and the year; `None`
     /// for one that cannot be used.
@@ -95,7 +95,7 @@ struct TzResolver {
 const MAX_ZONE_WALKS: usize = 4;
 
 impl TzResolver {
-    fn new(timezones: Vec<ical::parser::ical::component::IcalTimeZone>) -> Self {
+    pub(super) fn new(timezones: Vec<ical::parser::ical::component::IcalTimeZone>) -> Self {
         Self {
             timezones,
             years: RefCell::default(),
@@ -114,7 +114,12 @@ impl TzResolver {
     ///
     /// `value_is_utc` reflects whether the raw date value carried a `Z` suffix;
     /// it decides between UTC and floating when no TZID resolves.
-    fn resolve(&self, tzid: Option<&str>, at: NaiveDateTime, value_is_utc: bool) -> ResolvedTz {
+    pub(super) fn resolve(
+        &self,
+        tzid: Option<&str>,
+        at: NaiveDateTime,
+        value_is_utc: bool,
+    ) -> ResolvedTz {
         let Some(tzid) = tzid else {
             return if value_is_utc {
                 ResolvedTz::Utc
@@ -248,7 +253,7 @@ fn rule_freq(rule: &str) -> Option<String> {
 /// A recurrence rule Caley expands: ASCII (the rrule crate panics slicing inside a multibyte
 /// character) and neither SECONDLY nor MINUTELY (no real event recurs that often, and expanding one
 /// is unbounded work); an event with any other rule shows once, at its DTSTART.
-fn usable_rule(rule: &str) -> bool {
+pub(super) fn usable_rule(rule: &str) -> bool {
     rule.is_ascii() && !matches!(rule_freq(rule).as_deref(), Some("SECONDLY" | "MINUTELY"))
 }
 
@@ -341,7 +346,7 @@ const MAX_DATES: usize = 5000;
 
 /// The occurrences of the recurrence set `text` (the rrule crate's input) from `from` to `to` that
 /// `keep` keeps, at most MAX_OCCURRENCES; `None` for a set the crate refuses or panics on.
-fn occurrences_between(
+pub(super) fn occurrences_between(
     text: &str,
     from: chrono::DateTime<rrule::Tz>,
     to: chrono::DateTime<rrule::Tz>,
