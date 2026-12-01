@@ -1571,7 +1571,7 @@ pub struct TaskBoardBody {
 }
 
 /// Writes tasks in the order `order` gives (a new sort order only for those that need one), and `status` to those
-/// that have another. The tasks changed.
+/// that have another. The tasks of the order as they are now (see the routes).
 async fn reorder(
     state: &AppState,
     user: &CurrentUser,
@@ -1652,10 +1652,13 @@ async fn reorder(
     plan.resize(tasks.len(), None);
     let mut clients: HashMap<String, CalDavClient> = HashMap::new();
     let now = Utc::now();
-    let mut changed = Vec::new();
+    // the tasks of the order as they are now: each task the page holds gets the server's values back (its
+    // optimistic one replaced, also where nothing was written)
+    let mut answer: Vec<TaskRow> = Vec::with_capacity(tasks.len());
     for ((account, row), sort_order) in tasks.iter().zip(plan) {
         let new_status = status.filter(|s| *s != row.status());
         if sort_order.is_none() && new_status.is_none() {
+            answer.push(row.clone());
             continue;
         }
         if !clients.contains_key(&account.account_id) {
@@ -1677,13 +1680,16 @@ async fn reorder(
         })
         .await
         {
-            Ok(row) => changed.push(row),
+            Ok(row) => answer.push(row),
             Err(e) => return e.into_response(),
         }
     }
     let lists = task_lists(state, &user.user_id).await.unwrap_or_default();
-    let tasks: Vec<Task> = changed
+    let tasks: Vec<Task> = answer
         .iter()
+        // `<alloy-sortable>` reads a value it is given as a number (null as 0): a list's tasks without a sort order
+        // are left out of its answer (the page keeps theirs); a board column's carry their null back
+        .filter(|r| status.is_some() || r.sort_order.is_some())
         .map(|r| {
             let list = lists
                 .get(&(r.account_id.clone(), r.calendar_href.clone()))
@@ -1695,14 +1701,16 @@ async fn reorder(
 }
 
 /// Puts a list's tasks in the order `order` gives: only the tasks out of place get a new sort order, between their
-/// new neighbours (all of them renumbered where there is no gap). Answers the tasks changed.
+/// new neighbours (all of them renumbered where there is no gap). Answers the list's tasks with a sort order, changed or
+/// not, so the page ends in the server's order.
 #[utoipa::path(
     put,
     path = "/tasks/order",
     params(TzQuery),
     request_body = TaskOrderBody,
     responses(
-        (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
+        (status = 200, body = Vec<Task>, description = "the list's tasks with a sort order, as the server has them now, \
+            changed or not (the changed ones also sent as `task_updated` SSE events)"),
         (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
             cannot be edited"),
         (status = 403, body = ApiError, description = "`read_only`: a read-only task moved, or given another status; \
@@ -1722,15 +1730,16 @@ pub async fn order_tasks(
 }
 
 /// A board column: its tasks get the column's status (`completed` completes a task: a repeating one moves on to
-/// its next occurrence and is open again) and the order `order` gives, as `PUT /tasks/order`. Answers the tasks
-/// changed.
+/// its next occurrence and is open again) and the order `order` gives, as `PUT /tasks/order`. Answers every task of
+/// the column, changed or not (a read-only card dragged and not written gets its values back).
 #[utoipa::path(
     put,
     path = "/tasks/board",
     params(TzQuery),
     request_body = TaskBoardBody,
     responses(
-        (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
+        (status = 200, body = Vec<Task>, description = "every task of the column, as the server has it now, changed or \
+            not (the changed ones also sent as `task_updated` SSE events)"),
         (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
             cannot be edited"),
         (status = 403, body = ApiError, description = "`read_only`: a read-only task moved, or given another status; \

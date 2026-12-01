@@ -164,6 +164,30 @@ test('the board shows a column per status, subtasks marked; the view is remember
   expect(navigations).toEqual([]);
 });
 
+test('a smart board: a read-only card dragged without effect goes back where the server has it', async () => {
+  const a = task('/cal/work/a.ics', 'A', { sort_order: 10 });
+  const b = task('/cal/work/b.ics', 'B', { sort_order: 20 });
+  const c = task('/cal/work/c.ics', 'C');
+  const l = task('/cal/shared/l.ics', 'L', { calendar_href: '/cal/shared/', list_name: 'Partner', read_only: true });
+  // the server writes nothing (the read-only card keeps no value, C needs none) and answers the column as it is
+  const { root, requests, settle } = await show('/tasks/?list=today&view=board', {
+    'GET /api/calendars': [...calendars, cal('/cal/shared/', 'Partner', { read_only: true })],
+    'GET /api/tasks': [a, b, c, l],
+    'PUT /api/tasks/board': [a, b, l, c],
+  });
+  const todo = () => [...root.querySelectorAll('.alloy-board section.al-column')[0]!.querySelectorAll('.task-card .task-title')]
+    .map((t) => t.textContent!.trim());
+  expect(todo()).toEqual(['A', 'B', 'C', 'L']);
+  const handle = () => root.querySelector<HTMLButtonElement>('button.al-handle[aria-label="Move L"]')!;
+  handle().click();
+  handle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  handle().click();
+  await settle();
+  const put = requests.calls.find((x) => x.method === 'PUT' && x.path === '/api/tasks/board')!;
+  expect(put.body).toEqual({ group: 'needs-action', order: [a.key, b.key, l.key, c.key] });
+  expect(todo()).toEqual(['A', 'B', 'C', 'L']);
+});
+
 test('From mail lists the open tasks made from a mail, each with a link to its mail', async () => {
   const { root, requests } = await show('/tasks/?list=mail');
   expect(requests.calls.find((c) => c.path === '/api/tasks' && c.url.includes('smart'))!.url).toMatch(/^\/api\/tasks\?smart=mail&tz=/);

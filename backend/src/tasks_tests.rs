@@ -290,10 +290,11 @@ async fn a_board_with_read_only_cards() {
     };
     let before = stored_r().await;
 
-    // W2 above R (shown W1 R W2 W3): W2 alone written, between W1 and R
+    // W2 above R (shown W1 R W2 W3): W2 alone written, between W1 and R; the answer is the whole column
     let changed = json(board(vec![w1.clone(), w2.clone(), r.clone(), w3.clone()]).await).await;
-    assert_eq!(summaries(&changed), ["W2"]);
-    assert_eq!(changed[0]["sort_order"], 1536);
+    assert_eq!(summaries(&changed), ["W1", "W2", "R", "W3"]);
+    assert_eq!(changed[1]["sort_order"], 1536);
+    assert_eq!(changed[2]["sort_order"], 2048);
     assert_eq!(stored_r().await, before);
 
     // R dragged to the top (shown W1 W2 R W3): refused, nothing written
@@ -860,6 +861,71 @@ async fn create_change_complete_and_delete() {
     assert_eq!(summaries(&list(&state, None, None).await), ["First"]);
 }
 
+/// A smart board: a read-only card without a sort order dragged above a writable one without one. Nothing needs a
+/// value (the writable card is the one out of place, and stays without one), so nothing is written; the answer is
+/// the whole column as it is, the read-only card's null included, so the page drops its optimistic value.
+#[tokio::test]
+async fn a_read_only_card_moved_without_effect_gets_its_values_back() {
+    let (state, account) = demo_state().await;
+    const RO: &str = "/ro/";
+    db::upsert_cached_calendar(&state.db, &account, RO, "Shared", None, Components::TASKS)
+        .await
+        .unwrap();
+    db::set_calendar_read_only(&state.db, CalDavAccountId::internal(&account), RO, true)
+        .await
+        .unwrap();
+    let a = put(
+        &state,
+        &account,
+        "a",
+        &["SUMMARY:A", "X-APPLE-SORT-ORDER:10"],
+    )
+    .await;
+    let b = put(
+        &state,
+        &account,
+        "b",
+        &["SUMMARY:B", "X-APPLE-SORT-ORDER:20"],
+    )
+    .await;
+    let c = put(
+        &state,
+        &account,
+        "c",
+        &["SUMMARY:C", "CREATED:20261101T100000Z"],
+    )
+    .await;
+    let ro_href = format!("{RO}l.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        RO,
+        &ro_href,
+        "v1",
+        &vtodo("l", &["SUMMARY:L", "CREATED:20261101T100001Z"]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let l = format!("{account}|{ro_href}");
+    let resp = board_tasks(
+        State(state.clone()),
+        user(),
+        Query(TzQuery { tz: None }),
+        Json(TaskBoardBody {
+            group: TaskStatusJson::NeedsAction,
+            order: vec![a.clone(), b.clone(), l.clone(), c.clone()],
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let answer = json(resp).await;
+    assert_eq!(summaries(&answer), ["A", "B", "L", "C"]);
+    assert_eq!(answer[2]["sort_order"], Value::Null);
+    assert_eq!(answer[2]["status"], "needs-action");
+    assert_eq!(answer[3]["sort_order"], Value::Null);
+}
+
 #[tokio::test]
 async fn order_and_board() {
     let (state, account) = demo_state().await;
@@ -897,10 +963,11 @@ async fn order_and_board() {
         }
     };
 
-    // c to the front: c alone changes
+    // c to the front: c alone changes; the answer is the list as it is now
     let changed = json(order(vec![c.clone(), a.clone(), b.clone()]).await).await;
-    assert_eq!(summaries(&changed), ["C"]);
+    assert_eq!(summaries(&changed), ["C", "A", "B"]);
     assert_eq!(changed[0]["sort_order"], 0);
+    assert_eq!(changed[1]["sort_order"], 1024);
     let key = format!("{account}|{LIST}");
     assert_eq!(
         summaries(&list(&state, None, Some(key.clone())).await),
@@ -1004,7 +1071,8 @@ async fn a_move_leaves_the_tasks_without_sort_order_after_it_alone() {
     };
     let list_key = format!("{account}|{LIST}");
 
-    // B to the front: B alone gets a value, A, C and D stay in their order without one
+    // B to the front: B alone gets a value, A, C and D stay in their order without one (and out of the answer:
+    // <alloy-sortable> would read their null as 0)
     let changed = order(vec![
         keys[1].clone(),
         keys[0].clone(),
@@ -1027,7 +1095,7 @@ async fn a_move_leaves_the_tasks_without_sort_order_after_it_alone() {
         keys[2].clone(),
     ])
     .await;
-    assert_eq!(summaries(&changed), ["A", "D"]);
+    assert_eq!(summaries(&changed), ["B", "A", "D"]);
     assert_eq!(
         summaries(&list(&state, None, Some(list_key)).await),
         ["B", "A", "D", "C"]

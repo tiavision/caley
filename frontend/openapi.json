@@ -3699,7 +3699,7 @@
     },
     "/tasks/board": {
       "put": {
-        "summary": "A board column: its tasks get the column's status (`completed` completes a task: a repeating one moves on to\nits next occurrence and is open again) and the order `order` gives, as `PUT /tasks/order`. Answers the tasks\nchanged.",
+        "summary": "A board column: its tasks get the column's status (`completed` completes a task: a repeating one moves on to\nits next occurrence and is open again) and the order `order` gives, as `PUT /tasks/order`. Answers every task of\nthe column, changed or not (a read-only card dragged and not written gets its values back).",
         "operationId": "board_tasks",
         "parameters": [
           {
@@ -3724,7 +3724,7 @@
         },
         "responses": {
           "200": {
-            "description": "the tasks changed; each also sent as a `task_updated` SSE event",
+            "description": "every task of the column, as the server has it now, changed or not (the changed ones also sent as `task_updated` SSE events)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3839,7 +3839,7 @@
     },
     "/tasks/order": {
       "put": {
-        "summary": "Puts a list's tasks in the order `order` gives: only the tasks out of place get a new sort order, between their\nnew neighbours (all of them renumbered where there is no gap). Answers the tasks changed.",
+        "summary": "Puts a list's tasks in the order `order` gives: only the tasks out of place get a new sort order, between their\nnew neighbours (all of them renumbered where there is no gap). Answers the list's tasks with a sort order, changed or\nnot, so the page ends in the server's order.",
         "operationId": "order_tasks",
         "parameters": [
           {
@@ -3864,7 +3864,7 @@
         },
         "responses": {
           "200": {
-            "description": "the tasks changed; each also sent as a `task_updated` SSE event",
+            "description": "the list's tasks with a sort order, as the server has them now, changed or not (the changed ones also sent as `task_updated` SSE events)",
             "content": {
               "application/json": {
                 "schema": {
