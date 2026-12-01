@@ -662,8 +662,43 @@ fn time_line(name: &str, t: &TaskTime) -> String {
     }
 }
 
+/// How far `new` is from `old`: by the wall clock when both read the same way (the same zone, or a date or floating
+/// time on either side), else between the instants.
+fn moved_by(old: &TaskTime, new: &TaskTime) -> TimeDelta {
+    let wall = old.zone == new.zone
+        || old.time.is_none()
+        || new.time.is_none()
+        || old.zone == TaskZone::Floating
+        || new.zone == TaskZone::Floating;
+    if wall {
+        new.naive() - old.naive()
+    } else {
+        new.to_utc(chrono_tz::UTC) - old.to_utc(chrono_tz::UTC)
+    }
+}
+
+/// A date property's line with each of its values moved by `delta`, its parameters and value types kept; None
+/// when a value cannot be read.
+fn shifted_line(p: &Prop, delta: TimeDelta) -> Option<String> {
+    let values = p
+        .value
+        .split(',')
+        .map(|value| {
+            let one = Prop {
+                name: String::new(),
+                params: p.params.clone(),
+                head: "",
+                value,
+            };
+            let t = RawTime::parse(&one)?;
+            Some(t.format(t.naive.checked_add_signed(delta)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("{}:{}", p.head, values.join(",")))
+}
+
 /// A rule as the edit gives it, checked: ASCII, one line, with a FREQ Caley expands.
-fn rule_value(rule: &str) -> anyhow::Result<String> {
+pub(crate) fn rule_value(rule: &str) -> anyhow::Result<String> {
     let rule = rule.trim();
     let rule = match rule.get(..6) {
         Some(head) if head.eq_ignore_ascii_case("RRULE:") => &rule[6..],
@@ -1356,6 +1391,79 @@ impl<'a> Edit<'a> {
         Ok(())
     }
 
+    /// An edit of DUE or DTSTART (`name`) of a task with overrides, whose dates are its current occurrence's
+    /// (`shown`): the master's value and the overrides' move by as much as the edit moves the shown one, each
+    /// keeping its value type and TZID; when it is the value the rule repeats, the overrides' RECURRENCE-IDs and
+    /// the master's EXDATEs move along (as Thunderbird moves a series), so the occurrences done stay done. A
+    /// master without the value gets the sent one moved back by `offset` (the current occurrence's distance from
+    /// the first); removing it removes it from every VTODO of the series.
+    fn move_series(
+        &mut self,
+        name: &str,
+        sent: Option<&Option<TaskTime>>,
+        shown: Option<&TaskTime>,
+        offset: TimeDelta,
+    ) -> anyhow::Result<()> {
+        let Some(sent) = sent else { return Ok(()) };
+        let s = self.series()?;
+        let ords: Vec<usize> = std::iter::once(&s.master)
+            .chain(&s.overrides)
+            .map(|t| t.comp.ord)
+            .collect();
+        let Some(new) = sent else {
+            for ord in ords {
+                self.set(ord, name, None);
+            }
+            return Ok(());
+        };
+        let master_has = match name {
+            "DUE" => s.master.due.is_some(),
+            _ => s.master.dtstart.is_some(),
+        };
+        let is_anchor = master_has && (name == "DTSTART" || s.master.dtstart.is_none());
+        let delta = shown.map(|old| moved_by(old, new));
+        if !master_has {
+            let first = new
+                .naive()
+                .checked_sub_signed(offset)
+                .unwrap_or(new.naive());
+            let line = time_line(
+                name,
+                &TaskTime {
+                    date: first.date(),
+                    time: new.time.map(|_| first.time()),
+                    zone: new.zone.clone(),
+                },
+            );
+            self.set(s.master.comp.ord, name, Some(line));
+        }
+        let Some(delta) = delta.filter(|d| !d.is_zero()) else {
+            return Ok(());
+        };
+        let s = self.series()?;
+        // one line for one line: the line numbers read stay right
+        let mut lines: Vec<(usize, usize, String)> = Vec::new();
+        for todo in std::iter::once(&s.master).chain(&s.overrides) {
+            let is_master = todo.comp.ord == s.master.comp.ord;
+            for &i in &todo.comp.props {
+                let Some(p) = Prop::parse(&self.doc.lines[i].text) else {
+                    continue;
+                };
+                let moves = (p.name == name && (master_has || !is_master))
+                    || (is_anchor && !is_master && p.name == "RECURRENCE-ID")
+                    || (is_anchor && is_master && p.name == "EXDATE");
+                if moves && let Some(text) = shifted_line(&p, delta) {
+                    lines.push((todo.comp.ord, i, text));
+                }
+            }
+        }
+        for (ord, i, text) in lines {
+            self.doc.lines[i] = Line::new(text);
+            self.touched.insert(ord);
+        }
+        Ok(())
+    }
+
     fn fields(&mut self, e: &TaskEdit) -> anyhow::Result<()> {
         let rule = match &e.rrule {
             Some(Some(r)) => Some(Some(rule_value(r)?)),
@@ -1385,11 +1493,33 @@ impl<'a> Edit<'a> {
             };
             self.set(ord, "PRIORITY", p.map(|p| format!("PRIORITY:{p}")));
         }
-        if let Some(t) = &e.due {
-            self.set(ord, "DUE", t.as_ref().map(|t| time_line("DUE", t)));
-        }
-        if let Some(t) = &e.dtstart {
-            self.set(ord, "DTSTART", t.as_ref().map(|t| time_line("DTSTART", t)));
+        let plan = plan(&s, &self.zones);
+        if matches!(plan, Plan::Overrides(_)) {
+            // the dates shown are the current occurrence's: the series moves by what the edit moves them
+            let shown = info(&s, &self.zones, &plan);
+            // the current occurrence's distance from the first one, in the master's wall clock
+            let offset = match (&plan, s.master.anchor()) {
+                (Plan::Overrides(Current::Open { at, .. }), Some(a)) => *at - a.naive,
+                (Plan::Overrides(Current::AllDone { last }), Some(a)) => s.overrides[*last]
+                    .recurrence_id
+                    .as_ref()
+                    .map_or(TimeDelta::zero(), |r| r.naive - a.naive),
+                _ => TimeDelta::zero(),
+            };
+            self.move_series("DUE", e.due.as_ref(), shown.due.as_ref(), offset)?;
+            self.move_series(
+                "DTSTART",
+                e.dtstart.as_ref(),
+                shown.dtstart.as_ref(),
+                offset,
+            )?;
+        } else {
+            if let Some(t) = &e.due {
+                self.set(ord, "DUE", t.as_ref().map(|t| time_line("DUE", t)));
+            }
+            if let Some(t) = &e.dtstart {
+                self.set(ord, "DTSTART", t.as_ref().map(|t| time_line("DTSTART", t)));
+            }
         }
         if let Some(parent) = &e.parent_uid {
             let line = parent

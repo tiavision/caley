@@ -300,6 +300,45 @@ async fn a_collection_without_tasks_stores_none() {
     );
 }
 
+/// Collections synced before tasks were cached kept no VTODO: the migration forgets their sync state, so the next
+/// sync is a full fetch (which stores the tasks); collections without tasks keep theirs.
+#[tokio::test]
+async fn the_upgrade_fetches_task_collections_again() {
+    let (state, account) = demo_state().await;
+    db::upsert_cached_calendar(
+        &state.db,
+        &account,
+        "/cal/",
+        "Cal",
+        None,
+        Components::EVENTS,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE cached_calendars SET ctag = 'c1', sync_token = 't1'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../migrations/0040_refetch_task_collections.sql"
+    ))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        db::get_calendar_sync_state(&state.db, &account, LIST)
+            .await
+            .unwrap(),
+        (None, None)
+    );
+    assert_eq!(
+        db::get_calendar_sync_state(&state.db, &account, "/cal/")
+            .await
+            .unwrap(),
+        (Some("c1".to_owned()), Some("t1".to_owned()))
+    );
+}
+
 // ── lists ─────────────────────────────────────────────────────────────────────
 
 /// A list without a manual order (no X-APPLE-SORT-ORDER, as other apps leave it): tasks without a date are
@@ -1226,4 +1265,299 @@ async fn a_task_made_from_a_mail_keeps_its_link() {
         .await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+// ── review fixes ──────────────────────────────────────────────────────────────
+
+/// A Thunderbird task (Europe/Berlin, overrides in UTC for the Mondays done) dragged in the calendar two days on:
+/// the drag sends the current occurrence's due date in the viewer's zone; the series' DUE moves two days, its
+/// start and the occurrences done stay.
+#[tokio::test]
+async fn a_repeating_task_with_overrides_dragged_in_the_calendar() {
+    let (state, account) = demo_state().await;
+    let berlin: chrono_tz::Tz = "Europe/Berlin".parse().unwrap();
+    let raw = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Mozilla.org/NONSGML Mozilla Calendar V1.1//EN\r\n\
+        BEGIN:VTODO\r\nUID:tb\r\nSUMMARY:Standup notes\r\nDTSTART;TZID=Europe/Berlin:20260323T090000\r\n\
+        DUE;TZID=Europe/Berlin:20260323T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VTODO\r\n\
+        BEGIN:VTODO\r\nUID:tb\r\nRECURRENCE-ID:20260323T080000Z\r\nSTATUS:COMPLETED\r\nCOMPLETED:20260323T100000Z\r\nEND:VTODO\r\n\
+        BEGIN:VTODO\r\nUID:tb\r\nRECURRENCE-ID:20260330T070000Z\r\nSTATUS:COMPLETED\r\nCOMPLETED:20260330T100000Z\r\nEND:VTODO\r\n\
+        END:VCALENDAR\r\n";
+    let href = format!("{LIST}tb.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        LIST,
+        &href,
+        "v1",
+        raw,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let task = json(
+        save_task(
+            State(state.clone()),
+            user(),
+            Query(TzQuery { tz: Some(berlin) }),
+            Json(
+                serde_json::from_value(serde_json::json!({
+                    "account_id": account, "href": href,
+                    "due": { "date": "2026-04-08", "time": "10:00", "tz": "Europe/Berlin" },
+                }))
+                .unwrap(),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["due"]["date"], "2026-04-08");
+    assert_eq!(task["due"]["time"], "10:00");
+    assert_eq!(task["dtstart"]["date"], "2026-04-06");
+    assert_eq!(task["status"], "needs-action");
+    let row = db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &href)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        row.raw_ical
+            .contains("DUE;TZID=Europe/Berlin:20260325T100000\r\n"),
+        "{}",
+        row.raw_ical
+    );
+    assert!(
+        row.raw_ical
+            .contains("DTSTART;TZID=Europe/Berlin:20260323T090000\r\n")
+    );
+    assert!(row.raw_ical.contains("RECURRENCE-ID:20260330T070000Z\r\n"));
+}
+
+/// A rule Caley does not expand is a 400, for a new task as for a change.
+#[tokio::test]
+async fn a_rule_caley_does_not_expand_is_a_400() {
+    let (state, account) = demo_state().await;
+    let key = put(&state, &account, "r", &["SUMMARY:R"]).await;
+    let href = key.split_once('|').unwrap().1.to_owned();
+    for rule in ["FREQ=SECONDLY", "FREQ=DAILY;X=ä"] {
+        let resp = save(
+            &state,
+            serde_json::json!({
+                "account_id": account, "calendar_href": LIST, "summary": "New", "rrule": rule,
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{rule}");
+        let resp = save(
+            &state,
+            serde_json::json!({ "account_id": account, "href": href, "rrule": rule }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{rule}");
+    }
+    // nothing was created
+    assert_eq!(summaries(&list(&state, None, None).await), ["R"]);
+}
+
+#[tokio::test]
+async fn an_order_is_bounded() {
+    let (state, _account) = demo_state().await;
+    let order: Vec<String> = (0..=MAX_ORDER).map(|i| format!("x|{i}")).collect();
+    let resp = order_tasks(
+        State(state.clone()),
+        user(),
+        Query(TzQuery { tz: None }),
+        Json(TaskOrderBody { order }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    // a key of many `|` is tried at a few places only
+    let key = "a|".repeat(10_000);
+    assert_eq!(splits(&key).count(), MAX_KEY_SPLITS);
+}
+
+/// method, path, If-Match, body
+type MoveRequest = (String, String, Option<String>, String);
+
+/// The move server: the old object at `/tasks/t.ics` changes `changes` times between Caley's read and its DELETE.
+async fn move_server(changes: usize) -> (String, Arc<Mutex<Vec<MoveRequest>>>) {
+    let seen: Arc<Mutex<Vec<MoveRequest>>> = Arc::default();
+    let log = seen.clone();
+    let version = Arc::new(Mutex::new((1usize, changes)));
+    let app = axum::Router::new().fallback(move |req: Request<Body>| {
+        let log = log.clone();
+        let version = version.clone();
+        async move {
+            let method = req.method().to_string();
+            let path = req.uri().path().to_owned();
+            let if_match = req
+                .headers()
+                .get("if-match")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let body = axum::body::to_bytes(req.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            log.lock()
+                .unwrap()
+                .push((method.clone(), path.clone(), if_match.clone(), body));
+            let mut v = version.lock().unwrap();
+            let (status, etag, body) = match (method.as_str(), path.as_str()) {
+                ("GET", "/tasks/t.ics") => (
+                    200,
+                    format!("\"s{}\"", v.0),
+                    vtodo("t", &["SUMMARY:T", &format!("X-REMOTE:{}", v.0)]),
+                ),
+                ("DELETE", "/tasks/t.ics") => {
+                    if v.1 > 0 {
+                        v.1 -= 1;
+                        v.0 += 1;
+                        (412, String::new(), String::new())
+                    } else if if_match == Some(format!("\"s{}\"", v.0)) {
+                        (204, String::new(), String::new())
+                    } else {
+                        (412, String::new(), String::new())
+                    }
+                }
+                ("PUT", "/other/t.ics") => (201, "\"n1\"".into(), String::new()),
+                ("DELETE", "/other/t.ics") => (204, String::new(), String::new()),
+                _ => (404, String::new(), String::new()),
+            };
+            let mut resp = axum::http::Response::builder().status(status);
+            if !etag.is_empty() {
+                resp = resp.header("etag", etag);
+            }
+            resp.body(Body::from(body)).unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+async fn moving_account(base: &str) -> (AppState, String) {
+    let state = app_state().await;
+    let account = account(&state, base).await;
+    db::upsert_cached_calendar(
+        &state.db,
+        &account,
+        &format!("{base}/other/"),
+        "Other",
+        None,
+        Components::TASKS,
+    )
+    .await
+    .unwrap();
+    // the cache holds an older copy
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        LIST,
+        &format!("{base}{LIST}t.ics"),
+        "s0",
+        &vtodo("t", &["SUMMARY:T", "X-REMOTE:0"]),
+    )
+    .await
+    .unwrap();
+    (state, account)
+}
+
+/// A task moved to another list is copied from the object as the server has it now; the old one is deleted only
+/// as it was read (a change meanwhile: copied again).
+#[tokio::test]
+async fn a_moved_task_keeps_a_change_made_meanwhile() {
+    let (base, seen) = move_server(1).await;
+    let (state, account) = moving_account(&base).await;
+    let (old, other) = (format!("{base}{LIST}t.ics"), format!("{base}/other/"));
+    let task = json(
+        save(
+            &state,
+            serde_json::json!({
+                "account_id": account, "href": old, "calendar_href": other,
+                "summary": "Moved",
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["calendar_href"], other);
+    let seen: Vec<(String, String, Option<String>, bool)> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(m, path, if_match, body)| {
+            (
+                m.clone(),
+                path.clone(),
+                if_match.clone(),
+                body.contains("SUMMARY:Moved"),
+            )
+        })
+        .collect();
+    let req = |m: &str, p: &str, i: Option<&str>, moved: bool| {
+        (m.to_owned(), p.to_owned(), i.map(str::to_owned), moved)
+    };
+    assert_eq!(
+        seen,
+        [
+            req("GET", "/tasks/t.ics", None, false),
+            req("PUT", "/other/t.ics", None, true),
+            req("DELETE", "/tasks/t.ics", Some("\"s1\""), false),
+            req("GET", "/tasks/t.ics", None, false),
+            req("PUT", "/other/t.ics", Some("\"n1\""), true),
+            req("DELETE", "/tasks/t.ics", Some("\"s2\""), false),
+        ]
+    );
+    let row = db::task_db::get_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        &format!("{other}t.ics"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(row.raw_ical.contains("X-REMOTE:2"), "{}", row.raw_ical);
+    assert!(
+        db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &old)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// Changed again after the second copy: the copy is removed, the old object stays, and the answer is a 409.
+#[tokio::test]
+async fn a_task_changed_twice_while_moved_stays_where_it_was() {
+    let (base, seen) = move_server(2).await;
+    let (state, account) = moving_account(&base).await;
+    let (old, other) = (format!("{base}{LIST}t.ics"), format!("{base}/other/"));
+    let resp = save(
+        &state,
+        serde_json::json!({
+            "account_id": account, "href": old, "calendar_href": other,
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let last = seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str()),
+        ("DELETE", "/other/t.ics")
+    );
+    assert!(
+        db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &old)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        db::task_db::get_task(
+            &state.db,
+            CalDavAccountId::internal(&account),
+            &format!("{other}t.ics")
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
 }

@@ -27,7 +27,8 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::api::{ApiError, StatusOk};
 use crate::caldav::tasks::{
-    TaskEdit, TaskStatus, TaskTime, TaskZone, apply_edit, complete, new_task, reopen, sort_between,
+    TaskEdit, TaskStatus, TaskTime, TaskZone, apply_edit, complete, new_task, reopen, rule_value,
+    sort_between,
 };
 use crate::caldav::{CalDavClient, Precondition, generate_new_uid, is_precondition_failed};
 use crate::calendar::events::{delete_object, write_error};
@@ -736,9 +737,16 @@ pub async fn list_task_days(
 
 // ── Keys ──────────────────────────────────────────────────────────────────────
 
-/// The places `key` may be split at `|`: (account id, rest), the leftmost first.
+/// How many places a key is tried at: account ids with up to three `|` (an OIDC `sub` such as `auth0|42`).
+const MAX_KEY_SPLITS: usize = 4;
+
+/// The tasks `PUT /tasks/order` and `/tasks/board` take at most.
+const MAX_ORDER: usize = 2000;
+
+/// The places `key` may be split at `|`: (account id, rest), the leftmost first, at most [`MAX_KEY_SPLITS`].
 fn splits(key: &str) -> impl Iterator<Item = (&str, &str)> {
     key.match_indices('|')
+        .take(MAX_KEY_SPLITS)
         .map(move |(i, _)| (&key[..i], &key[i + 1..]))
 }
 
@@ -865,6 +873,64 @@ async fn write_task(
     )
     .await;
     stored.ok_or_else(|| WriteFailure::Edit("the object holds no task any more".into()))
+}
+
+/// The object `href` as the server has it now, and its ETag (demo mode: the cached copy).
+async fn fresh_object(
+    state: &AppState,
+    client: &CalDavClient,
+    row: &TaskRow,
+) -> anyhow::Result<(String, Option<String>)> {
+    if state.demo_mode {
+        return stored_object(state, client, row).await;
+    }
+    client.get_event_tagged(&row.href).await
+}
+
+/// Moves the task's object to `new_href` (another list): `build` applied to a fresh read of the old object is
+/// PUT there, then the old object is deleted `If-Match` the ETag read. When it changed meanwhile (412), the copy
+/// is built again from a fresh read and the old object deleted once more; a second 412 removes the copy and is
+/// the error (409). The object written and its ETag.
+async fn move_object(
+    state: &AppState,
+    client: &CalDavClient,
+    row: &TaskRow,
+    new_href: &str,
+    build: impl Fn(&str) -> anyhow::Result<String>,
+) -> Result<(String, Option<String>), WriteFailure> {
+    // the copy's ETag once it is written
+    let mut copy: Option<Option<String>> = None;
+    let failure = loop {
+        let (raw, etag) = match fresh_object(state, client, row).await {
+            Ok(fresh) => fresh,
+            Err(e) => break WriteFailure::Write(e),
+        };
+        let ical = match build(&raw) {
+            Ok(ical) => ical,
+            Err(e) => break WriteFailure::Edit(e.to_string()),
+        };
+        let precondition = match &copy {
+            None => Precondition::New,
+            Some(etag) => Precondition::matching(etag.as_deref()),
+        };
+        let new_etag = match client.put_event(new_href, &ical, precondition).await {
+            Ok(etag) => etag,
+            Err(e) => break WriteFailure::Write(e),
+        };
+        let retried = copy.is_some();
+        copy = Some(new_etag.clone());
+        match client.delete_event(&row.href, etag.as_deref()).await {
+            Ok(()) => return Ok((ical, new_etag)),
+            Err(e) if !retried && is_precondition_failed(&e) => continue,
+            Err(e) => break WriteFailure::Write(e),
+        }
+    };
+    if let Some(etag) = copy
+        && let Err(e) = client.delete_event(new_href, etag.as_deref()).await
+    {
+        eprintln!("[tasks] removing the copy of a task not moved failed: {e}");
+    }
+    Err(failure)
 }
 
 /// Caches an object just written (its ETag, or empty so the next sync reads it again), tells the pages and starts
@@ -1026,6 +1092,12 @@ impl TaskBody {
         if self.percent.is_some_and(|p| p > 100) {
             return Err("percent is 0–100".into());
         }
+        let rrule = text(&self.rrule);
+        if let Some(Some(rule)) = &rrule
+            && rule_value(rule).is_err()
+        {
+            return Err("a recurrence rule Caley does not expand".into());
+        }
         let url = text(&self.url);
         if let Some(Some(u)) = &url
             && (u.len() > MAX_URL
@@ -1044,7 +1116,7 @@ impl TaskBody {
             parent_uid: text(&self.parent_uid),
             sort_order: self.sort_order,
             categories: self.categories.clone(),
-            rrule: text(&self.rrule),
+            rrule,
             hide_subtasks: self.hide_subtasks,
             status: self.status.map(Into::into),
             url,
@@ -1151,27 +1223,16 @@ pub async fn save_task(
             if !has_list(&state, &user, &account.account_id, target).await {
                 return not_found("no such task list");
             }
-            let (raw, etag) = match stored_object(&state, &client, &row).await {
-                Ok(s) => s,
-                Err(e) => return WriteFailure::Write(e).into_response(),
-            };
-            let ical = match build(&raw) {
-                Ok(ical) => ical,
-                Err(e) => return bad_request(e.to_string()),
-            };
             let new_href = crate::caldav::new_event_href(target, &row.uid);
-            let new_etag = match client.put_event(&new_href, &ical, Precondition::New).await {
-                Ok(etag) => etag,
-                Err(e) => return WriteFailure::Write(e).into_response(),
+            let (ical, new_etag) = match move_object(&state, &client, &row, &new_href, build).await
+            {
+                Ok(written) => written,
+                Err(e) => return e.into_response(),
             };
-            if let Err(e) = delete_object(&client, &row.href, etag.as_deref()).await {
-                eprintln!("[tasks] deleting the moved task's old object failed: {e}");
-            } else {
-                let _ = db::task_db::delete_cached_task(&state.db, account.id(), &row.href).await;
-                state
-                    .sse_broadcaster
-                    .send(&user.user_id, SseMessage::TaskRemoved(sse_of(&row)));
-            }
+            let _ = db::task_db::delete_cached_task(&state.db, account.id(), &row.href).await;
+            state
+                .sse_broadcaster
+                .send(&user.user_id, SseMessage::TaskRemoved(sse_of(&row)));
             match cache_written(
                 &state,
                 &user,
@@ -1394,7 +1455,7 @@ fn longest_increasing(values: &[Option<i64>]) -> Vec<bool> {
 /// The order of a list's tasks (what `<alloy-sortable>` sends).
 #[derive(Deserialize, ToSchema)]
 pub struct TaskOrderBody {
-    /// the tasks' keys (`Task.key`) in their new order, each once
+    /// the tasks' keys (`Task.key`) in their new order, each once; at most 2,000
     pub order: Vec<String>,
 }
 
@@ -1403,7 +1464,7 @@ pub struct TaskOrderBody {
 pub struct TaskBoardBody {
     /// the column: the status its cards get
     pub group: TaskStatusJson,
-    /// the column's tasks' keys (`Task.key`) in their new order, each once
+    /// the column's tasks' keys (`Task.key`) in their new order, each once; at most 2,000
     pub order: Vec<String>,
 }
 
@@ -1416,6 +1477,11 @@ async fn reorder(
     status: Option<TaskStatus>,
     viewer: Viewer,
 ) -> Response {
+    if order.len() > MAX_ORDER {
+        return bad_request(format!(
+            "at most {MAX_ORDER} tasks are put in order at once"
+        ));
+    }
     let mut seen = HashSet::new();
     for key in order {
         if !seen.insert(key.as_str()) {
@@ -1504,7 +1570,8 @@ async fn reorder(
     request_body = TaskOrderBody,
     responses(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
-        (status = 400, body = ApiError, description = "a key given twice, or an object that cannot be edited"),
+        (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
+            cannot be edited"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -1529,7 +1596,8 @@ pub async fn order_tasks(
     request_body = TaskBoardBody,
     responses(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
-        (status = 400, body = ApiError, description = "a key given twice, or an object that cannot be edited"),
+        (status = 400, body = ApiError, description = "a key given twice, more than 2,000 keys, or an object that \
+            cannot be edited"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")

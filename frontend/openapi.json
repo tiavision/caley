@@ -3637,7 +3637,7 @@
             }
           },
           "400": {
-            "description": "a key given twice, or an object that cannot be edited",
+            "description": "a key given twice, more than 2,000 keys, or an object that cannot be edited",
             "content": {
               "application/json": {
                 "schema": {
@@ -3767,7 +3767,7 @@
             }
           },
           "400": {
-            "description": "a key given twice, or an object that cannot be edited",
+            "description": "a key given twice, more than 2,000 keys, or an object that cannot be edited",
             "content": {
               "application/json": {
                 "schema": {
@@ -6977,7 +6977,7 @@
             "items": {
               "type": "string"
             },
-            "description": "the column's tasks' keys (`Task.key`) in their new order, each once"
+            "description": "the column's tasks' keys (`Task.key`) in their new order, each once; at most 2,000"
           }
         }
       },
@@ -7157,7 +7157,7 @@
             "items": {
               "type": "string"
             },
-            "description": "the tasks' keys (`Task.key`) in their new order, each once"
+            "description": "the tasks' keys (`Task.key`) in their new order, each once; at most 2,000"
           }
         }
       },
