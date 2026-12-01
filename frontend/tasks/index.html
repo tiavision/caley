@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Tasks (VTODO): a sidebar of smart lists (Today, Scheduled, Important, Completed) and the user's task lists
+<!-- Tasks (VTODO): a sidebar of smart lists (Today, Scheduled, Important, From mail, Completed) and the user's task lists
      (collections with `has_tasks`, switched on in Settings), each with its open count (`openTasks`: every open task);
      the tasks of the list shown as a list or a board.
      The URL holds what is shown: `list` (a smart list's name or a list's key `account_id|href`; none: Today) and
@@ -58,6 +58,9 @@
           <a href="/tasks/?list=important" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="flag" data-sn-attr="{ 'aria-current': sel === 'important' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_important()"></span><span class="tasks-count" data-sn-text="counts.important || ''"></span>
           </a>
+          <a href="/tasks/?list=mail" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="mail" data-sn-attr="{ 'aria-current': sel === 'mail' ? 'page' : null }">
+            <span data-tm-grow data-sn-text="m.tasks_fromMail()"></span><span class="tasks-count" data-sn-text="counts.mail || ''"></span>
+          </a>
           <a href="/tasks/?list=completed" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="circle-check" data-sn-attr="{ 'aria-current': sel === 'completed' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_completed()"></span>
           </a>
@@ -99,6 +102,7 @@
             <option value="today" data-sn-attr="{ selected: sel === 'today' }" data-sn-text="m.tasks_today()"></option>
             <option value="scheduled" data-sn-attr="{ selected: sel === 'scheduled' }" data-sn-text="m.tasks_scheduled()"></option>
             <option value="important" data-sn-attr="{ selected: sel === 'important' }" data-sn-text="m.tasks_important()"></option>
+            <option value="mail" data-sn-attr="{ selected: sel === 'mail' }" data-sn-text="m.tasks_fromMail()"></option>
             <option value="completed" data-sn-attr="{ selected: sel === 'completed' }" data-sn-text="m.tasks_completed()"></option>
             <template data-sn-for="cal in lists" data-sn-key="listKey(cal)">
               <option data-sn-attr="{ value: listKey(cal), selected: sel === listKey(cal) }" data-sn-text="cal.name"></option>
@@ -160,6 +164,10 @@
                   </template>
                   <template data-sn-if="subtaskText(tasks, c)">
                     <span data-sn-text="subtaskText(tasks, c)"></span>
+                  </template>
+                  <template data-sn-if="c.mail_mid">
+                    <a class="task-mail" data-tm-icon="mail" data-sn-href="/mail/?mid={c.mail_mid}"
+                       data-sn-attr="{ 'aria-label': m.tasks_openMail({ title: c.summary }), title: m.tasks_openMail({ title: c.summary }) }"></a>
                   </template>
                 </div>
                 <template data-sn-if="hasRing(c)">

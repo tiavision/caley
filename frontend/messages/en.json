@@ -730,5 +730,14 @@
   "tasks_board_dropped": "Dropped {name} in {list} at position {position} of {total}.",
   "tasks_board_cancelled": "Move cancelled. {name} is back in {list} at position {position}.",
   "tasks_board_failed": "The move could not be saved.",
-  "tasks_add": "Add"
+  "tasks_add": "Add",
+  "mail_makeTask": "Make a task",
+  "mail_makeTaskNoMessageId": "This message has no Message-ID, so a task could not link back to it",
+  "mail_makeTaskNoLists": "No task list: add one on the Tasks page",
+  "mail_taskDescription": "From: {from}\nDate: {date}\nSubject: {subject}",
+  "mail_tasksFromMail": "Tasks from this mail",
+  "mail_locating": "Looking for the message…",
+  "mail_locateNotFound": "The message this link names is not in your mail (it may have been deleted, or not synced yet).",
+  "tasks_fromMail": "From mail",
+  "tasks_openMail": "Open the mail of “{title}”"
 }

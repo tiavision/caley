@@ -574,6 +574,13 @@ $phone: 639px;
   overflow-wrap: anywhere;
 }
 
+// The tasks made from this mail (src/components/email-reader.html): a compact line of <calendar-task>s.
+.mail-tasks {
+  min-inline-size: 0;
+  .cal-task { max-inline-size: 100%; }
+}
+.mail-tasks-label { color: var(--tm-text-muted); }
+
 // What is wrong with the sender (src/lib/mail-checks.ts senderHints): one finding per line, under the sender.
 .sender-hints {
   font-size: var(--tm-text-sm);

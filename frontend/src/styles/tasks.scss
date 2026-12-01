@@ -147,6 +147,13 @@
   color: var(--tm-text);
 }
 
+// made from a mail: a small link to it
+.task-mail {
+  display: inline-flex;
+  color: var(--tm-text-muted);
+  &:hover { color: var(--tm-accent); }
+}
+
 .task-fold {
   flex: none;
   &::before { transition: transform var(--tm-duration) var(--tm-ease); }

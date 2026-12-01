@@ -730,5 +730,14 @@
   "tasks_board_dropped": "{name} in {list} an Position {position} von {total} abgelegt.",
   "tasks_board_cancelled": "Verschieben abgebrochen. {name} ist wieder in {list} an Position {position}.",
   "tasks_board_failed": "Das Verschieben konnte nicht gespeichert werden.",
-  "tasks_add": "Hinzufügen"
+  "tasks_add": "Hinzufügen",
+  "mail_makeTask": "Aufgabe erstellen",
+  "mail_makeTaskNoMessageId": "Diese Nachricht hat keine Message-ID, eine Aufgabe könnte nicht auf sie verweisen",
+  "mail_makeTaskNoLists": "Keine Aufgabenliste: lege auf der Aufgaben-Seite eine an",
+  "mail_taskDescription": "Von: {from}\nDatum: {date}\nBetreff: {subject}",
+  "mail_tasksFromMail": "Aufgaben aus dieser E-Mail",
+  "mail_locating": "Nachricht wird gesucht …",
+  "mail_locateNotFound": "Die Nachricht, auf die dieser Link verweist, ist nicht in deinen E-Mails (vielleicht gelöscht oder noch nicht synchronisiert).",
+  "tasks_fromMail": "Aus E-Mails",
+  "tasks_openMail": "E-Mail zu „{title}“ öffnen"
 }

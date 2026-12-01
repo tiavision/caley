@@ -45,6 +45,10 @@ export interface Task {
   color: string;
   list_name: string;
   days_late: number;
+  /** the URL property (a task made from a mail: `{origin}/mail/?mid=<Message-ID>`) */
+  url: string | null;
+  /** the Message-ID of the mail `url` links to, else null */
+  mail_mid: string | null;
 }
 
 /** POST /api/task: fields left out stay as they are, null removes one. */
@@ -63,11 +67,12 @@ export interface TaskBody {
   categories?: string[] | null;
   rrule?: string | null;
   hide_subtasks?: boolean | null;
+  url?: string | null;
 }
 
-export type SmartList = 'today' | 'scheduled' | 'important' | 'completed';
+export type SmartList = 'today' | 'scheduled' | 'important' | 'mail' | 'completed';
 export type TaskView = 'list' | 'board';
-const SMART: readonly SmartList[] = ['today', 'scheduled', 'important', 'completed'];
+const SMART: readonly SmartList[] = ['today', 'scheduled', 'important', 'mail', 'completed'];
 
 // ── Lists and the URL (?list=<smart name or account_id|href>&view=list|board) ─────────────────────────────────
 
@@ -131,14 +136,15 @@ export function listTitle(param: string | null | undefined, lists: readonly Cale
     case 'today': return m.tasks_today();
     case 'scheduled': return m.tasks_scheduled();
     case 'important': return m.tasks_important();
+    case 'mail': return m.tasks_fromMail();
     case 'completed': return m.tasks_completed();
     default: return listByKey(lists, realListOf(param))?.name ?? m.tasks_title();
   }
 }
 
-/** Open tasks per list key and per smart list (today, scheduled, important), from every open task. */
+/** Open tasks per list key and per smart list (today, scheduled, important, mail), from every open task. */
 export function listCounts(open: readonly Task[], today: string): Record<string, number> {
-  const out: Record<string, number> = { today: 0, scheduled: 0, important: 0 };
+  const out: Record<string, number> = { today: 0, scheduled: 0, important: 0, mail: 0 };
   for (const t of open) {
     if (!isOpen(t)) continue;
     const key = `${t.account_id}|${t.calendar_href}`;
@@ -147,6 +153,7 @@ export function listCounts(open: readonly Task[], today: string): Record<string,
     if (d && d <= today) out.today!++;
     if (d) out.scheduled!++;
     if (isHigh(t.priority)) out.important!++;
+    if (t.mail_mid) out.mail!++;
   }
   return out;
 }
@@ -385,6 +392,8 @@ export interface TaskFields {
 export interface TaskDraft extends TaskFields {
   /** the task's key (null: a new task) */
   key: string | null;
+  /** a new task's URL (made from a mail: the link to it); sent only for a new task */
+  url: string;
   uid: string;
   account_id: string;
   href: string | null;
@@ -415,7 +424,7 @@ export function newTaskDraft(param: string | null | undefined, lists: readonly C
   const smart = smartOf(param);
   const cal = listByKey(lists, realListOf(param)) ?? listByKey(lists, fallback) ?? lists[0];
   return {
-    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null,
+    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null, url: '',
     summary: '', description: '', list: cal ? listKey(cal) : '',
     dueDate: smart === 'today' || smart === 'scheduled' ? today : '', dueTime: '', startDate: '', startTime: '',
     priority: smart === 'important' ? '1' : '0', percent: 0, tags: '', repeat: 'none', parent: '',
@@ -430,7 +439,7 @@ export function editTaskDraft(t: Task): TaskDraft {
     priority: priorityChoice(t.priority), percent: t.percent, tags: t.categories.join(', '),
     repeat: repeatChoice(t.rrule), parent: t.parent_uid ?? '',
   };
-  return { ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, orig: { ...fields } };
+  return { ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, url: t.url ?? '', orig: { ...fields } };
 }
 
 function tags(text: string): string[] {
@@ -463,6 +472,7 @@ export function taskBody(d: TaskDraft, lists: readonly CalendarJson[], tz: strin
   if (changed('tags') && (o || d.tags.trim()) && (!o || tags(d.tags).join('\0') !== tags(o.tags).join('\0'))) body.categories = tags(d.tags);
   if (changed('repeat') && d.repeat !== 'custom' && (o || d.repeat !== 'none')) body.rrule = d.repeat === 'none' ? null : `FREQ=${d.repeat.toUpperCase()}`;
   if (changed('parent') && (o || d.parent)) body.parent_uid = d.parent || null;
+  if (!o && d.url) body.url = d.url;
   return body;
 }
 

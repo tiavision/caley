@@ -1,6 +1,7 @@
 <!-- The message reader, inside .message-detail on /mail/ and /mail/view/ (resources: <email-reader-data>). Props:
      `open` (MessageRef|null): the message to show;
-     `defaultCal`: the calendar a calendar attachment is imported into.
+     `defaultCal`: the calendar a calendar attachment is imported into;
+     `taskList`: the list a task made from a mail goes to (the last one used; else the first).
      It reads the resources message, body, thread, threadEvents, mailboxes, identities, allowedOrigins, ignoredOrigins,
      caldavAccounts. Changes to the message itself reach the page's lists through the server's events
      (email_updated, email_removed). Events for the page and the dialogs around it:
@@ -10,6 +11,7 @@
        `thread-open` (ThreadRef): the thread button (<thread-dialog>);
        `mail-removed` (MessageRef): moved or deleted, the reader closes;
        `decrypt`: decrypt again a message whose content was dropped;
+       `task-new` (TaskDraft): "Make a task", a task linked to this mail (<task-form>; src/lib/mail-tasks.ts);
        `mail-link` (LinkInfo): a link of a text body that asks before it opens (ReaderBody.linkChecks; <email-link-check>
        around the reader takes it; an HTML body's links are reported by sinter-mail's <mail-body> itself).
      What it warns of (src/lib/mail-checks.ts), for received messages only: the sender (the server's Message.sender and
@@ -21,8 +23,8 @@
      controls: /mail/'s pop-out button), `idle` (the text while no message is shown; "Select a message" by default). /mail/view/ fills only `idle`.
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
      Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does). -->
-<template data-sn-props="{ open: MessageRef | null; defaultCal: string }"
-          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo }">
+<template data-sn-props="{ open: MessageRef | null; defaultCal: string; taskList?: string }"
+          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
        risky: the attachment #email-file-check asks about -->
   <div class="reader-root" data-sn-import="@tiavision/sinter-mail" data-sn-preload="openpgp"
@@ -54,6 +56,8 @@
                hints: senderHints(msg, sent, !!b?.fromSuspicious),
                replyTo: replyToNote(msg, sent),
                star: withFlag(msg, '\\Flagged', !msg.is_flagged),
+               lists: taskLists(taskCalendars ?? []),
+               linked: tasksOfMail(mailTasks, msg),
              }">
           <div class="detail-header" data-tm-pad="sm">
             <email-header-fit class="detail-subject-row">
@@ -85,6 +89,15 @@
                           data-sn-then="emit('compose', forwardDraft(msg, b, identities, $result.html, $result.files))">
                     <span data-sn-text="m.mail_forward()"></span><kbd aria-hidden="true">F</kbd>
                   </button>
+                  <!-- a task whose URL links back to this mail (no Message-ID, no link: off, its title says why) -->
+                  <button type="button" role="menuitem" data-tm-icon="list-checks"
+                          data-sn-attr="{ disabled: !!makeTaskBlocked(msg, lists), title: makeTaskBlocked(msg, lists) }"
+                          data-sn-on-click="closePopover(); emit('task-new', mailTaskDraft(msg, {
+                            subject: b?.subject || msg.subject || '',
+                            from: sent ? (msg.from || '') : (b?.sender || msg.from || ''),
+                            date: messageDateTime(msg.sent_at),
+                          }, lists, taskList ?? '', pageOrigin()))"
+                          data-sn-text="m.mail_makeTask()"></button>
                   <hr>
                   <button type="button" role="menuitem" data-tm-icon="mail"
                           data-sn-attr="{'data-shortcut': msg.is_read ? 'shift-u' : 'shift-i', 'aria-keyshortcuts': msg.is_read ? 'Shift+U' : 'Shift+I'}"
@@ -205,6 +218,18 @@
                 <span data-tm-icon="reply" aria-hidden="true"></span>
                 <span data-sn-text="m.mail_replyToLine({ address: replyTo.addresses })"></span>
               </small>
+            </template>
+            <!-- The tasks made from this mail (GET /tasks?mid=): ticked here, each leading to its list; nothing when none. -->
+            <template data-sn-if="linked.length > 0">
+              <div class="mail-tasks" role="group" data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"
+                   data-sn-attr="{ 'aria-label': m.mail_tasksFromMail() }">
+                <small class="mail-tasks-label" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                  <span data-tm-icon="list-checks" aria-hidden="true"></span><span data-sn-text="m.mail_tasksFromMail()"></span>
+                </small>
+                <template data-sn-for="t in linked" data-sn-key="t.key">
+                  <calendar-task data-sn-with="{ task: t }" data-sn-on-task-saved="refresh(mailTasks)"></calendar-task>
+                </template>
+              </div>
             </template>
             <!-- What is wrong with the sender, each finding one sentence with its values; nothing for an ordinary message. -->
             <template data-sn-if="hints.length > 0">

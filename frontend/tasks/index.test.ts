@@ -25,7 +25,7 @@ function task(href: string, summary: string, extra: Partial<Task> = {}): Task {
     key: `acc|${href}`, uid: href.replace(/\W/g, ''), account_id: 'acc', calendar_href: href.replace(/[^/]+$/, ''), href, summary,
     description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
     parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
-    color: '#3b82f6', list_name: 'Work', days_late: 0, ...extra,
+    color: '#3b82f6', list_name: 'Work', days_late: 0, url: null, mail_mid: null, ...extra,
   };
 }
 const day = (date: string, time: string | null = null) => ({ date, time, tz: time ? 'UTC' : null });
@@ -36,7 +36,8 @@ const charts = task('/cal/work/charts.ics', 'Design the charts', { parent_uid: '
 const outline = task('/cal/work/outline.ics', 'Draft the outline', { parent_uid: 'calworkslidesics', status: 'completed', completed: '2026-11-30T09:00:00Z', percent: 100 });
 const badge = task('/cal/work/badge.ics', 'Renew the badge', { due: day('2026-11-28'), days_late: 3, priority: 5, sort_order: 3072 });
 const groceries = task('/cal/home/groceries.ics', 'Weekly groceries', { due: day('2026-12-05'), repeats: 'weekly', rrule: 'FREQ=WEEKLY', list_name: 'Home', calendar_href: '/cal/home/' });
-const open = [report, slides, charts, badge, groceries];
+const answer = task('/cal/work/answer.ics', 'Answer Bob', { url: 'https://c.example/mail/?mid=bob%40y', mail_mid: 'bob@y', sort_order: 4096 });
+const open = [report, slides, charts, badge, groceries, answer];
 
 beforeEach(() => configure({ confirm: () => true }));
 afterEach(() => configure({ confirm: null as never }));
@@ -49,6 +50,7 @@ async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {})
     'GET /api/tasks': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
       if (q.get('smart') === 'today') return [badge, report];
+      if (q.get('smart') === 'mail') return [answer];
       if (q.get('list') === 'acc|/cal/work/') {
         const all = [report, slides, charts, badge];
         return q.get('completed') === 'true' ? [...all, outline] : all;
@@ -81,7 +83,7 @@ test('the sidebar lists the smart lists and the active task lists, with their op
   const { root } = await show();
   const items = [...root.querySelectorAll<HTMLAnchorElement>('nav.tasks-side a')].map((a) => a.textContent!.replace(/\s+/g, ' ').trim().replace(/(\D)(\d)/, '$1 $2'));
   // today: due on or before today (report, badge); scheduled: with a date; important: priority 1–4
-  expect(items).toEqual(['Today 2', 'Scheduled 4', 'Important 1', 'Completed', 'Work 4', 'Home 1']);
+  expect(items).toEqual(['Today 2', 'Scheduled 4', 'Important 1', 'From mail 1', 'Completed', 'Work 5', 'Home 1']);
   expect(root.querySelector('nav.tasks-side a[aria-current="page"]')!.textContent).toContain('Today');
   expect(root.querySelector('h1')!.textContent).toBe('Today');
 });
@@ -160,4 +162,14 @@ test('the board shows a column per status, subtasks marked; the view is remember
   expect(columns[2]!.textContent).toContain('Draft the outline');
   expect(columns[2]!.textContent).toContain('Subtask');
   expect(navigations).toEqual([]);
+});
+
+test('From mail lists the open tasks made from a mail, each with a link to its mail', async () => {
+  const { root, requests } = await show('/tasks/?list=mail');
+  expect(requests.calls.find((c) => c.path === '/api/tasks' && c.url.includes('smart'))!.url).toMatch(/^\/api\/tasks\?smart=mail&tz=/);
+  expect(root.querySelector('h1')!.textContent).toBe('From mail');
+  expect(root.querySelector('nav.tasks-side a[aria-current="page"]')!.textContent).toContain('From mail');
+  expect(titles(root)).toEqual(['Answer Bob']);
+  const link = root.querySelector<HTMLAnchorElement>('.task-row a.task-mail')!;
+  expect([link.getAttribute('href'), link.getAttribute('aria-label')]).toEqual(['/mail/?mid=bob%40y', 'Open the mail of “Answer Bob”']);
 });

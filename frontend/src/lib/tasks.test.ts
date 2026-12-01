@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import '../test-messages.ts';
 import {
   byOrder, editTaskDraft, listCounts, newTaskDraft, parentChoices, priorityMark, repeatChoice, smartOf, realListOf, taskBody,
   taskView, treeOf, withView, type Task,
@@ -15,7 +16,7 @@ function task(uid: string, extra: Partial<Task> = {}): Task {
     key: `acc|/work/${uid}.ics`, uid, account_id: 'acc', calendar_href: '/work/', href: `/work/${uid}.ics`, summary: uid,
     description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
     parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
-    color: '', list_name: 'Work', days_late: 0, ...extra,
+    color: '', list_name: 'Work', days_late: 0, url: null, mail_mid: null, ...extra,
   };
 }
 
@@ -55,8 +56,9 @@ test('counts: open tasks per list and the smart lists', () => {
     task('a', { due: { date: '2026-12-01', time: null, tz: null }, priority: 1 }),
     task('b', { dtstart: { date: '2026-12-09', time: null, tz: null } }),
     task('c', { status: 'completed' }),
+    task('d', { mail_mid: 'x@y' }),
   ], '2026-12-01');
-  expect(counts).toEqual({ today: 1, scheduled: 2, important: 1, 'acc|/work/': 2 });
+  expect(counts).toEqual({ today: 1, scheduled: 2, important: 1, mail: 1, 'acc|/work/': 3 });
 });
 
 test('a new task: the list shown, else the first; due today in Today', () => {
@@ -86,4 +88,26 @@ test('an edit sends only what changed: an unchanged time is never sent back', ()
 
 test('the repeat select: plain FREQs, else custom', () => {
   expect([null, 'FREQ=DAILY', 'freq=yearly', 'FREQ=WEEKLY;INTERVAL=2'].map(repeatChoice)).toEqual(['none', 'daily', 'yearly', 'custom']);
+});
+
+test('a task made from a mail: the draft has the mail\'s subject, header and link; a new task posts the link, an edit does not', async () => {
+  const { mailMid, mailLink, mailTaskDraft, tasksOfMail, locatedHref, makeTaskBlocked } = await import('./mail-tasks.ts');
+  expect(mailMid({ message_id: '<a+b@c.example>' })).toBe('a+b@c.example');
+  expect(mailMid({ message_id: null })).toBe('');
+  expect(mailLink('https://caley.example/', 'a+b@c.example')).toBe('https://caley.example/mail/?mid=a%2Bb%40c.example');
+  expect(makeTaskBlocked({ message_id: null }, lists)).toBeTruthy();
+  expect(makeTaskBlocked({ message_id: '<x@y>' }, [])).toBeTruthy();
+  expect(makeTaskBlocked({ message_id: '<x@y>' }, lists)).toBeNull();
+
+  const d = mailTaskDraft({ message_id: '<x@y>' }, { subject: ' ', from: 'Bob <bob@y>', date: '1 Dec 2026' }, lists, 'acc|/home/', 'https://c.example');
+  expect([d.summary, d.list, d.url]).toEqual(['(no subject)', 'acc|/home/', 'https://c.example/mail/?mid=x%40y']);
+  expect(d.description).toBe('From: Bob <bob@y>\nDate: 1 Dec 2026\nSubject: (no subject)');
+  // a remembered list that is gone: the first
+  expect(mailTaskDraft({ message_id: '<x@y>' }, { subject: 'S', from: '', date: '' }, lists, 'acc|/gone/', '').list).toBe('acc|/work/');
+  expect(taskBody(d, lists, 'UTC')).toMatchObject({ calendar_href: '/home/', summary: '(no subject)', url: 'https://c.example/mail/?mid=x%40y' });
+  expect(taskBody(editTaskDraft(task('e', { url: 'https://c.example/mail/?mid=x%40y', mail_mid: 'x@y' })), lists, 'UTC')).not.toHaveProperty('url');
+
+  expect(tasksOfMail([task('a', { mail_mid: 'x@y' }), task('b', { mail_mid: 'z@y' })], { message_id: '<x@y>' }).map((t) => t.uid)).toEqual(['a']);
+  expect(tasksOfMail(null, { message_id: '<x@y>' })).toEqual([]);
+  expect(locatedHref({ account_id: 'work', mailbox: 'Archive/2026', uid: 3 })).toBe('?account_id=work&mailbox=Archive%2F2026&uid=3');
 });

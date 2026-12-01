@@ -154,3 +154,5 @@ export {
   subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardText,
   repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
 } from './lib/tasks.ts';
+// Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).
+export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';
