@@ -252,3 +252,157 @@ async fn a_new_event_is_put_if_none_match() {
         (None, Some("*"))
     );
 }
+
+/// A server whose object `/cal/ev1.ics` another client changes `changes` times between Caley's read and its
+/// DELETE (each such DELETE answered 412); `/other/` takes the copy.
+async fn move_server(changes: usize) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let log = seen.clone();
+    let version = Arc::new(Mutex::new((1usize, changes)));
+    let app = axum::Router::new().fallback(move |req: Request<Body>| {
+        let log = log.clone();
+        let version = version.clone();
+        async move {
+            let method = req.method().to_string();
+            let path = req.uri().path().to_owned();
+            let headers = req.headers().clone();
+            let header = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let (if_match, if_none) = (header("if-match"), header("if-none-match"));
+            let body = axum::body::to_bytes(req.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            log.lock().unwrap().push((
+                method.clone(),
+                path.clone(),
+                if_match.clone(),
+                if_none,
+                body,
+            ));
+            let mut v = version.lock().unwrap();
+            let (status, etag, body) = match (method.as_str(), path.as_str()) {
+                ("GET", "/cal/ev1.ics") => (
+                    200,
+                    format!("\"s{}\"", v.0),
+                    object(&format!("X-REMOTE:{}\r\n", v.0)),
+                ),
+                ("DELETE", "/cal/ev1.ics") if v.1 > 0 => {
+                    v.1 -= 1;
+                    v.0 += 1;
+                    (412, String::new(), String::new())
+                }
+                ("DELETE", "/cal/ev1.ics") if if_match == Some(format!("\"s{}\"", v.0)) => {
+                    (204, String::new(), String::new())
+                }
+                ("PUT", "/other/ev1.ics") => (201, "\"n1\"".into(), String::new()),
+                ("DELETE", "/other/ev1.ics") => (204, String::new(), String::new()),
+                ("DELETE", _) => (412, String::new(), String::new()),
+                _ => (404, String::new(), String::new()),
+            };
+            let mut resp = Response::builder().status(StatusCode::from_u16(status).unwrap());
+            if !etag.is_empty() {
+                resp = resp.header("etag", etag);
+            }
+            resp.body(Body::from(body)).unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+/// Moves `/cal/ev1.ics` to `/other/` on a move server: the answer's status and the requests (method, path,
+/// If-Match, If-None-Match, whether the body is the edit, the remote version it carries).
+async fn move_event_on(changes: usize) -> (StatusCode, Vec<Seen>) {
+    let (base, seen) = move_server(changes).await;
+    let state = app_state().await;
+    let account_id = db::upsert_caldav_account(
+        &state.db,
+        USER,
+        None,
+        None,
+        &db::UserSettings {
+            caldav_base_url: format!("{base}/"),
+            caldav_username: "u".into(),
+            caldav_password: "p".into(),
+        },
+        &state.encryption_key,
+    )
+    .await
+    .unwrap();
+    let mut moved = form(&account_id, &format!("{base}/other/"));
+    moved.original_calendar_href = Some(format!("{base}/cal/"));
+    let resp = save_event(
+        State(state),
+        CurrentUser {
+            user_id: USER.into(),
+            display_name: None,
+        },
+        Form(moved),
+    )
+    .await;
+    let seen = seen.lock().unwrap().clone();
+    (resp.status(), seen)
+}
+
+/// An event moved to another calendar is copied from the object as the server has it now; the old one is deleted
+/// only as it was read (a change meanwhile: copied again from a fresh read, the change kept).
+#[tokio::test]
+async fn a_moved_event_keeps_a_change_made_meanwhile() {
+    let (status, seen) = move_event_on(1).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen: Vec<(&str, &str, Option<&str>, Option<&str>, bool, bool)> = seen
+        .iter()
+        .map(|(m, p, if_match, if_none, body)| {
+            (
+                m.as_str(),
+                p.as_str(),
+                if_match.as_deref(),
+                if_none.as_deref(),
+                body.contains("SUMMARY:New"),
+                body.contains("X-REMOTE:2"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("GET", "/cal/ev1.ics", None, None, false, false),
+            ("PUT", "/other/ev1.ics", None, Some("*"), true, false),
+            ("DELETE", "/cal/ev1.ics", Some("\"s1\""), None, false, false),
+            ("GET", "/cal/ev1.ics", None, None, false, false),
+            // the copy built again from the fresh read: the other client's change kept
+            ("PUT", "/other/ev1.ics", Some("\"n1\""), None, true, true),
+            ("DELETE", "/cal/ev1.ics", Some("\"s2\""), None, false, false),
+        ]
+    );
+}
+
+/// Changed again after the second copy: the copy is removed, the old object stays, and the answer is a 409.
+#[tokio::test]
+async fn an_event_changed_twice_while_moved_stays_where_it_was() {
+    let (status, seen) = move_event_on(2).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let requests: Vec<(&str, &str)> = seen
+        .iter()
+        .map(|(m, p, ..)| (m.as_str(), p.as_str()))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            ("GET", "/cal/ev1.ics"),
+            ("PUT", "/other/ev1.ics"),
+            ("DELETE", "/cal/ev1.ics"),
+            ("GET", "/cal/ev1.ics"),
+            ("PUT", "/other/ev1.ics"),
+            ("DELETE", "/cal/ev1.ics"),
+            ("DELETE", "/other/ev1.ics"),
+        ]
+    );
+}

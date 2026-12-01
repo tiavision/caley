@@ -509,8 +509,10 @@ pub async fn save_event(
         } else {
             None
         };
-        // the old object's ETag, for deleting it after a move
+        // the old object's ETag, for deleting it after a move written without it
         let old_etag = stored.as_ref().and_then(|(_, etag)| etag.clone());
+        // whether the move deleted the old object already
+        let mut old_deleted = false;
 
         let written = match stored {
             // an edit in place: If-Match, and applied again to a fresh copy after a 412
@@ -527,13 +529,22 @@ pub async fn save_event(
                 )
                 .await
             }
-            // moved: a new object in the other calendar
-            Some((orig_ical, _)) => {
-                let ical = edit(&orig_ical);
-                client
-                    .put_event(&event_href, &ical, Precondition::Any)
-                    .await
-                    .map(|etag| (ical, etag))
+            // moved: a new object in the other calendar, the old one deleted as it was read
+            Some(stored) => {
+                let written = move_event(
+                    &state,
+                    &client,
+                    original_client.unwrap_or(&client),
+                    original_account.id(),
+                    fetch_href,
+                    &uid,
+                    &event_href,
+                    stored,
+                    &edit,
+                )
+                .await;
+                old_deleted = written.is_ok();
+                written
             }
             None => {
                 let ical = generate();
@@ -555,9 +566,12 @@ pub async fn save_event(
                     let delete_client = original_client.unwrap_or(&client);
                     let old_href =
                         resolve_event_href(&state, original_account.id(), orig, &uid).await;
-                    if let Err(e) =
+                    let deleted = if old_deleted {
+                        Ok(())
+                    } else {
                         delete_object(delete_client, &old_href, old_etag.as_deref()).await
-                    {
+                    };
+                    if let Err(e) = deleted {
                         eprintln!("Failed to delete event from old calendar: {e}");
                     } else {
                         let _ = db::delete_event_by_href(
@@ -763,6 +777,64 @@ async fn put_over(
         }
         Err(e) => Err(e),
     }
+}
+
+/// Moves the event `uid` from `from_calendar` (of `from_account`, through `from`) to `new_href` (through `to`):
+/// `build` applied to the object as read (`stored`, a fresh GET with its ETag) is PUT there (`If-None-Match: *`),
+/// then the old object is deleted `If-Match` the ETag read. When it changed meanwhile (412), the copy is built
+/// again from a fresh read and PUT `If-Match` the copy's ETag, and the old object deleted once more; a second 412
+/// removes the copy and is the error (409). The object written and its ETag.
+#[allow(clippy::too_many_arguments)]
+async fn move_event(
+    state: &AppState,
+    to: &CalDavClient,
+    from: &CalDavClient,
+    from_account: db::CalDavAccountId<'_>,
+    from_calendar: &str,
+    uid: &str,
+    new_href: &str,
+    stored: (String, Option<String>),
+    build: impl Fn(&str) -> String,
+) -> anyhow::Result<(String, Option<String>)> {
+    let old_href = resolve_event_href(state, from_account, from_calendar, uid).await;
+    let mut read = Some(stored);
+    // the copy's ETag once it is written
+    let mut copy: Option<Option<String>> = None;
+    let failure = loop {
+        let (raw, etag) = match read.take() {
+            Some(stored) => stored,
+            None => match fetch_event_ical(state, from, from_account, from_calendar, uid)
+                .await
+                .and_then(|o| {
+                    o.ok_or_else(|| anyhow::anyhow!("the event was deleted on the server"))
+                }) {
+                Ok(fresh) => fresh,
+                Err(e) => break e,
+            },
+        };
+        let ical = build(&raw);
+        let precondition = match &copy {
+            None => Precondition::New,
+            Some(etag) => Precondition::matching(etag.as_deref()),
+        };
+        let new_etag = match to.put_event(new_href, &ical, precondition).await {
+            Ok(etag) => etag,
+            Err(e) => break e,
+        };
+        let retried = copy.is_some();
+        copy = Some(new_etag.clone());
+        match from.delete_event(&old_href, etag.as_deref()).await {
+            Ok(()) => return Ok((ical, new_etag)),
+            Err(e) if !retried && is_precondition_failed(&e) => continue,
+            Err(e) => break e,
+        }
+    };
+    if let Some(etag) = copy
+        && let Err(e) = to.delete_event(new_href, etag.as_deref()).await
+    {
+        eprintln!("Removing the copy of an event not moved failed: {e}");
+    }
+    Err(failure)
 }
 
 /// DELETEs the object at `href`, `If-Match` its stored `etag`; after a 412 (it changed on the server) once more
