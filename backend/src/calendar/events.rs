@@ -7,7 +7,8 @@ use axum_extra::extract::{Form, Query};
 use serde::Deserialize;
 
 use super::{
-    CalendarJson, build_event_json, extract_vevent, parse_alarm_from_fields, require_account_client,
+    CalendarJson, build_event_json, extract_vevent, parse_alarm_from_fields,
+    require_account_client, require_writable,
 };
 use crate::caldav::{
     Alarm, Attendee, CalDavClient, Components, PartStat, Precondition, RecurrenceInfo, add_exdate,
@@ -228,6 +229,7 @@ pub(crate) struct CreateCalendarForm {
     responses(
         (status = 200, description = "saved (empty body); the event arrives as an `event_updated` SSE event"),
         (status = 400, description = "a required field is missing (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
         (status = 409, description = "the event changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -324,6 +326,9 @@ pub async fn save_event(
         Ok(c) => c,
         Err(r) => return r,
     };
+    if let Err(r) = require_writable(&state, account.id(), &calendar_href).await {
+        return r;
+    }
     let event_href = resolve_event_href(&state, account.id(), &calendar_href, &uid).await;
 
     if scope == EventScope::ThisInstance {
@@ -431,6 +436,10 @@ pub async fn save_event(
             Some((a, c)) => (a, Some(c)),
             None => (&account, None),
         };
+        if let Err(r) = require_writable(&state, original_account.id(), fetch_href).await {
+            // (moved out of a read-only collection)
+            return r;
+        }
         let moved_account = original_account_id
             .as_deref()
             .is_some_and(|id| id != account_id);
@@ -591,6 +600,7 @@ pub async fn save_event(
     responses(
         (status = 200, description = "deleted (empty body)"),
         (status = 400, description = "a required parameter is missing (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
         (status = 409, description = "the event changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -622,6 +632,9 @@ pub async fn delete_event(
         Ok(c) => c,
         Err(r) => return r,
     };
+    if let Err(r) = require_writable(&state, account.id(), &calendar_href).await {
+        return r;
+    }
 
     if let (Some(EventScope::ThisInstance), Some(original_dtstart)) = (scope, original_dtstart) {
         let stored =
@@ -840,23 +853,18 @@ pub(super) async fn optimistic_upsert(
         let calendars = db::get_cached_calendars(&state.db, user_id)
             .await
             .unwrap_or_default();
-        let color = calendars
+        let calendar = calendars
             .iter()
-            .find(|c| c.account_id == account_id && c.href == calendar_href)
-            .and_then(|c| c.color.as_deref())
-            .unwrap_or("");
+            .find(|c| c.account_id == account_id && c.href == calendar_href);
+        let color = calendar.and_then(|c| c.color.as_deref()).unwrap_or("");
+        let read_only = calendar.is_some_and(|c| c.read_only());
         CalDavClient::events_from_raw_ical(raw_ical, wide_start, wide_end)
             .into_iter()
             .next()
             .and_then(|ev| {
-                serde_json::to_string(&build_event_json(
-                    &ev,
-                    account_id,
-                    color,
-                    calendar_href,
-                    None,
-                ))
-                .ok()
+                let mut json = build_event_json(&ev, account_id, color, calendar_href, None);
+                json.read_only = read_only;
+                serde_json::to_string(&json).ok()
             })
     } else {
         None
@@ -925,6 +933,8 @@ pub async fn create_calendar_handler(
             is_active: true,
             has_events: components.events,
             has_tasks: components.tasks,
+            read_only: false,
+            server_read_only: false,
         })
         .into_response(),
         Err(r) => r,

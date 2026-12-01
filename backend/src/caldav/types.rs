@@ -10,6 +10,8 @@ pub struct Calendar {
     pub has_events: bool,
     /// the collection takes VTODOs
     pub has_tasks: bool,
+    /// its `current-user-privilege-set` grants neither `write`, `write-content` nor `all` (none given: writable)
+    pub read_only: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

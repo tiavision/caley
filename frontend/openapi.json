@@ -339,6 +339,39 @@
         }
       }
     },
+    "/calendar/read-only": {
+      "post": {
+        "operationId": "set_calendar_read_only",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadOnlyCalendarForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "saved; also sent as a `calendars_changed` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing `href` or `account_id` (plain text)"
+          },
+          "404": {
+            "description": "no such CalDAV account (plain text)"
+          }
+        }
+      }
+    },
     "/calendar/toggle": {
       "post": {
         "operationId": "toggle_calendar",
@@ -2518,6 +2551,16 @@
           "400": {
             "description": "a required field is missing (plain text)"
           },
+          "403": {
+            "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "no such CalDAV account or event (plain text)"
           },
@@ -2595,6 +2638,16 @@
           },
           "400": {
             "description": "a required parameter is missing (plain text)"
+          },
+          "403": {
+            "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "404": {
             "description": "no such CalDAV account or event (plain text)"
@@ -2752,6 +2805,16 @@
           },
           "400": {
             "description": "a required field is missing, no events in the file, or more than 1,000 events (plain text)"
+          },
+          "403": {
+            "description": "`read_only`: the calendar is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "404": {
             "description": "no such CalDAV account (plain text)"
@@ -3370,6 +3433,16 @@
               }
             }
           },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "no such account, list or task of the caller's",
             "content": {
@@ -3417,6 +3490,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -3475,6 +3558,16 @@
           },
           "400": {
             "description": "the object cannot be edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
             "content": {
               "application/json": {
                 "schema": {
@@ -3646,6 +3739,16 @@
               }
             }
           },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "a key that is none of the caller's tasks (nothing changed)",
             "content": {
@@ -3768,6 +3871,16 @@
           },
           "400": {
             "description": "a key given twice, or an object that cannot be edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the task's list (or the one it moves to) is read-only",
             "content": {
               "application/json": {
                 "schema": {
@@ -4780,7 +4893,9 @@
           "color",
           "is_active",
           "has_events",
-          "has_tasks"
+          "has_tasks",
+          "read_only",
+          "server_read_only"
         ],
         "properties": {
           "account_id": {
@@ -4808,6 +4923,14 @@
           "has_tasks": {
             "type": "boolean",
             "description": "the collection takes tasks (VTODO)"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Caley writes nothing to it (`server_read_only` or the user's choice, `POST /calendar/read-only`): its\nevents and tasks are shown, not changed, and it is no target"
+          },
+          "server_read_only": {
+            "type": "boolean",
+            "description": "the server grants no write privilege on it (`current-user-privilege-set`): the user cannot make it writable"
           }
         }
       },
@@ -5363,7 +5486,8 @@
           "recurrence_id",
           "recurrence_tz",
           "alarms",
-          "attendees"
+          "attendees",
+          "read_only"
         ],
         "properties": {
           "account_id": {
@@ -5446,6 +5570,10 @@
             "items": {
               "$ref": "#/components/schemas/AttendeeFields"
             }
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "its calendar is read-only (`CalendarJson.read_only`): shown, not changed"
           }
         }
       },
@@ -6289,6 +6417,27 @@
           "jmap"
         ]
       },
+      "ReadOnlyCalendarForm": {
+        "type": "object",
+        "description": "A collection made read-only in Caley, or writable again.",
+        "required": [
+          "account_id",
+          "href",
+          "read_only"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "`true` refuses writes to the collection in Caley; `false` allows them again (as far as the server does)"
+          }
+        }
+      },
       "RecurrenceInfo": {
         "type": "object",
         "required": [
@@ -6811,6 +6960,7 @@
           "hide_subtasks",
           "color",
           "list_name",
+          "read_only",
           "days_late",
           "url",
           "mail_mid"
@@ -6938,6 +7088,10 @@
           },
           "list_name": {
             "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "its list is read-only (`CalendarJson.read_only`): shown, not changed"
           },
           "days_late": {
             "type": "integer",

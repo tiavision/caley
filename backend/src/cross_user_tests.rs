@@ -96,21 +96,21 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
 ];
 
 #[derive(Clone)]
-enum Payload {
+pub(crate) enum Payload {
     None,
     Json(Value),
     Form(String),
     Multipart(Vec<(&'static str, String)>),
 }
 
-struct Case {
+pub(crate) struct Case {
     method: Method,
     /// with its query
     uri: String,
     payload: Payload,
 }
 
-fn case(method: &str, uri: impl Into<String>, payload: Payload) -> Case {
+pub(crate) fn case(method: &str, uri: impl Into<String>, payload: Payload) -> Case {
     Case {
         method: method.parse().unwrap(),
         uri: uri.into(),
@@ -118,7 +118,7 @@ fn case(method: &str, uri: impl Into<String>, payload: Payload) -> Case {
     }
 }
 
-fn form(pairs: &[(&str, &str)]) -> Payload {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> Payload {
     Payload::Form(
         pairs
             .iter()
@@ -480,6 +480,15 @@ fn cases() -> Vec<Case> {
             ]),
         ),
         case(
+            "POST",
+            "/api/calendar/read-only",
+            form(&[
+                ("account_id", A_CAL),
+                ("href", "/cal/"),
+                ("read_only", "true"),
+            ]),
+        ),
+        case(
             "GET",
             "/api/events?start=2026-01-01&end=2026-01-31",
             Payload::None,
@@ -763,7 +772,7 @@ async fn state() -> AppState {
 }
 
 /// The `/api` router as `main` mounts it, the caller given by the `x-test-user` header (a session of theirs).
-fn router(state: &AppState) -> Router {
+pub(crate) fn router(state: &AppState) -> Router {
     let api = Router::new()
         .nest("/api", crate::api::private().split_for_parts().0)
         .nest("/api", crate::api::public().split_for_parts().0)
@@ -1143,7 +1152,7 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-async fn call(app: &Router, user: &str, case: &Case) -> (StatusCode, String) {
+pub(crate) async fn call(app: &Router, user: &str, case: &Case) -> (StatusCode, String) {
     let builder = Request::builder()
         .method(case.method.clone())
         .uri(&case.uri)

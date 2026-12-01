@@ -16,8 +16,9 @@ pub use calendar_db::{
     delete_event_by_href, ensure_fts_schema, get_cached_calendars, get_caldav_account,
     get_calendar_sync_state, get_deactivated_calendars, get_event_etag, get_event_href,
     get_push_subscription, get_raw_events, get_user_and_calendar_from_push_token, has_cached_event,
-    list_caldav_accounts, remove_stale_calendars, replace_calendar_events, upsert_cached_calendar,
-    upsert_cached_event_raw, upsert_caldav_account, upsert_push_subscription,
+    is_calendar_read_only, list_caldav_accounts, remove_stale_calendars, replace_calendar_events,
+    set_calendar_read_only, set_server_read_only, upsert_cached_calendar, upsert_cached_event_raw,
+    upsert_caldav_account, upsert_push_subscription,
 };
 pub use contact_db::{
     CachedAddressbook, CachedContact, apply_incremental_contact_sync, delete_contact_from_cache,

@@ -21,6 +21,8 @@ pub(super) const DEMO_ADDRESSBOOK_HREF: &str = "/addressbooks/demo/contacts/";
 pub(super) const DEMO_WORK_CAL: &str = "/calendars/demo/work/";
 pub(super) const DEMO_PERSONAL_CAL: &str = "/calendars/demo/personal/";
 pub(super) const DEMO_FAMILY_CAL: &str = "/calendars/demo/family/";
+/// read-only on the server (as RustiCal's `_birthdays_<addressbook>` calendars)
+pub(super) const DEMO_BIRTHDAYS_CAL: &str = "/calendars/demo/_birthdays_contacts/";
 pub(super) const DEMO_HOME_LIST: &str = "/calendars/demo/home/";
 pub(super) const DEMO_CALEY_LIST: &str = "/calendars/demo/caley/";
 

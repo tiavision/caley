@@ -603,6 +603,7 @@ pub(crate) fn extract_text_prop(xml: &str, prop_local_name: &str) -> Option<Stri
 }
 
 const CALDAV_NS: &str = "urn:ietf:params:xml:ns:caldav";
+const DAV_NS: &str = "DAV:";
 
 /// What one propstat of a calendar home's PROPFIND says; taken over only when its status is 2xx.
 struct CollectionPropStat {
@@ -612,6 +613,8 @@ struct CollectionPropStat {
     tasks: bool,
     /// a component set listed any component
     any_comp: bool,
+    /// `Some(grants a write privilege)` when a `current-user-privilege-set` was given
+    writable: Option<bool>,
     ok: bool,
 }
 
@@ -622,21 +625,31 @@ impl CollectionPropStat {
             events: false,
             tasks: false,
             any_comp: false,
+            writable: None,
             ok: true,
         }
     }
 
-    /// `resourcetype`, CalDAV's `calendar` in it and `comp` (in a component set), as `<x/>` or `<x>…</x>`.
+    /// `resourcetype`, CalDAV's `calendar` in it, `comp` (in a component set) and the privileges of a
+    /// `current-user-privilege-set`, as `<x/>` or `<x>…</x>`.
     fn element(
         &mut self,
         ns: &quick_xml::name::ResolveResult,
         local: &str,
         e: &quick_xml::events::BytesStart,
         in_resourcetype: bool,
+        in_privileges: bool,
     ) {
         use quick_xml::name::{Namespace, ResolveResult};
         let caldav = *ns == ResolveResult::Bound(Namespace(CALDAV_NS));
+        let dav = *ns == ResolveResult::Bound(Namespace(DAV_NS));
         match local {
+            "current-user-privilege-set" if dav => {
+                self.writable.get_or_insert(false);
+            }
+            // RFC 3744 3.12: `all` aggregates every privilege, `write` aggregates `write-content` (and `bind`,
+            // `unbind`, `write-properties`, which alone change no object)
+            "all" | "write" | "write-content" if dav && in_privileges => self.writable = Some(true),
             "resourcetype" => {
                 self.calendar.get_or_insert(false);
             }
@@ -661,7 +674,8 @@ impl CollectionPropStat {
 /// `supported-calendar-component-set`). A response whose resourcetype (in a 2xx propstat) lacks CalDAV's
 /// `calendar` is no calendar (the home itself, a schedule inbox/outbox, a subscription, a folder); a response
 /// without a resourcetype is kept. `has_events`/`has_tasks` come from the component set (VEVENT/VTODO; a set
-/// of VJOURNAL alone is neither); no set (or an empty one) is both.
+/// of VJOURNAL alone is neither); no set (or an empty one) is both. `read_only` when a `current-user-privilege-set`
+/// (2xx) grants neither `write`, `write-content` nor `all`; none given (Radicale): writable.
 pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<Vec<Calendar>> {
     let mut reader = quick_xml::NsReader::from_str(xml);
 
@@ -678,6 +692,8 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
     let mut in_color = false;
     let mut in_status = false;
     let mut in_resourcetype = false;
+    let mut in_privileges = false;
+    let mut read_only = false;
     let mut status = String::new();
     let mut buf = Vec::new();
 
@@ -685,12 +701,12 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
         match reader.read_resolved_event_into(&mut buf)? {
             (ns, XmlEvent::Empty(e)) => {
                 let local = e.local_name();
-                propstat.element(&ns, local.into_inner(), &e, in_resourcetype);
+                propstat.element(&ns, local.into_inner(), &e, in_resourcetype, in_privileges);
             }
             (ns, XmlEvent::Start(e)) => {
                 let local = e.local_name();
                 let local = local.into_inner();
-                propstat.element(&ns, local, &e, in_resourcetype);
+                propstat.element(&ns, local, &e, in_resourcetype, in_privileges);
                 match local {
                     "response" => {
                         current_href = None;
@@ -698,6 +714,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                         current_color = None;
                         is_calendar = None;
                         components = None;
+                        read_only = false;
                         propstat = CollectionPropStat::new();
                     }
                     "propstat" => propstat = CollectionPropStat::new(),
@@ -706,6 +723,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                         status.clear();
                     }
                     "resourcetype" => in_resourcetype = true,
+                    "current-user-privilege-set" => in_privileges = true,
                     "href" => {
                         in_href = true;
                         current_href = Some(String::new());
@@ -751,6 +769,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                     "displayname" => in_displayname = false,
                     "calendar-color" => in_color = false,
                     "resourcetype" => in_resourcetype = false,
+                    "current-user-privilege-set" => in_privileges = false,
                     "status" => {
                         in_status = false;
                         // `HTTP/1.1 200 OK`
@@ -767,6 +786,9 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                             }
                             if propstat.any_comp {
                                 components = Some((propstat.events, propstat.tasks));
+                            }
+                            if propstat.writable == Some(false) {
+                                read_only = true;
                             }
                         }
                         propstat = CollectionPropStat::new();
@@ -807,6 +829,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                                     .map(str::to_string),
                                 has_events,
                                 has_tasks,
+                                read_only,
                             });
                         }
                     }
@@ -815,6 +838,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                     current_color = None;
                     is_calendar = None;
                     components = None;
+                    read_only = false;
                 }
             }
             (_, XmlEvent::Eof) => break,
@@ -2916,6 +2940,148 @@ mod collection_tests {
             [
                 cal(&format!("{base}home/"), true, false),
                 cal(&format!("{base}tasks/"), false, true),
+            ]
+        );
+    }
+
+    /// (href, read_only) of each calendar found.
+    fn read_only(xml: &str, base: &str) -> Vec<(String, bool)> {
+        parse_all_calendars(xml, base)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.href, c.read_only))
+            .collect()
+    }
+
+    /// RustiCal 0.20: its own calendars grant `all`; a `_birthdays_<addressbook>` calendar (and a subscription)
+    /// only `read` and `write-properties` (a PUT is a 403).
+    #[test]
+    fn rustical_privileges() {
+        let xml = r##"<?xml version="1.0" encoding="utf-8"?>
+<multistatus xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav" xmlns:ICAL="http://apple.com/ns/ical/">
+  <response>
+    <href>/caldav/principal/alice/</href>
+    <propstat><prop><resourcetype><collection/><principal/></resourcetype><current-user-privilege-set><privilege><all/></privilege></current-user-privilege-set></prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+  <response>
+    <href>/caldav/principal/alice/work/</href>
+    <propstat><prop>
+      <resourcetype><collection/><CAL:calendar/></resourcetype>
+      <displayname>Work</displayname>
+      <CAL:supported-calendar-component-set><CAL:comp name="VEVENT"/><CAL:comp name="VTODO"/></CAL:supported-calendar-component-set>
+      <current-user-privilege-set><privilege><all/></privilege></current-user-privilege-set>
+    </prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+  <response>
+    <href>/caldav/principal/alice/_birthdays_contacts/</href>
+    <propstat><prop>
+      <resourcetype><collection/><CAL:calendar/></resourcetype>
+      <displayname>Contacts birthdays</displayname>
+      <CAL:supported-calendar-component-set><CAL:comp name="VEVENT"/></CAL:supported-calendar-component-set>
+      <current-user-privilege-set><privilege><read/></privilege><privilege><write-properties/></privilege><privilege><read-acl/></privilege><privilege><read-current-user-privilege-set/></privilege></current-user-privilege-set>
+    </prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+</multistatus>"##;
+        let base = "https://dav.example/caldav/principal/alice/";
+        assert_eq!(
+            read_only(xml, base),
+            [
+                (format!("{base}work/"), false),
+                (format!("{base}_birthdays_contacts/"), true),
+            ]
+        );
+    }
+
+    /// Nextcloud (SabreDAV): a calendar shared read-only lists `read` and its sub-privileges (CalDAV's
+    /// `read-free-busy` among them, prefixed); a shared read-write one `write`, the user's own `all`.
+    #[test]
+    fn sabredav_privileges() {
+        let xml = r##"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/">
+ <d:response>
+  <d:href>/remote.php/dav/calendars/alice/personal/</d:href>
+  <d:propstat><d:prop>
+   <d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>
+   <d:current-user-privilege-set>
+    <d:privilege><d:write/></d:privilege><d:privilege><d:write-acl/></d:privilege><d:privilege><d:write-properties/></d:privilege>
+    <d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege>
+    <d:privilege><d:unlock/></d:privilege><d:privilege><d:read/></d:privilege><d:privilege><d:read-acl/></d:privilege>
+    <d:privilege><d:read-current-user-privilege-set/></d:privilege><d:privilege><cal:read-free-busy/></d:privilege><d:privilege><d:all/></d:privilege>
+   </d:current-user-privilege-set>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/calendars/alice/partner_shared_by_bob/</d:href>
+  <d:propstat><d:prop>
+   <d:resourcetype><d:collection/><cal:calendar/><cs:shared/></d:resourcetype>
+   <d:current-user-privilege-set>
+    <d:privilege><d:read/></d:privilege><d:privilege><d:read-acl/></d:privilege>
+    <d:privilege><d:read-current-user-privilege-set/></d:privilege><d:privilege><cal:read-free-busy/></d:privilege>
+    <d:privilege><d:write-properties/></d:privilege>
+   </d:current-user-privilege-set>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/calendars/alice/team_shared_by_carol/</d:href>
+  <d:propstat><d:prop>
+   <d:resourcetype><d:collection/><cal:calendar/><cs:shared/></d:resourcetype>
+   <d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/calendars/alice/content_only/</d:href>
+  <d:propstat><d:prop>
+   <d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>
+   <d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write-content/></d:privilege></d:current-user-privilege-set>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+</d:multistatus>"##;
+        let base = "https://cloud.example/remote.php/dav/calendars/alice/";
+        assert_eq!(
+            read_only(xml, base),
+            [
+                (format!("{base}personal/"), false),
+                (format!("{base}partner_shared_by_bob/"), true),
+                (format!("{base}team_shared_by_carol/"), false),
+                (format!("{base}content_only/"), false),
+            ]
+        );
+    }
+
+    /// Radicale answers the property 404 (or leaves it out): writable. A privilege outside DAV:'s namespace, or
+    /// a `write` outside the privilege set, grants nothing; an empty set grants nothing either.
+    #[test]
+    fn missing_or_foreign_privileges() {
+        let xml = r##"<?xml version='1.0' encoding='utf-8'?>
+<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:x="http://example.com/ns">
+  <response>
+    <href>/alice/cal/</href>
+    <propstat><prop><resourcetype><C:calendar /><collection /></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat>
+    <propstat><prop><current-user-privilege-set /></prop><status>HTTP/1.1 404 Not Found</status></propstat>
+  </response>
+  <response>
+    <href>/alice/plain/</href>
+    <propstat><prop><resourcetype><C:calendar /><collection /></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+  <response>
+    <href>/alice/foreign/</href>
+    <propstat><prop><resourcetype><C:calendar /><collection /></resourcetype>
+      <current-user-privilege-set><privilege><read/></privilege><privilege><x:write/></privilege></current-user-privilege-set>
+    </prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+  <response>
+    <href>/alice/empty/</href>
+    <propstat><prop><resourcetype><C:calendar /><collection /></resourcetype><current-user-privilege-set/></prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+</multistatus>"##;
+        let base = "https://radicale.example/alice/";
+        assert_eq!(
+            read_only(xml, base),
+            [
+                (format!("{base}cal/"), false),
+                (format!("{base}plain/"), false),
+                (format!("{base}foreign/"), true),
+                (format!("{base}empty/"), true),
             ]
         );
     }

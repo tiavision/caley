@@ -27,6 +27,8 @@ mod pgp;
 mod public_net;
 mod public_origin;
 mod raster_image;
+#[cfg(test)]
+mod read_only_tests;
 mod reminders;
 mod search;
 mod session_store;

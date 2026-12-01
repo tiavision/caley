@@ -422,6 +422,7 @@ impl CalDavClient {
     <displayname/>
     <APPLE:calendar-color/>
     <C:supported-calendar-component-set/>
+    <current-user-privilege-set/>
   </prop>
 </propfind>"#;
 

@@ -31,7 +31,7 @@ use crate::caldav::tasks::{
 };
 use crate::caldav::{CalDavClient, Precondition, generate_new_uid, is_precondition_failed};
 use crate::calendar::events::{delete_object, write_error};
-use crate::calendar::{owned_account, require_account_client};
+use crate::calendar::{owned_account, require_account_client, require_writable};
 use crate::db::{self, CalDavAccount, task_db::TaskRow};
 use crate::oidc::{AppState, CurrentUser};
 use crate::sse::{SseMessage, TaskSse};
@@ -157,6 +157,8 @@ pub struct Task {
     /// the list's colour (a CSS variable for a list without one)
     pub color: String,
     pub list_name: String,
+    /// its list is read-only (`CalendarJson.read_only`): shown, not changed
+    pub read_only: bool,
     /// an open task whose date (DUE, else DTSTART) is before the viewer's today: by how many days; else 0
     pub days_late: i64,
     /// the URL property (where the task came from: a mail in Caley is `{origin}/mail/?mid=<Message-ID>`)
@@ -298,6 +300,8 @@ fn task_date(row: &TaskRow, tz: chrono_tz::Tz) -> Option<NaiveDate> {
 struct ListInfo {
     color: String,
     name: String,
+    /// Caley writes nothing to the list (`CalendarJson.read_only`)
+    read_only: bool,
 }
 
 /// The viewer: zone and today.
@@ -349,6 +353,7 @@ fn task_json(row: &TaskRow, list: Option<&ListInfo>, viewer: Viewer) -> Task {
         hide_subtasks: row.hide_subtasks,
         color: list.map_or(NEUTRAL_COLOR.to_owned(), |l| l.color.clone()),
         list_name: list.map(|l| l.name.clone()).unwrap_or_default(),
+        read_only: list.is_some_and(|l| l.read_only),
         days_late,
         url: row.url.clone(),
         mail_mid: row.mail_mid.clone(),
@@ -376,6 +381,7 @@ async fn task_lists(
             deactivated.insert(c.account_id.clone(), set);
         }
         let active = !deactivated[&c.account_id].contains(&c.href);
+        let read_only = c.read_only();
         let color = c
             .color
             .filter(|c| !c.is_empty())
@@ -386,6 +392,7 @@ async fn task_lists(
                 ListInfo {
                     color,
                     name: c.name,
+                    read_only,
                 },
                 active,
             ),
@@ -1071,6 +1078,7 @@ async fn has_list(state: &AppState, user: &CurrentUser, account_id: &str, href: 
         (status = 200, body = Task, description = "the task saved; also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "a field that cannot be read or applied (an empty summary, \
             a time, a rule Caley does not expand), or a list that takes no tasks"),
+        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
         (status = 404, body = ApiError, description = "no such account, list or task of the caller's"),
         (status = 409, description = "the task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -1102,6 +1110,9 @@ pub async fn save_task(
         }
         if !has_list(&state, &user, &account.account_id, calendar_href).await {
             return not_found("no such task list");
+        }
+        if let Err(r) = require_writable(&state, account.id(), calendar_href).await {
+            return r;
         }
         if edit.sort_order.is_none() {
             edit.sort_order = end_of_list(&state, &user, &account, calendar_href).await;
@@ -1136,6 +1147,9 @@ pub async fn save_task(
         Ok(None) => return not_found("no such task"),
         Err(e) => return database_error(e),
     };
+    if let Err(r) = require_writable(&state, account.id(), &row.calendar_href).await {
+        return r;
+    }
     let build = |raw: &str| apply_edit(raw, &in_stored_zones(&edit, raw, viewer.tz), now);
     match body
         .calendar_href
@@ -1150,6 +1164,9 @@ pub async fn save_task(
             // moved to another list: a new object there, then the old one deleted
             if !has_list(&state, &user, &account.account_id, target).await {
                 return not_found("no such task list");
+            }
+            if let Err(r) = require_writable(&state, account.id(), target).await {
+                return r;
             }
             let (raw, etag) = match stored_object(&state, &client, &row).await {
                 Ok(s) => s,
@@ -1222,6 +1239,7 @@ pub(crate) struct TaskRefQuery {
     params(TaskRefQuery),
     responses(
         (status = 200, body = StatusOk, description = "deleted; also sent as a `task_removed` SSE event"),
+        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
         (status = 404, body = ApiError, description = "no such task of the caller's"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
     )
@@ -1240,6 +1258,9 @@ pub async fn delete_task(
         Ok(None) => return not_found("no such task"),
         Err(e) => return database_error(e),
     };
+    if let Err(r) = require_writable(&state, account.id(), &row.calendar_href).await {
+        return r;
+    }
     let etag = (!row.etag.is_empty()).then_some(row.etag.as_str());
     if let Err(e) = delete_object(&client, &row.href, etag).await {
         eprintln!("[tasks] delete failed: {e}");
@@ -1277,6 +1298,7 @@ pub struct TaskStatusBody {
     responses(
         (status = 200, body = Task, description = "the task saved; also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "the object cannot be edited"),
+        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
         (status = 404, body = ApiError, description = "no such task of the caller's"),
         (status = 409, description = "the task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -1298,6 +1320,9 @@ pub async fn set_task_status(
         Ok(None) => return not_found("no such task"),
         Err(e) => return database_error(e),
     };
+    if let Err(r) = require_writable(&state, account.id(), &row.calendar_href).await {
+        return r;
+    }
     let status: TaskStatus = body.status.into();
     let was_done = row.status().is_done();
     let edit = TaskEdit {
@@ -1451,6 +1476,15 @@ async fn reorder(
             .collect::<Vec<_>>(),
     );
     plan.resize(tasks.len(), None);
+    // nothing is written when one of the tasks to write is in a read-only list
+    for ((account, row), sort_order) in tasks.iter().zip(&plan) {
+        let writes = sort_order.is_some() || status.is_some_and(|s| s != row.status());
+        if writes {
+            if let Err(r) = require_writable(state, account.id(), &row.calendar_href).await {
+                return r;
+            }
+        }
+    }
     let mut clients: HashMap<String, CalDavClient> = HashMap::new();
     let now = Utc::now();
     let mut changed = Vec::new();
@@ -1505,6 +1539,7 @@ async fn reorder(
     responses(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "a key given twice, or an object that cannot be edited"),
+        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
@@ -1530,6 +1565,7 @@ pub async fn order_tasks(
     responses(
         (status = 200, body = Vec<Task>, description = "the tasks changed; each also sent as a `task_updated` SSE event"),
         (status = 400, body = ApiError, description = "a key given twice, or an object that cannot be edited"),
+        (status = 403, body = ApiError, description = "`read_only`: the task's list (or the one it moves to) is read-only"),
         (status = 404, body = ApiError, description = "a key that is none of the caller's tasks (nothing changed)"),
         (status = 409, description = "a task changed on the CalDAV server while it was written, twice (plain text)"),
         (status = 500, description = "the CalDAV server refused it (plain text)")

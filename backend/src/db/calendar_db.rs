@@ -26,6 +26,17 @@ pub struct CachedCalendar {
     pub has_events: bool,
     /// the collection takes VTODOs
     pub has_tasks: bool,
+    /// the server grants no write privilege on it (`current-user-privilege-set`)
+    pub server_read_only: bool,
+    /// the user made it read-only in Caley (`read_only_calendars`)
+    pub user_read_only: bool,
+}
+
+impl CachedCalendar {
+    /// Caley writes nothing to it: the server's or the user's choice.
+    pub fn read_only(&self) -> bool {
+        self.server_read_only || self.user_read_only
+    }
 }
 
 pub struct CalDavAccount {
@@ -127,6 +138,66 @@ pub async fn activate_calendar(
         }
     }
     Ok(())
+}
+
+// ── Read-only collections ─────────────────────────────────────────────────────
+
+/// Makes the collection read-only in Caley (`read_only`) or writable again (as far as the server allows).
+pub async fn set_calendar_read_only(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+    read_only: bool,
+) -> anyhow::Result<()> {
+    let query = if read_only {
+        "INSERT INTO read_only_calendars (account_id, calendar_href) VALUES (?, ?)
+         ON CONFLICT(account_id, calendar_href) DO NOTHING"
+    } else {
+        "DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href = ?"
+    };
+    sqlx::query(query)
+        .bind(account.as_str())
+        .bind(calendar_href)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Whether Caley may write to the collection: false when the server or the user made it read-only. A collection
+/// not cached counts as writable (the server answers for it).
+pub async fn is_calendar_read_only(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    calendar_href: &str,
+) -> anyhow::Result<bool> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM cached_calendars WHERE account_id = ?1 AND href = ?2 AND server_read_only != 0)
+             OR EXISTS(SELECT 1 FROM read_only_calendars WHERE account_id = ?1 AND calendar_href = ?2)",
+    )
+    .bind(account.as_str())
+    .bind(calendar_href)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some_and(|(r,)| r))
+}
+
+/// Stores what discovery found of the collection's privileges; true when that changed.
+pub async fn set_server_read_only(
+    pool: &SqlitePool,
+    account_id: &str,
+    href: &str,
+    read_only: bool,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE cached_calendars SET server_read_only = ? WHERE account_id = ? AND href = ? AND server_read_only != ?",
+    )
+    .bind(read_only)
+    .bind(account_id)
+    .bind(href)
+    .bind(read_only)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 // ── CalDAV accounts ───────────────────────────────────────────────────────────
@@ -349,7 +420,10 @@ pub async fn get_cached_calendars(
     user_id: &str,
 ) -> anyhow::Result<Vec<CachedCalendar>> {
     let cals = sqlx::query_as::<_, CachedCalendar>(
-        "SELECT c.account_id, c.href, c.name, c.color, c.has_events != 0 AS has_events, c.has_tasks != 0 AS has_tasks
+        "SELECT c.account_id, c.href, c.name, c.color, c.has_events != 0 AS has_events, c.has_tasks != 0 AS has_tasks,
+                c.server_read_only != 0 AS server_read_only,
+                EXISTS(SELECT 1 FROM read_only_calendars r WHERE r.account_id = c.account_id AND r.calendar_href = c.href)
+                    AS user_read_only
          FROM cached_calendars c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
          WHERE ca.user_id = ?
@@ -423,6 +497,15 @@ pub async fn remove_stale_calendars(
         q.execute(&mut *tx).await?;
 
         let sql = format!(
+            "DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href NOT IN ({placeholders})"
+        );
+        let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
+        for h in fresh_hrefs {
+            q = q.bind(h.as_str());
+        }
+        q.execute(&mut *tx).await?;
+
+        let sql = format!(
             "DELETE FROM cached_calendars WHERE account_id = ? AND href NOT IN ({placeholders})"
         );
         let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
@@ -440,6 +523,10 @@ pub async fn remove_stale_calendars(
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM cached_tasks WHERE account_id = ?")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM read_only_calendars WHERE account_id = ?")
             .bind(account_id)
             .execute(&mut *tx)
             .await?;
@@ -513,6 +600,12 @@ pub async fn delete_calendar_cache(
             }
         }
     }
+
+    sqlx::query("DELETE FROM read_only_calendars WHERE account_id = ? AND calendar_href = ?")
+        .bind(account_id)
+        .bind(calendar_href)
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query("DELETE FROM cached_calendars WHERE account_id = ? AND href = ?")
         .bind(account_id)

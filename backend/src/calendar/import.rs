@@ -191,6 +191,7 @@ fn refuse_split(events: &crate::caldav::generation::SplitCalendar) -> Option<Res
     responses(
         (status = 200, body = ImportResult),
         (status = 400, description = "a required field is missing, no events in the file, or more than 1,000 events (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the calendar is read-only"),
         (status = 404, description = "no such CalDAV account (plain text)"),
         (status = 502, description = "the CalDAV server refused to create the new calendar (plain text)")
     )
@@ -249,7 +250,12 @@ pub async fn import_ics(
         Err(r) => return r,
     };
     let calendar_href = match (calendar_href, new_calendar_name) {
-        (Some(href), _) => href,
+        (Some(href), _) => {
+            if let Err(r) = super::require_writable(&state, account.id(), &href).await {
+                return r;
+            }
+            href
+        }
         (None, Some(name)) => {
             match super::events::create_calendar(
                 &state,
@@ -502,6 +508,7 @@ pub async fn search_events(
                     }
                 }
             }
+            super::mark_read_only(&state, &user.user_id, &mut results).await;
             Json(results).into_response()
         }
         Err(e) => {
@@ -616,6 +623,7 @@ pub async fn get_message_events(
         }
     }
 
+    super::mark_read_only(&state, &user.user_id, &mut results).await;
     Json(results).into_response()
 }
 
@@ -770,6 +778,12 @@ pub async fn get_thread_events(
         }
     }
 
+    super::mark_read_only(
+        &state,
+        &user.user_id,
+        groups.iter_mut().flat_map(|g| g.events.iter_mut()),
+    )
+    .await;
     Json(groups).into_response()
 }
 

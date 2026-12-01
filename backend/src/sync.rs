@@ -221,6 +221,7 @@ impl SyncManager {
                         .collect::<Vec<_>>();
                     let old_hrefs: HashSet<String> =
                         old_cached.iter().map(|c| c.href.clone()).collect();
+                    let mut privileges_changed = false;
                     for cal in &fresh {
                         db::upsert_cached_calendar(
                             &self.db,
@@ -234,6 +235,13 @@ impl SyncManager {
                             },
                         )
                         .await?;
+                        privileges_changed |= db::set_server_read_only(
+                            &self.db,
+                            &account_id,
+                            &cal.href,
+                            cal.read_only,
+                        )
+                        .await?;
                     }
                     db::remove_stale_calendars(
                         &self.db,
@@ -242,7 +250,7 @@ impl SyncManager {
                         &self.encryption_key,
                     )
                     .await?;
-                    if fresh_hrefs != old_hrefs {
+                    if fresh_hrefs != old_hrefs || privileges_changed {
                         self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
                     }
                     fresh
@@ -253,6 +261,9 @@ impl SyncManager {
                             color: c.color,
                             has_events: c.has_events,
                             has_tasks: c.has_tasks,
+                            server_read_only: c.read_only,
+                            // (only the hrefs are read below)
+                            user_read_only: false,
                             account_id: account_id.clone(),
                         })
                         .collect()
