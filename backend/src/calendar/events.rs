@@ -231,7 +231,7 @@ pub(crate) struct CreateCalendarForm {
         (status = 400, description = "a required field is missing (plain text)"),
         (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
-        (status = 409, description = "the event changed on the CalDAV server while it was written, twice (plain text)"),
+        (status = 409, body = crate::api::ApiError, description = "`uid_exists`: the calendar moved to holds an event of this UID already (nothing written); else, in plain text, the event changed on the CalDAV server while it was written, twice"),
         (status = 500, description = "the CalDAV server refused it (plain text)")
     )
 )]
@@ -599,6 +599,11 @@ pub async fn save_event(
                     .trigger(&user.user_id, SyncTrigger::Incremental);
                 StatusCode::OK.into_response()
             }
+            Err(e) if e.downcast_ref::<UidExists>().is_some() => (
+                StatusCode::CONFLICT,
+                Json(crate::api::ApiError::new("uid_exists")),
+            )
+                .into_response(),
             Err(e) => {
                 eprintln!("Failed to save event: {e}");
                 write_error("Failed to save event", &e)
@@ -779,6 +784,18 @@ async fn put_over(
     }
 }
 
+/// A move into a calendar that holds an event of the moved one's UID already: refused (409 `uid_exists`).
+#[derive(Debug)]
+struct UidExists;
+
+impl std::fmt::Display for UidExists {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an event with this UID is already in that calendar")
+    }
+}
+
+impl std::error::Error for UidExists {}
+
 /// Moves the event `uid` from `from_calendar` (of `from_account`, through `from`) to `new_href` (through `to`):
 /// `build` applied to the object as read (`stored`, a fresh GET with its ETag) is PUT there (`If-None-Match: *`),
 /// then the old object is deleted `If-Match` the ETag read. When it changed meanwhile (412), the copy is built
@@ -819,6 +836,8 @@ async fn move_event(
         };
         let new_etag = match to.put_event(new_href, &ical, precondition).await {
             Ok(etag) => etag,
+            // the first copy refused: the calendar holds an event of that UID already
+            Err(e) if copy.is_none() && is_precondition_failed(&e) => break UidExists.into(),
             Err(e) => break e,
         };
         let retried = copy.is_some();

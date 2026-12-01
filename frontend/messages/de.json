@@ -100,6 +100,7 @@
   "event_editInstance": "Nur diesen Termin bearbeiten",
   "event_calendar": "Kalender",
   "event_error": "Fehler beim Speichern",
+  "event_uidExists": "Dieser Kalender enthält diesen Termin schon (dieselbe UID); er wurde nicht verschoben.",
   "event_repeat": "Wiederholung",
   "event_repeatNone": "Keine",
   "event_repeatDaily": "Täglich",

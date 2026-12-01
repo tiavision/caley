@@ -2565,7 +2565,14 @@
             "description": "no such CalDAV account or event (plain text)"
           },
           "409": {
-            "description": "the event changed on the CalDAV server while it was written, twice (plain text)"
+            "description": "`uid_exists`: the calendar moved to holds an event of this UID already (nothing written); else, in plain text, the event changed on the CalDAV server while it was written, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "the CalDAV server refused it (plain text)"

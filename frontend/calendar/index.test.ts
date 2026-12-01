@@ -224,6 +224,25 @@ test('a new event goes to the day of its + button; saving reloads the week', asy
   expect(requests.calls.slice(before).some((c) => c.path === '/api/events')).toBe(true);
 });
 
+test('a save refused as uid_exists (a move into a calendar holding the event) says so; other errors show their text', async () => {
+  let answer: RouteResponse = { status: 409, body: { error: 'uid_exists' } };
+  const { root, settle, flush } = await show({ 'POST /api/event': () => answer });
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const summary = form.querySelector<HTMLInputElement>('input[type=text]')!;
+  summary.value = 'Dentist';
+  summary.dispatchEvent(new Event('input', { bubbles: true }));
+  form.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(form.open).toBe(true);
+  expect(form.querySelector('[role=alert]')!.textContent).toBe(m.event_uidExists());
+  answer = { status: 409, body: 'Failed to save event: it changed on the server meanwhile; try again' };
+  form.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(form.querySelector('[role=alert]')!.textContent).toBe('Failed to save event: it changed on the server meanwhile; try again');
+});
+
 test('an event of several days: a new start date moves its end along; an end before the start is refused', async () => {
   const { root, settle, flush, requests } = await show({ 'POST /api/event': '' });
   root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();

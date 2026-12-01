@@ -100,6 +100,7 @@
   "event_editInstance": "Edit this instance",
   "event_calendar": "Calendar",
   "event_error": "Failed to save event",
+  "event_uidExists": "That calendar already holds this event (the same UID); it was not moved.",
   "event_repeat": "Repeat",
   "event_repeatNone": "No repeat",
   "event_repeatDaily": "Daily",
