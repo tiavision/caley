@@ -6,8 +6,10 @@
      `view` (list | board; none: the view last used for that list, `views`, persisted with `showDone` as `tasks`).
      List view: rows (<task-row>) with subtasks under their parents; smart lists grouped by date (Overdue, Today,
      Coming up, No date), a task list in its manual order (<alloy-sortable>, PUT /tasks/order), its done tasks after
-     "Show completed"; a quick-add field at the end (a title, into the list shown, else the first list; due today in
-     Today). Board view: <alloy-board>, a column per status (PUT /tasks/board: the column's status, `completed`
+     "Show completed"; a quick-add field at the end (a title, into the list shown, else the first writable list; due today
+     in Today). A read-only list (CalendarJson.read_only: a lock in the sidebar) has no quick add, no handles and no
+     board drags; its rows' checkboxes are disabled and the form shows its tasks without saving (`writable`: the lists
+     a task may be made in or moved to). Board view: <alloy-board>, a column per status (PUT /tasks/board: the column's status, `completed`
      completes). The form (<task-form>) opens from a row's title, a card or New task (shortcut c). Changes come back
      through the server's events (task_updated, task_removed, tasks_refetch carry no task: the lists reload). -->
 <app-layout data-sn-with="{ here: '/tasks/', title: 'Caley - ' + m.nav_tasks() }">
@@ -38,13 +40,14 @@
            sel: shownList($url.list),
            smart: smartOf($url.list),
            lists: taskLists(calendars),
+           writable: writableLists(calendars),
            view: taskView($url.view, views, shownList($url.list)),
            counts: listCounts(openTasks, todayIso($now)),
          }"
          data-sn-on-task-error="taskError = $event.detail"
          data-sn-on-list-created="refresh(calendars); navigate(tasksHref(listKey($event.detail)))">
       <task-list-dialog></task-list-dialog>
-      <task-form data-sn-with="{ lists }"
+      <task-form data-sn-with="{ lists: writable }"
                  data-sn-on-task-saved="taskError = ''; refresh(tasks, openTasks)"
                  data-sn-on-task-deleted="refresh(tasks, openTasks)">
         <!-- The lists (wide screens; phones pick one from the select in the toolbar). -->
@@ -68,7 +71,9 @@
           <template data-sn-for="cal in lists" data-sn-key="listKey(cal)">
             <a class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-sn-href="/tasks/?list={listKey(cal)}" data-sn-attr="{ 'aria-current': sel === listKey(cal) ? 'page' : null }">
               <span class="task-dot" aria-hidden="true" data-sn-style="{ '--task-list': cal.color }"></span>
-              <span data-tm-grow data-tm-truncate data-sn-text="cal.name"></span><span class="tasks-count" data-sn-text="counts[listKey(cal)] || ''"></span>
+              <span data-tm-grow data-tm-truncate data-sn-text="cal.name"></span><template data-sn-if="cal.read_only"
+                ><span class="read-only-mark" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.cal_readOnly(), title: m.cal_readOnly() }"></span
+              ></template><span class="tasks-count" data-sn-text="counts[listKey(cal)] || ''"></span>
             </a>
           </template>
           <button type="button" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="plus" commandfor="task-list-dialog" command="show-modal"
@@ -91,8 +96,8 @@
                             data-sn-on-change="views = withView(views, sel, 'board'); $url.view = 'board'"><span data-sn-text="m.tasks_viewBoard()"></span></label>
             </div>
             <button type="button" data-tm-show="wide" data-tm-size="sm" data-tm-icon="plus" data-shortcut="c"
-                    data-sn-attr="{ disabled: !lists.length }"
-                    data-sn-on-click="emit('task-new', newTaskDraft($url.list, lists, today))"
+                    data-sn-attr="{ disabled: !writable.length }"
+                    data-sn-on-click="emit('task-new', newTaskDraft($url.list, writable, today))"
                     data-sn-text="m.tasks_new()"></button>
           </div>
 
@@ -133,7 +138,7 @@
             <alloy-board class="tasks-board"
                          data-sn-with="{ lists: boardColumns(), listKey: (c) => c.id, listName: (c) => c.name, items: byOrder(tasks), keyOf: (t) => t.key,
                                          nameOf: (t) => t.summary, group: 'status', label: m.tasks_board(), resource: 'tasks', save: '/api/tasks/board',
-                                         text: boardText() }">
+                                         disabled: !!listByKey(lists, sel)?.read_only, text: boardText() }">
               <div slot="item" class="task-card" data-tm-layout="stack" data-tm-gap="xs" data-tm-grow
                    data-sn-let="{ c: /** @type {Task} */ ($slot.item) }"
                    data-sn-class="{ done: !isOpen(c) }">
@@ -202,7 +207,8 @@
             <!-- a task list: its open tasks in their manual order (drag a row's handle, or Space and the arrows) -->
             <div class="tasks-list" data-tm-layout="stack" data-tm-gap="none">
               <alloy-sortable data-sn-with="{ items: openRoots(tasks), keyOf: (t) => t.key, nameOf: (t) => t.summary, label: listTitle($url.list, lists),
-                                              resource: 'tasks', save: '/api/tasks/order', text: sortableText() }">
+                                              resource: 'tasks', save: '/api/tasks/order', disabled: !!listByKey(lists, sel)?.read_only,
+                                              text: sortableText() }">
                 <div slot="item" data-tm-layout="stack" data-tm-gap="none" data-tm-grow data-sn-let="{ root: /** @type {Task} */ ($slot.item) }">
                   <template data-sn-for="t in treeOf(tasks, root)" data-sn-key="t.key">
                     <task-row data-sn-with="{ task: t, all: tasks, today, counts: showDone }"></task-row>
@@ -224,21 +230,27 @@
 
           <template data-sn-if="view === 'list' && smart !== 'completed' && lists.length > 0">
             <div class="tasks-footer" data-tm-layout="row" data-tm-gap="md" data-tm-align="center"
-                 data-sn-let="{ target: listByKey(lists, newTaskDraft($url.list, lists, today).list) }">
-              <!-- (no data-sn-when here: in the built page one kept this form's request from going out; the field is
-                   required instead) -->
-              <form class="tasks-quick" data-tm-grow
-                    data-sn-post="/task?tz={userTz()}" data-sn-body="quickBody(quick, $url.list, lists, today)"
-                    data-sn-then="quick = ''; added = true; refresh(tasks, openTasks)"
-                    data-sn-catch="taskError = $error.detail ?? m.tasks_saveError()">
-                <div data-tm-field>
-                  <span data-tm-icon="plus" aria-hidden="true"></span>
-                  <input type="text" required pattern=".*\S.*" data-sn-model="quick" data-sn-on-input="added = false"
-                         data-sn-attr="{ placeholder: m.tasks_quickAdd({ list: target?.name ?? '' }), 'aria-label': m.tasks_quickAdd({ list: target?.name ?? '' }) }">
-                  <button type="submit" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="corner-down-left" data-tm-tooltip
-                          data-sn-attr="{ 'aria-label': m.tasks_add(), disabled: !quick.trim() }"></button>
-                </div>
-              </form>
+                 data-sn-let="{ target: listByKey(writable, newTaskDraft($url.list, writable, today).list), locked: !!listByKey(lists, sel)?.read_only }">
+              <!-- quick add into the list shown (a smart list: the first writable list); a read-only list: a note instead -->
+              <template data-sn-if="locked">
+                <p class="read-only-note" data-tm-muted data-tm-grow data-tm-icon="lock" data-sn-text="m.tasks_readOnly()"></p>
+              </template>
+              <template data-sn-if="!locked && !!target">
+                <!-- (no data-sn-when here: in the built page one kept this form's request from going out; the field is
+                     required instead) -->
+                <form class="tasks-quick" data-tm-grow
+                      data-sn-post="/task?tz={userTz()}" data-sn-body="quickBody(quick, $url.list, writable, today)"
+                      data-sn-then="quick = ''; added = true; refresh(tasks, openTasks)"
+                      data-sn-catch="taskError = $error.detail ?? m.tasks_saveError()">
+                  <div data-tm-field>
+                    <span data-tm-icon="plus" aria-hidden="true"></span>
+                    <input type="text" required pattern=".*\S.*" data-sn-model="quick" data-sn-on-input="added = false"
+                           data-sn-attr="{ placeholder: m.tasks_quickAdd({ list: target?.name ?? '' }), 'aria-label': m.tasks_quickAdd({ list: target?.name ?? '' }) }">
+                    <button type="submit" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="corner-down-left" data-tm-tooltip
+                            data-sn-attr="{ 'aria-label': m.tasks_add(), disabled: !quick.trim() }"></button>
+                  </div>
+                </form>
+              </template>
               <template data-sn-if="!smart">
                 <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                   <input type="checkbox" role="switch" data-sn-model="showDone">
@@ -253,8 +265,8 @@
         </section>
 
         <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c"
-                data-sn-attr="{ 'aria-label': m.tasks_new(), disabled: !lists.length }"
-                data-sn-on-click="emit('task-new', newTaskDraft($url.list, lists, today))"></button>
+                data-sn-attr="{ 'aria-label': m.tasks_new(), disabled: !writable.length }"
+                data-sn-on-click="emit('task-new', newTaskDraft($url.list, writable, today))"></button>
       </task-form>
     </div>
   </main>

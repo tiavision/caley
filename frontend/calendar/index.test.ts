@@ -13,11 +13,11 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 const NOW = new Date(2026, 10, 11, 12, 0); // Wednesday, Nov 11 2026
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
-const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true, has_events: true, has_tasks: true }];
+const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false }];
 const event = (uid: string, summary: string, dtstart: string, extra: object = {}) => ({
   account_id: 'acc', uid, time_range: '', summary, color: '#3a3', dtstart, dtend: '', is_all_day: true, tz: '', location: '',
   description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [],
-  start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), ...extra,
+  start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), read_only: false, ...extra,
 });
 const days = (start: string, events: Record<string, ReturnType<typeof event>[]>, n = 7) => Array.from({ length: n }, (_, i) => {
   const d = new Date(start + 'T00:00:00');
@@ -414,7 +414,7 @@ const time = (date: string, t: string | null = null, tz: string | null = null) =
 const task = (href: string, summary: string, extra: object = {}) => ({
   key: `acc|${href}`, uid: href, account_id: 'acc', calendar_href: '/cal/work/', href, summary, description: '', location: '',
   status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null, parent_uid: null, sort_order: null,
-  categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false, color: '#c33', list_name: 'Work', days_late: 0, ...extra,
+  categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false, color: '#c33', list_name: 'Work', read_only: false, days_late: 0, ...extra,
 });
 const report = task('/cal/work/report.ics', 'Send report', { due: time('2026-11-11', '17:00', 'Europe/Berlin') });
 const badge = task('/cal/work/badge.ics', 'Renew badge', { due: time('2026-11-08'), days_late: 3 });
@@ -570,4 +570,40 @@ test('server task changes reload the days', async () => {
     await settle();
     expect(requests.calls.slice(before).some((c) => c.path === '/api/tasks/days')).toBe(true);
   }
+});
+
+test('a read-only calendar: its chips and task rows are not dragged, its event shows no Edit, the form offers only writable calendars', async () => {
+  const shared = { ...calendars[0]!, href: '/cal/shared/', name: 'Partner', read_only: true };
+  const dinner = event('d1', 'Dinner', '2026-11-12', { calendar_href: '/cal/shared/', read_only: true });
+  const trip = task('/cal/shared/trip.ics', 'Book the trip', { calendar_href: '/cal/shared/', due: time('2026-11-12'), read_only: true });
+  const { root, settle, flush } = await show({
+    'GET /api/calendars': [...calendars, shared],
+    'GET /api/events': (call) => {
+      const q = new URL(call.url, 'http://x').searchParams;
+      const n = Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1;
+      return days(q.get('start')!, { '2026-11-11': [lunch], '2026-11-12': [dinner] }, n);
+    },
+    ...tasksRoute({ '2026-11-12': [trip] }),
+  });
+  const day = root.querySelector('.day[data-date="2026-11-12"]')!;
+  expect(day.querySelector('.event-trigger')!.getAttribute('data-al-drag')).toBeNull();
+  expect(root.querySelector('.day[data-date="2026-11-11"] .event-trigger')!.getAttribute('data-al-drag')).not.toBeNull();
+  const row = day.querySelector<HTMLElement>('.cal-task')!;
+  expect(row.getAttribute('data-al-drag')).toBeNull();
+  expect(row.querySelector<HTMLInputElement>('input[type=checkbox]')!.disabled).toBe(true);
+
+  day.querySelector<HTMLButtonElement>('.event-trigger')!.click();
+  await settle();
+  const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
+  expect(detail.open).toBe(true);
+  expect(detail.querySelector('.event-edit')).toBeNull();
+  expect(detail.querySelector('.read-only-note')!.textContent).toBe('This calendar is read-only.');
+  detail.close();
+
+  root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await flush();
+  const form = root.querySelector<HTMLDialogElement>('#event-form')!;
+  const options = [...form.querySelectorAll('select option')].map((o) => o.textContent);
+  expect(options).toContain('Work');
+  expect(options).not.toContain('Partner');
 });

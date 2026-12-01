@@ -197,9 +197,10 @@ function alarmInputValue(dt: string): string {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-/** The collections that take events (a task list does not): the event form's and the import's choices. */
-export function eventCalendars<C extends Pick<CalendarJson, 'has_events'>>(calendars: readonly C[]): C[] {
-  return calendars.filter((c) => c.has_events);
+/** The collections an event may go to: those that take events (a task list does not) and are not read-only (by the
+ * server or the user's switch): the event form's and the import's choices. */
+export function eventCalendars<C extends Pick<CalendarJson, 'has_events' | 'read_only'>>(calendars: readonly C[]): C[] {
+  return calendars.filter((c) => c.has_events && !c.read_only);
 }
 
 /**

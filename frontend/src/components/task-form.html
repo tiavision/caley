@@ -5,7 +5,8 @@
      `lists`: the task lists (taskLists(calendars)). The parent select offers the open tasks of the draft's list
      (`parentTasks`, loaded while the form is open). An edit posts only the fields changed (taskBody(): an unchanged
      due time sent back would move its zone to the viewer's); a rule the select does not offer is shown as it is and
-     kept unless another is chosen. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
+     kept unless another is chosen. A task of a read-only list (`draft.readOnly`, Task.read_only) is shown in a disabled
+     fieldset with only a Close button. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
      accepted it. Leaving the page while the form has been edited is refused (event-form's `edited`). -->
 <template data-sn-props="{ lists: readonly CalendarJson[] }"
           data-sn-emits="{ 'task-new': TaskDraft; 'task-edit': Task; 'task-saved': Task; 'task-deleted': TaskDraft }">
@@ -19,7 +20,7 @@
             data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (formError = m.draft_leave())"
             data-sn-on-close="formError = ''; edited = false; saving = false">
       <header>
-        <h2 data-sn-text="draft?.key ? m.tasks_edit() : m.tasks_new()"></h2>
+        <h2 data-sn-text="draft?.readOnly ? m.tasks_task() : draft?.key ? m.tasks_edit() : m.tasks_new()"></h2>
         <button type="button" commandfor="task-form" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
       </header>
 
@@ -33,9 +34,14 @@
               data-sn-on-submit="saving = true; formError = ''"
               data-sn-then="saving = false; edited = false; closeDialog(); emit('task-saved', $result)"
               data-sn-catch="saving = false; formError = $error.detail ?? m.tasks_saveError()">
+          <template data-sn-if="draft.readOnly">
+            <p class="read-only-note" data-tm-muted data-tm-icon="lock" data-sn-text="m.tasks_readOnly()"></p>
+          </template>
+          <!-- a task of a read-only list: every field shown, none editable -->
+          <fieldset class="task-fields" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ disabled: draft.readOnly }">
           <label>
             <span data-sn-text="m.tasks_fieldTitle()"></span>
-            <input type="text" required autofocus data-sn-model="draft.summary">
+            <input type="text" required data-sn-attr="{ autofocus: !draft.readOnly }" data-sn-model="draft.summary">
           </label>
 
           <label>
@@ -103,7 +109,10 @@
             <label>
               <span data-sn-text="m.tasks_fieldList()"></span>
               <select required data-sn-model="draft.list" data-sn-on-change="edited = true; draft.parent = ''">
-                <template data-sn-for="cal in formLists(lists, draft)" data-sn-key="listKey(cal)">
+                <template data-sn-if="draft.readOnly">
+                  <option data-sn-attr="{ value: draft.list }" data-sn-text="draft.listName"></option>
+                </template>
+                <template data-sn-for="cal in draft.readOnly ? [] : formLists(lists, draft)" data-sn-key="listKey(cal)">
                   <option data-sn-attr="{ value: listKey(cal) }" data-sn-text="cal.name"></option>
                 </template>
               </select>
@@ -119,8 +128,14 @@
             </label>
           </div>
 
+          </fieldset>
+
           <footer data-tm-layout="row" data-tm-gap="sm">
-            <template data-sn-if="draft.key">
+            <template data-sn-if="draft.readOnly">
+              <span data-tm-grow></span>
+              <button type="button" commandfor="task-form" command="close" data-sn-text="m.weekly_aria_close()"></button>
+            </template>
+            <template data-sn-if="draft.key && !draft.readOnly">
               <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                       data-sn-delete="/task?account_id={draft.account_id}&href={draft.href}"
                       data-sn-confirm="m.tasks_deleteConfirm()"
@@ -129,8 +144,10 @@
                       data-sn-text="m.tasks_delete()"></button>
               <span data-tm-grow></span>
             </template>
-            <button type="button" data-tm-variant="ghost" commandfor="task-form" command="close" data-sn-text="m.tasks_cancel()"></button>
-            <button type="submit" data-sn-attr="{ disabled: saving, 'aria-busy': saving ? 'true' : null }" data-sn-text="m.tasks_save()"></button>
+            <template data-sn-if="!draft.readOnly">
+              <button type="button" data-tm-variant="ghost" commandfor="task-form" command="close" data-sn-text="m.tasks_cancel()"></button>
+              <button type="submit" data-sn-attr="{ disabled: saving, 'aria-busy': saving ? 'true' : null }" data-sn-text="m.tasks_save()"></button>
+            </template>
           </footer>
         </form>
       </template>
@@ -141,4 +158,5 @@
 <!-- The root only holds the dialog's state and handlers: it takes no part in the layout. -->
 <style>
   :scope.task-form-root { display: contents; }
+  .task-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 </style>

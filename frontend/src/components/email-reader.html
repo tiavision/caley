@@ -56,7 +56,7 @@
                hints: senderHints(msg, sent, !!b?.fromSuspicious),
                replyTo: replyToNote(msg, sent),
                star: withFlag(msg, '\\Flagged', !msg.is_flagged),
-               lists: taskLists(taskCalendars ?? []),
+               lists: writableLists(taskCalendars ?? []),
                linked: tasksOfMail(mailTasks, msg),
              }">
           <div class="detail-header" data-tm-pad="sm">

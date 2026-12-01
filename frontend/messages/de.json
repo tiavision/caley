@@ -739,5 +739,12 @@
   "mail_locating": "Nachricht wird gesucht …",
   "mail_locateNotFound": "Die Nachricht, auf die dieser Link verweist, ist nicht in deinen E-Mails (vielleicht gelöscht oder noch nicht synchronisiert).",
   "tasks_fromMail": "Aus E-Mails",
-  "tasks_openMail": "E-Mail zu „{title}“ öffnen"
+  "tasks_openMail": "E-Mail zu „{title}“ öffnen",
+  "cal_readOnly": "Schreibgeschützt",
+  "settings_readOnly": "Schreibgeschützt",
+  "settings_readOnlyFor": "{name}: schreibgeschützt",
+  "settings_readOnlyServer": "Auf dem Server schreibgeschützt",
+  "event_readOnly": "Dieser Kalender ist schreibgeschützt.",
+  "tasks_readOnly": "Diese Liste ist schreibgeschützt.",
+  "tasks_task": "Aufgabe"
 }

@@ -241,7 +241,7 @@
                           <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar
                                   data-sn-class="{'span-before': event.start_date < iso, 'span-after': event.end_date > iso}"
                                   data-sn-style="{'--tm-tone': event.color || null}"
-                                  data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': chipKey(iso, event)}"
+                                  data-sn-attr="{tabindex: pos[chipKey(iso, event)] === tabPos ? '0' : '-1', 'data-pos': pos[chipKey(iso, event)], 'data-al-drag': event.read_only ? null : chipKey(iso, event)}"
                                   data-sn-on-click="detail = event; openDialog('event-detail')">
                             <small data-tm-muted data-sn-text="eventTimeLabel(event, iso)"></small>
                             <span data-tm-clamp="2" data-sn-text="event.summary"></span>
@@ -253,7 +253,7 @@
                     <template data-sn-if="dayTasks.length > 0">
                       <div class="day-tasks" data-tm-layout="stack" data-tm-gap="xs">
                         <template data-sn-for="t in dayTasks" data-sn-key="t.key">
-                          <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' ? null : taskDragKey(iso, t)}"></calendar-task>
+                          <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' || t.read_only ? null : taskDragKey(iso, t)}"></calendar-task>
                         </template>
                       </div>
                     </template>
@@ -297,13 +297,13 @@
                               <template data-sn-for="event in ce.shown" data-sn-key="eventKey(event)">
                                 <button type="button" class="event-trigger" data-tm-variant="item" data-tm-size="sm" data-tm-bar tabindex="-1"
                                         data-sn-class="{'span-before': event.start_date < cell.date_str, 'span-after': event.end_date > cell.date_str}"
-                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': chipKey(cell.date_str, event)}"
+                                        data-sn-style="{'--tm-tone': event.color || null}" data-sn-attr="{title: event.summary, 'data-al-drag': event.read_only ? null : chipKey(cell.date_str, event)}"
                                         data-sn-on-click="$event.stopPropagation(); detail = event; openDialog('event-detail')">
                                   <span class="chip-text" data-sn-attr="{'data-day': String(cell.day_number), 'data-today': cell.date_str === today ? '' : null}" data-sn-text="event.summary"></span>
                                 </button>
                               </template>
                               <template data-sn-for="t in ce.tasks" data-sn-key="t.key">
-                                <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' ? null : taskDragKey(cell.date_str, t)}"></calendar-task>
+                                <calendar-task data-sn-with="{ task: t }" data-sn-attr="{'data-al-drag': t.status === 'completed' || t.read_only ? null : taskDragKey(cell.date_str, t)}"></calendar-task>
                               </template>
                             </div>
                           </template>

@@ -97,7 +97,7 @@ export { threadRows } from './lib/thread.ts';
 export { calendarValue, importEventDate, importDraft, importSummary } from './lib/import.ts';
 
 // Settings page: the CalDAV account dialog, calendar toggles, encryption tab errors.
-export { caldavDraft, caldavBody, withCalendarActive, keyImportError, enrollErrorText } from './lib/settings.ts';
+export { caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
 // Errors of calls that may load openpgp: "reload the page" for a stale one (encryption tab, mail reader, compose).
 export { loadErrorOr } from './lib/errors.ts';
 // Public keys before they are trusted (src/components/pgp-key-facts.html, the settings' key list, the reader, compose).
@@ -149,7 +149,7 @@ export { elementIn } from './lib/dom.ts';
 
 // Tasks page (tasks/index.html, src/components/task-*.html).
 export {
-  listKey, taskLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
+  listKey, taskLists, writableLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
   isOpen, isDone, dateOf, priorityMark, priorityLevel, hasRing, byOrder, openRoots, doneRoots, subtasksOf, treeOf, depthOf,
   subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardText,
   repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,

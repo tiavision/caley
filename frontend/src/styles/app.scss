@@ -243,3 +243,6 @@ progress:not([value]) {
 
 // The check of a menu item that is not the chosen one (role="menuitemradio"): its space kept, so the labels line up.
 .unchecked { visibility: hidden; }
+
+// a read-only collection's lock (Settings, the Tasks sidebar)
+.read-only-mark { color: var(--tm-text-muted); flex: none; }

@@ -94,15 +94,33 @@
               </header>
               <h4 data-tm-caption data-sn-text="m.cal_calendars()"></h4>
               <div data-tm-layout="stack" data-tm-gap="xs">
+                <!-- each collection: shown or not (is_active), and read-only in Caley (the user's switch; a collection
+                     the server makes read-only has it on and disabled, with a note) -->
                 <template data-sn-for="cal in account.calendars" data-sn-key="cal.account_id + cal.href">
-                  <label>
-                    <input type="checkbox" data-sn-attr="{checked: cal.is_active}"
-                           data-sn-post="/calendar/toggle" data-sn-encoding="form"
-                           data-sn-body="{ account_id: cal.account_id, href: cal.href, active: $el.checked }"
-                           data-sn-optimistic="merge(account, withCalendarActive(account, cal.href, $el.checked))">
-                    <span class="event-color-dot" data-sn-show="cal.color" data-sn-style="{'--tm-tone': cal.color}"></span>
-                    <span data-sn-text="cal.name"></span>
-                  </label>
+                  <div class="settings-calendar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+                    <label data-tm-grow>
+                      <input type="checkbox" data-sn-attr="{checked: cal.is_active}"
+                             data-sn-post="/calendar/toggle" data-sn-encoding="form"
+                             data-sn-body="{ account_id: cal.account_id, href: cal.href, active: $el.checked }"
+                             data-sn-optimistic="merge(account, withCalendarActive(account, cal.href, $el.checked))">
+                      <span class="event-color-dot" data-sn-show="cal.color" data-sn-style="{'--tm-tone': cal.color}"></span>
+                      <span data-sn-text="cal.name"></span>
+                      <template data-sn-if="cal.read_only">
+                        <span class="read-only-mark" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.cal_readOnly(), title: m.cal_readOnly() }"></span>
+                      </template>
+                    </label>
+                    <template data-sn-if="cal.server_read_only">
+                      <small data-tm-muted data-sn-text="m.settings_readOnlyServer()"></small>
+                    </template>
+                    <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                      <input type="checkbox" role="switch"
+                             data-sn-attr="{ checked: cal.read_only, disabled: cal.server_read_only, 'aria-label': m.settings_readOnlyFor({ name: cal.name }) }"
+                             data-sn-post="/calendar/read-only" data-sn-encoding="form"
+                             data-sn-body="{ account_id: cal.account_id, href: cal.href, read_only: $el.checked }"
+                             data-sn-optimistic="merge(account, withCalendarReadOnly(account, cal.href, $el.checked))">
+                      <span aria-hidden="true" data-sn-text="m.settings_readOnly()"></span>
+                    </label>
+                  </div>
                 </template>
               </div>
               <template data-sn-if="account.addressbooks.length > 0">

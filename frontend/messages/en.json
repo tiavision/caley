@@ -739,5 +739,12 @@
   "mail_locating": "Looking for the message…",
   "mail_locateNotFound": "The message this link names is not in your mail (it may have been deleted, or not synced yet).",
   "tasks_fromMail": "From mail",
-  "tasks_openMail": "Open the mail of “{title}”"
+  "tasks_openMail": "Open the mail of “{title}”",
+  "cal_readOnly": "Read-only",
+  "settings_readOnly": "Read only",
+  "settings_readOnlyFor": "{name}: read only",
+  "settings_readOnlyServer": "Read-only on the server",
+  "event_readOnly": "This calendar is read-only.",
+  "tasks_readOnly": "This list is read-only.",
+  "tasks_task": "Task"
 }

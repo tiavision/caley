@@ -44,6 +44,8 @@ export interface Task {
   hide_subtasks: boolean;
   color: string;
   list_name: string;
+  /** its list is read-only (CalendarJson.read_only): shown, not changed */
+  read_only: boolean;
   days_late: number;
   /** the URL property (a task made from a mail: `{origin}/mail/?mid=<Message-ID>`) */
   url: string | null;
@@ -84,6 +86,12 @@ export function listKey(c: Pick<CalendarJson, 'account_id' | 'href'>): string {
 /** The task lists shown: collections that take tasks and are switched on (Settings → Calendars). */
 export function taskLists(calendars: readonly CalendarJson[]): CalendarJson[] {
   return calendars.filter((c) => c.has_tasks && c.is_active);
+}
+
+/** The lists a task may be made in or moved to: the task lists that are not read-only (the form's, quick add's and
+ * New task's choices). */
+export function writableLists(calendars: readonly CalendarJson[]): CalendarJson[] {
+  return taskLists(calendars).filter((c) => !c.read_only);
 }
 
 /** The URL's list: a smart list's name or a list's key; none is Today. */
@@ -400,6 +408,10 @@ export interface TaskDraft extends TaskFields {
   /** the task's RRULE as it is (shown read-only while `repeat` is 'custom') */
   rrule: string | null;
   orig: TaskFields | null;
+  /** its list is read-only: the form shows it, changes nothing */
+  readOnly: boolean;
+  /** its list's name (shown while `readOnly`: the list is none of the form's choices) */
+  listName: string;
 }
 
 const SIMPLE_RULE = /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)$/i;
@@ -424,7 +436,7 @@ export function newTaskDraft(param: string | null | undefined, lists: readonly C
   const smart = smartOf(param);
   const cal = listByKey(lists, realListOf(param)) ?? listByKey(lists, fallback) ?? lists[0];
   return {
-    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null, url: '',
+    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null, url: '', readOnly: false, listName: '',
     summary: '', description: '', list: cal ? listKey(cal) : '',
     dueDate: smart === 'today' || smart === 'scheduled' ? today : '', dueTime: '', startDate: '', startTime: '',
     priority: smart === 'important' ? '1' : '0', percent: 0, tags: '', repeat: 'none', parent: '',
@@ -439,7 +451,10 @@ export function editTaskDraft(t: Task): TaskDraft {
     priority: priorityChoice(t.priority), percent: t.percent, tags: t.categories.join(', '),
     repeat: repeatChoice(t.rrule), parent: t.parent_uid ?? '',
   };
-  return { ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, url: t.url ?? '', orig: { ...fields } };
+  return {
+    ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, url: t.url ?? '', orig: { ...fields },
+    readOnly: t.read_only, listName: t.list_name,
+  };
 }
 
 function tags(text: string): string[] {

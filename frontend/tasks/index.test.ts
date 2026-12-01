@@ -12,7 +12,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 const NOW = new Date(2026, 11, 1, 10, 0);
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) =>
-  ({ account_id: 'acc', href, name, color: '#3b82f6', is_active: true, has_events: false, has_tasks: true, ...extra });
+  ({ account_id: 'acc', href, name, color: '#3b82f6', is_active: true, has_events: false, has_tasks: true, read_only: false, server_read_only: false, ...extra });
 const calendars = [
   cal('/cal/work/', 'Work'),
   cal('/cal/home/', 'Home', { color: null }),
@@ -25,7 +25,7 @@ function task(href: string, summary: string, extra: Partial<Task> = {}): Task {
     key: `acc|${href}`, uid: href.replace(/\W/g, ''), account_id: 'acc', calendar_href: href.replace(/[^/]+$/, ''), href, summary,
     description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
     parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
-    color: '#3b82f6', list_name: 'Work', days_late: 0, url: null, mail_mid: null, ...extra,
+    color: '#3b82f6', list_name: 'Work', read_only: false, days_late: 0, url: null, mail_mid: null, ...extra,
   };
 }
 const day = (date: string, time: string | null = null) => ({ date, time, tz: time ? 'UTC' : null });
@@ -172,4 +172,43 @@ test('From mail lists the open tasks made from a mail, each with a link to its m
   expect(titles(root)).toEqual(['Answer Bob']);
   const link = root.querySelector<HTMLAnchorElement>('.task-row a.task-mail')!;
   expect([link.getAttribute('href'), link.getAttribute('aria-label')]).toEqual(['/mail/?mid=bob%40y', 'Open the mail of “Answer Bob”']);
+});
+
+test('a read-only list: a lock in the sidebar, no quick add or handles, disabled checkboxes, the form read-only', async () => {
+  const shared = task('/cal/shared/plan.ics', 'Plan the trip', { list_name: 'Partner', calendar_href: '/cal/shared/', read_only: true, sort_order: 1024 });
+  const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fshared%2F', {
+    'GET /api/calendars': [...calendars, cal('/cal/shared/', 'Partner', { read_only: true })],
+    'GET /api/tasks': (call) => (new URL(call.url, 'http://x').searchParams.get('list') === 'acc|/cal/shared/' ? [shared] : open),
+  });
+  const item = [...root.querySelectorAll('nav.tasks-side a')].find((a) => a.textContent!.includes('Partner'))!;
+  expect(item.querySelector('[data-tm-icon="lock"]')!.getAttribute('aria-label')).toBe('Read-only');
+  expect(root.querySelector('nav.tasks-side a[href*="work"] [data-tm-icon="lock"]')).toBeNull();
+  expect(root.querySelector('.tasks-quick')).toBeNull();
+  expect(root.querySelector('.tasks-footer .read-only-note')!.textContent).toBe('This list is read-only.');
+  expect(root.querySelectorAll('.alloy-sortable .al-handle')).toHaveLength(0);
+  expect(root.querySelector<HTMLButtonElement>('.task-check')!.disabled).toBe(true);
+
+  root.querySelector<HTMLButtonElement>('.task-row .task-title')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('h2')!.textContent).toBe('Task');
+  expect(dialog.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
+  expect(dialog.querySelector<HTMLSelectElement>('fieldset select[required]')!.selectedOptions[0]!.textContent).toBe('Partner');
+  expect(dialog.querySelector('button[type=submit]')).toBeNull();
+  expect([...dialog.querySelectorAll('button')].some((b) => b.textContent === 'Delete')).toBe(false);
+  expect(requests.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+});
+
+test('New task in a read-only list drafts into the first writable list; the form offers only writable lists', async () => {
+  const { root, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fshared%2F', {
+    'GET /api/calendars': [...calendars, cal('/cal/shared/', 'Partner', { read_only: true })],
+  });
+  root.querySelector<HTMLButtonElement>('.tasks-toolbar button[data-shortcut="c"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  const select = dialog.querySelector<HTMLSelectElement>('select[required]')!;
+  expect([...select.options].map((o) => o.textContent)).toEqual(['Work', 'Home']);
+  expect(select.value).toBe('acc|/cal/work/');
+  expect(dialog.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(false);
 });

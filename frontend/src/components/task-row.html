@@ -4,7 +4,8 @@
      the list's dot and name (`showList`: smart lists), tags, "Repeats …", progress, "2 of 3 subtasks" (`counts`: when the
      done subtasks are among `all`), a link to the mail it was made from (`mail_mid`). A subtask
      is indented by its depth (`all`: the tasks shown, its parents among them); a parent's chevron collapses its
-     subtasks (X-OC-HIDESUBTASKS, POST /task with only `hide_subtasks`). A failed write emits `task-error`. -->
+     subtasks (X-OC-HIDESUBTASKS, POST /task with only `hide_subtasks`). A failed write emits `task-error`. A task of a
+     read-only list (`read_only`) has its checkbox and chevron disabled; its title opens the form read-only. -->
 <template data-sn-props="{ task: Task; all: readonly Task[]; today: string; showList?: boolean; counts?: boolean }"
           data-sn-emits="{ 'task-edit': Task; 'task-error': string }">
   <div class="task-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-align="start"
@@ -16,6 +17,7 @@
               'aria-label': done ? m.tasks_reopen({ title: task.summary }) : m.tasks_complete({ title: task.summary }),
               'data-level': level,
               'data-ring': hasRing(task) ? '' : null,
+              disabled: task.read_only,
             }"
             data-sn-style="{ '--p': task.percent + '%' }"
             data-sn-patch="/task/status?tz={userTz()}"
@@ -68,6 +70,7 @@
               data-sn-attr="{
                 'aria-expanded': task.hide_subtasks ? 'false' : 'true',
                 'aria-label': task.hide_subtasks ? m.tasks_showSubtasks({ title: task.summary }) : m.tasks_hideSubtasks({ title: task.summary }),
+                disabled: task.read_only,
               }"
               data-sn-post="/task?tz={userTz()}"
               data-sn-body="{ account_id: task.account_id, href: task.href, hide_subtasks: !task.hide_subtasks }"

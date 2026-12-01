@@ -76,7 +76,7 @@
          data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
   <!-- taskList: the list the last task made from a mail went to ("Make a task", remembered). -->
   <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
-  <task-form data-sn-with="{ lists: taskLists(taskCalendars ?? []) }"
+  <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"
              data-sn-on-task-saved="taskList = $event.detail.mail_mid ? taskListKey($event.detail) : taskList; refresh(mailTasks)">
   <email-link-check>
   <email-compose data-sn-with="{ pending: true }">

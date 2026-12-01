@@ -247,7 +247,7 @@ const mailTask = (key: string, summary: string, extra: Partial<Task> = {}): Task
   key: `cal|/cal/work/${key}.ics`, uid: key, account_id: 'cal', calendar_href: '/cal/work/', href: `/cal/work/${key}.ics`, summary,
   description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
   parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
-  color: '#3b82f6', list_name: 'Work', days_late: 0, url: 'http://localhost/mail/?mid=15%40x', mail_mid: '15@x', ...extra,
+  color: '#3b82f6', list_name: 'Work', read_only: false, days_late: 0, url: 'http://localhost/mail/?mid=15%40x', mail_mid: '15@x', ...extra,
 });
 
 const makeTask = (root: HTMLElement) =>
@@ -317,6 +317,19 @@ test('the tasks made from this mail are listed under the sender, each ticked off
   stream.emit('task_updated', { key: report.key, account_id: 'cal', calendar_href: '/cal/work/', href: report.href, uid: 'report' });
   await settle();
   expect(requests.calls.filter((c) => c.url.startsWith('/api/tasks')).length).toBeGreaterThan(before);
+});
+
+test('a task of a read-only list is listed with its checkbox off; "Make a task" offers only writable lists', async () => {
+  const shared = mailTask('shared', 'Shared plan', { calendar_href: '/cal/shared/', read_only: true });
+  const { root, settle } = await show(message(), {
+    'GET /api/tasks': [shared],
+    'GET /api/calendars': [...calendars, { account_id: 'cal', href: '/cal/shared/', name: 'Partner', color: null, is_active: true, has_events: false, has_tasks: true, read_only: true }],
+  });
+  expect(root.querySelector<HTMLInputElement>('.mail-tasks .cal-task input[type="checkbox"]')!.disabled).toBe(true);
+  makeTask(root).click();
+  await settle();
+  const list = root.querySelector<HTMLSelectElement>('#task-form select[required]')!;
+  expect([...list.options].map((o) => o.textContent)).toEqual(['Work', 'Home']);
 });
 
 test('a mail without tasks shows no task line', async () => {

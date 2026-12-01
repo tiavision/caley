@@ -2,13 +2,14 @@ import { expect, test } from 'vitest';
 import '../test-messages.ts';
 import {
   byOrder, editTaskDraft, listCounts, newTaskDraft, parentChoices, priorityMark, repeatChoice, smartOf, realListOf, taskBody,
-  taskView, treeOf, withView, type Task,
+  taskView, treeOf, withView, writableLists, type Task,
 } from './tasks.ts';
+import { eventCalendars } from './events.ts';
 import type { CalendarJson } from '../types/calendar.ts';
 
 const lists: CalendarJson[] = [
-  { account_id: 'acc', href: '/work/', name: 'Work', color: null, is_active: true, has_events: false, has_tasks: true },
-  { account_id: 'acc', href: '/home/', name: 'Home', color: null, is_active: true, has_events: true, has_tasks: true },
+  { account_id: 'acc', href: '/work/', name: 'Work', color: null, is_active: true, has_events: false, has_tasks: true, read_only: false, server_read_only: false },
+  { account_id: 'acc', href: '/home/', name: 'Home', color: null, is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false },
 ];
 
 function task(uid: string, extra: Partial<Task> = {}): Task {
@@ -16,7 +17,7 @@ function task(uid: string, extra: Partial<Task> = {}): Task {
     key: `acc|/work/${uid}.ics`, uid, account_id: 'acc', calendar_href: '/work/', href: `/work/${uid}.ics`, summary: uid,
     description: '', location: '', status: 'needs-action', priority: 0, percent: 0, due: null, dtstart: null, completed: null,
     parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null, has_alarm: false, hide_subtasks: false,
-    color: '', list_name: 'Work', days_late: 0, url: null, mail_mid: null, ...extra,
+    color: '', list_name: 'Work', read_only: false, days_late: 0, url: null, mail_mid: null, ...extra,
   };
 }
 
@@ -110,4 +111,14 @@ test('a task made from a mail: the draft has the mail\'s subject, header and lin
   expect(tasksOfMail([task('a', { mail_mid: 'x@y' }), task('b', { mail_mid: 'z@y' })], { message_id: '<x@y>' }).map((t) => t.uid)).toEqual(['a']);
   expect(tasksOfMail(null, { message_id: '<x@y>' })).toEqual([]);
   expect(locatedHref({ account_id: 'work', mailbox: 'Archive/2026', uid: 3 })).toBe('?account_id=work&mailbox=Archive%2F2026&uid=3');
+});
+
+test('read-only collections are shown but are no target: neither a task list to write to nor an event calendar', () => {
+  const shared: CalendarJson = { ...lists[1]!, href: '/shared/', name: 'Shared', read_only: true, server_read_only: true };
+  expect(writableLists([...lists, shared]).map((c) => c.name)).toEqual(['Work', 'Home']);
+  expect(eventCalendars([...lists, shared]).map((c) => c.name)).toEqual(['Home']);
+  // a task of a read-only list opens read-only, with its list's name
+  const d = editTaskDraft(task('x', { read_only: true, list_name: 'Shared' }));
+  expect([d.readOnly, d.listName]).toEqual([true, 'Shared']);
+  expect(newTaskDraft('acc|/shared/', writableLists([...lists, shared]), '2026-12-01').list).toBe('acc|/work/');
 });

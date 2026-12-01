@@ -49,7 +49,7 @@ export function mailTaskDraft(msg: { message_id: string | null }, facts: MailFac
   const cal = listByKey(lists, last) ?? lists[0];
   const subject = facts.subject.trim() || m.mail_noSubject();
   return {
-    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null,
+    key: null, uid: '', account_id: cal?.account_id ?? '', href: null, rrule: null, orig: null, readOnly: false, listName: '',
     url: mailLink(origin, mailMid(msg)),
     summary: subject,
     description: m.mail_taskDescription({ from: facts.from, date: facts.date, subject }),

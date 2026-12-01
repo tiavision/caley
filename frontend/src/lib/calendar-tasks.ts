@@ -23,6 +23,8 @@ export interface TaskJson {
   dtstart: TaskTimeJson | null;
   color: string;
   list_name: string;
+  /** its list is read-only: the checkbox is disabled, the row not dragged */
+  read_only: boolean;
   days_late: number;
 }
 
