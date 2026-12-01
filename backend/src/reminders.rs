@@ -469,9 +469,16 @@ mod tests {
             crate::db::upsert_caldav_account(&db, "u@example", Some("acc"), None, &settings, &key)
                 .await
                 .unwrap();
-        crate::db::upsert_cached_calendar(&db, &account, "/cal/", "Work", None)
-            .await
-            .unwrap();
+        crate::db::upsert_cached_calendar(
+            &db,
+            &account,
+            "/cal/",
+            "Work",
+            None,
+            crate::caldav::Components::BOTH,
+        )
+        .await
+        .unwrap();
 
         // two events today: one with an alarm due now, one whose alarm was an hour ago
         let now = chrono::Utc::now().timestamp() / 60 * 60;
@@ -600,9 +607,16 @@ mod tests {
             let account = crate::db::upsert_caldav_account(&db, user, None, None, &settings, &key)
                 .await
                 .unwrap();
-            crate::db::upsert_cached_calendar(&db, &account, "/cal/", "Work", None)
-                .await
-                .unwrap();
+            crate::db::upsert_cached_calendar(
+                &db,
+                &account,
+                "/cal/",
+                "Work",
+                None,
+                crate::caldav::Components::BOTH,
+            )
+            .await
+            .unwrap();
             let mut bodies = vec![due.clone()];
             if user == "a@example" {
                 bodies.extend(

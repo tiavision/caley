@@ -80,6 +80,7 @@ export {
   movedEventBody,
   intervalUnit,
   calendarGroups,
+  eventCalendars,
   summarySuggestions,
   applySummarySuggestion,
   attendeeSuggestions,

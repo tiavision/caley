@@ -2470,6 +2470,9 @@
           "404": {
             "description": "no such CalDAV account or event (plain text)"
           },
+          "409": {
+            "description": "the event changed on the CalDAV server while it was written, twice (plain text)"
+          },
           "500": {
             "description": "the CalDAV server refused it (plain text)"
           }
@@ -2544,6 +2547,9 @@
           },
           "404": {
             "description": "no such CalDAV account or event (plain text)"
+          },
+          "409": {
+            "description": "the event changed on the CalDAV server while it was written, twice (plain text)"
           },
           "500": {
             "description": "the CalDAV server refused it (plain text)"
@@ -4250,7 +4256,9 @@
           "href",
           "name",
           "color",
-          "is_active"
+          "is_active",
+          "has_events",
+          "has_tasks"
         ],
         "properties": {
           "account_id": {
@@ -4270,8 +4278,24 @@
           },
           "is_active": {
             "type": "boolean"
+          },
+          "has_events": {
+            "type": "boolean",
+            "description": "the collection takes events (VEVENT)"
+          },
+          "has_tasks": {
+            "type": "boolean",
+            "description": "the collection takes tasks (VTODO)"
           }
         }
+      },
+      "CollectionKind": {
+        "type": "string",
+        "description": "What a new collection holds.",
+        "enum": [
+          "events",
+          "tasks"
+        ]
       },
       "ContactJson": {
         "type": "object",
@@ -4375,6 +4399,17 @@
               "null"
             ],
             "description": "CSS color; empty or missing for none"
+          },
+          "components": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollectionKind",
+                "description": "what the collection holds (default `events`)"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

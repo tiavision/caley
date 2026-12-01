@@ -228,6 +228,10 @@ impl SyncManager {
                             &cal.href,
                             &cal.name,
                             cal.color.as_deref(),
+                            crate::caldav::Components {
+                                events: cal.has_events,
+                                tasks: cal.has_tasks,
+                            },
                         )
                         .await?;
                     }
@@ -247,6 +251,8 @@ impl SyncManager {
                             href: c.href,
                             name: c.name,
                             color: c.color,
+                            has_events: c.has_events,
+                            has_tasks: c.has_tasks,
                             account_id: account_id.clone(),
                         })
                         .collect()

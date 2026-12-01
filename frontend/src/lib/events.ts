@@ -197,11 +197,17 @@ function alarmInputValue(dt: string): string {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+/** The collections that take events (a task list does not): the event form's and the import's choices. */
+export function eventCalendars<C extends Pick<CalendarJson, 'has_events'>>(calendars: readonly C[]): C[] {
+  return calendars.filter((c) => c.has_events);
+}
+
 /**
  * A new event on `date` (YYYY-MM-DD) in the remembered calendar `defaultCal` (a calendarKey) when it is
- * still active, else the first active calendar, else the first one.
+ * still active, else the first active calendar, else the first one; only calendars that take events.
  */
-export function newEventDraft(calendars: readonly CalendarJson[], date: string, defaultCal: string): EventDraft {
+export function newEventDraft(allCalendars: readonly CalendarJson[], date: string, defaultCal: string): EventDraft {
+  const calendars = eventCalendars(allCalendars);
   const stored = defaultCal ? calendars.find((c) => calendarKey(c) === defaultCal && c.is_active) : undefined;
   const selected = stored ?? calendars.find((c) => c.is_active) ?? calendars[0];
   return {
@@ -383,10 +389,10 @@ export function intervalUnit(freq: string): string {
   return units[freq]?.() ?? '';
 }
 
-/** Calendars grouped by account for the form's <optgroup>s, in the order calendars come. */
+/** The calendars that take events grouped by account for the form's <optgroup>s, in the order calendars come. */
 export function calendarGroups(calendars: readonly CalendarJson[], accounts: readonly CalDavAccountJson[]): Array<{ account_id: string; label: string; calendars: CalendarJson[] }> {
   const groups: Array<{ account_id: string; label: string; calendars: CalendarJson[] }> = [];
-  for (const cal of calendars) {
+  for (const cal of eventCalendars(calendars)) {
     let g = groups.find((x) => x.account_id === cal.account_id);
     if (!g) {
       g = { account_id: cal.account_id, label: accounts.find((a) => a.account_id === cal.account_id)?.display_name || cal.account_id, calendars: [] };
