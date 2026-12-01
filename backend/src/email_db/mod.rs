@@ -440,40 +440,48 @@ pub struct MailboxRow {
 }
 
 /// Whether a mailbox's unread messages are counted when the user has not chosen: not in Junk and Trash, by the
-/// mailbox's name as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part; inbox, sent and drafts
-/// first, so "Sent (deleted)" stays counted).
+/// mailbox's name (`mailbox_kind`).
 pub fn shows_unread_by_default(name: &str) -> bool {
-    let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
-    let leaf = if leaf.is_empty() { name } else { leaf };
-    let leaf = leaf.trim().to_lowercase();
-    if leaf == "inbox" || leaf.contains("sent") || leaf.contains("draft") {
-        return true;
-    }
-    !(leaf.contains("trash")
-        || leaf.contains("deleted")
-        || leaf.contains("bin")
-        || leaf.contains("junk")
-        || leaf.contains("spam"))
+    !matches!(mailbox_kind(name), "trash" | "junk")
 }
 
-/// What a mailbox is by its name, as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part): `inbox`,
-/// `sent`, `drafts`, `trash`, `junk`, `archive` or `folder`. For IMAP accounts, whose cache keeps no special-use
-/// attributes; a JMAP account's mailboxes have roles (`jmap_db::jmap_mailbox_by_role`).
+/// The words a mailbox's name may have for each kind: at least one of the first list, the others only from both
+/// lists ("Junk E-mail", "Deleted Items"), so a folder whose name merely contains one ("Cabinet", "Spam Rules",
+/// "Consent") is a folder.
+const KIND_WORDS: [(&str, &[&str], &[&str]); 4] = [
+    ("sent", &["sent"], &["items", "mail", "messages"]),
+    ("drafts", &["draft", "drafts"], &[]),
+    (
+        "trash",
+        &["trash", "deleted", "bin"],
+        &["items", "messages", "recycle"],
+    ),
+    ("junk", &["junk", "spam", "bulk"], &["e", "mail", "email"]),
+];
+
+/// What a mailbox is by its name, as the frontend's `folderKind` (lib/mailUtils.ts) reads it (its last part,
+/// in words: `KIND_WORDS`): `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive` or `folder`. For IMAP accounts,
+/// whose cache keeps no special-use attributes; a JMAP account's mailboxes have roles
+/// (`jmap_db::jmap_mailbox_by_role`).
 pub fn mailbox_kind(name: &str) -> &'static str {
     let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
     let leaf = if leaf.is_empty() { name } else { leaf };
     let leaf = leaf.trim().to_lowercase();
     if leaf == "inbox" {
-        "inbox"
-    } else if leaf.contains("sent") {
-        "sent"
-    } else if leaf.contains("draft") {
-        "drafts"
-    } else if leaf.contains("trash") || leaf.contains("deleted") || leaf.contains("bin") {
-        "trash"
-    } else if leaf.contains("junk") || leaf.contains("spam") {
-        "junk"
-    } else if leaf.contains("archive") {
+        return "inbox";
+    }
+    let words: Vec<&str> = leaf
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (kind, core, extra) in KIND_WORDS {
+        if words.iter().any(|w| core.contains(w))
+            && words.iter().all(|w| core.contains(w) || extra.contains(w))
+        {
+            return kind;
+        }
+    }
+    if words.iter().any(|w| matches!(*w, "archive" | "archives")) {
         "archive"
     } else {
         "folder"
@@ -665,4 +673,19 @@ fn mailbox_kinds_as_the_frontend_reads_them() {
     assert_eq!(mailbox_kind("Drafts"), "drafts");
     assert_eq!(mailbox_kind("Sent Items"), "sent");
     assert_eq!(mailbox_kind("Projects"), "folder");
+    assert_eq!(mailbox_kind("Junk E-mail"), "junk");
+    assert_eq!(mailbox_kind("INBOX.Deleted Items"), "trash");
+    assert_eq!(mailbox_kind("[Gmail]/Sent Mail"), "sent");
+    // a word inside another, or among other words, is a folder
+    for name in [
+        "Projects/Cabinet",
+        "Robin",
+        "Combined",
+        "Spam Rules",
+        "Spam reports",
+        "Consent",
+        "Sent (deleted)",
+    ] {
+        assert_eq!(mailbox_kind(name), "folder", "{name}");
+    }
 }
