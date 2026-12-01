@@ -631,6 +631,20 @@ impl SyncManager {
                             );
                         }
                     }
+                    let task_total =
+                        apply_result.tasks_changed.len() + apply_result.tasks_deleted.len();
+                    if task_total > 5 {
+                        self.broadcaster.send(user_id, SseMessage::TasksRefetch);
+                    } else {
+                        for task in &apply_result.tasks_deleted {
+                            self.broadcaster
+                                .send(user_id, SseMessage::TaskRemoved(task.into()));
+                        }
+                        for task in &apply_result.tasks_changed {
+                            self.broadcaster
+                                .send(user_id, SseMessage::TaskUpdated(task.into()));
+                        }
+                    }
                     self.try_subscribe_push(client, account_id, calendar_href)
                         .await;
                     return Ok(());
@@ -656,7 +670,7 @@ impl SyncManager {
 
         if need_full_fetch {
             let all_raw = client.fetch_all_raw(calendar_href).await?;
-            db::replace_calendar_events(
+            let takes_tasks = db::replace_calendar_events(
                 &self.db,
                 account_id,
                 calendar_href,
@@ -667,6 +681,9 @@ impl SyncManager {
             )
             .await?;
             self.broadcaster.send(user_id, SseMessage::EventsRefetch);
+            if takes_tasks {
+                self.broadcaster.send(user_id, SseMessage::TasksRefetch);
+            }
         }
 
         self.try_subscribe_push(client, account_id, calendar_href)

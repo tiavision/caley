@@ -7,6 +7,7 @@ pub use sqlx::SqlitePool as Db;
 pub(crate) mod calendar_db;
 pub(crate) mod contact_db;
 pub(crate) mod pgp_db;
+pub(crate) mod task_db;
 pub(crate) mod webauthn_db;
 
 pub use calendar_db::{
@@ -129,6 +130,13 @@ pub async fn clear_user_cache(pool: &SqlitePool, user_id: &str) -> anyhow::Resul
     .await?;
     sqlx::query(
         "DELETE FROM cached_events
+         WHERE account_id IN (SELECT account_id FROM caldav_accounts WHERE user_id = ?)",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM cached_tasks
          WHERE account_id IN (SELECT account_id FROM caldav_accounts WHERE user_id = ?)",
     )
     .bind(user_id)

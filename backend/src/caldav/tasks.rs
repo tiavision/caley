@@ -15,9 +15,6 @@
 //! `MAX_CATEGORIES` categories read, at most `MAX_OVERRIDES` overrides considered; an unparseable value
 //! is absent.
 
-// Until the task routes and the sync use it.
-#![allow(dead_code)]
-
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 

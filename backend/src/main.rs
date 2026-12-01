@@ -34,6 +34,7 @@ mod settings;
 mod sse;
 mod static_files;
 mod sync;
+mod tasks;
 mod version;
 mod xml_util;
 

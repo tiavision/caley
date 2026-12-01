@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 pub(crate) mod calendars;
 pub(crate) mod contacts;
 pub(crate) mod email;
+pub(crate) mod tasks;
 
 pub const DEMO_USER_ID: &str = "demo@demo.example";
 pub(super) const DEMO_CALDAV_ACCOUNT: &str = "demo-caldav";
@@ -20,6 +21,8 @@ pub(super) const DEMO_ADDRESSBOOK_HREF: &str = "/addressbooks/demo/contacts/";
 pub(super) const DEMO_WORK_CAL: &str = "/calendars/demo/work/";
 pub(super) const DEMO_PERSONAL_CAL: &str = "/calendars/demo/personal/";
 pub(super) const DEMO_FAMILY_CAL: &str = "/calendars/demo/family/";
+pub(super) const DEMO_HOME_LIST: &str = "/calendars/demo/home/";
+pub(super) const DEMO_CALEY_LIST: &str = "/calendars/demo/caley/";
 
 pub async fn seed(
     pool: &SqlitePool,
@@ -31,6 +34,8 @@ pub async fn seed(
     seed_caldav_account(pool, encryption_key).await?;
     calendars::seed_calendars(pool).await?;
     calendars::seed_events(pool).await?;
+    tasks::seed_task_lists(pool).await?;
+    tasks::seed_tasks(pool).await?;
     contacts::seed_addressbook(pool).await?;
     contacts::seed_contacts(pool).await?;
     email::seed_imap_accounts(pool, encryption_key).await?;

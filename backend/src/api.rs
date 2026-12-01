@@ -101,6 +101,7 @@ impl<T: serde::de::DeserializeOwned> axum_typed_multipart::TryFromChunks for Jso
 pub fn private() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(crate::calendar::routes())
+        .merge(crate::tasks::routes())
         .merge(crate::sse::routes())
         .merge(crate::oidc::routes())
         .merge(crate::settings::routes())

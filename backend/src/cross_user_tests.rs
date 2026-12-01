@@ -1,7 +1,7 @@
 //! One user must never read, change, delete or take over another user's data through the API.
 //!
 //! The whole `/api` router runs here with two users: Alice, whose data is seeded (mail account, message and its
-//! file, identity, virtual folder, CalDAV account, calendar, event, address book, contact, passkey, OpenPGP key and
+//! file, identity, virtual folder, CalDAV account, calendar, event, task, address book, contact, passkey, OpenPGP key and
 //! vault, push subscription), and Mallory, who calls every route naming Alice's ids. After each call
 //!
 //! - the response must not contain Alice's data (every seeded text carries [`SECRET`]), and
@@ -42,6 +42,7 @@ const A_CAL: &str = "alice-cal";
 const A_IDENTITY: &str = "alice-identity";
 const A_FOLDER: &str = "alice-folder";
 const A_CRED: &str = "alice-cred";
+const A_TASK: &str = "/cal/t1.ics";
 const A_ENDPOINT: &str = "https://push.example/alice";
 const M_MAIL: &str = "mallory-mail";
 const M_CAL: &str = "mallory-cal";
@@ -483,6 +484,59 @@ fn cases() -> Vec<Case> {
             "/api/events?start=2026-01-01&end=2026-01-31",
             Payload::None,
         ),
+        // ── tasks ──
+        case("GET", "/api/tasks", Payload::None),
+        case("GET", "/api/tasks?smart=today", Payload::None),
+        case("GET", "/api/tasks?smart=completed", Payload::None),
+        case(
+            "GET",
+            format!("/api/tasks?list={A_CAL}%7C%2Fcal%2F&completed=true"),
+            Payload::None,
+        ),
+        case(
+            "GET",
+            "/api/tasks/days?start=2026-01-01&end=2026-01-31",
+            Payload::None,
+        ),
+        case(
+            "POST",
+            "/api/task",
+            Payload::Json(
+                json!({ "account_id": A_CAL, "calendar_href": "/cal/", "summary": "Mallory" }),
+            ),
+        ),
+        case(
+            "POST",
+            "/api/task",
+            Payload::Json(json!({ "account_id": A_CAL, "href": A_TASK, "summary": "Mallory" })),
+        ),
+        case(
+            "POST",
+            "/api/task",
+            Payload::Json(
+                json!({ "account_id": M_CAL, "href": A_TASK, "calendar_href": "/cal/", "summary": "Mallory" }),
+            ),
+        ),
+        case(
+            "PATCH",
+            "/api/task/status",
+            Payload::Json(json!({ "account_id": A_CAL, "href": A_TASK, "status": "completed" })),
+        ),
+        case(
+            "DELETE",
+            format!("/api/task?account_id={A_CAL}&href=%2Fcal%2Ft1.ics"),
+            Payload::None,
+        ),
+        case(
+            "PUT",
+            "/api/tasks/order",
+            Payload::Json(json!({ "order": [format!("{A_CAL}|{A_TASK}")] })),
+        ),
+        case(
+            "PUT",
+            "/api/tasks/board",
+            Payload::Json(json!({ "group": "completed", "order": [format!("{A_CAL}|{A_TASK}")] })),
+        ),
         case("POST", "/api/event", event_form(A_CAL, None)),
         case("POST", "/api/event", event_form(M_CAL, Some(A_CAL))),
         case(
@@ -894,6 +948,20 @@ async fn seed(state: &AppState) {
     )
     .await
     .unwrap();
+    db::task_db::upsert_cached_task(
+        pool,
+        CalDavAccountId::internal(A_CAL),
+        "/cal/",
+        A_TASK,
+        "1",
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:{SECRET} task\r\n\
+             DUE;VALUE=DATE:20260105\r\nPRIORITY:1\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     db::upsert_cached_addressbook(pool, A_CAL, "/book/", &format!("{SECRET} book"))
         .await
         .unwrap();
@@ -1142,6 +1210,7 @@ async fn no_user_reaches_another_users_data() {
     for uri in [
         format!("/api/email/message?{MSG}"),
         format!("/api/email/messages?account_id={A_MAIL}&mailbox=INBOX"),
+        "/api/tasks?smart=important".to_owned(),
     ] {
         let (status, body) = call(&app, ALICE, &case("GET", uri.clone(), Payload::None)).await;
         assert!(
@@ -1244,6 +1313,7 @@ fn handlers_never_skip_the_check() {
         "calendar/mod.rs",
         "calendar/events.rs",
         "calendar/import.rs",
+        "tasks.rs",
         "contacts.rs",
         "settings.rs",
         "pgp.rs",

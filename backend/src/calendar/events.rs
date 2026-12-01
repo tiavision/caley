@@ -705,7 +705,7 @@ pub async fn delete_event(
 
 /// A failed write to the CalDAV server: 409 when it changed there twice under the edit (`PreconditionFailed`
 /// again after one retry), else 500; plain text.
-fn write_error(what: &str, e: &anyhow::Error) -> Response {
+pub(crate) fn write_error(what: &str, e: &anyhow::Error) -> Response {
     if is_precondition_failed(e) {
         (
             StatusCode::CONFLICT,
@@ -754,7 +754,7 @@ async fn put_over(
 
 /// DELETEs the object at `href`, `If-Match` its stored `etag`; after a 412 (it changed on the server) once more
 /// with the ETag it has now: the user asked to delete it, whatever changed.
-async fn delete_object(
+pub(crate) async fn delete_object(
     client: &CalDavClient,
     href: &str,
     etag: Option<&str>,

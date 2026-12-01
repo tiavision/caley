@@ -1,0 +1,916 @@
+//! The task cache and routes: storage by the sync, the smart lists, the calendar's days, order and board, and
+//! conditional writes against a local CalDAV server (`If-Match`, a 412 applied again to a fresh copy).
+
+use std::sync::{Arc, Mutex};
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use axum_extra::extract::Query;
+use chrono::{NaiveDate, TimeDelta, Utc};
+use serde_json::Value;
+
+use super::*;
+use crate::caldav::Components;
+use crate::db::CalDavAccountId;
+use crate::jmap::api_tests::{USER, app_state};
+use crate::search::SearchMode;
+
+const LIST: &str = "/tasks/";
+
+fn user() -> CurrentUser {
+    CurrentUser {
+        user_id: USER.into(),
+        display_name: None,
+    }
+}
+
+fn vtodo(uid: &str, lines: &[&str]) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\n{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+        lines.join("\r\n")
+    )
+}
+
+fn d(date: NaiveDate) -> String {
+    date.format("%Y%m%d").to_string()
+}
+
+/// A demo-mode state (writes go to the cache only) with an account and its task list.
+async fn demo_state() -> (AppState, String) {
+    let mut state = app_state().await;
+    state.demo_mode = true;
+    let account = account(&state, "http://127.0.0.1:1").await;
+    (state, account)
+}
+
+async fn account(state: &AppState, base: &str) -> String {
+    let account = db::upsert_caldav_account(
+        &state.db,
+        USER,
+        None,
+        None,
+        &db::UserSettings {
+            caldav_base_url: format!("{base}/"),
+            caldav_username: "u".into(),
+            caldav_password: "p".into(),
+        },
+        &state.encryption_key,
+    )
+    .await
+    .unwrap();
+    db::upsert_cached_calendar(
+        &state.db,
+        &account,
+        LIST,
+        "Chores",
+        Some("#123456"),
+        Components::TASKS,
+    )
+    .await
+    .unwrap();
+    account
+}
+
+async fn put(state: &AppState, account: &str, uid: &str, lines: &[&str]) -> String {
+    let href = format!("{LIST}{uid}.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(account),
+        LIST,
+        &href,
+        "v1",
+        &vtodo(uid, lines),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    format!("{account}|{href}")
+}
+
+async fn json(resp: Response) -> Value {
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn summaries(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["summary"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn list(state: &AppState, smart: Option<SmartList>, list: Option<String>) -> Value {
+    json(
+        list_tasks(
+            State(state.clone()),
+            user(),
+            Query(TasksQuery {
+                list,
+                smart,
+                completed: None,
+                tz: Some(chrono_tz::UTC),
+            }),
+        )
+        .await,
+    )
+    .await
+}
+
+// ── order ─────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_moved_task_alone_gets_a_value_between_its_neighbours() {
+    // the third moved to the front
+    assert_eq!(
+        plan_order(&[Some(3072), Some(1024), Some(2048)]),
+        [Some(0), None, None]
+    );
+    // ambiguous: the run 2048, 3072 is kept, 1024 goes between them
+    assert_eq!(
+        plan_order(&[Some(2048), Some(1024), Some(3072)]),
+        [None, Some(2560), None]
+    );
+    // tasks without a value get one, the others keep theirs
+    assert_eq!(
+        plan_order(&[Some(1024), None, Some(2048)]),
+        [None, Some(1536), None]
+    );
+    assert_eq!(plan_order(&[None, None]), [Some(0), Some(1024)]);
+    assert_eq!(plan_order(&[]), Vec::<Option<i64>>::new());
+}
+
+#[test]
+fn no_gap_renumbers_the_list() {
+    assert_eq!(
+        plan_order(&[Some(2), Some(1), Some(3)]),
+        [Some(1024), Some(2048), Some(3072)]
+    );
+    // values already right are not written again
+    assert_eq!(
+        plan_order(&[Some(1024), Some(3), Some(2)]),
+        [None, Some(2048), Some(3072)]
+    );
+}
+
+// ── storage by the sync ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_sync_stores_tasks_and_removes_them() {
+    let (state, account) = demo_state().await;
+    let mode = SearchMode::Default;
+    let event = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev\r\nDTSTART:20260105T100000Z\r\nSUMMARY:E\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let objects = vec![
+        (
+            format!("{LIST}a.ics"),
+            "1".to_owned(),
+            vtodo("a", &["SUMMARY:A"]),
+        ),
+        (format!("{LIST}ev.ics"), "1".to_owned(), event.to_owned()),
+    ];
+    let takes =
+        db::replace_calendar_events(&state.db, &account, LIST, objects, None, Some("t1"), &mode)
+            .await
+            .unwrap();
+    assert!(takes);
+    assert_eq!(summaries(&list(&state, None, None).await), ["A"]);
+
+    // changed: a new task, `a` changed; then deleted
+    let changed = vec![
+        (
+            format!("{LIST}a.ics"),
+            "2".to_owned(),
+            vtodo("a", &["SUMMARY:A2"]),
+        ),
+        (
+            format!("{LIST}b.ics"),
+            "1".to_owned(),
+            vtodo("b", &["SUMMARY:B"]),
+        ),
+    ];
+    let result = db::apply_incremental_sync(
+        &state.db,
+        &account,
+        LIST,
+        changed,
+        vec![],
+        "t2",
+        None,
+        &mode,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.tasks_changed.len(), 2);
+    assert_eq!(summaries(&list(&state, None, None).await), ["A2", "B"]);
+    let result = db::apply_incremental_sync(
+        &state.db,
+        &account,
+        LIST,
+        vec![],
+        vec![format!("{LIST}a.ics")],
+        "t3",
+        None,
+        &mode,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result
+            .tasks_deleted
+            .iter()
+            .map(|t| t.uid.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+    assert_eq!(summaries(&list(&state, None, None).await), ["B"]);
+
+    // a full refresh replaces them
+    let objects = vec![(
+        format!("{LIST}c.ics"),
+        "1".to_owned(),
+        vtodo("c", &["SUMMARY:C"]),
+    )];
+    db::replace_calendar_events(&state.db, &account, LIST, objects, None, None, &mode)
+        .await
+        .unwrap();
+    assert_eq!(summaries(&list(&state, None, None).await), ["C"]);
+}
+
+#[tokio::test]
+async fn a_collection_without_tasks_stores_none() {
+    let (state, account) = demo_state().await;
+    db::upsert_cached_calendar(
+        &state.db,
+        &account,
+        "/cal/",
+        "Cal",
+        None,
+        Components::EVENTS,
+    )
+    .await
+    .unwrap();
+    let objects = vec![(
+        "/cal/a.ics".to_owned(),
+        "1".to_owned(),
+        vtodo("a", &["SUMMARY:A"]),
+    )];
+    let takes = db::replace_calendar_events(
+        &state.db,
+        &account,
+        "/cal/",
+        objects.clone(),
+        None,
+        None,
+        &SearchMode::Default,
+    )
+    .await
+    .unwrap();
+    assert!(!takes);
+    let result = db::apply_incremental_sync(
+        &state.db,
+        &account,
+        "/cal/",
+        objects,
+        vec![],
+        "t",
+        None,
+        &SearchMode::Default,
+    )
+    .await
+    .unwrap();
+    assert!(result.tasks_changed.is_empty());
+    assert!(
+        db::task_db::user_tasks(&state.db, USER)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+// ── lists ─────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn smart_lists() {
+    let (state, account) = demo_state().await;
+    let today = Utc::now().date_naive();
+    let day = |n: i64| d(today + TimeDelta::days(n));
+    put(
+        &state,
+        &account,
+        "late",
+        &["SUMMARY:Late", &format!("DUE;VALUE=DATE:{}", day(-2))],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "now",
+        &[
+            "SUMMARY:Now",
+            &format!("DUE:{}T235900Z", day(0)),
+            "PRIORITY:1",
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "begun",
+        &["SUMMARY:Begun", &format!("DTSTART;VALUE=DATE:{}", day(-1))],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "later",
+        &[
+            "SUMMARY:Later",
+            &format!("DUE;VALUE=DATE:{}", day(4)),
+            "PRIORITY:3",
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "someday",
+        &["SUMMARY:Someday", "PRIORITY:9"],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "done",
+        &[
+            "SUMMARY:Done",
+            "STATUS:COMPLETED",
+            &format!("COMPLETED:{}T100000Z", day(-1)),
+            &format!("DUE;VALUE=DATE:{}", day(-5)),
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "done2",
+        &[
+            "SUMMARY:Done2",
+            "STATUS:COMPLETED",
+            &format!("COMPLETED:{}T100000Z", day(0)),
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "gone",
+        &["SUMMARY:Gone", "STATUS:CANCELLED", "PRIORITY:1"],
+    )
+    .await;
+
+    let today_list = list(&state, Some(SmartList::Today), None).await;
+    assert_eq!(summaries(&today_list), ["Late", "Begun", "Now"]);
+    assert_eq!(today_list[0]["days_late"], 2);
+    assert_eq!(today_list[0]["color"], "#123456");
+    assert_eq!(today_list[0]["list_name"], "Chores");
+    assert_eq!(today_list[0]["key"], format!("{account}|{LIST}late.ics"));
+    assert_eq!(
+        summaries(&list(&state, Some(SmartList::Scheduled), None).await),
+        ["Late", "Begun", "Now", "Later"]
+    );
+    assert_eq!(
+        summaries(&list(&state, Some(SmartList::Important), None).await),
+        ["Now", "Later"]
+    );
+    assert_eq!(
+        summaries(&list(&state, Some(SmartList::Completed), None).await),
+        ["Done2", "Done"]
+    );
+
+    // a real list: its open tasks; with `completed`, the done ones after them
+    let key = format!("{account}|{LIST}");
+    assert_eq!(
+        list(&state, None, Some(key.clone()))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let all = json(
+        list_tasks(
+            State(state.clone()),
+            user(),
+            Query(TasksQuery {
+                list: Some(key),
+                smart: None,
+                completed: Some(true),
+                tz: None,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(all.as_array().unwrap().len(), 8);
+    assert_eq!(all[7]["status"], "cancelled");
+
+    // another user's list, or a hidden one
+    let resp = list_tasks(
+        State(state.clone()),
+        user(),
+        Query(TasksQuery {
+            list: Some("someone|/tasks/".into()),
+            smart: None,
+            completed: None,
+            tz: None,
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    db::deactivate_calendar(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        LIST,
+        &state.encryption_key,
+    )
+    .await
+    .unwrap();
+    assert!(
+        list(&state, None, None)
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn days_place_overdue_on_today_and_completed_on_their_day() {
+    let (state, account) = demo_state().await;
+    // UTC+14: an instant's day there is often not its UTC day
+    let tz: chrono_tz::Tz = "Pacific/Kiritimati".parse().unwrap();
+    let today = Utc::now().with_timezone(&tz).date_naive();
+    let day = |n: i64| d(today + TimeDelta::days(n));
+    put(
+        &state,
+        &account,
+        "late",
+        &["SUMMARY:Late", &format!("DUE;VALUE=DATE:{}", day(-2))],
+    )
+    .await;
+    // 12:00 UTC is 02:00 the next day at UTC+14
+    put(
+        &state,
+        &account,
+        "timed",
+        &["SUMMARY:Timed", &format!("DUE:{}T120000Z", day(2))],
+    )
+    .await;
+    // floating: its own wall clock, whatever the zone
+    put(
+        &state,
+        &account,
+        "floating",
+        &["SUMMARY:Floating", &format!("DUE:{}T230000", day(2))],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "date",
+        &["SUMMARY:Date", &format!("DUE;VALUE=DATE:{}", day(2))],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "start",
+        &["SUMMARY:Start", &format!("DTSTART;VALUE=DATE:{}", day(4))],
+    )
+    .await;
+    put(&state, &account, "nodate", &["SUMMARY:No date"]).await;
+    // completed at 12:00 UTC two days ago: one day ago at UTC+14
+    put(
+        &state,
+        &account,
+        "done",
+        &[
+            "SUMMARY:Done",
+            "STATUS:COMPLETED",
+            &format!("COMPLETED:{}T120000Z", day(-2)),
+            &format!("DUE;VALUE=DATE:{}", day(3)),
+        ],
+    )
+    .await;
+    put(
+        &state,
+        &account,
+        "cancelled",
+        &[
+            "SUMMARY:Cancelled",
+            "STATUS:CANCELLED",
+            &format!("DUE;VALUE=DATE:{}", day(1)),
+        ],
+    )
+    .await;
+
+    let days = json(
+        list_task_days(
+            State(state.clone()),
+            user(),
+            Query(TaskDaysQuery {
+                start: Some(today - TimeDelta::days(1)),
+                end: Some(today + TimeDelta::days(5)),
+                tz: Some(tz),
+            }),
+        )
+        .await,
+    )
+    .await;
+    let days = days.as_array().unwrap();
+    assert_eq!(days.len(), 7);
+    let on = |n: usize| summaries(&days[n]["tasks"]);
+    // index 0 is yesterday
+    assert_eq!(on(0), ["Done"]);
+    assert_eq!(on(1), ["Late"]);
+    assert_eq!(days[1]["is_today"], true);
+    assert_eq!(days[1]["tasks"][0]["days_late"], 2);
+    assert!(on(2).is_empty());
+    // dates first, then times
+    assert_eq!(on(3), ["Date", "Floating"]);
+    assert_eq!(on(4), ["Timed"]);
+    assert_eq!(days[4]["tasks"][0]["due"]["time"], "02:00");
+    assert_eq!(days[4]["tasks"][0]["due"]["tz"], "Pacific/Kiritimati");
+    assert_eq!(days[3]["tasks"][1]["due"]["tz"], Value::Null);
+    assert_eq!(on(5), ["Start"]);
+    assert!(on(6).is_empty());
+}
+
+// ── writes (demo mode: the cache only) ────────────────────────────────────────
+
+async fn save(state: &AppState, body: Value) -> Response {
+    save_task(
+        State(state.clone()),
+        user(),
+        Query(TzQuery { tz: None }),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn create_change_complete_and_delete() {
+    let (state, account) = demo_state().await;
+    put(
+        &state,
+        &account,
+        "first",
+        &["SUMMARY:First", "X-APPLE-SORT-ORDER:5000"],
+    )
+    .await;
+    let task = json(
+        save(
+            &state,
+            serde_json::json!({
+                "account_id": account, "calendar_href": LIST, "summary": "New",
+                "due": { "date": "2026-12-24", "time": "17:00", "tz": "Europe/Berlin" }, "priority": 1,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["summary"], "New");
+    assert_eq!(task["priority"], 1);
+    // shown in UTC: 16:00
+    assert_eq!(task["due"]["time"], "16:00");
+    // at the list's end
+    assert_eq!(task["sort_order"], 5000 + 1024);
+    let href = task["href"].as_str().unwrap().to_owned();
+    assert!(href.starts_with(LIST));
+
+    let task = json(
+        save(
+            &state,
+            serde_json::json!({ "account_id": account, "href": href, "due": null, "categories": ["x"] }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["due"], Value::Null);
+    assert_eq!(task["summary"], "New");
+    assert_eq!(task["categories"], serde_json::json!(["x"]));
+
+    // an empty summary, an unknown zone
+    for body in [
+        serde_json::json!({ "account_id": account, "href": href, "summary": " " }),
+        serde_json::json!({ "account_id": account, "href": href, "due": { "date": "2026-12-24", "time": "17:00", "tz": "Mars/Base" } }),
+    ] {
+        assert_eq!(save(&state, body).await.status(), StatusCode::BAD_REQUEST);
+    }
+
+    let task = json(
+        set_task_status(
+            State(state.clone()),
+            user(),
+            Query(TzQuery { tz: None }),
+            Json(TaskStatusBody {
+                account_id: account.clone(),
+                href: href.clone(),
+                status: TaskStatusJson::Completed,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["status"], "completed");
+    assert_eq!(task["percent"], 100);
+    assert!(task["completed"].is_string());
+
+    let resp = delete_task(
+        State(state.clone()),
+        user(),
+        Query(TaskRefQuery {
+            account_id: account.clone(),
+            href: href.clone(),
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(summaries(&list(&state, None, None).await), ["First"]);
+}
+
+#[tokio::test]
+async fn order_and_board() {
+    let (state, account) = demo_state().await;
+    let a = put(
+        &state,
+        &account,
+        "a",
+        &["SUMMARY:A", "X-APPLE-SORT-ORDER:1024"],
+    )
+    .await;
+    let b = put(
+        &state,
+        &account,
+        "b",
+        &["SUMMARY:B", "X-APPLE-SORT-ORDER:2048"],
+    )
+    .await;
+    let c = put(
+        &state,
+        &account,
+        "c",
+        &["SUMMARY:C", "X-APPLE-SORT-ORDER:3072"],
+    )
+    .await;
+    let order = |keys: Vec<String>| {
+        let state = state.clone();
+        async move {
+            order_tasks(
+                State(state),
+                user(),
+                Query(TzQuery { tz: None }),
+                Json(TaskOrderBody { order: keys }),
+            )
+            .await
+        }
+    };
+
+    // c to the front: c alone changes
+    let changed = json(order(vec![c.clone(), a.clone(), b.clone()]).await).await;
+    assert_eq!(summaries(&changed), ["C"]);
+    assert_eq!(changed[0]["sort_order"], 0);
+    let key = format!("{account}|{LIST}");
+    assert_eq!(
+        summaries(&list(&state, None, Some(key.clone())).await),
+        ["C", "A", "B"]
+    );
+
+    // between neighbours without a gap: the list renumbered
+    let dk = put(
+        &state,
+        &account,
+        "d",
+        &["SUMMARY:D", "X-APPLE-SORT-ORDER:1"],
+    )
+    .await;
+    let ek = put(
+        &state,
+        &account,
+        "e",
+        &["SUMMARY:E", "X-APPLE-SORT-ORDER:2"],
+    )
+    .await;
+    // C 0, D 1, E 2, A 1024, B 2048: A between C and D
+    let changed = json(order(vec![c.clone(), a.clone(), dk, ek, b.clone()]).await).await;
+    assert_eq!(changed.as_array().unwrap().len(), 5);
+    assert_eq!(
+        summaries(&list(&state, None, Some(key.clone())).await),
+        ["C", "A", "D", "E", "B"]
+    );
+
+    // a key twice, another user's key
+    assert_eq!(
+        order(vec![a.clone(), a.clone()]).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        order(vec![a.clone(), "other|/tasks/x.ics".into()])
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // onto the board's Done column: completed, the others unchanged
+    let changed = json(
+        board_tasks(
+            State(state.clone()),
+            user(),
+            Query(TzQuery { tz: None }),
+            Json(TaskBoardBody {
+                group: TaskStatusJson::Completed,
+                order: vec![b.clone()],
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(summaries(&changed), ["B"]);
+    assert_eq!(changed[0]["status"], "completed");
+    assert_eq!(
+        summaries(&list(&state, None, Some(key)).await),
+        ["C", "A", "D", "E"]
+    );
+}
+
+#[test]
+fn keys_split_at_the_account() {
+    let splits: Vec<_> = splits("auth0|42:default|/tasks/a|b.ics").collect();
+    assert_eq!(
+        splits,
+        [
+            ("auth0", "42:default|/tasks/a|b.ics"),
+            ("auth0|42:default", "/tasks/a|b.ics"),
+            ("auth0|42:default|/tasks/a", "b.ics"),
+        ]
+    );
+}
+
+// ── conditional writes against a server ───────────────────────────────────────
+
+/// method, If-Match, body
+type Seen = (String, Option<String>, String);
+
+/// A server whose object another client changes once Caley's first PUT is sent (412 then); `always` answers every
+/// PUT 412.
+async fn server(always: bool) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let log = seen.clone();
+    let app = axum::Router::new().fallback(move |req: Request<Body>| {
+        let log = log.clone();
+        async move {
+            let method = req.method().to_string();
+            let if_match = req
+                .headers()
+                .get("if-match")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let body = axum::body::to_bytes(req.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let mut log = log.lock().unwrap();
+            log.push((method.clone(), if_match.clone(), body));
+            let (status, etag, body) = match method.as_str() {
+                "GET" => (200, "\"v2\"", vtodo("t", &["SUMMARY:T", "X-OTHER:changed"])),
+                "PUT" if !always && if_match.as_deref() == Some("\"v2\"") => {
+                    (204, "\"v3\"", String::new())
+                }
+                _ => (412, "\"v2\"", String::new()),
+            };
+            axum::http::Response::builder()
+                .status(status)
+                .header("etag", etag)
+                .body(Body::from(body))
+                .unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn a_changed_task_is_edited_again() {
+    let (base, seen) = server(false).await;
+    let state = app_state().await;
+    let account = account(&state, &base).await;
+    let href = format!("{base}{LIST}t.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        LIST,
+        &href,
+        "v1",
+        &vtodo("t", &["SUMMARY:T"]),
+    )
+    .await
+    .unwrap();
+    let task = json(
+        set_task_status(
+            State(state.clone()),
+            user(),
+            Query(TzQuery { tz: None }),
+            Json(TaskStatusBody {
+                account_id: account.clone(),
+                href: href.clone(),
+                status: TaskStatusJson::Completed,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(task["status"], "completed");
+    let seen: Vec<(String, Option<String>, bool, bool)> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(m, if_match, body)| {
+            (
+                m.clone(),
+                if_match.clone(),
+                body.contains("STATUS:COMPLETED"),
+                body.contains("X-OTHER:changed"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            // the cached ETag
+            ("PUT".into(), Some("\"v1\"".into()), true, false),
+            ("GET".into(), None, false, false),
+            // the edit applied to the fresh copy: the other client's change kept
+            ("PUT".into(), Some("\"v2\"".into()), true, true),
+        ]
+    );
+    let row = db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &href)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.etag, "v3");
+    assert!(row.raw_ical.contains("X-OTHER:changed"));
+}
+
+#[tokio::test]
+async fn a_task_changed_twice_is_a_conflict() {
+    let (base, seen) = server(true).await;
+    let state = app_state().await;
+    let account = account(&state, &base).await;
+    let href = format!("{base}{LIST}t.ics");
+    db::task_db::upsert_cached_task(
+        &state.db,
+        CalDavAccountId::internal(&account),
+        LIST,
+        &href,
+        "v1",
+        &vtodo("t", &["SUMMARY:T"]),
+    )
+    .await
+    .unwrap();
+    let resp = save(
+        &state,
+        serde_json::json!({ "account_id": account, "href": href, "summary": "New" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    // the cache keeps what the server has not taken
+    let row = db::task_db::get_task(&state.db, CalDavAccountId::internal(&account), &href)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.summary, "T");
+
+    // a new task is If-None-Match: * (the fake server refuses every PUT)
+    let resp = save(
+        &state,
+        serde_json::json!({ "account_id": account, "calendar_href": format!("{base}{LIST}"), "summary": "N" }),
+    )
+    .await;
+    // the list is cached as LIST, not under the server's URL
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

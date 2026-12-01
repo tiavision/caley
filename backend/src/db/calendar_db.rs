@@ -414,6 +414,15 @@ pub async fn remove_stale_calendars(
         q.execute(&mut *tx).await?;
 
         let sql = format!(
+            "DELETE FROM cached_tasks WHERE account_id = ? AND calendar_href NOT IN ({placeholders})"
+        );
+        let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
+        for h in fresh_hrefs {
+            q = q.bind(h.as_str());
+        }
+        q.execute(&mut *tx).await?;
+
+        let sql = format!(
             "DELETE FROM cached_calendars WHERE account_id = ? AND href NOT IN ({placeholders})"
         );
         let mut q = sqlx::query(AssertSqlSafe(sql)).bind(account_id);
@@ -427,6 +436,10 @@ pub async fn remove_stale_calendars(
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM cached_events WHERE account_id = ?")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM cached_tasks WHERE account_id = ?")
             .bind(account_id)
             .execute(&mut *tx)
             .await?;
@@ -479,6 +492,7 @@ pub async fn delete_calendar_cache(
         .bind(calendar_href)
         .execute(&mut *tx)
         .await?;
+    super::task_db::clear_collection_tasks(&mut tx, account_id, calendar_href).await?;
 
     // deactivated_calendars hrefs are encrypted, so decrypt each to compare
     let rows =
@@ -790,6 +804,10 @@ pub struct EventRef {
 pub struct SyncApplyResult {
     pub changed: Vec<EventRef>,
     pub deleted: Vec<EventRef>,
+    /// tasks stored (`cached_tasks`, collections that take tasks)
+    pub tasks_changed: Vec<super::task_db::TaskRef>,
+    /// tasks removed (deleted objects, or objects that hold no task any more)
+    pub tasks_deleted: Vec<super::task_db::TaskRef>,
 }
 
 /// Apply incremental sync results atomically.
@@ -805,6 +823,15 @@ pub async fn apply_incremental_sync(
 ) -> anyhow::Result<SyncApplyResult> {
     let mut tx = pool.begin().await?;
     let now = chrono::Utc::now().timestamp();
+
+    let (mut tasks_changed, mut tasks_deleted) = (Vec::new(), Vec::new());
+    if super::task_db::takes_tasks(&mut tx, account_id, calendar_href).await? {
+        (tasks_changed, tasks_deleted) =
+            super::task_db::store_tasks(&mut tx, account_id, calendar_href, &changed).await?;
+        tasks_deleted.extend(
+            super::task_db::delete_tasks(&mut tx, account_id, calendar_href, &deleted).await?,
+        );
+    }
 
     let mut changed_result: Vec<EventRef> = Vec::new();
     for (href, etag, raw_ical) in changed {
@@ -903,10 +930,13 @@ pub async fn apply_incremental_sync(
     Ok(SyncApplyResult {
         changed: changed_result,
         deleted: deleted_result,
+        tasks_changed,
+        tasks_deleted,
     })
 }
 
-/// Replace all cached events for a calendar atomically.
+/// Replace all cached events and tasks (`cached_tasks`, when the collection takes tasks) for a calendar
+/// atomically. Whether the collection takes tasks.
 pub async fn replace_calendar_events(
     pool: &SqlitePool,
     account_id: &str,
@@ -915,9 +945,15 @@ pub async fn replace_calendar_events(
     new_ctag: Option<&str>,
     new_token: Option<&str>,
     mode: &SearchMode,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut tx = pool.begin().await?;
     let now = chrono::Utc::now().timestamp();
+
+    super::task_db::clear_collection_tasks(&mut tx, account_id, calendar_href).await?;
+    let takes_tasks = super::task_db::takes_tasks(&mut tx, account_id, calendar_href).await?;
+    if takes_tasks {
+        super::task_db::store_tasks(&mut tx, account_id, calendar_href, &all_raw).await?;
+    }
 
     sqlx::query("DELETE FROM cached_events WHERE account_id = ? AND calendar_href = ?")
         .bind(account_id)
@@ -986,7 +1022,7 @@ pub async fn replace_calendar_events(
     .await?;
 
     tx.commit().await?;
-    Ok(())
+    Ok(takes_tasks)
 }
 
 // ── Event queries ─────────────────────────────────────────────────────────────

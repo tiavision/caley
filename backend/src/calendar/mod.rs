@@ -376,7 +376,7 @@ pub(super) fn build_event_json(
 
 /// A viewer's IANA timezone; one this server does not know is no timezone (the server's is used),
 /// as browsers may name zones the tz database here lacks.
-pub(super) fn viewer_tz<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn viewer_tz<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> Result<Option<chrono_tz::Tz>, D::Error> {
     use serde::Deserialize as _;
