@@ -18,7 +18,7 @@
            data-sn-then="tick = { base: task.status, on: $result.status === 'completed' }; emit('task-saved', $result)"
            data-sn-catch="tick = null; emit('task-error', task.key)">
     <a class="cal-task-title" draggable="false" data-sn-href="/tasks/?list={taskListKey(task)}" data-sn-attr="{title: task.summary}"
-       ><template data-sn-if="taskTime(task)"><span class="cal-task-time" data-sn-text="taskTime(task)"></span> </template><span
+       ><template data-sn-if="taskTime(task, $locale)"><span class="cal-task-time" data-sn-text="taskTime(task, $locale)"></span> </template><span
        data-sn-text="task.summary"></span><template data-sn-if="taskLate(task)"> <span class="cal-task-late" data-sn-text="'· ' + taskLate(task)"></span></template></a>
   </div>
 </template>

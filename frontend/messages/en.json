@@ -640,6 +640,7 @@
   "sort_cancelled": "Move cancelled. {name} is back at position {position}.",
   "sort_failed": "The new order could not be saved.",
   "nav_tasks": "Tasks",
+  "tasks_fromEncryptedNote": "This mail is encrypted; the task, with its title and notes, will be stored unencrypted on your calendar server.",
   "tasks_title": "Tasks",
   "tasks_today": "Today",
   "tasks_yesterday": "Yesterday",

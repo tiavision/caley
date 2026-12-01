@@ -640,6 +640,7 @@
   "sort_cancelled": "Verschieben abgebrochen. {name} ist wieder an Position {position}.",
   "sort_failed": "Die neue Reihenfolge konnte nicht gespeichert werden.",
   "nav_tasks": "Aufgaben",
+  "tasks_fromEncryptedNote": "Diese E-Mail ist verschlüsselt; die Aufgabe wird mit Titel und Notizen unverschlüsselt auf deinem Kalenderserver gespeichert.",
   "tasks_title": "Aufgaben",
   "tasks_today": "Heute",
   "tasks_yesterday": "Gestern",

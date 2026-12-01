@@ -284,6 +284,23 @@ test('"Make a task" opens the task form with the mail: its subject, a short head
   expect(dialog.open).toBe(false);
 });
 
+test('a task from an encrypted mail keeps its subject, and the form says the task is stored unencrypted', async () => {
+  const { root, settle } = await show(message({ subject: 'Salary review', is_encrypted: true }));
+  makeTask(root).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect(dialog.querySelector<HTMLInputElement>('input[type="text"]')!.value).toBe('Salary review');
+  const note = dialog.querySelector('[role="note"]')!;
+  expect([note.textContent, note.getAttribute('data-tm-tone')]).toEqual([m.tasks_fromEncryptedNote(), 'warning']);
+});
+
+test('a task from a plain mail has no such note', async () => {
+  const { root, settle } = await show(message());
+  makeTask(root).click();
+  await settle();
+  expect(root.querySelector('#task-form [role="note"]')).toBeNull();
+});
+
 test('a message without a Message-ID cannot make a task: the action is off and says why', async () => {
   const { root } = await show(message({ message_id: null }));
   const button = makeTask(root);
@@ -317,6 +334,21 @@ test('the tasks made from this mail are listed under the sender, each ticked off
   stream.emit('task_updated', { key: report.key, account_id: 'cal', calendar_href: '/cal/work/', href: report.href, uid: 'report' });
   await settle();
   expect(requests.calls.filter((c) => c.url.startsWith('/api/tasks')).length).toBeGreaterThan(before);
+});
+
+test('a tick of a task from this mail that fails is said, and the tick undone', async () => {
+  const report = mailTask('report', 'Send the numbers');
+  const { root, settle } = await show(message(), {
+    'GET /api/tasks': [report],
+    'PATCH /api/task/status': { status: 500, body: 'no' },
+  });
+  expect(root.querySelector('.reader [role="alert"]')).toBeNull();
+  const check = root.querySelector<HTMLInputElement>('.mail-tasks input[type="checkbox"]')!;
+  check.checked = true;
+  check.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(root.querySelector('.reader [role="alert"]')!.textContent).toBe(m.cal_taskSaveError());
+  expect(root.querySelector('.mail-tasks .cal-task')!.classList.contains('done')).toBe(false);
 });
 
 test('a mail without tasks shows no task line', async () => {

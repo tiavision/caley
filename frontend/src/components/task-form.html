@@ -33,6 +33,9 @@
               data-sn-on-submit="saving = true; formError = ''"
               data-sn-then="saving = false; edited = false; closeDialog(); emit('task-saved', $result)"
               data-sn-catch="saving = false; formError = $error.detail ?? m.tasks_saveError()">
+          <template data-sn-if="draft.fromEncrypted">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.tasks_fromEncryptedNote()"></div>
+          </template>
           <label>
             <span data-sn-text="m.tasks_fieldTitle()"></span>
             <input type="text" required autofocus data-sn-model="draft.summary">
