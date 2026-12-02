@@ -5,8 +5,8 @@ name: Release
 #
 # 1. writes the version everywhere (.github/scripts/set-version.sh), commits "Release <version>" and pushes it to
 #    a branch of its own, release/v<version>;
-# 2. runs CI on it and builds the app shell for Android (a signed APK, when the signing secrets are set) and
-#    Windows (the .exe and an installer);
+# 2. runs CI on it and builds the app shell for Android (the APK, .github/workflows/android.yml) and Windows (the
+#    .exe and an installer);
 # 3. only then tags it v<version>, pushes the image ghcr.io/<owner>/caley:v<version> (and :latest unless it is a
 #    pre-release), makes the GitHub release with the app files and generated notes, moves main to the release
 #    commit and deletes the branch.
@@ -14,10 +14,8 @@ name: Release
 # A run that fails before the tag leaves nothing behind: run it again with the same version. After the tag,
 # "Re-run failed jobs" picks up where it stopped.
 #
-# Android signing (repository secrets; without them the release has no APK):
-#   ANDROID_KEYSTORE           the keystore, base64 (`base64 -w0 caley.jks`)
-#   ANDROID_KEYSTORE_PASSWORD  its password (also the key's)
-#   ANDROID_KEY_ALIAS          the key's alias
+# Android signing: the secrets .github/workflows/android.yml names (without them the APK is signed with a stand-in
+# key, which a phone cannot update from one key to the other without uninstalling the app).
 
 on:
   workflow_dispatch:
@@ -90,72 +88,17 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.ref }}
 
+  # the APK (.github/workflows/android.yml): signed with the release key when the secrets are set, else with
+  # its stand-in key
   android:
     needs: prepare
-    runs-on: ubuntu-latest
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: native
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
-      - id: signing
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          if [ -z "$KEYSTORE" ]; then
-            echo "::warning::No ANDROID_KEYSTORE secret: the release has no APK"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/caley.jks"
-          # read by gen/android/app/build.gradle.kts (a .properties file: no backslashes in the password)
-          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/caley.jks" "$PASSWORD" "$ALIAS" \
-            > src-tauri/gen/android/keystore.properties
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-      - if: steps.signing.outputs.signed == 'true'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - if: steps.signing.outputs.signed == 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - if: steps.signing.outputs.signed == 'true'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/src-tauri
-      - if: steps.signing.outputs.signed == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: native/package-lock.json
-      - if: steps.signing.outputs.signed == 'true'
-        run: npm ci
-      # arm64 only: the phones Caley runs on (the runner has the Android SDK and NDK)
-      - if: steps.signing.outputs.signed == 'true'
-        run: NDK_HOME="$ANDROID_NDK_LATEST_HOME" npx tauri android build --apk --target aarch64
-      - if: steps.signing.outputs.signed == 'true'
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | head -n1)
-          test -n "$apk" || { echo "no signed release APK was built"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/out"
-          cp "$apk" "$RUNNER_TEMP/out/caley-$VERSION-android-arm64.apk"
-      - if: steps.signing.outputs.signed == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-android
-          path: ${{ runner.temp }}/out/*
-          if-no-files-found: error
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      version: ${{ needs.prepare.outputs.version }}
 
   windows:
     needs: prepare

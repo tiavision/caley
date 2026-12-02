@@ -6,8 +6,10 @@
 // - saving `<a download>` links to blob:/data: URLs the page made (to Downloads; links to the server's URLs
 //   are Android's download manager's, ShellBridge.kt's download listener),
 // - Caley's mail notification switch, reported to the app, which registers the server for push (Push.kt),
-// - links that open a window on another site (every link in a mail is target="_blank") and `window.open` there:
-//   the phone's browser, not this webview,
+// - links to another site (any target: every link in a mail, a contact's website) and `window.open` there: the
+//   phone's browser, not this webview; `mailto:`, `tel:`, `sms:` and `geo:` links: the app for them,
+// - `launchQueue` (the File Handling API): the .ics or .vcf file the app was opened with, for the page
+//   (frontend/src/islands/launch.ts),
 // - WebAuthn (`navigator.credentials.create/get` with `publicKey`, the PRF extension included): the app is
 //   the authenticator (Authenticator.kt, keys in the Android Keystore behind the screen lock), since the
 //   WebView offers no passkeys for a server the app cannot name in advance. Android 11+ (`__WEBAUTHN__`).
@@ -53,6 +55,8 @@
       notifications.get(message.click)?.dispatchEvent(new Event('click'));
     } else if (message.permission) {
       permission = message.permission;
+    } else if (Array.isArray(message.launch)) {
+      launch(message.launch);
     }
   });
   // Caley's mail notification switch (src/lib/mail-notifications.ts): while it is on, the app registers this
@@ -153,11 +157,15 @@
       .catch(() => {});
   });
 
-  // a window on another site (a link with a target, `window.open`): the phone's browser. The webview opens no
-  // windows of its own, so such a link would replace the server's page; links in this window stay in it.
+  // a link to another site (any target) or a window there (`window.open`): the phone's browser, so the server's
+  // pages stay in the app and the rest of the web is not shown inside it; the schemes of other apps (mail, phone,
+  // messages, maps): those apps. Links on the server itself stay (sign-ins leave it by the server's redirects,
+  // which are no clicks).
+  const APP_SCHEMES = ['mailto:', 'tel:', 'sms:', 'geo:'];
   const elsewhere = (href) => {
     try {
       const url = new URL(href, location.href);
+      if (APP_SCHEMES.includes(url.protocol)) return url.href;
       return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin !== location.origin ? url.href : null;
     } catch {
       return null;
@@ -166,8 +174,6 @@
   window.addEventListener('click', (event) => {
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
     if (!link || event.defaultPrevented || typeof link.href !== 'string') return;
-    const target = link.target.toLowerCase();
-    if (!target || target === '_self' || target === '_top' || target === '_parent') return;
     const url = elsewhere(link.href);
     if (!url) return;
     event.preventDefault();
@@ -180,6 +186,28 @@
     send({ type: 'open', url: away });
     return null;
   };
+
+  // the files the app was opened with (an .ics, a .vcf: ShellBridge.kt), as the File Handling API gives them: kept
+  // until the page sets its consumer
+  const launches = [];
+  let consumer = null;
+  const launch = (files) => {
+    const handles = files.map(({ name, type, data }) => {
+      const file = new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type });
+      return { kind: 'file', name, getFile: async () => file };
+    });
+    if (consumer) consumer({ files: handles, targetURL: location.href });
+    else launches.push(handles);
+  };
+  Object.defineProperty(window, 'launchQueue', {
+    configurable: true,
+    value: {
+      setConsumer(fn) {
+        consumer = typeof fn === 'function' ? fn : null;
+        while (consumer && launches.length) consumer({ files: launches.shift(), targetURL: location.href });
+      },
+    },
+  });
 
   if (__WEBAUTHN__) {
     // BufferSource ⇄ base64url, the form the app takes and gives

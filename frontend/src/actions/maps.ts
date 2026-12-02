@@ -17,7 +17,14 @@ export function open(query: string, mapUrl: string | null | undefined, ctx: Call
   const onVisibility = () => { if (document.hidden) appOpened = true; };
   window.addEventListener('blur', onBlur, { once: true });
   document.addEventListener('visibilitychange', onVisibility, { once: true });
-  window.location.href = geoUrl(query);
+  // followed as a link's click, as the location link itself is: the Android app hands a click on a geo: link to the
+  // map app (native/…/shell_bridge.js), a navigation to it would show an error page in its webview
+  const link = document.createElement('a');
+  link.href = geoUrl(query);
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
   return new Promise((resolve) => {
     setTimeout(() => {
       window.removeEventListener('blur', onBlur);

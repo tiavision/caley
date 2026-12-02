@@ -19,4 +19,12 @@
     <string name="push_no_title">Untitled event</string>
     <string name="push_all_day">All day</string>
     <string name="push_test">Notifications from this server reach this phone.</string>
+    <string name="push_mark_read">Mark read</string>
+    <string name="push_delete">Delete</string>
+    <string name="push_snooze">Snooze 10 min</string>
+    <string name="push_action_failed">Caley could not reach the server</string>
+    <!-- xml/shortcuts.xml -->
+    <string name="shortcut_mail">Mail</string>
+    <string name="shortcut_calendar">Calendar</string>
+    <string name="shortcut_tasks">Tasks</string>
 </resources>
