@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's shortcuts (a long press on the app's icon): the page on the server the picker opened last
+     (MainActivity.toOpen, `app.caley.page`). targetPackage is the applicationId (app/build.gradle.kts). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mail"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mail"
+        android:shortcutShortLabel="@string/shortcut_mail">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.caley"
+            android:targetClass="app.caley.MainActivity">
+            <extra android:name="app.caley.page" android:value="/mail/" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="calendar"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_calendar"
+        android:shortcutShortLabel="@string/shortcut_calendar">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.caley"
+            android:targetClass="app.caley.MainActivity">
+            <extra android:name="app.caley.page" android:value="/calendar/" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="tasks"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_tasks"
+        android:shortcutShortLabel="@string/shortcut_tasks">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.caley"
+            android:targetClass="app.caley.MainActivity">
+            <extra android:name="app.caley.page" android:value="/tasks/" />
+        </intent>
+    </shortcut>
+</shortcuts>

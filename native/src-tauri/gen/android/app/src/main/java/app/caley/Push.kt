@@ -1,12 +1,16 @@
 package app.caley
 
 import android.app.Activity
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import android.widget.Toast
 import android.util.Log
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
@@ -34,7 +38,7 @@ object Push {
   private const val TAG = "CaleyPush"
   private const val CHANNEL = "caley"
   const val EXTRA_OPEN = "app.caley.open"
-  private val io = Executors.newSingleThreadExecutor()
+  internal val io = Executors.newSingleThreadExecutor()
   // the servers registered (or unregistered) in this run of the app, so each page does not ask again
   private val settled = mutableMapOf<String, Boolean>()
 
@@ -112,12 +116,21 @@ object Push {
     io.execute { runCatching { unsubscribeAt(origin, endpoint) } }
   }
 
-  /** What the server sent (decrypted): a notification, a tap on which opens its page. */
+  /**
+   * What the server sent (decrypted): a notification, a tap on which opens its page; or `dismiss`, one taken back
+   * (the mail was read, moved or deleted, from any client). New mail has "Mark read" and "Delete", a reminder
+   * "Snooze" (shown again after `SNOOZE_MS`) and goes once its event has ended (NotificationActions).
+   */
   internal fun show(context: Context, origin: String, content: ByteArray) {
     val notifications = NotificationManagerCompat.from(context)
     if (!notifications.areNotificationsEnabled()) return
     val message = runCatching { JSONObject(String(content)) }.getOrNull() ?: return
-    val (tag, title, body, path) = when (message.optString("kind")) {
+    val kind = message.optString("kind")
+    if (kind == "dismiss") {
+      message.optString("tag").ifEmpty { null }?.let { notifications.cancel(it, 0) }
+      return
+    }
+    val (tag, title, body, path) = when (kind) {
       "new_email" -> listOf(
         // the tag the page's own notification of this message has (src/lib/mail-notifications.ts), so the
         // two replace each other
@@ -137,13 +150,16 @@ object Push {
       "test" -> listOf("test", "Caley", context.getString(R.string.push_test), "/")
       else -> return
     }
+    // a reminder whose event is over (a delivery or a snooze late) is not shown, and goes when it ends
+    val endsIn = if (kind == "reminder" && !message.isNull("end")) message.getLong("end") * 1000 - System.currentTimeMillis() else null
+    if (endsIn != null && endsIn <= 0) return
     val open = PendingIntent.getActivity(
       context, tag.hashCode(),
       Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN, origin + path)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    val notification = NotificationCompat.Builder(context, channel(context))
+    val builder = NotificationCompat.Builder(context, channel(context))
       .setSmallIcon(R.drawable.ic_stat_caley)
       .setColor(context.getColor(R.color.caley_accent))
       .setContentTitle(title)
@@ -152,11 +168,44 @@ object Push {
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setContentIntent(open)
       .setAutoCancel(true)
-      .build()
+    val action = { name: String, label: Int ->
+      val intent = Intent(context, NotificationActions::class.java).setAction(name)
+        .putExtra(NotificationActions.ORIGIN, origin).putExtra(NotificationActions.TAG, tag)
+        .putExtra(NotificationActions.CONTENT, String(content))
+      val pending = PendingIntent.getBroadcast(
+        context, "$name|$tag".hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+      )
+      builder.addAction(NotificationCompat.Action.Builder(0, context.getString(label), pending).build())
+    }
+    when (kind) {
+      "new_email" -> {
+        action(NotificationActions.MARK_READ, R.string.push_mark_read)
+        action(NotificationActions.DELETE, R.string.push_delete)
+      }
+      "reminder" -> {
+        action(NotificationActions.SNOOZE, R.string.push_snooze)
+        endsIn?.let { builder.setTimeoutAfter(it) }
+      }
+    }
     try {
-      notifications.notify(tag, 0, notification)
+      notifications.notify(tag, 0, builder.build())
     } catch (_: SecurityException) {
       // the permission was taken back meanwhile
+    }
+  }
+
+  /** A mail's flags or its deletion on the server (NotificationActions), with the pages' session cookie. */
+  internal fun mailAction(origin: String, message: JSONObject, delete: Boolean) {
+    val account = message.getString("account_id")
+    val mailbox = message.getString("mailbox")
+    val uid = message.getInt("uid")
+    if (delete) {
+      val query = android.net.Uri.Builder().appendQueryParameter("account_id", account)
+        .appendQueryParameter("mailbox", mailbox).appendQueryParameter("uid", uid.toString()).build().encodedQuery
+      request(origin, "DELETE", "/api/email/message?$query")
+    } else {
+      request(origin, "PATCH", "/api/email/message/flags", JSONObject().put("account_id", account)
+        .put("mailbox", mailbox).put("uid", uid).put("flags", org.json.JSONArray().put("\\Seen")).put("set", true))
     }
   }
 
@@ -172,7 +221,7 @@ object Push {
     request(origin, "DELETE", "/api/notifications/subscription", JSONObject().put("endpoint", endpoint))
 
   // a request to the server with the cookies the pages have (the session)
-  private fun request(origin: String, method: String, path: String, body: JSONObject? = null): String {
+  internal fun request(origin: String, method: String, path: String, body: JSONObject? = null): String {
     val connection = URL(origin + path).openConnection() as HttpURLConnection
     try {
       connection.requestMethod = method
@@ -218,4 +267,59 @@ class CaleyPushService : PushService() {
   }
 
   override fun onUnregistered(instance: String) = Push.unsubscribe(this, instance)
+}
+
+/**
+ * The buttons of the pushed notifications (Push.show): "Mark read" and "Delete" on new mail (the server's
+ * `PATCH /api/email/message/flags`, `DELETE /api/email/message`, with the pages' session cookie), "Snooze" on a
+ * reminder (the same notification again after `SNOOZE_MS`, an inexact alarm: Android may hold it back a little
+ * while the phone sleeps). The extras are the ones Push.show put in; the receiver is not exported.
+ */
+class NotificationActions : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val origin = intent.getStringExtra(ORIGIN) ?: return
+    val tag = intent.getStringExtra(TAG) ?: return
+    val content = intent.getStringExtra(CONTENT) ?: return
+    val notifications = NotificationManagerCompat.from(context)
+    when (intent.action) {
+      SNOOZE -> {
+        notifications.cancel(tag, 0)
+        val again = PendingIntent.getBroadcast(
+          context, "$AGAIN|$tag".hashCode(),
+          Intent(context, NotificationActions::class.java).setAction(AGAIN)
+            .putExtra(ORIGIN, origin).putExtra(TAG, tag).putExtra(CONTENT, content),
+          PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        context.getSystemService(AlarmManager::class.java)
+          .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SNOOZE_MS, again)
+      }
+      AGAIN -> Push.show(context, origin, content.toByteArray())
+      MARK_READ, DELETE -> {
+        val message = runCatching { JSONObject(content) }.getOrNull() ?: return
+        val delete = intent.action == DELETE
+        val pending = goAsync()
+        Push.io.execute {
+          val done = runCatching { Push.mailAction(origin, message, delete) }
+            .onFailure { Log.w("CaleyPush", "$origin: ${intent.action} failed ($it)") }.isSuccess
+          android.os.Handler(android.os.Looper.getMainLooper()).post {
+            // done: gone (the server's dismiss would take it too); failed: it stays, and says so
+            if (done) notifications.cancel(tag, 0)
+            else Toast.makeText(context, R.string.push_action_failed, Toast.LENGTH_SHORT).show()
+            pending.finish()
+          }
+        }
+      }
+    }
+  }
+
+  companion object {
+    const val MARK_READ = "app.caley.MARK_READ"
+    const val DELETE = "app.caley.DELETE"
+    const val SNOOZE = "app.caley.SNOOZE"
+    private const val AGAIN = "app.caley.SNOOZED"
+    const val ORIGIN = "origin"
+    const val TAG = "tag"
+    const val CONTENT = "content"
+    private const val SNOOZE_MS = 10 * 60 * 1000L
+  }
 }

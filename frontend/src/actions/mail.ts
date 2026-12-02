@@ -5,7 +5,7 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
 import { cidReferencesFromHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
@@ -31,6 +31,7 @@ import type * as openpgp from 'openpgp';
 import { SinterError } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { pagePath } from '../lib/locale-path.ts';
+import { parseMailto } from '../lib/launch.ts';
 
 // Locking the vault drops what its keys decrypted: the plaintexts mail.mime keeps in its cache.
 onLock(() => void mail.forget());
@@ -698,8 +699,19 @@ export async function editDraft(msg: Message, b: { text: string; decrypted?: boo
   };
 }
 
-/** A message another page asked to compose (share as e-mail: subject and one attachment), once. */
-export function pendingCompose(): { subject: string; files: File[] } | null {
+/**
+ * A message another page asked to compose (share as e-mail: subject and one attachment), once; or the `mailto:` link
+ * the page was opened with (`?compose=`, the URL of a mailto handler: the Android app, `registerProtocolHandler`),
+ * taken out of the URL so a reload does not open it again.
+ */
+export function pendingCompose(): PendingCompose | null {
+  const url = new URL(location.href);
+  if (url.searchParams.has('compose')) {
+    const mailto = parseMailto(url.searchParams.get('compose'));
+    url.searchParams.delete('compose');
+    history.replaceState(history.state, '', url);
+    if (mailto) return { ...mailto, files: [] };
+  }
   const pending = sessionStorage.getItem('caley_compose');
   if (!pending) return null;
   sessionStorage.removeItem('caley_compose');

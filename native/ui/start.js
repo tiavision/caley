@@ -4,19 +4,29 @@
 
 // Opens a server's pages. On Android the app is told first which server it is (ShellBridge.kt: only that
 // origin's pages get the bridge) and the page goes there once it has answered, so the server's first page
-// finds it bound; without an answer in time it goes anyway (the server's pages then have no bridge).
+// finds it bound; without an answer in time it goes anyway (the server's pages then have no bridge). The answer
+// may name a page of that server the app was opened for (a shortcut, a mail link, a file): that page, not the
+// server's first one.
 function openServer(origin) {
   const shell = window.caleyShell;
   let gone = false;
-  const go = () => {
+  const go = (page) => {
     if (gone) return;
     gone = true;
-    location.assign(`${origin}/`);
+    location.assign(typeof page === 'string' && page.startsWith(`${origin}/`) ? page : `${origin}/`);
   };
-  if (!shell) return go();
-  shell.addEventListener('message', go);
+  if (!shell) return go(null);
+  shell.addEventListener('message', (event) => {
+    let page = null;
+    try {
+      page = JSON.parse(event.data).value;
+    } catch {
+      // no page: the server's first one
+    }
+    go(page);
+  });
   shell.postMessage(JSON.stringify({ type: 'server', origin }));
-  setTimeout(go, 2000);
+  setTimeout(() => go(null), 2000);
 }
 
 (() => {

@@ -803,9 +803,25 @@ function replyIdentity(msg: Message, identities: Identity[]): string {
  * A new compose draft (MailComposeDialog.open): `msg` is the message replied to or forwarded, `text`/`html` its
  * shown body; `files` the attachments to start with.
  */
-/** The draft another page shared ("send by email": its subject and attachments), from the default identity. */
-export function sharedDraft(shared: { subject: string; files: File[] }, identities: Identity[]): ComposeDraft {
-  return composeDraft('new', null, identities, '', null, shared.files, shared.subject);
+/** A message to write that comes from elsewhere: another page's share ("send by email") or a `mailto:` link. */
+export interface PendingCompose {
+  subject: string;
+  files: File[];
+  to?: string;
+  cc?: string;
+  bcc?: string;
+  body?: string;
+}
+
+/** The draft another page shared ("send by email": its subject and attachments) or a `mailto:` link asked for, from the default identity. */
+export function sharedDraft(shared: PendingCompose, identities: Identity[]): ComposeDraft {
+  const draft = composeDraft('new', null, identities, '', null, shared.files, shared.subject);
+  draft.to = shared.to ?? '';
+  draft.cc = shared.cc ?? '';
+  draft.bcc = shared.bcc ?? '';
+  draft.body = shared.body ?? '';
+  draft.ccOpen = !!(draft.cc || draft.bcc);
+  return draft;
 }
 
 export function composeDraft(mode: ComposeMode, msg: Message | null, identities: Identity[], text = '', html: string | null = null, files: File[] = [], subject = ''): ComposeDraft {

@@ -95,7 +95,8 @@
                                                                                    monthShown: shownDays(nearDays, monthDays, monthRange(gridMonth).start, monthRange(gridMonth).end) }">
       <sn-resource name="taskDays" when="showTasks" cache
                    src="/tasks/days?start={taskRange(view, weekStart, gridMonth).start}&end={taskRange(view, weekStart, gridMonth).end}&tz={userTz()}"></sn-resource>
-      <!-- an .ics file dropped on the calendar (from the desktop) opens the import, into the remembered calendar -->
+      <!-- an .ics file dropped on the calendar (from the desktop), or one the app was opened with (`launch-file`,
+           src/islands/launch.ts), opens the import, into the remembered calendar -->
       <import-dialog data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar); refresh(weekDays, monthDays, nearDays)">
       <event-form data-sn-on-event-saved="refresh(weekDays, monthDays, nearDays)"
                   data-sn-on-event-deleted="refresh(weekDays, monthDays, nearDays)">
@@ -103,6 +104,8 @@
              data-sn-let="{ shownTasks: showTasks ? taskDays : null }"
              data-sn-on-dragover="hasFiles($event) && $event.preventDefault()"
              data-sn-on-drop="hasFiles($event) && $event.preventDefault(); droppedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, droppedIcs($event), null))"
+             data-launch-files
+             data-sn-on-launch-file="launchedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, launchedIcs($event), null))"
              data-sn-on-touchstart="tx = $event.touches[0].clientX; ty = $event.touches[0].clientY"
              data-sn-on-touchend="swipeStep(tx, ty, $event, view) && (step = swipeStep(tx, ty, $event, view) > 0 ? 1 : -1); swipeStep(tx, ty, $event, view) && view === 'week' && (weekStart = addDays(weekStart, swipeStep(tx, ty, $event, view))); swipeStep(tx, ty, $event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, swipeStep(tx, ty, $event, view)))">
           <!-- One line at every width (the calendar needs the height): menu and range (the page's heading, it opens the

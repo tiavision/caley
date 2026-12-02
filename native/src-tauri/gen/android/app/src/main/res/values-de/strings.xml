@@ -17,4 +17,12 @@
     <string name="push_no_title">Termin ohne Titel</string>
     <string name="push_all_day">Ganztägig</string>
     <string name="push_test">Benachrichtigungen dieses Servers erreichen dieses Telefon.</string>
+    <string name="push_mark_read">Gelesen</string>
+    <string name="push_delete">Löschen</string>
+    <string name="push_snooze">10 Min. später</string>
+    <string name="push_action_failed">Caley hat den Server nicht erreicht</string>
+    <!-- xml/shortcuts.xml -->
+    <string name="shortcut_mail">E-Mail</string>
+    <string name="shortcut_calendar">Kalender</string>
+    <string name="shortcut_tasks">Aufgaben</string>
 </resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher shortcut's icon (xml/shortcuts.xml): the Lucide icon the page's rail uses, in Caley's accent on a
+     light disc. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M24,0a24,24 0 1 1 0,48a24,24 0 1 1 0,-48z"
+        android:fillColor="#FFEEF0FF" />
+    <group android:translateX="12" android:translateY="12">
+        <path
+            android:pathData="M4,4h16a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2H4a2,2 0 0 1 -2,-2V6a2,2 0 0 1 2,-2z"
+            android:strokeColor="#FF4F46E5"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M22,7l-8.991,5.727a2,2 0 0 1 -2.009,0L2,7"
+            android:strokeColor="#FF4F46E5"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

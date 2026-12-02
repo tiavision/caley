@@ -31,8 +31,9 @@ import java.io.File
  * What the server's pages get from the app (res/raw/shell_bridge.js, injected at document start): Android
  * notifications behind `Notification`, the share sheet behind `navigator.share`, saving downloads of data the
  * page made (blob:/data: links), Android's download manager for downloads from the server, with the page's
- * cookies, passkeys behind `navigator.credentials` (Authenticator.kt), and the phone's browser for links that
- * open a window on another site (every link in a mail). The page and the app talk over the `caleyShell` web
+ * cookies, passkeys behind `navigator.credentials` (Authenticator.kt), the phone's browser for links to another
+ * site (every link in a mail) and its apps for `mailto:`, `tel:`, `sms:` and `geo:` links, and `launchQueue` for
+ * the file the app was opened with (MainActivity.kt). The page and the app talk over the `caleyShell` web
  * message channel, top frames only, and only the server the picker opened gets any of it (`server`: exactly
  * its origin; the script is injected there alone, every other origin's messages are dropped), so a page a link
  * led to gets no notifications, no files in Downloads and not the device's push endpoint. The picker (the
@@ -81,13 +82,15 @@ class ShellBridge(private val activity: MainActivity, private val webView: WebVi
   }
 
   // the picker names the server it opens (ui/start.js) and waits for this answer before it goes there, so the
-  // server's first page finds it bound
+  // server's first page finds it bound; the answer is the page an intent asked for on that server (a shortcut's, a
+  // mail link's: MainActivity.takeOpen), which the picker opens instead of the server's first page
   private fun picked(message: JSONObject, reply: JavaScriptReplyProxy) {
     if (message.optString("type") != "server") return
     val origin = message.optString("origin")
     val uri = Uri.parse(origin)
-    if ((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrEmpty() && originOf(uri) == origin) bind(origin)
-    answer(reply, message.optInt("id"), null)
+    val valid = (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrEmpty() && originOf(uri) == origin
+    if (valid) bind(origin)
+    answer(reply, message.optInt("id"), if (valid) activity.takeOpen(origin) else null)
   }
 
   /** Back in front: the permission may have been changed in the system settings meanwhile. */
@@ -254,11 +257,16 @@ class ShellBridge(private val activity: MainActivity, private val webView: WebVi
     resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
   }
 
-  // a link on the server's page that opens a window on another site, or a window the page opens there
-  // (shell_bridge.js): the phone's browser, not this webview
+  /** The files the app was opened with (MainActivity.kt: name, type, data in base64), for the page shown. */
+  fun launch(files: org.json.JSONArray) {
+    page?.postMessage(JSONObject().put("launch", files).toString())
+  }
+
+  // a link on the server's page to another site, or a window the page opens there (shell_bridge.js): the phone's
+  // browser, not this webview; a mail, phone, messages or maps link: the app for it
   private fun browse(url: String) {
     val uri = Uri.parse(url)
-    if (uri.scheme != "http" && uri.scheme != "https") return
+    if (uri.scheme !in setOf("http", "https", "mailto", "tel", "sms", "geo")) return
     try {
       activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
     } catch (_: ActivityNotFoundException) {
@@ -296,6 +304,10 @@ class ShellBridge(private val activity: MainActivity, private val webView: WebVi
     // where Tauri serves the picker (MainActivity.kt)
     private const val PICKER_HOST = "tauri.localhost"
 
+    /** The server the picker opened last, whose pages the shortcuts and the files the app is opened with go to. */
+    fun boundServer(context: Context): String? =
+      context.getSharedPreferences("shell", Context.MODE_PRIVATE).getString(SERVER, null)
+
     fun originOf(origin: Uri) = "${origin.scheme}://${origin.host}${if (origin.port != -1) ":${origin.port}" else ""}"
 
     /**
@@ -306,8 +318,7 @@ class ShellBridge(private val activity: MainActivity, private val webView: WebVi
       val uri = Uri.parse(url)
       if ((uri.scheme != "http" && uri.scheme != "https") || uri.host.isNullOrEmpty()) return null
       val origin = originOf(uri)
-      val bound = context.getSharedPreferences("shell", Context.MODE_PRIVATE).getString(SERVER, null)
-      if (origin != bound && !Push.registered(context, origin)) return null
+      if (origin != boundServer(context) && !Push.registered(context, origin)) return null
       return origin + (uri.encodedPath?.ifEmpty { null } ?: "/") +
         (uri.encodedQuery?.let { "?$it" } ?: "") + (uri.encodedFragment?.let { "#$it" } ?: "")
     }

@@ -5,6 +5,9 @@
 //!
 //! What is sent: every `NewEmail` the SSE broadcaster sends (sse.rs hands it over), calendar reminders
 //! (reminders.rs), and a test (`POST /api/notifications/test`). An endpoint that answers 404 or 410 is gone and forgotten.
+//! A mail notified so is taken back (`dismiss`, its tag) once it is read, moved or deleted (`EmailUpdated` with
+//! `\Seen`, `EmailRemoved`), from any client: the notified mails are remembered for `NOTIFIED_KEPT` (in memory: a
+//! restart forgets them, and their notifications stay).
 //! Not under `/api/push`: that is the CalDAV servers' push to Caley (sync.rs).
 //!
 //! The endpoints are URLs a signed-in user gives, so the server only posts to public addresses: an endpoint
@@ -41,6 +44,8 @@ const TTL_SECONDS: u64 = 24 * 60 * 60;
 /// The most a notification's JSON may be: 4096 bytes on the wire (UnifiedPush) less the aes128gcm
 /// header (86) and tag (16) and the padding delimiter (1).
 const MAX_PAYLOAD: usize = 3993;
+/// How long a mail notified to the devices is remembered, to take its notification back when it is read.
+const NOTIFIED_KEPT: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 
 /// Sends the user's notifications (see the module); shared by the SSE broadcaster and the handlers.
 pub struct Notifier {
@@ -52,6 +57,8 @@ pub struct Notifier {
     vapid: OnceCell<SigningKey>,
     /// endpoints on non-public addresses allowed (`NOTIFICATIONS_ALLOW_PRIVATE`)
     allow_private: bool,
+    /// the mails notified to a device, (user, tag) → when, so reading one takes its notification back
+    notified: std::sync::Mutex<std::collections::HashMap<(String, String), std::time::Instant>>,
 }
 
 /// What a device gets (JSON, encrypted for it): the app shows it as a notification.
@@ -82,6 +89,16 @@ pub(crate) enum Payload {
         url: String,
     },
     Test,
+    /// a notification no longer wanted (the mail was read, moved or deleted): the device removes the one with
+    /// this tag
+    Dismiss {
+        tag: String,
+    },
+}
+
+/// The tag of a mail's notification, the one the page's own has (src/lib/mail-notifications.ts).
+pub(crate) fn mail_tag(account_id: &str, mailbox: &str, uid: u32) -> String {
+    format!("{account_id}|{mailbox}|{uid}")
 }
 
 /// The client pushes are posted with: no redirects, and unless `allow_private` names resolve to public addresses only
@@ -118,39 +135,92 @@ impl Notifier {
             http,
             vapid: OnceCell::new(),
             allow_private,
+            notified: Default::default(),
         })
     }
 
-    /// A message the SSE broadcaster sends: new mail goes to the user's devices too.
+    /// A message the SSE broadcaster sends: new mail goes to the user's devices too, and a notified mail
+    /// read, moved or deleted takes its notification back.
     pub fn broadcast(self: &Arc<Self>, user_id: &str, message: &SseMessage) {
-        if let SseMessage::NewEmail {
-            account_id,
-            uid,
-            mailbox,
-            from_addr,
-            subject,
-        } = message
-        {
-            let query = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("account_id", account_id)
-                .append_pair("mailbox", mailbox)
-                .append_pair("uid", &uid.to_string())
-                .finish();
-            let url = format!("/mail/view/?{query}");
-            let payload = Payload::NewEmail {
-                account_id: account_id.clone(),
-                mailbox: mailbox.clone(),
-                uid: *uid,
-                from: from_addr.as_deref().map(|s| truncate(s, 300)),
-                subject: subject.as_deref().map(|s| truncate(s, 300)),
-                url,
-            };
-            let this = Arc::clone(self);
-            let user_id = user_id.to_owned();
-            tokio::spawn(async move {
-                this.send(&user_id, None, &payload).await;
-            });
+        match message {
+            SseMessage::NewEmail {
+                account_id,
+                uid,
+                mailbox,
+                from_addr,
+                subject,
+            } => {
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("account_id", account_id)
+                    .append_pair("mailbox", mailbox)
+                    .append_pair("uid", &uid.to_string())
+                    .finish();
+                let url = format!("/mail/view/?{query}");
+                let payload = Payload::NewEmail {
+                    account_id: account_id.clone(),
+                    mailbox: mailbox.clone(),
+                    uid: *uid,
+                    from: from_addr.as_deref().map(|s| truncate(s, 300)),
+                    subject: subject.as_deref().map(|s| truncate(s, 300)),
+                    url,
+                };
+                let tag = mail_tag(account_id, mailbox, *uid);
+                let this = Arc::clone(self);
+                let user_id = user_id.to_owned();
+                tokio::spawn(async move {
+                    if this.send(&user_id, None, &payload).await > 0 {
+                        this.remember(user_id, tag);
+                    }
+                });
+            }
+            SseMessage::EmailUpdated {
+                account_id,
+                uid,
+                mailbox,
+                flags,
+            } if flags.iter().any(|f| f == "\\Seen") => {
+                self.dismiss(user_id, mail_tag(account_id, mailbox, *uid))
+            }
+            SseMessage::EmailRemoved {
+                account_id,
+                uid,
+                mailbox,
+            } => self.dismiss(user_id, mail_tag(account_id, mailbox, *uid)),
+            _ => {}
         }
+    }
+
+    fn notified(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<(String, String), std::time::Instant>>
+    {
+        self.notified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A mail notified to a device (the ones older than `NOTIFIED_KEPT` forgotten).
+    fn remember(&self, user_id: String, tag: String) {
+        let now = std::time::Instant::now();
+        let mut notified = self.notified();
+        notified.retain(|_, at| now.duration_since(*at) < NOTIFIED_KEPT);
+        notified.insert((user_id, tag), now);
+    }
+
+    /// Takes a mail's notification back from the devices, if it was notified.
+    fn dismiss(self: &Arc<Self>, user_id: &str, tag: String) {
+        if self
+            .notified()
+            .remove(&(user_id.to_owned(), tag.clone()))
+            .is_none()
+        {
+            return;
+        }
+        let this = Arc::clone(self);
+        let user_id = user_id.to_owned();
+        tokio::spawn(async move {
+            this.send(&user_id, None, &Payload::Dismiss { tag }).await;
+        });
     }
 
     /// Sends `payload` to each of the user's devices (those in `timezone`, if given; a device that gave
@@ -735,6 +805,41 @@ mod tests {
                 "url": "/mail/view/?account_id=work&mailbox=INBOX&uid=42",
             })
         );
+
+        // another mail's flags, and this one's without \Seen: nothing; read: its notification taken back
+        let flagged = |uid: u32, flags: &[&str]| SseMessage::EmailUpdated {
+            account_id: "work".into(),
+            uid,
+            mailbox: "INBOX".into(),
+            flags: flags.iter().map(|f| f.to_string()).collect(),
+        };
+        // the new mail's push is remembered once sent
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        broadcaster.send("u@example", flagged(41, &["\\Seen"]));
+        broadcaster.send("u@example", flagged(42, &["\\Flagged"]));
+        broadcaster.send("u@example", flagged(42, &["\\Seen", "\\Flagged"]));
+        // once only: it was taken back already
+        broadcaster.send("u@example", flagged(42, &["\\Seen"]));
+        broadcaster.send(
+            "u@example",
+            SseMessage::EmailRemoved {
+                account_id: "work".into(),
+                uid: 42,
+                mailbox: "INBOX".into(),
+            },
+        );
+        let (_, body) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_slice(&decrypt(&body, &ua_secret, &auth)).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({ "kind": "dismiss", "tag": "work|INBOX|42" })
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rx.try_recv().is_err(), "dismissed once");
     }
 
     /// Without NOTIFICATIONS_ALLOW_PRIVATE nothing is posted to a private address: not by its name (the

@@ -27,7 +27,9 @@
     <sn-event name="contacts_refetch" resource="contacts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="addressbooks" op="refresh"></sn-event>
   </sn-sync>
-  <main data-tm-gutter data-sn-on-contact-saved="$url.contact = contactParam($event.detail)">
+  <!-- a .vcf the app was opened with (`launch-file`, src/islands/launch.ts): the form, as a new contact -->
+  <main data-tm-gutter data-sn-on-contact-saved="$url.contact = contactParam($event.detail)" data-launch-files
+        data-sn-on-launch-file="launchedVcard($event, addressbooks) && (draft = launchedVcard($event, addressbooks) ?? draft); launchedVcard($event, addressbooks) && (formError = ''); launchedVcard($event, addressbooks) && openDialog('contact-form')">
     <div data-tm-density="compact"
          data-sn-let="{
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
