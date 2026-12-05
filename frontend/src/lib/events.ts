@@ -470,7 +470,7 @@ function timeSuggestions(input: string): SummarySuggestion[] {
   if (isNaN(h) || h > 23 || isNaN(min) || min > 59) return [];
   const make = (hour: number, minute: number): SummarySuggestion => ({
     h: hour, m: minute, prefixLen,
-    label: dateFormat(navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(new Date(2024, 0, 1, hour, minute)),
+    label: dateFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(2024, 0, 1, hour, minute)),
   });
   if (ampm === 'am') return h <= 12 ? [make(h === 12 ? 0 : h, min)] : [];
   if (ampm === 'pm') return h <= 12 ? [make(h === 12 ? 12 : h + 12, min)] : [];
@@ -512,7 +512,7 @@ function daySuggestions(input: string, locale: string, today: Date): SummarySugg
     const target = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead);
     out.push({
       date: localDateIso(target), prefixLen: wordLen,
-      label: dateFormat(navigator.language || 'en', { weekday: 'long', month: 'short', day: 'numeric' }).format(target),
+      label: dateFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(target),
     });
   }
   return out;
