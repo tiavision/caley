@@ -66,7 +66,7 @@ function dayCount(a: string, b: string): number {
  * on `day` (YYYY-MM-DD): "from 14:00" on its first day, "until 12:00" on the day it ends, else "Day 2 of 3".
  */
 export function eventTimeLabel(ev: EventJson, day?: string): string {
-  const time = (d: Date) => dateFormat(navigator.language || 'en', { hour: '2-digit', minute: '2-digit' }).format(d);
+  const time = (d: Date) => dateFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(d);
   const multi = !!day && !!ev.start_date && !!ev.end_date && ev.end_date > ev.start_date;
   if (multi && day) {
     const dayOf = m.event_dayOf({ n: String(dayCount(ev.start_date, day) + 1), total: String(dayCount(ev.start_date, ev.end_date) + 1) });
@@ -83,15 +83,15 @@ export function eventTimeLabel(ev: EventJson, day?: string): string {
   return d ? time(d) : '';
 }
 
-function formatDatePart(date: Date, loc: string, timeZone?: string): string {
+function formatDatePart(date: Date, loc: string | undefined, timeZone?: string): string {
   return dateFormat(loc, { dateStyle: 'long', ...(timeZone ? { timeZone } : {}) }).format(date);
 }
 
-function formatTimePart(date: Date, loc: string, timeZone?: string): string {
+function formatTimePart(date: Date, loc: string | undefined, timeZone?: string): string {
   return dateFormat(loc, { hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) }).format(date);
 }
 
-function formatDateTimeRange(start: Date, end: Date | null, loc: string, timeZone?: string): string {
+function formatDateTimeRange(start: Date, end: Date | null, loc: string | undefined, timeZone?: string): string {
   let text = formatDatePart(start, loc, timeZone) + ', ' + formatTimePart(start, loc, timeZone);
   if (end) {
     const startDate = formatDatePart(start, loc, timeZone);
@@ -104,7 +104,8 @@ function formatDateTimeRange(start: Date, end: Date | null, loc: string, timeZon
 }
 
 export function formatEventTimes(ev: EventJson): EventTimeText {
-  const loc = navigator.language || 'en';
+  // the page's language (dateFormat's undefined)
+  const loc = undefined;
   if (ev.is_all_day) {
     if (ev.dtstart) {
       const [y, monthNum, d] = ev.dtstart.split('T')[0].split('-').map(Number);
@@ -177,7 +178,7 @@ export function formatRecurrence(r: RecurrenceInfo | null, locale: string): stri
 }
 
 export function formatAlarm(alarm: AlarmFields): string {
-  const loc = navigator.language || 'en';
+  const loc = undefined; // the page's language
   if (alarm.direction === 'absolute') {
     if (!alarm.datetime) return '';
     const iso = alarm.datetime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/, '$1-$2-$3T$4:$5:$6Z');
