@@ -354,14 +354,10 @@
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="plus"
                     data-sn-on-click="sidebarOpen = false; emit('folder-edit', folderDraft(null))"
                     data-sn-text="m.mail_addVirtualFolder()"></button>
-            <!-- the image sources dialog for every message, with how many origins are listed -->
+            <!-- the image sources dialog for every message -->
             <button type="button" class="sidebar-origins" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image"
-                    data-sn-on-click="sidebarOpen = false; emit('origins-open', null)">
-              <span data-tm-grow data-sn-text="m.mail_manageImageSources()"></span>
-              <template data-sn-if="(allowedOrigins?.origins.length ?? 0) + (ignoredOrigins?.origins.length ?? 0) > 0">
-                <small data-tm-muted data-sn-text="(allowedOrigins?.origins.length ?? 0) + (ignoredOrigins?.origins.length ?? 0)"></small>
-              </template>
-            </button>
+                    data-sn-on-click="sidebarOpen = false; emit('origins-open', null)"
+                    data-sn-text="m.mail_imageSources()"></button>
           </div>
         </aside>
 
