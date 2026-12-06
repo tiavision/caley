@@ -34,6 +34,18 @@ export function monthOf(iso: string): string {
   return iso.slice(0, 7);
 }
 
+/** The month a week belongs to: today's for the current week, else the month most of its days are in (its Thursday's).
+ *  The week of Mon Nov 30 is December's, though its Monday is in November. */
+export function weekMonth(weekStart: string, today: string): string {
+  return weekStart === mondayOf(today) ? monthOf(today) : monthOf(addDays(weekStart, 3));
+}
+
+/** The day the heading's picker opens on in the week view: the week's Monday, or the 1st of the week's month when
+ *  the Monday is in the month before, so the picker shows the week's month. */
+export function weekPickerDay(weekStart: string, month: string): string {
+  return monthOf(weekStart) === month ? weekStart : month + '-01';
+}
+
 export function addMonths(ym: string, n: number): string {
   const [y, mo] = ym.split('-').map(Number);
   return localDateIso(new Date(y!, mo! - 1 + n, 1)).slice(0, 7);
