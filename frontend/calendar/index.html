@@ -17,7 +17,7 @@
             data-sn-state="{
               view: 'week',
               weekStart: mondayOf(todayIso($now)),
-              gridMonth: monthOf(mondayOf(todayIso($now))),
+              gridMonth: monthOf(todayIso($now)),
               pickerAt: '',
               focusDate: '',
               flippedDays: /** @type {string[]} */ ([]),
@@ -35,8 +35,8 @@
               taskSaveError: false,
               step: 0,
             }"
-            data-sn-on-keydown-shift-n="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)"
-            data-sn-on-keydown-shift-p="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)">
+            data-sn-on-keydown-shift-n="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? weekMonth(weekStart, todayIso($now)) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)"
+            data-sn-on-keydown-shift-p="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? weekMonth(weekStart, todayIso($now)) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)">
   <!-- Events in the viewer's zone: the server buckets days and renders time ranges in it. -->
   <!-- The grids are built from dates (weekDates(), monthCells()), so the events need no other response first.
        weekDays / monthDays: the range shown, requested by the early file; `cache`: a return visit in this tab shows
@@ -107,7 +107,7 @@
              data-launch-files
              data-sn-on-launch-file="launchedIcs($event) && emit('ics-import', importDraft(caldavAccounts, defaultCal, launchedIcs($event), null))"
              data-sn-on-touchstart="tx = $event.touches[0].clientX; ty = $event.touches[0].clientY"
-             data-sn-on-touchend="swipeStep(tx, ty, $event, view) && (step = swipeStep(tx, ty, $event, view) > 0 ? 1 : -1); swipeStep(tx, ty, $event, view) && view === 'week' && (weekStart = addDays(weekStart, swipeStep(tx, ty, $event, view))); swipeStep(tx, ty, $event, view) && (gridMonth = view === 'week' ? monthOf(weekStart) : addMonths(gridMonth, swipeStep(tx, ty, $event, view)))">
+             data-sn-on-touchend="swipeStep(tx, ty, $event, view) && (step = swipeStep(tx, ty, $event, view) > 0 ? 1 : -1); swipeStep(tx, ty, $event, view) && view === 'week' && (weekStart = addDays(weekStart, swipeStep(tx, ty, $event, view))); swipeStep(tx, ty, $event, view) && (gridMonth = view === 'week' ? weekMonth(weekStart, today) : addMonths(gridMonth, swipeStep(tx, ty, $event, view)))">
           <!-- One line at every width (the calendar needs the height): menu and range (the page's heading, it opens the
                month picker) on the left; the view switch and the pager ‹ Today › at the right edge, where a thumb
                reaches them and a longer or shorter range does not move them. A narrow toolbar (calendar.scss) turns the
@@ -118,10 +118,10 @@
                  its month (month view); each day carries a dot per calendar it has events in (pickerGrid, the month the
                  calendar shows); its weeks start on Monday, as the page's do. A day picked is a jump, not a step: it
                  does not slide in (step 0, set as the picker opens). -->
-            <alloy-day data-sn-with="{ value: view === 'month' ? gridMonth + '-01' : weekStart, start: view === 'week' ? weekStart : undefined, end: view === 'week' ? addDays(weekStart, 6) : undefined,
+            <alloy-day data-sn-with="{ value: view === 'month' ? gridMonth + '-01' : weekPickerDay(weekStart, gridMonth), start: view === 'week' ? weekStart : undefined, end: view === 'week' ? addDays(weekStart, 6) : undefined,
                                        label: m.cal_pickDay(), marks: dayMarks(pickerGrid), firstDay: 1, text: dayText() }"
                        data-sn-on-month="pickerAt = $event.detail"
-                       data-sn-on-change="gridMonth = monthOf($event.detail);
+                       data-sn-on-change="gridMonth = view === 'week' ? weekMonth(mondayOf($event.detail), today) : monthOf($event.detail);
                                           weekStart = view === 'week' ? mondayOf($event.detail) : weekStart;
                                           focusDate = view === 'week' ? $event.detail : focusDate;
                                           view === 'week' && $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)">
@@ -157,7 +157,7 @@
                 </template>
                 <template data-sn-else>
                   <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-left" data-shortcut="p" data-sn-attr="{'aria-label': m.cal_aria_prevWeek()}"
-                          data-sn-on-click="step = -1; weekStart = addDays(weekStart, -7); gridMonth = monthOf(weekStart); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
+                          data-sn-on-click="step = -1; weekStart = addDays(weekStart, -7); gridMonth = weekMonth(weekStart, today); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
                 </template>
                 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-shortcut="t" data-sn-text="m.cal_today()"
                         data-sn-on-click="step = view === 'month' ? stepTo(gridMonth, monthOf(today)) : stepTo(weekStart, mondayOf(today)); weekStart = mondayOf(today); gridMonth = monthOf(today); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
@@ -167,7 +167,7 @@
                 </template>
                 <template data-sn-else>
                   <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-right" data-shortcut="n" data-sn-attr="{'aria-label': m.cal_aria_nextWeek()}"
-                          data-sn-on-click="step = 1; weekStart = addDays(weekStart, 7); gridMonth = monthOf(weekStart); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
+                          data-sn-on-click="step = 1; weekStart = addDays(weekStart, 7); gridMonth = weekMonth(weekStart, today); $el.closest('.cal')?.querySelector('.pane')?.scrollTo(0, 0)"></button>
                 </template>
               </div>
               <!-- Wide screens: a labelled New event button (phones: the floating one). -->

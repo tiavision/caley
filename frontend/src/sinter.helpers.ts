@@ -143,7 +143,7 @@ export {
 // Calendar page.
 export { userTz } from './lib/date-format.ts';
 export {
-  addDays, mondayOf, monthOf, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
+  addDays, mondayOf, monthOf, weekMonth, weekPickerDay, addMonths, weekRangeText, dayLabel, dayCollapsed, eventsOn, weekMove,
   weekPositions, weekColumnDate, farStep, inWeek, monthGridHeader, dayMarks, monthTitle,
   cellEvents, swipeStep, monthLabel, monthCells, monthRange, monthEnd, nearMonths, shownDays, hasGrid, stepTo, weekDates, hasDay,
 } from './lib/calendar.ts';
