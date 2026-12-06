@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The launcher's shortcuts (a long press on the app's icon): the page on the server the picker opened last
-     (MainActivity.toOpen, `app.caley.page`). targetPackage is the applicationId (app/build.gradle.kts). -->
+     (MainActivity.toOpen, `app.caley.page`), through Opener (Opener.kt: shortcuts are started with CLEAR_TASK). targetPackage is the applicationId (app/build.gradle.kts). -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="mail"
@@ -10,7 +10,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.caley"
-            android:targetClass="app.caley.MainActivity">
+            android:targetClass="app.caley.Opener">
             <extra android:name="app.caley.page" android:value="/mail/" />
         </intent>
     </shortcut>
@@ -22,7 +22,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.caley"
-            android:targetClass="app.caley.MainActivity">
+            android:targetClass="app.caley.Opener">
             <extra android:name="app.caley.page" android:value="/calendar/" />
         </intent>
     </shortcut>
@@ -34,7 +34,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.caley"
-            android:targetClass="app.caley.MainActivity">
+            android:targetClass="app.caley.Opener">
             <extra android:name="app.caley.page" android:value="/tasks/" />
         </intent>
     </shortcut>
