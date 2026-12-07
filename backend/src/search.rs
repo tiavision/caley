@@ -41,11 +41,12 @@ impl SearchMode {
     /// Build an FTS5 MATCH expression from a raw user query string.
     pub fn build_fts_query(&self, q: &str) -> String {
         match self {
-            // trigram doesn't support prefix queries; terms must be ≥3 chars
+            // trigram doesn't support prefix queries; terms must be ≥3 chars. Each one quoted: a string, never
+            // FTS5 syntax (a column filter, NEAR, a dangling AND).
             Self::Trigram => q
                 .split_whitespace()
                 .filter(|t| t.chars().count() >= 3)
-                .map(|t| t.replace('"', "\"\""))
+                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" "),
             Self::Stemmed(algo) => stem_query(q, *algo),
@@ -101,4 +102,94 @@ fn stem_query(q: &str, algo: Algorithm) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SearchMode;
+    use sqlx::SqlitePool;
+
+    /// Two documents in an FTS5 table of the mode's tokenizer, and what a query finds in it (subjects, sorted),
+    /// or the error SQLite gave.
+    async fn find(mode: &SearchMode, q: &str) -> Result<Vec<String>, String> {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE VIRTUAL TABLE t USING fts5(subject_idx, body_idx, tokenize = '{}')",
+            mode.fts_tokenizer()
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (subject, body) in [
+            (
+                "Quarterly report",
+                "numbers AND NEAR(the end) subject_idx:x",
+            ),
+            ("Lunch plans", "see you at noon"),
+        ] {
+            sqlx::query("INSERT INTO t (subject_idx, body_idx) VALUES (?, ?)")
+                .bind(mode.normalize_text(subject))
+                .bind(mode.normalize_text(body))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let fts = mode.build_fts_query(q);
+        if fts.is_empty() {
+            // no words: the callers search without MATCH
+            return Ok(vec![]);
+        }
+        let mut found: Vec<String> =
+            sqlx::query_scalar("SELECT subject_idx FROM t WHERE t MATCH ?")
+                .bind(fts)
+                .fetch_all(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        found.sort();
+        Ok(found)
+    }
+
+    #[tokio::test]
+    async fn queries_are_words_never_fts5_syntax() {
+        for mode in [
+            SearchMode::Default,
+            SearchMode::Trigram,
+            "English".parse().unwrap(),
+        ] {
+            let report = mode.normalize_text("Quarterly report");
+            let lunch = mode.normalize_text("Lunch plans");
+            // what was found before
+            assert_eq!(
+                find(&mode, "quarterly").await,
+                Ok(vec![report.clone()]),
+                "{mode:?}"
+            );
+            assert_eq!(
+                find(&mode, "noon").await,
+                Ok(vec![lunch.clone()]),
+                "{mode:?}"
+            );
+            assert_eq!(find(&mode, "report noon").await, Ok(vec![]), "{mode:?}");
+            // syntax characters are text: no error, no column filter
+            for q in [
+                "subject_idx:lunch",
+                "NEAR(",
+                "numbers AND",
+                "\"unbalanced",
+                "a OR",
+            ] {
+                let found = find(&mode, q).await;
+                assert!(found.is_ok(), "{mode:?} {q}: {found:?}");
+                assert!(!found.unwrap().contains(&lunch), "{mode:?} {q}");
+            }
+        }
+        // the trigram mode finds substrings, syntax characters included
+        for q in ["arterl", "subject_idx:x", "NEAR(the"] {
+            assert_eq!(
+                find(&SearchMode::Trigram, q).await,
+                Ok(vec!["Quarterly report".to_owned()]),
+                "{q}"
+            );
+        }
+    }
 }
