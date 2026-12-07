@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -12,16 +13,13 @@ use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::source;
 use crate::email_db;
 use crate::email_sync::eml_path;
 use crate::oidc::{AppState, CurrentUser};
 use crate::public_net::{PublicOnly, literal_host_is_public};
 use crate::raster_image::{AllowedImage, detect_allowed_image};
 use crate::version;
-
-fn decompress_eml(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    zstd::decode_all(bytes)
-}
 
 fn extract_part_bytes(eml_bytes: &[u8], part_index: usize) -> Option<Vec<u8>> {
     use mail_parser::MessageParser;
@@ -111,27 +109,24 @@ pub async fn proxy_image(
             Ok(Some(account)) => account,
             _ => return transparent_pixel(),
         };
-        let eml_raw =
-            match tokio::fs::read(eml_path(&state.data_dir, account.id(), mailbox, uid)).await {
-                Ok(b) => b,
-                Err(_) => return transparent_pixel(),
-            };
-        let eml = decompress_eml(&eml_raw).unwrap_or_default();
-
-        // Try the indexed path first (fast); fall back to scanning all MIME
-        // parts by Content-ID for messages cached before the index was built.
-        let bytes =
+        // The indexed part when there is one (fast); else every part is scanned by Content-ID, for messages
+        // cached before the index was built.
+        let index =
             match email_db::get_attachment_by_cid(&state.db, account.id(), mailbox, uid, cid).await
             {
-                Ok(Some(att)) => match extract_part_bytes(&eml, att.part_index as usize) {
-                    Some(b) => b,
-                    None => return transparent_pixel(),
-                },
-                _ => match find_bytes_by_cid(&eml, cid) {
-                    Some(b) => b,
-                    None => return transparent_pixel(),
-                },
+                Ok(Some(att)) => Some(att.part_index as usize),
+                _ => None,
             };
+        let path = eml_path(&state.data_dir, account.id(), mailbox, uid);
+        let cid = cid.clone();
+        let found = source::with_source(path, move |eml| match index {
+            Some(index) => extract_part_bytes(eml, index),
+            None => find_bytes_by_cid(eml, &cid),
+        })
+        .await;
+        let Ok(Some(bytes)) = found else {
+            return transparent_pixel();
+        };
 
         // Sniff bytes before serving inline attachments. Declared MIME type is
         // untrusted and could otherwise make active content same-origin.
@@ -375,24 +370,19 @@ pub async fn download_attachment(
         }
     };
 
-    let eml =
-        match tokio::fs::read(eml_path(&state.data_dir, account.id(), &q.mailbox, q.uid)).await {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("[email] download_attachment read error: {e}");
-                return (StatusCode::INTERNAL_SERVER_ERROR, "file read error").into_response();
-            }
-        };
-    let eml = match decompress_eml(&eml) {
-        Ok(b) => b,
+    let path = eml_path(&state.data_dir, account.id(), &q.mailbox, q.uid);
+    let index = att.part_index as usize;
+    let bytes = match source::with_source(path, move |eml| extract_part_bytes(eml, index)).await {
+        Ok(Some(b)) => b,
+        Ok(None) => return (StatusCode::NOT_FOUND, "attachment part not found").into_response(),
+        Err(e @ (source::SourceError::Missing | source::SourceError::Read(_))) => {
+            eprintln!("[email] download_attachment: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "file read error").into_response();
+        }
         Err(e) => {
-            eprintln!("[email] download_attachment decompress error: {e}");
+            eprintln!("[email] download_attachment: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "decompress error").into_response();
         }
-    };
-    let bytes = match extract_part_bytes(&eml, att.part_index as usize) {
-        Some(b) => b,
-        None => return (StatusCode::NOT_FOUND, "attachment part not found").into_response(),
     };
 
     // Strip control chars / quotes so the (user-supplied) filename can't break out
@@ -426,6 +416,8 @@ pub async fn download_attachment(
                 header::HeaderName::from_static("x-content-type-options"),
                 "nosniff",
             ),
+            // a mail's content: not kept in the browser's cache once shown
+            (header::CACHE_CONTROL, "private, no-store"),
         ],
         [(
             header::CONTENT_DISPOSITION,
@@ -494,7 +486,7 @@ pub async fn export_account(
             (mailbox, uid, path)
         })
         .collect();
-    let display_name = account.display_name.replace(['"', '\\', '\0'], "_");
+    let filename = format!("{}.tar.gz", export_file_stem(&account.display_name));
 
     let (writer, reader) = tokio::io::duplex(128 * 1024);
 
@@ -503,25 +495,83 @@ pub async fn export_account(
         use flate2::write::GzEncoder;
         use tokio_util::io::SyncIoBridge;
 
-        let sync_writer = SyncIoBridge::new(writer);
+        let gone = Arc::new(AtomicBool::new(false));
+        let sync_writer = Watched {
+            inner: SyncIoBridge::new(writer),
+            failed: gone.clone(),
+        };
         let gz = GzEncoder::new(sync_writer, Compression::default());
         let mut tar = tar::Builder::new(gz);
-        write_export(&mut tar, &files);
-        let _ = tar.finish();
+        write_export(&mut tar, &files, &gone);
+        if !gone.load(Ordering::Relaxed) {
+            let _ = tar.finish();
+        }
     });
 
     let stream = tokio_util::io::ReaderStream::new(reader);
-    let filename = format!("{display_name}.tar.gz");
+    let disposition =
+        header::HeaderValue::from_bytes(format!("attachment; filename=\"{filename}\"").as_bytes())
+            .unwrap_or_else(|_| {
+                header::HeaderValue::from_static("attachment; filename=\"mail.tar.gz\"")
+            });
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static("application/gzip"),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+            (
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("private, no-store"),
+            ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
 
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/gzip")
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{filename}\""),
-        )
-        .body(Body::from_stream(stream))
-        .unwrap()
+/// The export's file name without `.tar.gz`: the account's display name (the user's, but kept to letters, digits,
+/// spaces and ordinary punctuation, the rest `_`, so no control or formatting character reaches the header or the
+/// file name), `mail` when nothing is left.
+fn export_file_stem(display_name: &str) -> String {
+    let stem: String = display_name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_.,()[]@+&'!#$%=~".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if stem.trim_matches(['.', ' ']).is_empty() {
+        "mail".to_owned()
+    } else {
+        stem
+    }
+}
+
+/// A writer that remembers a failed write: the export's response, whose client may have gone.
+struct Watched<W> {
+    inner: W,
+    failed: Arc<AtomicBool>,
+}
+
+impl<W: std::io::Write> std::io::Write for Watched<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner
+            .write(buf)
+            .inspect_err(|_| self.failed.store(true, Ordering::Relaxed))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner
+            .flush()
+            .inspect_err(|_| self.failed.store(true, Ordering::Relaxed))
+    }
 }
 
 /// A mailbox's directory in the export: its name split on `/`, without empty, `.` and `..` components, `\` and
@@ -564,10 +614,12 @@ fn export_entry_names<'a>(messages: impl IntoIterator<Item = (&'a str, i64)>) ->
 }
 
 /// Appends each cached message (mailbox, UID, its `.eml` file) to the archive; one that cannot be read is left out,
-/// one that cannot be appended is logged.
+/// one that cannot be appended is logged. Stops once `gone` is set (a write to the response failed: the client has
+/// gone), instead of reading and compressing the rest for no one.
 fn write_export<W: std::io::Write>(
     tar: &mut tar::Builder<W>,
     files: &[(String, i64, std::path::PathBuf)],
+    gone: &AtomicBool,
 ) {
     let names = export_entry_names(
         files
@@ -575,10 +627,13 @@ fn write_export<W: std::io::Write>(
             .map(|(mailbox, uid, _)| (mailbox.as_str(), *uid)),
     );
     for ((_, _, path), name) in files.iter().zip(names) {
+        if gone.load(Ordering::Relaxed) {
+            return;
+        }
         let Ok(compressed) = std::fs::read(path) else {
             continue;
         };
-        let Ok(bytes) = decompress_eml(&compressed) else {
+        let Ok(bytes) = source::decompress_capped(&compressed, source::MAX_EML_BYTES) else {
             continue;
         };
         let mut header = tar::Header::new_gnu();
@@ -586,6 +641,9 @@ fn write_export<W: std::io::Write>(
         header.set_mode(0o644);
         header.set_cksum();
         if let Err(e) = tar.append_data(&mut header, &name, bytes.as_slice()) {
+            if gone.load(Ordering::Relaxed) {
+                return;
+            }
             eprintln!("[email] export: {name} left out: {e}");
         }
     }
@@ -1185,7 +1243,7 @@ mod tests {
             .collect();
 
         let mut tar = tar::Builder::new(Vec::new());
-        super::write_export(&mut tar, &files);
+        super::write_export(&mut tar, &files, &std::sync::atomic::AtomicBool::new(false));
         let archive = tar.into_inner().unwrap();
 
         let mut read = tar::Archive::new(archive.as_slice());
@@ -1505,5 +1563,180 @@ mod tests {
                 assert_eq!(&bytes[..], body, "{name}");
             }
         }
+    }
+
+    /// Many inline images of one message asked for at once (as a page asks for them): every answer is its own
+    /// image, by the indexed part and by the scan alike.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_inline_images_of_one_message() {
+        use crate::email_db::{self, AccountProtocol};
+        use crate::jmap::api_tests::{USER, app_state, user};
+        use axum::extract::{Query, State};
+        use base64::Engine;
+
+        let state = app_state().await;
+        let account = "cid-test";
+        email_db::upsert_account(
+            &state.db,
+            USER,
+            account,
+            "Mail",
+            "127.0.0.1",
+            1,
+            "user",
+            "pw",
+            false,
+            None,
+            None,
+            &AccountProtocol {
+                protocol: "imap",
+                jmap_url: None,
+                auth: "password",
+                oauth_client_id: None,
+                oauth_client_secret: None,
+            },
+            &state.encryption_key,
+        )
+        .await
+        .unwrap();
+        const IMAGES: usize = 24;
+        let image = |i: usize| [PNG, format!("#{i}").as_bytes()].concat();
+        let mut raw = String::from(
+            "From: a@example.com\r\nSubject: s\r\nContent-Type: multipart/related; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/html\r\n\r\n<p>images</p>\r\n",
+        );
+        for i in 0..IMAGES {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(image(i));
+            raw.push_str(&format!(
+                "--b\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\
+                 Content-ID: <img{i}@example>\r\n\r\n{b64}\r\n"
+            ));
+        }
+        raw.push_str("--b--\r\n");
+        let path = crate::email_sync::eml_path(
+            &state.data_dir,
+            email_db::MailAccountId::internal(account),
+            "INBOX",
+            1,
+        );
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, zstd::encode_all(raw.as_bytes(), 3).unwrap()).unwrap();
+        // the even ones indexed, the odd ones found by the scan
+        for i in (0..IMAGES).step_by(2) {
+            email_db::insert_attachment(
+                &state.db,
+                account,
+                "INBOX",
+                1,
+                &format!("img{i}.png"),
+                "image/png",
+                1,
+                i as i64 + 2, // part 0 the multipart, 1 the HTML
+                Some(&format!("img{i}@example")),
+            )
+            .await
+            .unwrap();
+        }
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for round in 0..3 {
+            for i in 0..IMAGES {
+                let state = state.clone();
+                tasks.spawn(async move {
+                    // as the page asks: the `cid:` URL's id, without angle brackets
+                    let cid = format!("img{i}@example");
+                    let response = super::proxy_image(
+                        State(state),
+                        user(),
+                        Query(super::ProxyImageQuery {
+                            url: None,
+                            account_id: Some(account.into()),
+                            mailbox: Some("INBOX".into()),
+                            uid: Some(1),
+                            cid: Some(cid),
+                        }),
+                    )
+                    .await;
+                    assert_eq!(response.status(), 200);
+                    assert_eq!(
+                        response.headers()[axum::http::header::CONTENT_TYPE],
+                        "image/png",
+                        "round {round}, image {i}"
+                    );
+                    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                        .await
+                        .unwrap();
+                    (i, bytes)
+                });
+            }
+        }
+        let mut answered = 0;
+        while let Some(done) = tasks.join_next().await {
+            let (i, bytes) = done.unwrap();
+            assert_eq!(&bytes[..], image(i).as_slice(), "image {i}");
+            answered += 1;
+        }
+        assert_eq!(answered, 3 * IMAGES);
+    }
+
+    #[test]
+    fn export_file_names_are_header_safe() {
+        use super::export_file_stem;
+        assert_eq!(export_file_stem("Work"), "Work");
+        assert_eq!(
+            export_file_stem("Arbeit (Müller) & Co."),
+            "Arbeit (Müller) & Co."
+        );
+        assert_eq!(export_file_stem("a\r\nSet-Cookie: x"), "a__Set-Cookie_ x");
+        assert_eq!(export_file_stem("x\"y\\z/\u{202e}gpj"), "x_y_z__gpj");
+        assert_eq!(export_file_stem(""), "mail");
+        assert_eq!(export_file_stem(".."), "mail");
+        for name in ["a\r\nb", "\0", "ü\u{7f}"] {
+            let value = format!("attachment; filename=\"{}.tar.gz\"", export_file_stem(name));
+            assert!(
+                axum::http::HeaderValue::from_bytes(value.as_bytes()).is_ok(),
+                "{name}"
+            );
+        }
+    }
+
+    /// A response whose client has gone: the export stops at the first failed write instead of reading and
+    /// compressing every other message.
+    #[test]
+    fn the_export_stops_when_the_client_has_gone() {
+        struct Gone(Arc<AtomicUsize>);
+        impl std::io::Write for Gone {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("caley-export-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<(String, i64, std::path::PathBuf)> = (0..5)
+            .map(|i| {
+                let path = dir.join(format!("{i}.eml.zst"));
+                std::fs::write(
+                    &path,
+                    zstd::encode_all(&b"Subject: x\r\n\r\nbody"[..], 3).unwrap(),
+                )
+                .unwrap();
+                ("INBOX".to_owned(), i, path)
+            })
+            .collect();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut tar = tar::Builder::new(super::Watched {
+            inner: Gone(writes.clone()),
+            failed: gone.clone(),
+        });
+        super::write_export(&mut tar, &files, &gone);
+        assert!(gone.load(Ordering::Relaxed));
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+        std::mem::forget(tar); // its drop would write the end of the archive
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

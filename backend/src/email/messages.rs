@@ -202,10 +202,11 @@ pub async fn list_messages(
     user: CurrentUser,
     Query(q): Query<ListMessagesQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(50).min(200);
+    // at least 1: a page of none would divide by zero (`direction=last`) and `LIMIT -1` is every row
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let cursor = parse_cursor(q.cursor_sent_at, q.cursor_rowid);
     let direction = parse_direction(q.direction.as_deref());
-    let offset = q.offset;
+    let offset = q.offset.map(|o| o.max(0));
 
     let result = if let Some(folder_id) = q.folder_id {
         email_db::list_messages_virtual(
@@ -362,13 +363,14 @@ async fn load_raw_eml(
 ) -> Option<Vec<u8>> {
     let account_id = account.as_str();
     let path = eml_path(data_dir, account, mailbox, uid);
-    let compressed = tokio::fs::read(&path).await.ok()?;
-    let raw = zstd::decode_all(compressed.as_slice())
-        .map_err(|e| {
-            eprintln!("[email] raw_eml decompress error for {account_id}/{mailbox}/{uid}: {e}")
-        })
-        .ok()?;
-    Some(raw)
+    match super::source::with_source(path, |raw| raw.to_vec()).await {
+        Ok(raw) => Some(raw),
+        Err(super::source::SourceError::Missing) => None,
+        Err(e) => {
+            eprintln!("[email] raw_eml {account_id}/{mailbox}/{uid}: {e}");
+            None
+        }
+    }
 }
 
 /// The start of a message's cached source, enough for its header section (`imap_client::single_sender_mailbox`
@@ -435,16 +437,31 @@ pub async fn get_raw_message(
         Err(response) => return response,
     };
 
-    let Some(raw) = load_raw_eml(&state.data_dir, account.id(), &q.mailbox, q.uid).await else {
-        return (StatusCode::NOT_FOUND, "message source not found").into_response();
-    };
-    raw_response(raw, q.omit, &headers)
+    // the cut, the digest and the copy are work on the whole message: off the async workers with the reading
+    let path = eml_path(&state.data_dir, account.id(), &q.mailbox, q.uid);
+    let omit = q.omit;
+    match super::source::with_source(path, move |raw| raw_response(raw, omit, &headers)).await {
+        Ok(response) => response,
+        Err(e) => {
+            if !matches!(e, super::source::SourceError::Missing) {
+                let account_id = account.id().as_str();
+                eprintln!(
+                    "[email] raw message {account_id}/{}/{}: {e}",
+                    q.mailbox, q.uid
+                );
+            }
+            (StatusCode::NOT_FOUND, "message source not found").into_response()
+        }
+    }
 }
 
+/// The policy of a raw message's responses: a sandbox (an opaque origin, no script) that loads nothing.
+pub(crate) const RAW_CSP: &str = "sandbox; default-src 'none'";
+
 /// The response of `get_raw_message` for the whole message `raw`.
-fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderMap) -> Response {
+fn raw_response(raw: &[u8], omit: Option<usize>, request: &axum::http::HeaderMap) -> Response {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(&raw);
+    let digest = Sha256::digest(raw);
     let etag = format!(
         "\"{}\"",
         digest[..16]
@@ -459,6 +476,10 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             "nosniff".to_owned(),
         ),
         (header::ETAG, etag.clone()),
+        // read by the app with fetch(), which neither header affects; a browser that would ever show the message
+        // as a page gets an opaque origin without script, and a download
+        (header::CONTENT_SECURITY_POLICY, RAW_CSP.to_owned()),
+        (header::CONTENT_DISPOSITION, "attachment".to_owned()),
     ];
 
     if let Some(over) = omit {
@@ -467,7 +488,7 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             related_over: over.max(512 * 1024),
             ..Default::default()
         };
-        let (cut, holes) = super::cut::cut(&raw, &options);
+        let (cut, holes) = super::cut::cut(raw, &options);
         let holes = serde_json::to_string(&holes).unwrap_or_else(|_| "[]".to_owned());
         return (
             common,
@@ -514,7 +535,7 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             (header::CONTENT_TYPE, "message/rfc822".to_owned()),
             (header::ACCEPT_RANGES, "bytes".to_owned()),
         ],
-        raw,
+        raw.to_vec(),
     )
         .into_response()
 }
@@ -1918,7 +1939,7 @@ mod raw_tests {
         let raw = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
                     --b\r\nContent-Type: application/pdf\r\n\r\n0123456789abcdef\r\n--b--\r\n".to_vec();
         let none = axum::http::HeaderMap::new();
-        let cut = raw_response(raw.clone(), Some(8), &none);
+        let cut = raw_response(&raw, Some(8), &none);
         assert_eq!(cut.status(), StatusCode::OK);
         let holes: serde_json::Value =
             serde_json::from_str(cut.headers()["mail-holes"].to_str().unwrap()).unwrap();
@@ -1935,14 +1956,122 @@ mod raw_tests {
             format!("bytes={start}-{}", end - 1).parse().unwrap(),
         );
         ranged.insert(header::IF_RANGE, etag);
-        let part = raw_response(raw.clone(), None, &ranged);
+        let part = raw_response(&raw, None, &ranged);
         assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        for response in [&cut, &part, &raw_response(&raw, None, &none)] {
+            let h = response.headers();
+            assert_eq!(h[header::CONTENT_SECURITY_POLICY], RAW_CSP);
+            assert_eq!(h[header::CONTENT_DISPOSITION], "attachment");
+            assert_eq!(h[header::CACHE_CONTROL], "private, no-store");
+        }
         let body = axum::body::to_bytes(part.into_body(), usize::MAX)
             .await
             .unwrap();
         assert_eq!(&body[..], b"0123456789abcdef");
 
         ranged.insert(header::IF_RANGE, "\"other\"".parse().unwrap());
-        assert_eq!(raw_response(raw, None, &ranged).status(), StatusCode::OK); // changed: the whole message
+        assert_eq!(raw_response(&raw, None, &ranged).status(), StatusCode::OK); // changed: the whole message
+    }
+
+    /// A page size of zero or less is one of 1 (no division by zero for the last page, no `LIMIT -1`), a negative
+    /// offset the first page.
+    #[tokio::test]
+    async fn page_sizes_are_at_least_one() {
+        use crate::email_db::AccountProtocol;
+        use crate::jmap::api_tests::{USER, app_state, user};
+        let state = app_state().await;
+        let account = "limits";
+        email_db::upsert_account(
+            &state.db,
+            USER,
+            account,
+            account,
+            "127.0.0.1",
+            1,
+            "me",
+            "pw",
+            false,
+            None,
+            None,
+            &AccountProtocol {
+                protocol: "imap",
+                jmap_url: None,
+                auth: "password",
+                oauth_client_id: None,
+                oauth_client_secret: None,
+            },
+            &state.encryption_key,
+        )
+        .await
+        .unwrap();
+        for uid in 1..=3 {
+            email_db::upsert_message_header(
+                &state.db,
+                account,
+                "INBOX",
+                &email_db::MessageHeader {
+                    uid,
+                    message_id: Some(format!("<{uid}@x>")),
+                    thread_id: None,
+                    from_addr: Some("bob@example.org".into()),
+                    to_addrs: Some("[]".into()),
+                    cc_addrs: None,
+                    reply_to_addrs: Some("[]".into()),
+                    subject: Some("Hi".into()),
+                    sent_at: Some(uid),
+                    flags: Some("[]".into()),
+                    has_attachments: false,
+                    size: Some(1),
+                    from_emails: vec![],
+                    to_emails: vec![],
+                    cc_emails: vec![],
+                },
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        for (limit, direction, offset) in [
+            (0, Some("last"), None),
+            (-1, Some("last"), None),
+            (0, None, None),
+            (-1, None, Some(0)),
+            (-1, None, Some(-5)),
+            (0, None, Some(1)),
+        ] {
+            let response = list_messages(
+                State(state.clone()),
+                user(),
+                Query(ListMessagesQuery {
+                    account_id: Some(account.into()),
+                    mailbox: Some("INBOX".into()),
+                    folder_id: None,
+                    limit: Some(limit),
+                    cursor_sent_at: None,
+                    cursor_rowid: None,
+                    direction: direction.map(Into::into),
+                    offset,
+                }),
+            )
+            .await
+            .into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{limit} {direction:?} {offset:?}"
+            );
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["total"], 3);
+            assert_eq!(
+                json["messages"].as_array().unwrap().len(),
+                1,
+                "{limit} {direction:?} {offset:?}"
+            );
+        }
     }
 }
