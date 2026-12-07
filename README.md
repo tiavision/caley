@@ -1,34 +1,38 @@
 # Caley
 
-Caley is a self-hosted personal groupware web app for calendars, contacts, email, and OpenPGP-assisted mail workflows.
+Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email, and OpenPGP-assisted mail workflows.
 
-It connects to existing CalDAV, CardDAV, IMAP, and SMTP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend.
+It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend. An Android and desktop app shell (Tauri) opens a Caley server's pages in an app window.
 
 ## Features
 
-- Calendar: CalDAV calendar sync, active-calendar filtering, event creation/editing/deletion, recurring event overrides, ICS import/preview, full-text calendar search, live updates through SSE.
+- Calendar: CalDAV calendar sync, active-calendar filtering, event creation/editing/deletion, events spanning several days, recurring event overrides, events dragged to another day, ICS import/preview (also a file dropped on the calendar), read-only calendars (the server's, or switched read-only in Settings), reminders, full-text calendar search, live updates through SSE.
+- Tasks: CalDAV tasks (VTODO), interoperable with other clients (Thunderbird, jtx Board, Apple Reminders, …). Smart lists (Today, Scheduled, Important, From mail, Completed) and your task lists, as a list in manual order or as a board by status. Due and start dates with optional times, priority, progress, tags, repeating tasks, subtasks, moving between lists, quick add. Tasks also appear in the calendar on their due day (overdue ones on today), where they can be ticked off or dragged to another day. New task lists can be created from the app.
 - Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses.
-- Email: IMAP accounts with autodiscovery, SMTP sending, multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete, attachments, export, virtual folders, full-text search, new-mail notifications.
+- Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it.
+- Notifications: new mail and calendar reminders as Web Push to the Android app (through a UnifiedPush distributor such as ntfy) while no page is open; in the browser while a page is open.
 - Privacy: remote email image allow/block controls and same-origin image proxying.
 - Phishing hints: links whose text is not where they go ask before they open; warnings about the sender (a failed DMARC check by your own mail server, a contact's name on another address, lookalike domains, replies to another domain); risky attachments confirmed before the download.
-- OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected MIME compose paths.
-- Authentication: OIDC sign-in with Pocket ID, Keycloak, Authelia, Authentik, or another OIDC provider.
-- Storage: SQLite database plus cached mail files under the configured data directory. Stored CalDAV and IMAP passwords are encrypted at rest.
+- OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected headers when composing encrypted mail.
+- Authentication: OIDC sign-in with Pocket ID, Keycloak, Authelia, Authentik, Stalwart, or another OIDC provider.
+- Languages: English and German.
+- Storage: SQLite database plus cached mail files under the configured data directory. Stored passwords and tokens (CalDAV, IMAP, JMAP, OIDC) are encrypted at rest.
 
 ## Architecture
 
-- **`backend/`** — Rust 2024 Axum server. Handles auth, CalDAV/CardDAV/IMAP/SMTP clients, SQLite persistence, encryption, sync tasks, WebAuthn/OpenPGP endpoints, SSE, and static frontend serving.
-- **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`), Sass, TypeScript, and `@inlang/paraglide-js` i18n.
+- **`backend/`** — Rust 2024 Axum server. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, sync tasks, Web Push, WebAuthn/OpenPGP endpoints, SSE, and static frontend serving. The JSON API is described by OpenAPI (`frontend/openapi.json`, generated).
+- **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`), Sass, TypeScript, and sinter's messages (an inlang project) for i18n.
+- **`native/`** — Tauri 2 app shell (Android, Linux, Windows): a server picker that opens a Caley server's own pages in the app's webview. On Android it adds notifications (also while the app is closed), file and `mailto:` handling, sharing, downloads, and passkeys.
 
-There is no root-level package manager or workspace. Run backend and frontend commands from their own directories.
+There is no root-level package manager or workspace. Run backend, frontend, and app commands from their own directories.
 
 ## Requirements
 
 - Rust toolchain with edition 2024 support.
 - Node.js and npm for frontend development/builds.
 - An OIDC provider for sign-in (not needed for the demo).
-- A CalDAV server for calendars and contacts.
-- Optional: IMAP/SMTP account for email.
+- A CalDAV server for calendars and tasks, and a CardDAV server for contacts (for example RustiCal, Radicale, Nextcloud, Stalwart).
+- Optional: an IMAP/SMTP or JMAP account for email.
 - Optional but recommended for PGP vault use: a PRF-capable passkey/WebAuthn authenticator and HTTPS origin.
 
 ## Configuration
@@ -44,7 +48,8 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `OIDC_CLIENT_SECRET` | OIDC client secret. | Yes, except in demo mode |
 | `CALDAV_PORT` | Backend listen port. Default: `3000`. | No |
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
-| `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. | No |
+| `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |
+| `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
@@ -52,6 +57,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `MAP_URL` | Fallback map URL template. Use `{q}` for the URL-encoded query. Default: `https://www.openstreetmap.org/search?query={q}`. | No |
 | `WEBAUTHN_EXTRA_ORIGINS` | Additional allowed WebAuthn origins. | No |
 | `TRUSTED_PROXIES` | Reverse proxies (IPs or CIDRs, comma-separated, e.g. `10.0.0.1,172.16.0.0/12`) whose `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are trusted. Default: none. | No |
+| `NOTIFICATIONS_ALLOW_PRIVATE` | Allow push endpoints on loopback, private, and other non-public addresses (a push service such as ntfy on the server's own network). Default: `false`. | No |
 
 OIDC is the only way to sign in: the backend refuses to start without all three OIDC variables, unless `DEMO_MODE=true`. The OIDC redirect and post-logout URLs are built from the URL the app was opened at, so one instance can be used both through a reverse proxy and directly. A request from a `TRUSTED_PROXIES` peer takes its scheme and host from the forwarding headers; any other request is `http://` plus its `Host` header (the app does not terminate TLS); `APP_BASE_URL` is the fallback. Register the redirect URI of every URL you use with the provider:
 
@@ -68,39 +74,49 @@ Demo mode lets you explore the full Caley UI without connecting to any external 
 
 | Area | Data |
 |---|---|
-| Calendars | Work, Personal, Family — colour-coded |
-| Events | ~16 seeds (recurring standups, appointments, vacation block, school events) expanding to 30+ occurrences |
+| Calendars | Work, Personal, Family — colour-coded — and a read-only Birthdays calendar |
+| Events | ~18 seeds (recurring standups, appointments, vacation block, school events) expanding to 30+ occurrences |
+| Task lists | Work (events and tasks), Home, and Caley (tasks only) |
+| Tasks | 18 tasks dated relative to the first start: due today with a reminder, overdue, repeating (one in another time zone), with progress and subtasks, completed, and two made from mails |
 | Contacts | 31 contacts with emails, phone numbers, and organisations |
-| Email — Work account | 14 inbox messages (invoices, PRs, alerts, meeting notes), Sent, Archive, Junk |
-| Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent |
+| Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
+| Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
 
-Messages have styled HTML bodies. Unread/read state, flags, delete, and move all work locally. Compose returns success without sending.
+Messages have styled HTML bodies. Unread/read state, flags, delete, and move all work locally. Compose returns success without sending. Event, task, and contact changes are kept in the local database only.
 
 ### Showcase
 
 #### Light theme
 
 <p>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-calendar.png"><img src="docs/screenshots/caley-calendar.png" alt="Caley demo calendar month view in light theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail.png"><img src="docs/screenshots/caley-mail.png" alt="Caley demo mail inbox and message view" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-calendar.png"><img src="docs/screenshots/caley-calendar.png" alt="Caley demo calendar month view with events and tasks in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks.png"><img src="docs/screenshots/caley-tasks.png" alt="Caley demo task list with priorities, due dates, progress and subtasks in light theme" width="49%"></a>
+</p>
+<p>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks-board.png"><img src="docs/screenshots/caley-tasks-board.png" alt="Caley demo task board with To do, Doing, Done and Cancelled columns in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail.png"><img src="docs/screenshots/caley-mail.png" alt="Caley demo mail inbox and message view in light theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-compose.png"><img src="docs/screenshots/caley-compose.png" alt="Caley demo email compose dialog in light theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts.png"><img src="docs/screenshots/caley-contacts.png" alt="Caley demo contacts grid" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts.png"><img src="docs/screenshots/caley-contacts.png" alt="Caley demo contacts in light theme" width="49%"></a>
 </p>
 <p>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search.png"><img src="docs/screenshots/caley-search.png" alt="Caley demo calendar search results" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search.png"><img src="docs/screenshots/caley-search.png" alt="Caley demo calendar search results in light theme" width="49%"></a>
 </p>
 
 #### Dark theme
 
 <p>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-calendar-dark.png"><img src="docs/screenshots/caley-calendar-dark.png" alt="Caley demo calendar month view in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-calendar-dark.png"><img src="docs/screenshots/caley-calendar-dark.png" alt="Caley demo calendar month view with events and tasks in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks-dark.png"><img src="docs/screenshots/caley-tasks-dark.png" alt="Caley demo task list with priorities, due dates, progress and subtasks in dark theme" width="49%"></a>
+</p>
+<p>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks-board-dark.png"><img src="docs/screenshots/caley-tasks-board-dark.png" alt="Caley demo task board with To do, Doing, Done and Cancelled columns in dark theme" width="49%"></a>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail-dark.png"><img src="docs/screenshots/caley-mail-dark.png" alt="Caley demo mail inbox and message view in dark theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-compose-dark.png"><img src="docs/screenshots/caley-compose-dark.png" alt="Caley demo email compose dialog in dark theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts-dark.png"><img src="docs/screenshots/caley-contacts-dark.png" alt="Caley demo contacts grid in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts-dark.png"><img src="docs/screenshots/caley-contacts-dark.png" alt="Caley demo contacts in dark theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search-dark.png"><img src="docs/screenshots/caley-search-dark.png" alt="Caley demo calendar search results in dark theme" width="49%"></a>
@@ -242,6 +258,14 @@ Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cac
 
 Podman works with the same build/run flags.
 
+## The App (Android and Desktop)
+
+`native/` is a Tauri 2 shell around your Caley server: add a server's URL once, and the app opens its pages (sign-in, session, and data stay on the server). Each [release](https://github.com/tiavision/caley/releases) carries the Android APK (arm64) and a Windows `.exe` and installer.
+
+On Android the app adds what the system webview lacks: notifications (also while the app is closed, with a [UnifiedPush](https://unifiedpush.org/) distributor such as ntfy and the mail notification switch on), opening `mailto:` links, calendar files and vCards with Caley, the share sheet, downloads, passkeys (for the OpenPGP vault), and launcher shortcuts for Mail, Calendar, and Tasks.
+
+To build it yourself, see the requirements and commands in `native/` (`npm run dev` for the desktop, `npm run android:build` for an APK).
+
 ## Authentication Modes
 
 OIDC is the only sign-in: the login page offers the OIDC provider, and the backend does not start without the three OIDC variables. Users configure CalDAV, email, and encryption settings after signing in.
@@ -250,7 +274,8 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 
 ## Data And Security Notes
 
-- CalDAV and IMAP passwords are encrypted at rest using AES-256-GCM with a key derived from `ENCRYPTION_KEY` via HKDF-SHA256.
+- CalDAV, IMAP, and JMAP passwords and tokens, and the users' OIDC tokens, are encrypted at rest using AES-256-GCM with a key derived from `ENCRYPTION_KEY` via HKDF-SHA256.
+- A CalDAV/CardDAV account's credentials are sent only to its own server; remote mail images and push endpoints are fetched only from public addresses.
 - OpenPGP private keys are stored through the encrypted vault flow and should only be decrypted client-side after WebAuthn unlock.
 - Sessions are stored in SQLite and expire after 7 days of inactivity.
 - The app does not terminate TLS. Put it behind Caddy, nginx, Traefik, or another reverse proxy for HTTPS.
@@ -258,4 +283,4 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 
 ## Account Management
 
-Users can delete their account from the settings page. This removes stored credentials, database-backed cached data, email metadata, contacts, calendar data, OpenPGP vault metadata, and flushes the current session.
+Users can delete their account from the settings page. This removes stored credentials, database-backed cached data, email metadata, contacts, calendar and task data, OpenPGP vault metadata, and flushes the current session.
