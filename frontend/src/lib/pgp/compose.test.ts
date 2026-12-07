@@ -69,4 +69,22 @@ describe('buildProtectedMime', () => {
     expect(mime).toContain("filename*=UTF-8''b%C3%BCro.txt");
     expect(/[\u0080-\uffff]/.test(mime)).toBe(false);
   });
+
+  it('writes a backslash or quote in an ASCII file name as a quoted-pair, so the parameter ends where it should', async () => {
+    const mime = await raw({
+      ...baseMessage,
+      subject: 'Attachment',
+      body: 'See attached',
+      attachments: [new File(['a'], 'x\\', { type: 'text/plain' }), new File(['b'], 'say "hi".txt', { type: 'text/plain' })],
+    });
+
+    expect(mime).toContain('; name="x\\\\"\r\n');
+    expect(mime).toContain('; filename="x\\\\"\r\n');
+    expect(mime).toContain('; filename="say \\"hi\\".txt"\r\n');
+  });
+
+  it('percent-encodes a backslash in a non-ASCII file name', async () => {
+    const mime = await raw({ ...baseMessage, subject: 'A', body: 'B', attachments: [new File(['c'], 'ü\\', { type: 'text/plain' })] });
+    expect(mime).toContain("filename*=UTF-8''%C3%BC%5C\r\n");
+  });
 });

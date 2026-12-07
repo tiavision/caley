@@ -139,9 +139,13 @@ function quotedPrintable(value: string): string {
   return lines.join('\r\n');
 }
 
+/**
+ * A MIME parameter (a file name): an ASCII value as a quoted-string, a backslash and `"` written as quoted-pairs (RFC 2045,
+ * RFC 5322 3.2.4), other control characters left out; any other as RFC 2231's `name*=UTF-8''…`, percent-encoded.
+ */
 function parameterValue(name: string, value: string): string {
-  const safe = safeHeader(value).replace(/"/g, '');
-  if (!hasNonAscii(safe)) return `${name}="${safe}"`;
+  const safe = safeHeader(value).replace(/[\x00-\x08\x0a-\x1f\x7f]/g, '');
+  if (!hasNonAscii(safe)) return `${name}="${safe.replace(/[\\"]/g, '\\$&')}"`;
   return `${name}*=UTF-8''${encodeURIComponent(safe).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
 
