@@ -1625,4 +1625,30 @@ mod object_tests {
                 .unwrap();
         assert_eq!(token.as_deref(), Some("t"));
     }
+
+    /// The public webhook's lookups by token use an index, not a scan of the table.
+    #[tokio::test]
+    async fn push_tokens_are_looked_up_by_index() {
+        let dir = std::env::temp_dir().join(format!("caley-push-index-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+            .await
+            .unwrap();
+        for table in ["push_subscriptions", "contact_push_subscriptions"] {
+            let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN SELECT account_id FROM {table} WHERE webhook_token = 'x'"
+            )))
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get::<String, _>(3))
+            .collect();
+            assert!(
+                plan.iter().any(|d| d.contains("USING INDEX")),
+                "{table}: {plan:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
