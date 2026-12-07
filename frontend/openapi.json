@@ -2650,7 +2650,7 @@
             "description": "saved (empty body); the event arrives as an `event_updated` SSE event"
           },
           "400": {
-            "description": "a required field is missing (plain text)"
+            "description": "a required field is missing, or `tz` is no timezone name or `recurrence` no valid rule (plain text)"
           },
           "403": {
             "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
