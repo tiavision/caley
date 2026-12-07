@@ -18,6 +18,38 @@ const MAX_EVENT_TIMEZONES: usize = 4;
 const MAX_CALENDAR_LINES: usize = 8;
 const MAX_CALENDAR_LINE_BYTES: usize = 256;
 
+/// `text` with every line break an iCalendar reader might see written as `\n`: CRLF and a bare CR
+/// (a line break to ical4j and vobject) become `\n`, and the other control characters but TAB, which
+/// no value may hold (RFC 5545 3.1), are left out. Caley's reading of a file is then every server's.
+fn normalise_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
+        .collect()
+}
+
+/// The component a `BEGIN:`/`END:` line names, upper-cased (iCalendar names are case-insensitive).
+fn delimiter(line: &str, keyword: &str) -> Option<String> {
+    let head = line.get(..keyword.len())?;
+    head.eq_ignore_ascii_case(keyword)
+        .then(|| line[keyword.len()..].trim().to_ascii_uppercase())
+}
+
+/// Whether a calendar-level line is carried into each event: CALSCALE and the X- properties
+/// (X-WR-CALNAME, X-WR-TIMEZONE, …) of real exports. Anything else (METHOD; VERSION and PRODID, which
+/// the wrapper writes; a line some reader might take for part of a component) stays out.
+fn kept_calendar_line(line: &str) -> bool {
+    let Some((parts, _)) = split_property(line) else {
+        return false;
+    };
+    let name = parts[0];
+    name.eq_ignore_ascii_case("CALSCALE")
+        || (name.len() > 2
+            && name[..2].eq_ignore_ascii_case("X-")
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
 /// A VCALENDAR file split into its calendar objects, each wrapped on demand (`events`), so a file is
 /// held once.
 pub struct SplitCalendar {
@@ -113,7 +145,7 @@ fn line_tzids(line: &str) -> impl Iterator<Item = &str> {
 /// VTIMEZONEs its TZIDs name, and a few calendar-level lines; other components (VTODO, …) and METHOD
 /// are left out.
 pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
-    let normalised = ical_content.replace("\r\n", "\n");
+    let normalised = normalise_breaks(ical_content);
     let mut split = SplitCalendar {
         header: String::new(),
         timezones: Vec::new(),
@@ -129,12 +161,11 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
     let mut depth = 0usize;
 
     for line in normalised.lines() {
-        let line = line.trim_end_matches('\r');
         if let Some((name, lines)) = component.as_mut() {
             lines.push(line);
-            if line.starts_with("BEGIN:") {
+            if delimiter(line, "BEGIN:").is_some() {
                 depth += 1;
-            } else if line.starts_with("END:") {
+            } else if delimiter(line, "END:").is_some() {
                 depth -= 1;
                 if depth == 0 {
                     let (name, lines) = (name.clone(), std::mem::take(lines));
@@ -182,20 +213,17 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
                     }
                 }
             }
-        } else if let Some(name) = line.strip_prefix("BEGIN:") {
+        } else if let Some(name) = delimiter(line, "BEGIN:") {
             if name != "VCALENDAR" {
-                component = Some((name.to_owned(), vec![line]));
+                component = Some((name, vec![line]));
                 depth = 1;
             }
-        } else if line.starts_with("END:")
-            || line.starts_with("VERSION:")
-            || line.starts_with("PRODID:")
-            || line.starts_with("METHOD:")
-            || line.starts_with([' ', '\t'])
-            || line.is_empty()
+        } else if line.starts_with([' ', '\t']) {
+            // a folded line (of a dropped one)
+        } else if header_lines < MAX_CALENDAR_LINES
+            && line.len() <= MAX_CALENDAR_LINE_BYTES
+            && kept_calendar_line(line)
         {
-            // the wrapper's own, not for a stored object, or a folded line (of a dropped one)
-        } else if header_lines < MAX_CALENDAR_LINES && line.len() <= MAX_CALENDAR_LINE_BYTES {
             split.header.push_str(line);
             split.header.push_str("\r\n");
             header_lines += 1;
@@ -797,48 +825,84 @@ pub(super) fn split_property(line: &str) -> Option<(Vec<&str>, &str)> {
     None
 }
 
-/// `ical` with `SCHEDULE-AGENT=CLIENT` on every ORGANIZER and ATTENDEE of its VEVENTs (RFC 6638 §7.1: the
-/// server sends no invitation, update or reply for them), replacing a SCHEDULE-AGENT there; the lines are
+/// `ical` with `SCHEDULE-AGENT=CLIENT` on every ORGANIZER and ATTENDEE line (RFC 6638 §7.1: the server
+/// sends no invitation, update or reply for them), replacing a SCHEDULE-AGENT there; the lines are
 /// unfolded and folded again at 75 octets. For imported files: an event the user creates or edits in the
 /// app is not changed.
+///
+/// Every such line, whatever component Caley takes it to be in: readers disagree on a file's structure
+/// (`end:valarm` ends the alarm for a case-insensitive one), and the line is what a server schedules by.
+/// An alarm's recipient (an EMAIL VALARM's ATTENDEE) is no scheduling, so the parameter means nothing
+/// there and readers ignore it. A line whose parameters do not read the same to every reader (an
+/// unbalanced quote, a parameter without value) is left out rather than passed on.
 pub fn without_server_scheduling(ical: &str) -> String {
     let mut out = String::with_capacity(ical.len() + 64);
-    let mut components: Vec<String> = Vec::new();
-    for line in unfold(ical) {
+    for line in unfold(&normalise_breaks(ical)) {
         if line.is_empty() {
             continue;
         }
-        if let Some(name) = line.strip_prefix("BEGIN:") {
-            components.push(name.trim().to_ascii_uppercase());
-        } else if line.starts_with("END:") {
-            components.pop();
+        if !is_scheduling_property(&line) {
+            out.push_str(&fold_lines(&line));
+            continue;
         }
-        let in_event = components.last().is_some_and(|c| c == "VEVENT");
-        let rewritten = match split_property(&line) {
-            Some((parts, value))
-                if in_event
-                    && (parts[0].eq_ignore_ascii_case("ORGANIZER")
-                        || parts[0].eq_ignore_ascii_case("ATTENDEE")) =>
-            {
-                let mut head: Vec<&str> = parts
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(i, p)| {
-                        *i == 0
-                            || !p.split_once('=').is_some_and(|(k, _)| {
-                                k.trim().eq_ignore_ascii_case("SCHEDULE-AGENT")
-                            })
-                    })
-                    .map(|(_, p)| p)
-                    .collect();
-                head.push("SCHEDULE-AGENT=CLIENT");
-                format!("{}{value}", head.join(";"))
-            }
-            _ => line,
+        let Some((parts, value)) = split_property(&line).filter(|(parts, _)| {
+            parts[1..].iter().all(|p| {
+                p.split_once('=')
+                    .is_some_and(|(k, v)| plain_parameter(k, v))
+            })
+        }) else {
+            continue;
         };
-        out.push_str(&fold_lines(&rewritten));
+        let mut head: Vec<&str> = parts
+            .into_iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                *i == 0
+                    || !p
+                        .split_once('=')
+                        .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("SCHEDULE-AGENT"))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        head.push("SCHEDULE-AGENT=CLIENT");
+        out.push_str(&fold_lines(&format!("{}{value}", head.join(";"))));
     }
     out
+}
+
+/// Whether a line is an ORGANIZER or ATTENDEE property (any case, with a group prefix or blanks around
+/// its name, as a lenient reader takes it), parsed or not.
+fn is_scheduling_property(line: &str) -> bool {
+    let end = line.find([';', ':']).unwrap_or(line.len());
+    let name = line[..end].trim();
+    let name = name.rsplit_once('.').map_or(name, |(_, n)| n).trim();
+    name.eq_ignore_ascii_case("ORGANIZER") || name.eq_ignore_ascii_case("ATTENDEE")
+}
+
+/// Whether a parameter reads the same to every reader: a name of letters, digits and `-`, and values
+/// (comma-separated) each either quoted without a quote inside or without a quote at all.
+fn plain_parameter(name: &str, value: &str) -> bool {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let mut rest = value;
+    loop {
+        let item_end = if let Some(quoted) = rest.strip_prefix('"') {
+            let Some(close) = quoted.find('"') else {
+                return false;
+            };
+            close + 2
+        } else {
+            rest.find(',').unwrap_or(rest.len())
+        };
+        if rest[..item_end].trim_matches('"').contains('"') {
+            return false;
+        }
+        match rest[item_end..].strip_prefix(',') {
+            Some(next) => rest = next,
+            None => return item_end == rest.len(),
+        }
+    }
 }
 
 /// Extract the property name from an unfolded iCal line (part before first `:` or `;`).
@@ -1294,8 +1358,8 @@ mod split_tests {
             [
                 "ATTENDEE;CN=\"Doe; Jane: CEO\";PARTSTAT=NEEDS-ACTION;RSVP=TRUE;ROLE=REQ-PARTICIPANT;SCHEDULE-AGENT=CLIENT:mailto:jane.doe.with.a.long.address@example.com",
                 "attendee;SCHEDULE-AGENT=CLIENT:mailto:plain@example.com",
-                // the alarm's recipient is no scheduling
-                "ATTENDEE:mailto:me@example.com",
+                // the alarm's recipient: the parameter means nothing there
+                "ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:me@example.com",
             ]
         );
         assert_eq!(
@@ -1308,6 +1372,110 @@ mod split_tests {
         let emails: Vec<&str> = event.attendees.iter().map(|a| a.email.as_str()).collect();
         assert_eq!(emails, ["jane.doe.with.a.long.address@example.com"]);
         assert_eq!(event.attendees[0].cn, "Doe; Jane: CEO");
+    }
+
+    /// The objects an import PUTs for a file.
+    fn imported(ics: &str) -> Vec<String> {
+        split_vcalendar_into_events(ics)
+            .events()
+            .map(|(_, wrapped)| without_server_scheduling(&wrapped))
+            .collect()
+    }
+
+    /// Every line any reader could take for an ORGANIZER or ATTENDEE carries SCHEDULE-AGENT=CLIENT and
+    /// no other SCHEDULE-AGENT, and no reader sees a line break Caley did not.
+    fn assert_unscheduled(object: &str) {
+        assert!(
+            !object
+                .replace("\r\n", "")
+                .chars()
+                .any(|c| c.is_control() && c != '\t'),
+            "{object:?}"
+        );
+        for line in unfold(object) {
+            // case-insensitively and wherever it is: a lenient reader's view
+            let upper = line.to_ascii_uppercase();
+            if is_scheduling_property(&line) {
+                assert_eq!(upper.matches("SCHEDULE-AGENT").count(), 1, "{line}");
+                assert!(upper.contains(";SCHEDULE-AGENT=CLIENT:"), "{line}");
+            }
+        }
+    }
+
+    /// A case-insensitive reader (sabre/vobject, Stalwart) reads `end:valarm` as the alarm's end: the
+    /// ORGANIZER and ATTENDEE after it are the event's, and are not scheduled either.
+    #[test]
+    fn lower_case_delimiters_hide_no_attendee() {
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261124T080000Z\r\n\
+            SUMMARY:Pay now\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nend:valarm\r\n\
+            ORGANIZER:mailto:victim@example.com\r\nATTENDEE:mailto:target@example.com\r\n\
+            begin:valarm\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 1);
+        assert_unscheduled(&objects[0]);
+        assert!(
+            objects[0].contains("ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:target@example.com"),
+            "{}",
+            objects[0]
+        );
+        assert!(objects[0].contains("ORGANIZER;SCHEDULE-AGENT=CLIENT:mailto:victim@example.com"));
+    }
+
+    /// A lower-case component at the calendar's level is a component, not a calendar-level line copied
+    /// into every object; unknown calendar-level lines and any METHOD stay out.
+    #[test]
+    fn calendar_level_lines_carry_no_component() {
+        let ics = "BEGIN:VCALENDAR\nVERSION:2.0\nmethod:REQUEST\nMethod:PUBLISH\nCALSCALE:GREGORIAN\n\
+            X-WR-TIMEZONE:Europe/Berlin\nATTENDEE:mailto:top@example.com\nbegin:vevent\nUID:s\n\
+            ATTENDEE:mailto:t@example.com\nend:vevent\nBEGIN:VEVENT\nUID:b\nDTSTART:20261124T080000Z\n\
+            END:VEVENT\nEND:VCALENDAR\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 2, "{objects:?}");
+        for object in &objects {
+            assert_unscheduled(object);
+            let upper = object.to_ascii_uppercase();
+            assert!(!upper.contains("METHOD"), "{object}");
+            assert!(!upper.contains("TOP@EXAMPLE.COM"), "{object}");
+            assert!(object.contains("CALSCALE:GREGORIAN\r\n"), "{object}");
+            assert!(
+                object.contains("X-WR-TIMEZONE:Europe/Berlin\r\n"),
+                "{object}"
+            );
+        }
+        assert!(objects[0].contains("ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:t@example.com"));
+        assert!(!objects[1].to_ascii_uppercase().contains("ATTENDEE"));
+    }
+
+    /// A line whose parameters readers could read differently is left out; a mixed-case name is
+    /// rewritten; a bare CR is a line break (as ical4j and vobject read it), other controls are dropped.
+    #[test]
+    fn ambiguous_lines_are_rewritten_or_left_out() {
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:q\r\nDTSTART:20261124T080000Z\r\n\
+            ATTENDEE;CN=\"Open:mailto:hidden@example.com\r\n\
+            ATTENDEE;CN=a\"b;X=\":mailto:odd@example.com\r\n\
+            Attendee;Cn=Mixed;Schedule-Agent=SERVER:mailto:mixed@example.com\r\n\
+            grp.ATTENDEE:mailto:group@example.com\r\n\
+            DESCRIPTION:hello\rATTENDEE:mailto:cr@example.com\r\n\
+            SUMMARY:a\x0bATTENDEE:mailto:vt@example.com\x00\r\n\
+            END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 1);
+        let object = &objects[0];
+        assert_unscheduled(object);
+        assert!(!object.contains("hidden@example.com"), "{object}");
+        assert!(!object.contains("odd@example.com"), "{object}");
+        assert!(
+            object.contains("Attendee;Cn=Mixed;SCHEDULE-AGENT=CLIENT:mailto:mixed@example.com")
+        );
+        assert!(object.contains("grp.ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:group@example.com"));
+        assert!(object.contains(
+            "\r\nDESCRIPTION:hello\r\nATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:cr@example.com\r\n"
+        ));
+        // a vertical tab is no line break to the CalDAV servers' readers: dropped, the line stays text
+        assert!(
+            object.contains("\r\nSUMMARY:aATTENDEE:mailto:vt@example.com\r\n"),
+            "{object}"
+        );
     }
 
     /// A large calendar-level part is not copied into every event, and the events are bounded.
