@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Utc};
+use chrono::{NaiveDate, NaiveDateTime, Utc};
 use uuid::Uuid;
 
 use super::types::{Alarm, Attendee, RecurrenceInfo};
@@ -407,10 +407,10 @@ pub(crate) fn event_bounds(
     let end_day = end_date.and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
     if is_all_day {
         let last = end_day.filter(|d| *d > start_day).unwrap_or(start_day);
-        // exclusive end: the day after the last
+        // exclusive end: the day after the last (none after chrono's last date: that day, not a panic)
         return (
             start_day.format("%Y%m%d").to_string(),
-            (last + TimeDelta::days(1)).format("%Y%m%d").to_string(),
+            last.succ_opt().unwrap_or(last).format("%Y%m%d").to_string(),
         );
     }
     let time = |t: &str| {
@@ -426,7 +426,7 @@ pub(crate) fn event_bounds(
     let start = start_day.and_time(start_t);
     let end = match end_day {
         Some(d) => d.and_time(end_t),
-        None if end_t < start_t => (start_day + TimeDelta::days(1)).and_time(end_t),
+        None if end_t < start_t => start_day.succ_opt().unwrap_or(start_day).and_time(end_t),
         None => start_day.and_time(end_t),
     };
     let end = end.max(start);
@@ -1251,8 +1251,9 @@ mod split_tests {
         for i in 1..=MAX_IMPORT_EVENTS {
             many.push_str(&format!(
                 "BEGIN:VEVENT\nUID:m\nRECURRENCE-ID:{}\nDTSTART:20261124T080000Z\nEND:VEVENT\n",
-                (NaiveDate::from_ymd_opt(2026, 11, 24).unwrap() + TimeDelta::days(i as i64))
-                    .format("%Y%m%dT080000Z")
+                (NaiveDate::from_ymd_opt(2026, 11, 24).unwrap()
+                    + chrono::TimeDelta::days(i as i64))
+                .format("%Y%m%dT080000Z")
             ));
         }
         many.push_str("END:VCALENDAR\n");
@@ -1388,6 +1389,16 @@ mod bounds_tests {
             night,
             ("20261201T220000Z".into(), "20261202T020000Z".into())
         );
+    }
+
+    /// The form's date is any date chrono parses; its last one has no next day, which is no panic.
+    #[test]
+    fn the_last_date_chrono_knows_is_no_panic() {
+        let last = chrono::NaiveDate::MAX.format("%Y-%m-%d").to_string();
+        let all_day = event_bounds(&last, None, None, None, "", true);
+        assert_eq!(all_day.0, all_day.1);
+        let night = event_bounds(&last, None, Some("22:00"), Some("02:00"), "", false);
+        assert_eq!(night.0, night.1);
     }
 }
 

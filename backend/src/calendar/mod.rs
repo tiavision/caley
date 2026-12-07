@@ -19,6 +19,18 @@ pub(crate) mod import;
 
 pub(super) const NEUTRAL_DOT_COLOR: &str = "var(--tm-text-muted)";
 
+/// At most this many days in one `/events` (or `/tasks/days`) request: the pages ask for a day, a week, a month
+/// or a month grid, and each day of a range is an entry of the answer.
+pub(crate) const MAX_DAYS: i64 = 366;
+
+fn bad_request(msg: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(crate::api::ApiError::new(msg)),
+    )
+        .into_response()
+}
+
 // ── JSON response types ────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -471,7 +483,7 @@ pub(crate) struct EventsQuery {
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     #[param(value_type = Option<String>, format = Date)]
     start: Option<NaiveDate>,
-    /// last day, `YYYY-MM-DD` (default: Sunday of the current week)
+    /// last day, `YYYY-MM-DD` (default: Sunday of the current week); at most 366 days after `start`
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     #[param(value_type = Option<String>, format = Date)]
     end: Option<NaiveDate>,
@@ -541,7 +553,10 @@ pub async fn list_calendars(State(state): State<AppState>, user: CurrentUser) ->
     get,
     path = "/events",
     params(EventsQuery),
-    responses((status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>))
+    responses(
+        (status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>),
+        (status = 400, body = crate::api::ApiError, description = "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows")
+    )
 )]
 pub async fn list_events(
     State(state): State<AppState>,
@@ -557,6 +572,16 @@ pub async fn list_events(
     let week_start = today - chrono::TimeDelta::days(weekday as i64);
     let start = start.unwrap_or(week_start);
     let end = end.unwrap_or(week_start + chrono::TimeDelta::days(6));
+    // each day is an entry of the answer, so the range is bounded before anything is read
+    if end < start || (end - start).num_days() >= MAX_DAYS {
+        return bad_request("`end` must be from `start` to 366 days after it");
+    }
+    // Source-tz date columns and source-tz expansion can differ from the
+    // viewer-local bucket date by up to a day (real-world offsets < ±14h),
+    // so fetch and expand with one day of slack on both sides.
+    let (Some(fetch_start), Some(fetch_end)) = (start.pred_opt(), end.succ_opt()) else {
+        return bad_request("dates out of range");
+    };
 
     let calendars = db::get_cached_calendars(&state.db, &user.user_id)
         .await
@@ -582,11 +607,6 @@ pub async fn list_events(
         }
     }
 
-    // Source-tz date columns and source-tz expansion can differ from the
-    // viewer-local bucket date by up to a day (real-world offsets < ±14h),
-    // so fetch and expand with one day of slack on both sides.
-    let fetch_start = start - chrono::TimeDelta::days(1);
-    let fetch_end = end + chrono::TimeDelta::days(1);
     let start_str = fetch_start.format("%Y-%m-%d").to_string();
     let end_str = fetch_end.format("%Y-%m-%d").to_string();
 
@@ -649,7 +669,15 @@ pub async fn list_events(
     Json(days).into_response()
 }
 
-#[utoipa::path(get, path = "/calendar", params(MonthQuery), responses((status = 200, body = MonthGridJson)))]
+#[utoipa::path(
+    get,
+    path = "/calendar",
+    params(MonthQuery),
+    responses(
+        (status = 200, body = MonthGridJson),
+        (status = 400, body = crate::api::ApiError, description = "a month at the edge of the dates the server knows")
+    )
+)]
 pub async fn list_calendar(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -665,17 +693,18 @@ pub async fn list_calendar(
         None => today.with_day(1).unwrap_or(today),
     };
 
-    let next_first = if first_day.month() == 12 {
-        NaiveDate::from_ymd_opt(first_day.year() + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(first_day.year(), first_day.month() + 1, 1).unwrap()
+    // the months either side and the grid's days before the month (the week before it covers them and the ±1 day
+    // slack below) must exist: a month at the edge of chrono's dates is refused, not a panic. The grid's days
+    // after the month are in the month after it.
+    let months = chrono::Months::new(1);
+    let (Some(next_first), Some(prev_first), Some(_)) = (
+        first_day.checked_add_months(months),
+        first_day.checked_sub_months(months),
+        first_day.checked_sub_days(chrono::Days::new(7)),
+    ) else {
+        return bad_request("month out of range");
     };
     let last_day = next_first - chrono::TimeDelta::days(1);
-    let prev_first = if first_day.month() == 1 {
-        NaiveDate::from_ymd_opt(first_day.year() - 1, 12, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(first_day.year(), first_day.month() - 1, 1).unwrap()
-    };
 
     let calendars = db::get_cached_calendars(&state.db, &user.user_id)
         .await
@@ -890,6 +919,9 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(import::get_event_source_emails))
         .routes(routes!(import::search_events))
 }
+
+#[cfg(test)]
+mod range_tests;
 
 #[cfg(test)]
 mod viewer_local_tests {

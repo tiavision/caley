@@ -253,6 +253,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "a month at the edge of the dates the server knows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       },
@@ -2811,7 +2821,7 @@
           {
             "name": "end",
             "in": "query",
-            "description": "last day, `YYYY-MM-DD` (default: Sunday of the current week)",
+            "description": "last day, `YYYY-MM-DD` (default: Sunday of the current week); at most 366 days after `start`",
             "required": false,
             "schema": {
               "type": "string",
@@ -2838,6 +2848,16 @@
                   "items": {
                     "$ref": "#/components/schemas/DayEventsJson"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
