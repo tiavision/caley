@@ -494,36 +494,43 @@ pub async fn access_token(
         None => return Err(SignInAgain.into()),
         _ => {}
     }
-    let lock = locks.of(id);
-    let _one = lock.lock().await;
+    let one = locks.of(id).lock_owned().await;
     let Some(s) = load(db, key, id).await? else {
         return Err(SignInAgain.into());
     };
     if fresh(&s) {
         return Ok(s.access);
     }
-    let (Some(refresh), Some(client_id)) =
-        (s.refresh.as_deref(), account.oauth_client_id.as_deref())
+    let (Some(refresh), Some(client_id)) = (s.refresh.clone(), account.oauth_client_id.clone())
     else {
         return Err(SignInAgain.into());
     };
-    match token_request(
-        http,
-        &super::rewrite(s.token_url.clone()),
-        client_id,
-        account.oauth_client_secret.as_deref(),
-        &[("grant_type", "refresh_token"), ("refresh_token", refresh)],
-    )
-    .await
-    {
-        Ok(t) => {
-            store_tokens(db, key, id, &s.token_url, &t, Some(refresh)).await?;
-            Ok(t.access_token)
+    // The renewal and the storing of its tokens run on their own: the server takes each refresh token once, so a
+    // caller cancelled in between (a sync task stopped as its account is edited) would otherwise leave the spent
+    // token stored, and every later renewal refused. The account's lock goes with it until the tokens are stored.
+    let (http, db, key) = (http.clone(), db.clone(), *key);
+    let (id, secret) = (id.to_owned(), account.oauth_client_secret.clone());
+    tokio::spawn(async move {
+        let _one = one;
+        match token_request(
+            &http,
+            &super::rewrite(s.token_url.clone()),
+            &client_id,
+            secret.as_deref(),
+            &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+        )
+        .await
+        {
+            Ok(t) => {
+                store_tokens(&db, &key, &id, &s.token_url, &t, Some(&refresh)).await?;
+                Ok(t.access_token)
+            }
+            Err(RenewError::Rejected(detail)) => {
+                eprintln!("[jmap] {id}: the server refused to renew the sign-in: {detail}");
+                Err(SignInAgain.into())
+            }
+            Err(RenewError::Failed(e)) => Err(e),
         }
-        Err(RenewError::Rejected(detail)) => {
-            eprintln!("[jmap] {id}: the server refused to renew the sign-in: {detail}");
-            Err(SignInAgain.into())
-        }
-        Err(RenewError::Failed(e)) => Err(e),
-    }
+    })
+    .await?
 }

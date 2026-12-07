@@ -90,6 +90,8 @@ pub struct FakeOAuth {
     pub token_requests: Vec<(String, String)>,
     /// the authorization requests' query parameters
     pub authorizations: Vec<HashMap<String, String>>,
+    /// how long the token endpoint waits before it answers, the tokens already given (a renewal cut off midway)
+    pub answer_after: Option<std::time::Duration>,
 }
 
 impl Inner {
@@ -468,6 +470,19 @@ fn token_error(error: &str) -> Response {
 
 /// The token endpoint: a code (its PKCE verifier checked) or a refresh token (rotated) for new tokens.
 async fn oauth_token(State(fake): State<FakeJmap>, headers: HeaderMap, body: String) -> Response {
+    let (answer, wait) = token_answer(&fake, &headers, &body);
+    if let Some(wait) = wait {
+        tokio::time::sleep(wait).await;
+    }
+    answer
+}
+
+/// The token endpoint's answer, and how long to wait before it is sent (`answer_after`).
+fn token_answer(
+    fake: &FakeJmap,
+    headers: &HeaderMap,
+    body: &str,
+) -> (Response, Option<std::time::Duration>) {
     use base64::Engine;
     use sha2::{Digest, Sha256};
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
@@ -486,7 +501,7 @@ async fn oauth_token(State(fake): State<FakeJmap>, headers: HeaderMap, body: Str
             "basic"
         }
         (None, None) if form.get("client_id") == Some(&inner.oauth.client_id) => "body",
-        _ => return token_error("invalid_client"),
+        _ => return (token_error("invalid_client"), None),
     };
     inner
         .oauth
@@ -496,32 +511,33 @@ async fn oauth_token(State(fake): State<FakeJmap>, headers: HeaderMap, body: Str
         "authorization_code" => {
             let code = form.get("code").cloned().unwrap_or_default();
             let Some((challenge, redirect, _)) = inner.oauth.codes.remove(&code) else {
-                return token_error("invalid_grant");
+                return (token_error("invalid_grant"), None);
             };
             let verifier = form.get("code_verifier").cloned().unwrap_or_default();
             let hashed = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(Sha256::digest(verifier.as_bytes()));
             if hashed != challenge || form.get("redirect_uri") != Some(&redirect) {
-                return token_error("invalid_grant");
+                return (token_error("invalid_grant"), None);
             }
         }
         "refresh_token" => {
             let refresh = form.get("refresh_token").cloned().unwrap_or_default();
             if !inner.oauth.refresh_tokens.remove(&refresh) {
-                return token_error("invalid_grant");
+                return (token_error("invalid_grant"), None);
             }
         }
-        _ => return token_error("unsupported_grant_type"),
+        _ => return (token_error("unsupported_grant_type"), None),
     }
     let access = inner.id("at");
     let refresh = inner.id("rt");
     inner.oauth.access_tokens.insert(access.clone());
     inner.oauth.refresh_tokens.insert(refresh.clone());
-    axum::Json(json!({
+    let answer = axum::Json(json!({
         "access_token": access, "token_type": "bearer", "refresh_token": refresh,
         "expires_in": inner.oauth.expires_in,
     }))
-    .into_response()
+    .into_response();
+    (answer, inner.oauth.answer_after)
 }
 
 fn unauthorized() -> Response {
