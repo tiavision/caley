@@ -3,6 +3,7 @@ mod caldav;
 mod calendar;
 mod carddav;
 mod contacts;
+mod cross_site;
 #[cfg(test)]
 mod cross_user_tests;
 mod crypto;
@@ -316,6 +317,33 @@ async fn main() -> anyhow::Result<()> {
         .static_dir
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/dist").to_string());
 
+    match (args.demo_mode, use_oidc) {
+        (true, true) => println!("Auth: demo sign-in + OIDC"),
+        (true, false) => println!("Auth: demo sign-in"),
+        _ => println!("Auth: OIDC"),
+    }
+    let app = app(state, session_store, &static_dir)?;
+
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
+    println!("Listening on {}", listener.local_addr()?);
+    let listener = listener
+        // An embedded page is two writes (the head at once, then its data): without TCP_NODELAY the
+        // second can wait for the first's ACK (~40 ms).
+        .tap_io(|tcp| {
+            let _ = tcp.set_nodelay(true);
+        });
+    // the peer address tells a trusted proxy from a direct request (public_origin.rs)
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// The whole app as it is served: the routes, the static files and every layer over them.
+fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow::Result<Router> {
     let session_layer = SessionManagerLayer::new(session_store)
         .with_same_site(SameSite::Lax)
         .with_expiry(Expiry::OnInactivity(time::Duration::days(7)));
@@ -347,24 +375,18 @@ async fn main() -> anyhow::Result<()> {
         .route("/auth/jmap", get(jmap::oauth::callback))
         .route("/logout", get(oidc::logout_handler));
     // the demo's sign-in, without credentials (local_auth.rs); a real instance signs in only with OIDC
-    if args.demo_mode {
+    if state.demo_mode {
         private = private.route("/auth/login", post(local_auth::demo_login));
     }
     let mut private = private
         .with_state(state.clone())
-        .fallback_service(static_files::service(&static_dir));
-    if let Some(embed) = embed::layer(&static_dir, embed_api)? {
+        .fallback_service(static_files::service(static_dir));
+    if let Some(embed) = embed::layer(static_dir, embed_api)? {
         private = private.layer(embed);
     }
     let private = private.layer(oidc::RequireAuthLayer {
-        oidc_enabled: use_oidc,
+        oidc_enabled: state.oidc_enabled,
     });
-
-    match (args.demo_mode, use_oidc) {
-        (true, true) => println!("Auth: demo sign-in + OIDC"),
-        (true, false) => println!("Auth: demo sign-in"),
-        _ => println!("Auth: OIDC"),
-    }
 
     let app = Router::new()
         .merge(public)
@@ -374,28 +396,17 @@ async fn main() -> anyhow::Result<()> {
     // Every response compressed (br, zstd, gzip or deflate, as the browser accepts), except what
     // tower-http's default predicate leaves alone: event streams (compressing them would hold events
     // back), images (already compressed) and bodies under 32 bytes.
-    let app = app
+    Ok(app
+        // writes another site makes are refused before any session, handler or body (cross_site.rs);
+        // inside the security headers, which its refusals get too
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state.origin),
+            cross_site::refuse,
+        ))
         // validators for the API's JSON (etag.rs): a reload that changed nothing is a 304
         .layer(middleware::from_fn(etag::etag))
         .layer(middleware::from_fn(security_headers))
-        .layer(CompressionLayer::new());
-
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
-    println!("Listening on {}", listener.local_addr()?);
-    let listener = listener
-        // An embedded page is two writes (the head at once, then its data): without TCP_NODELAY the
-        // second can wait for the first's ACK (~40 ms).
-        .tap_io(|tcp| {
-            let _ = tcp.set_nodelay(true);
-        });
-    // the peer address tells a trusted proxy from a direct request (public_origin.rs)
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await?;
-
-    Ok(())
+        .layer(CompressionLayer::new()))
 }
 
 /// Defense-in-depth response headers applied to every response.
