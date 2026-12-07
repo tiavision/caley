@@ -31,7 +31,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 hmac = "0.13"
 tower = "0.5"
 tower-http = { version = "0.7.1", features = ["auth", "fs", "compression-full"] }
-sinter-axum = { version = "0.22", default-features = false }
+sinter-axum = { version = "0.24", default-features = false }
 bytes = "1"
 http-body-util = "0.1"
 tower-sessions = "0.15"
@@ -61,4 +61,4 @@ webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"]
 utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
 utoipa-axum = "0.3"
 axum-extra = { version = "0.12", default-features = false, features = ["query", "form"] }
-axum_typed_multipart = { version = "0.16", default-features = false }
+axum_typed_multipart = { version = "0.17", default-features = false }
