@@ -216,11 +216,11 @@ mod tests {
                 assert!(!refused(&answer), "{} {headers:?}: {answer:?}", call.uri);
             }
         }
-        // a row each time (the href is stored encrypted, with a nonce of its own)
+        // one row however often it ran (`deactivate_calendar` adds none twice)
         assert_eq!(
             deactivated(&state).await,
-            4,
-            "the toggle's handler did not run each time"
+            1,
+            "the toggle's handler did not run"
         );
         // the handlers' own answers, so they ran
         let ok = |call| {
@@ -279,8 +279,8 @@ mod tests {
             let answer = send(&app, &cookie, call, &forwarded, Some("10.0.0.9:5000")).await;
             assert!(refused(&answer), "{} forged forward: {answer:?}", call.uri);
         }
-        // the toggle ran for the three origins that passed, not for the five refused
-        assert_eq!(deactivated(&state).await, 3);
+        // the toggle ran for the origins that passed (one row however often)
+        assert_eq!(deactivated(&state).await, 1);
     }
 
     /// A refusal has the security headers and sets no session.
