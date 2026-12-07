@@ -6,6 +6,8 @@ pub use sqlx::SqlitePool as Db;
 
 pub(crate) mod calendar_db;
 pub(crate) mod contact_db;
+#[cfg(test)]
+mod contact_tests;
 pub(crate) mod pgp_db;
 pub(crate) mod task_db;
 pub(crate) mod webauthn_db;
@@ -21,8 +23,8 @@ pub use calendar_db::{
     upsert_caldav_account, upsert_push_subscription,
 };
 pub use contact_db::{
-    CachedAddressbook, CachedContact, apply_incremental_contact_sync, delete_contact_from_cache,
-    get_addressbook_sync_state, get_cached_addressbooks, get_contact,
+    CachedAddressbook, CachedContact, ContactListRow, apply_incremental_contact_sync,
+    delete_contact_from_cache, get_addressbook_sync_state, get_cached_addressbooks, get_contact,
     get_contact_push_subscription, get_contacts, get_user_and_addressbook_from_push_token,
     remove_stale_addressbooks, replace_addressbook_contacts, upsert_cached_addressbook,
     upsert_contact, upsert_contact_push_subscription,

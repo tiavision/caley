@@ -668,8 +668,26 @@ pub fn parse_vcard(raw: &str) -> ContactFields {
         phones,
         addresses,
         org,
-        photo,
+        // a contact with a larger photo keeps everything else
+        photo: photo.filter(|p| p.len() <= MAX_PHOTO_BYTES),
     }
+}
+
+/// A photo (as stored: a `data:` URL, base64) at most this long; a real one is some KB to a few
+/// hundred.
+pub const MAX_PHOTO_BYTES: usize = 4 * 1024 * 1024;
+
+/// `parse_vcard` for a card from the server, `None` (logged) when the parser panics on it: the sync
+/// stores the address book's other cards.
+pub fn parse_server_vcard(raw: &str) -> Option<ContactFields> {
+    let parse = || {
+        #[cfg(test)]
+        assert!(!raw.contains("X-CALEY-TEST-PANIC"), "a test's panic");
+        parse_vcard(raw)
+    };
+    std::panic::catch_unwind(parse)
+        .inspect_err(|_| eprintln!("[contacts] skipping a vCard that cannot be read"))
+        .ok()
 }
 
 pub fn build_vcard(
@@ -683,7 +701,10 @@ pub fn build_vcard(
     let mut lines = vec![
         "BEGIN:VCARD".to_string(),
         "VERSION:3.0".to_string(),
-        format!("UID:{uid}"),
+        format!(
+            "UID:{}",
+            uid.chars().filter(|c| !c.is_control()).collect::<String>()
+        ),
         format!("FN:{}", escape_vcard(fn_name)),
     ];
     lines.push(format!("N:;{};;;", escape_vcard(fn_name)));
@@ -759,7 +780,10 @@ pub fn build_vcard_preserving(
     let mut lines: Vec<String> = vec![
         "BEGIN:VCARD".to_string(),
         version_line,
-        format!("UID:{uid}"),
+        format!(
+            "UID:{}",
+            uid.chars().filter(|c| !c.is_control()).collect::<String>()
+        ),
         format!("FN:{}", escape_vcard(fn_name)),
         format!("N:;{};;;", escape_vcard(fn_name)),
     ];
@@ -884,8 +908,15 @@ fn vcard_type_param(type_label: &str) -> String {
     format!(";TYPE={upper}")
 }
 
+/// A text value: a line break (CRLF, CR or LF) escaped as `\n`, other control characters dropped (a
+/// CR would end the content line for some readers), `\ , ;` escaped.
 fn escape_vcard(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    s.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| c == '\n' || !c.is_control())
+        .collect::<String>()
+        .replace('\\', "\\\\")
         .replace(',', "\\,")
         .replace(';', "\\;")
         .replace('\n', "\\n")

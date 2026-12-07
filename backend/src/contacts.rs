@@ -53,7 +53,7 @@ fn servable_photo(photo: &str) -> bool {
 }
 
 /// The photo's version: the first 16 hex digits of its SHA-256, when it is served at all.
-fn photo_rev(photo: Option<&str>) -> Option<String> {
+pub(crate) fn photo_rev(photo: Option<&str>) -> Option<String> {
     use sha2::{Digest, Sha256};
     let photo = photo.filter(|p| servable_photo(p))?;
     let digest = Sha256::digest(photo.as_bytes());
@@ -102,6 +102,24 @@ fn cached_to_json(c: &db::CachedContact) -> ContactJson {
     }
 }
 
+/// A contact of the list: as `cached_to_json`, the photo known by its stored version.
+fn list_row_to_json(c: db::ContactListRow) -> ContactJson {
+    let addresses: Vec<AddressEntry> = serde_json::from_str(&c.addresses).unwrap_or_default();
+    let photo_rev = Some(c.photo_rev).filter(|rev| !rev.is_empty());
+    ContactJson {
+        emails: parse_typed_entries(&c.emails),
+        phones: parse_typed_entries(&c.phones),
+        addresses,
+        account_id: c.account_id,
+        uid: c.uid,
+        addressbook_href: c.addressbook_href,
+        fn_name: c.fn_name,
+        org: c.org,
+        has_photo: photo_rev.is_some(),
+        photo_rev,
+    }
+}
+
 use crate::calendar::require_account_client;
 
 /// All address books and their contacts (from the cache).
@@ -138,7 +156,7 @@ pub async fn list_contacts(State(state): State<AppState>, user: CurrentUser) -> 
                 name: a.name,
             })
             .collect(),
-        contacts: contacts.iter().map(cached_to_json).collect(),
+        contacts: contacts.into_iter().map(list_row_to_json).collect(),
     };
     Json(resp).into_response()
 }
