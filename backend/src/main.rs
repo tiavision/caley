@@ -344,9 +344,11 @@ async fn main() -> anyhow::Result<()> {
 
 /// The whole app as it is served: the routes, the static files and every layer over them.
 fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow::Result<Router> {
+    // A session lives an hour until someone signs in with it, then 7 days of inactivity (session_store.rs).
     let session_layer = SessionManagerLayer::new(session_store)
         .with_same_site(SameSite::Lax)
-        .with_expiry(Expiry::OnInactivity(time::Duration::days(7)));
+        .with_expiry(Expiry::OnInactivity(session_store::SIGNED_OUT));
+    let sessions = middleware::from_fn(session_store::signed_in_expiry);
 
     // The JSON API (api.rs): every route under /api, described by frontend/openapi.json.
     // Public — no authentication required
@@ -369,6 +371,7 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let embed_api = Router::new()
         .merge(public.clone())
         .merge(shared_private.clone().with_state(state.clone()))
+        .layer(sessions.clone())
         .layer(session_layer.clone());
     let mut private = shared_private
         .route("/auth/oidc", get(oidc::oidc_handler))
@@ -391,6 +394,7 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let app = Router::new()
         .merge(public)
         .merge(private)
+        .layer(sessions)
         .layer(session_layer);
 
     // Every response compressed (br, zstd, gzip or deflate, as the browser accepts), except what

@@ -5,13 +5,39 @@
 //! sessions created before the switch remain valid.
 
 use async_trait::async_trait;
+use axum::extract::Request;
+use axum::middleware::Next;
+use axum::response::Response;
 use sqlx::{SqliteConnection, SqlitePool};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use tower_sessions::{
-    SessionStore,
+    Expiry, Session, SessionStore,
     session::{Id, Record},
     session_store,
 };
+
+/// How long a session nobody signed in with is kept (the page wanted, an OIDC sign-in under way): the
+/// session layer's default. Anyone can make one per request, so it must not stay for days.
+pub const SIGNED_OUT: Duration = Duration::hours(1);
+/// How long a signed-in session is kept since it was last saved.
+pub const SIGNED_IN: Duration = Duration::days(7);
+
+/// Middleware inside the session layer: a signed-in session that is about to be saved gets
+/// [`SIGNED_IN`]. tower-sessions keeps no expiry with a session: each request starts from the layer's
+/// default and a save writes the expiry date (and the cookie's Max-Age) from it, so this is done on
+/// every request that saves. A session that is not modified is not saved, and keeps the date its last
+/// save gave it (as before).
+pub async fn signed_in_expiry(request: Request, next: Next) -> Response {
+    let session = request.extensions().get::<Session>().cloned();
+    let response = next.run(request).await;
+    if let Some(session) = session.filter(Session::is_modified) {
+        // a modified session's record is loaded already: no read from the store here
+        if let Ok(Some(_)) = session.get::<String>("user_id").await {
+            session.set_expiry(Some(Expiry::OnInactivity(SIGNED_IN)));
+        }
+    }
+    response
+}
 
 #[derive(Clone, Debug)]
 pub struct SqliteStore {
@@ -176,5 +202,204 @@ mod tests {
             .unwrap();
         assert_eq!(left, 1);
         assert_eq!(store.delete_expired().await.unwrap(), 0);
+    }
+
+    // ── the whole app, its session layer over this store ──────────────────────────────────────────
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    /// The app as `main` serves it, in demo mode (its sign-in) with OIDC on or off.
+    async fn app(oidc_enabled: bool) -> (Router, SqlitePool) {
+        let mut state = crate::jmap::api_tests::app_state().await;
+        state.demo_mode = true;
+        state.oidc_enabled = oidc_enabled;
+        let store = SqliteStore::new(state.db.clone());
+        store.migrate().await.unwrap();
+        let db = state.db.clone();
+        let static_dir = state.data_dir.to_str().unwrap().to_owned();
+        (crate::app(state, store, &static_dir).unwrap(), db)
+    }
+
+    struct Answer {
+        status: StatusCode,
+        /// the session cookie set (`id=…`), and its Max-Age
+        cookie: Option<(String, Option<i64>)>,
+        body: String,
+    }
+
+    async fn send(app: &Router, method: &str, uri: &str, cookie: Option<&str>) -> Answer {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let cookie = response
+            .headers()
+            .get("set-cookie")
+            .map(|c| c.to_str().unwrap())
+            .map(|c| {
+                let c = tower_sessions::cookie::Cookie::parse(c.to_owned()).unwrap();
+                let max_age = c.max_age().map(|a| a.whole_seconds());
+                (format!("{}={}", c.name(), c.value()), max_age)
+            });
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        Answer {
+            status,
+            cookie,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        }
+    }
+
+    /// The stored sessions' expiry dates, as seconds from now.
+    async fn expiries(db: &SqlitePool) -> Vec<i64> {
+        let dates: Vec<OffsetDateTime> =
+            sqlx::query_scalar("SELECT expiry_date FROM tower_sessions")
+                .fetch_all(db)
+                .await
+                .unwrap();
+        let now = OffsetDateTime::now_utc();
+        dates.iter().map(|d| (*d - now).whole_seconds()).collect()
+    }
+
+    fn about(seconds: i64, expected: Duration) -> bool {
+        (seconds - expected.whole_seconds()).abs() < 60
+    }
+
+    async fn set_expiry(db: &SqlitePool, from_now: Duration) {
+        sqlx::query("UPDATE tower_sessions SET expiry_date = ?")
+            .bind(OffsetDateTime::now_utc() + from_now)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+
+    /// A session nobody signed in with lives an hour, on every request that saves it; from the sign-in on
+    /// it has 7 days of inactivity, on later requests too; logout removes it.
+    #[tokio::test]
+    async fn a_session_lives_an_hour_until_the_sign_in() {
+        let (app, db) = app(true).await;
+
+        // a signed-out page: kept for after the sign-in, in a session of an hour
+        let answer = send(&app, "GET", "/mail/?uid=3", None).await;
+        assert_eq!(answer.status, StatusCode::TEMPORARY_REDIRECT);
+        let (anonymous, max_age) = answer.cookie.unwrap();
+        assert_eq!(max_age, Some(SIGNED_OUT.whole_seconds()));
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, SIGNED_OUT), "{left}");
+
+        // saved again by a later signed-out request: still an hour, never the default of before
+        set_expiry(&db, Duration::minutes(10)).await;
+        let answer = send(&app, "GET", "/de/calendar/", Some(&anonymous)).await;
+        assert_eq!(answer.cookie.unwrap().1, Some(SIGNED_OUT.whole_seconds()));
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, SIGNED_OUT), "{left}");
+        // a request that changes nothing saves nothing
+        set_expiry(&db, Duration::minutes(10)).await;
+        assert_eq!(
+            send(&app, "GET", "/api/user", Some(&anonymous))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, Duration::minutes(10)), "{left}");
+
+        // the sign-in: a new session id, 7 days, the page kept before it
+        let answer = send(&app, "POST", "/auth/login", Some(&anonymous)).await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert!(answer.body.contains("/de/calendar/"), "{}", answer.body);
+        let (signed_in, max_age) = answer.cookie.unwrap();
+        assert_ne!(signed_in, anonymous);
+        assert_eq!(max_age, Some(SIGNED_IN.whole_seconds()));
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session: the anonymous one is gone")
+        };
+        assert!(about(left, SIGNED_IN), "{left}");
+
+        // later requests that save it keep it 7 days, sliding
+        set_expiry(&db, Duration::days(2)).await;
+        let answer = send(&app, "GET", "/tasks/", Some(&signed_in)).await;
+        assert_eq!(answer.cookie.unwrap().1, Some(SIGNED_IN.whole_seconds()));
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, SIGNED_IN), "{left}");
+        // one that changes nothing saves nothing (as before: the date of the last save stays)
+        set_expiry(&db, Duration::days(2)).await;
+        let answer = send(&app, "GET", "/tasks/", Some(&signed_in)).await;
+        assert!(answer.cookie.is_none());
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, Duration::days(2)), "{left}");
+        let user = send(&app, "GET", "/api/user", Some(&signed_in)).await;
+        assert_eq!(user.status, StatusCode::OK);
+        let token: serde_json::Value = serde_json::from_str(&user.body).unwrap();
+        let token = token["logout_token"].as_str().unwrap().to_owned();
+        let [left] = expiries(&db).await[..] else {
+            panic!("one session")
+        };
+        assert!(about(left, Duration::days(2)), "{left}");
+
+        // logout: the session and its cookie are gone
+        let answer = send(&app, "GET", &format!("/logout?t={token}"), Some(&signed_in)).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        assert_eq!(answer.cookie.unwrap().1, Some(0));
+        assert!(expiries(&db).await.is_empty());
+    }
+
+    /// Signed-out requests that need nothing kept store no session: each would be a free row.
+    #[tokio::test]
+    async fn signed_out_requests_store_no_session_unless_a_page_is_kept() {
+        for oidc in [true, false] {
+            let (app, db) = app(oidc).await;
+            for (method, uri) in [
+                ("GET", "/"),
+                ("GET", "/de/"),
+                ("GET", "/?next=%2F"),
+                ("GET", "/api/auth/config"),
+                ("GET", "/assets/index-abcdefgh.js"),
+                ("GET", "/icons/x.png"),
+                ("GET", "/favicon.ico"),
+                ("GET", "/site.webmanifest"),
+                ("GET", "/api/user"),
+                ("GET", "/api/calendars"),
+                ("POST", "/api/calendar/toggle"),
+                ("GET", "/no-such-page"),
+                ("GET", "/logout"),
+                ("GET", "/auth/oidc"),
+                ("POST", "/api/push/webhook?token=x"),
+            ] {
+                let answer = send(&app, method, uri, None).await;
+                assert!(answer.cookie.is_none(), "{method} {uri} (oidc {oidc})");
+                assert!(
+                    expiries(&db).await.is_empty(),
+                    "{method} {uri} (oidc {oidc})"
+                );
+            }
+            // a page wanted is kept, an hour (without OIDC by the login page it is sent to)
+            let page = if oidc { "/mail/" } else { "/?next=%2Fmail%2F" };
+            send(&app, "GET", page, None).await;
+            let [left] = expiries(&db).await[..] else {
+                panic!("one session")
+            };
+            assert!(about(left, SIGNED_OUT), "{left}");
+        }
     }
 }
