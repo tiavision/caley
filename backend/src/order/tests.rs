@@ -311,3 +311,36 @@ async fn caldav_accounts_are_reordered_and_new_ones_go_last() {
     add_caldav_account(&state, USER, "c0").await;
     assert_eq!(caldav_accounts(&state).await, ["c1", "c2", "c3", "c0"]);
 }
+
+/// A reorder while another connection is writing waits for it (`BEGIN IMMEDIATE`), instead of reading first and
+/// then failing its first write once the other commits (SQLITE_BUSY, no busy wait for a stale snapshot).
+#[tokio::test]
+async fn a_reorder_waits_for_another_write() {
+    let state = state().await;
+    add_mail_account(&state, USER, "a", "Alpha").await;
+    add_mail_account(&state, USER, "b", "Beta").await;
+
+    let mut other = state.db.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE imap_accounts SET display_name = display_name WHERE account_id = 'a'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let pool = state.db.clone();
+    let reorder = tokio::spawn(async move {
+        super::reorder(
+            &pool,
+            super::OrderedList::MailAccounts,
+            USER,
+            &["b".to_owned(), "a".to_owned()],
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    sqlx::query("COMMIT").execute(&mut *other).await.unwrap();
+    drop(other);
+    assert!(reorder.await.unwrap().is_ok());
+}
