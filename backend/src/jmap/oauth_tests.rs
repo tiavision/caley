@@ -492,3 +492,59 @@ async fn a_host_answering_empty_metadata_is_no_oauth_server() {
     let (status, _) = json(r).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_renewal_cut_off_midway_keeps_the_new_tokens() {
+    // a sync task stopped (its account edited) after the server took the refresh token, before its answer came:
+    // the new tokens are stored all the same, or the spent refresh token would be refused at every renewal
+    let fake = FakeJmap::start().await;
+    fake.inner.lock().unwrap().oauth.expires_in = 0;
+    let state = app_state().await;
+    let s = session(&state).await;
+    sign_in(&state, &s, body(&fake)).await;
+    let account = only_account(&state).await;
+    stop(&state, &account.account_id);
+    // the background sync the sign-in started may be renewing: wait for it (the account's renewal lock)
+    let renewals = || {
+        fake.inner
+            .lock()
+            .unwrap()
+            .oauth
+            .token_requests
+            .iter()
+            .filter(|(grant, _)| grant == "refresh_token")
+            .count()
+    };
+    let before = renewals();
+    fake.inner.lock().unwrap().oauth.answer_after = Some(std::time::Duration::from_millis(500));
+    let renewing = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let account = only_account(&state).await;
+            state
+                .email_sync_manager
+                .jmap_auth(&account, USER)
+                .await
+                .map(|_| ())
+        })
+    };
+    // the server has rotated the refresh token; its answer is on the way: the caller goes
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while renewals() == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no renewal was asked for"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    renewing.abort();
+    assert!(renewing.await.unwrap_err().is_cancelled());
+    fake.inner.lock().unwrap().oauth.answer_after = None;
+
+    // the next sync renews with the refresh token that renewal stored
+    state
+        .email_sync_manager
+        .jmap_sync(&account, USER, None)
+        .await
+        .unwrap();
+}
