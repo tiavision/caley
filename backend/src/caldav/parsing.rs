@@ -152,7 +152,10 @@ impl TzResolver {
         }
 
         if self.warned.borrow_mut().insert(tzid.to_string()) {
-            eprintln!("caldav: unable to resolve TZID {tzid:?}, treating time as floating");
+            log_once(format!(
+                "caldav: unable to resolve TZID {:?}, treating time as floating",
+                log_text(tzid)
+            ));
         }
         if value_is_utc {
             ResolvedTz::Utc
@@ -343,6 +346,70 @@ const MAX_OCCURRENCES: usize = 1000;
 const WALK_BUDGET: usize = 20_000;
 /// At most this many RDATE and EXDATE values each per event; later ones are ignored.
 const MAX_DATES: usize = 5000;
+/// What one event contributes to every occurrence is bounded, far above real events: a DESCRIPTION
+/// of at most this many bytes (longer: cut at a character boundary), SUMMARY and LOCATION at most
+/// MAX_SHORT_TEXT_BYTES, at most MAX_ATTENDEES attendees (later ones are ignored) whose name and
+/// address are cut at MAX_ATTENDEE_TEXT_BYTES, and at most MAX_ALARMS alarms.
+pub(super) const MAX_DESCRIPTION_BYTES: usize = 256 * 1024;
+pub(super) const MAX_SHORT_TEXT_BYTES: usize = 8 * 1024;
+pub(super) const MAX_ATTENDEES: usize = 2000;
+pub(super) const MAX_ATTENDEE_TEXT_BYTES: usize = 1024;
+pub(super) const MAX_ALARMS: usize = 64;
+/// At most this many VEVENTs (a master and its overrides) are read from one object; later ones are
+/// ignored (an occurrence whose override is ignored shows as the master's).
+pub(super) const MAX_OBJECT_EVENTS: usize = 2000;
+/// What an object's occurrences in one window may add up to, each counted as OCCURRENCE_BYTES plus
+/// its texts and attendees, times the days of the window it covers (it is listed on each): past it,
+/// the later occurrences are left out. A daily one-hour event with a 30 KB description fills a 6-week
+/// month view with a sixth of it; only an object made to multiply its size reaches it.
+pub(super) const MAX_EXPANSION_BYTES: usize = 16 * 1024 * 1024;
+const OCCURRENCE_BYTES: usize = 512;
+/// At most this many overrides that began before the window (and are still on in it) further back
+/// than the master's length are looked for, each by its own expansion.
+const MAX_LONG_OVERRIDES: usize = 32;
+
+/// `text` cut to at most `max` bytes, at a character boundary.
+fn bounded(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
+/// Text from an object for the log: control characters replaced, at most 120 characters.
+pub(super) fn log_text(text: &str) -> String {
+    let mut out: String = text
+        .chars()
+        .take(120)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    if text.chars().nth(120).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// Logs `message` unless it was logged already since the start (or since the last 4,096 different
+/// ones): an object is read again on every request and by the reminders every minute.
+pub(super) fn log_once(message: String) {
+    use std::hash::{Hash, Hasher};
+    static LOGGED: std::sync::Mutex<Option<HashSet<u64>>> = std::sync::Mutex::new(None);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    message.hash(&mut hasher);
+    let key = hasher.finish();
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    let logged = logged.get_or_insert_with(HashSet::new);
+    if logged.len() >= 4096 {
+        logged.clear();
+    }
+    if logged.insert(key) {
+        eprintln!("{message}");
+    }
+}
 
 /// The occurrences of the recurrence set `text` (the rrule crate's input) from `from` to `to` that
 /// `keep` keeps, at most MAX_OCCURRENCES; `None` for a set the crate refuses or panics on.
@@ -359,7 +426,11 @@ pub(super) fn occurrences_between(
         let set = match text.parse::<RRuleSet>() {
             Ok(set) => set.limit(),
             Err(e) => {
-                eprintln!("Failed to parse RRuleSet: {e} - string was: {text:?}");
+                log_once(format!(
+                    "Failed to parse RRuleSet: {} - string was: {:?}",
+                    log_text(&e.to_string()),
+                    log_text(text)
+                ));
                 return None;
             }
         };
@@ -896,7 +967,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
     let tz = TzResolver::new(calendar.timezones);
     let mut results = Vec::new();
 
-    for event in calendar.events {
+    for event in calendar.events.into_iter().take(MAX_OBJECT_EVENTS) {
         let mut uid: Option<String> = None;
         let mut summary: Option<String> = None;
         let mut description: Option<String> = None;
@@ -917,9 +988,21 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
         for property in event.properties {
             match property.name.as_str() {
                 "UID" => uid = property.value,
-                "SUMMARY" => summary = property.value.map(|v| unescape_ical_text(&v)),
-                "DESCRIPTION" => description = property.value.map(|v| unescape_ical_text(&v)),
-                "LOCATION" => location = property.value.map(|v| unescape_ical_text(&v)),
+                "SUMMARY" => {
+                    summary = property
+                        .value
+                        .map(|v| bounded(unescape_ical_text(&v), MAX_SHORT_TEXT_BYTES))
+                }
+                "DESCRIPTION" => {
+                    description = property
+                        .value
+                        .map(|v| bounded(unescape_ical_text(&v), MAX_DESCRIPTION_BYTES))
+                }
+                "LOCATION" => {
+                    location = property
+                        .value
+                        .map(|v| bounded(unescape_ical_text(&v), MAX_SHORT_TEXT_BYTES))
+                }
                 "DTSTART" => {
                     dtstart_value = property.value.clone();
                     let mut found_tzid = None;
@@ -1025,9 +1108,12 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                         }
                     }
                 }
-                "ATTENDEE" => {
+                "ATTENDEE" if attendees.len() < MAX_ATTENDEES => {
                     let raw = property.value.as_deref().unwrap_or("");
-                    let email = raw.strip_prefix("mailto:").unwrap_or(raw).to_string();
+                    let email = bounded(
+                        raw.strip_prefix("mailto:").unwrap_or(raw).to_string(),
+                        MAX_ATTENDEE_TEXT_BYTES,
+                    );
                     if !email.is_empty() {
                         let mut cn = String::new();
                         let mut partstat = PartStat::default();
@@ -1035,10 +1121,12 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                             for (key, vals) in params {
                                 match key.as_str() {
                                     "CN" => {
-                                        cn = vals
-                                            .first()
-                                            .map(|s| unescape_ical_text(s))
-                                            .unwrap_or_default()
+                                        cn = bounded(
+                                            vals.first()
+                                                .map(|s| unescape_ical_text(s))
+                                                .unwrap_or_default(),
+                                            MAX_ATTENDEE_TEXT_BYTES,
+                                        )
                                     }
                                     "PARTSTAT" => {
                                         partstat = PartStat::from_ical(
@@ -1137,7 +1225,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
         }
 
         let mut alarms: Vec<Alarm> = Vec::new();
-        for alarm in &event.alarms {
+        for alarm in event.alarms.iter().take(MAX_ALARMS) {
             let Some(trigger) = alarm.properties.iter().find(|p| p.name == "TRIGGER") else {
                 continue;
             };
@@ -1288,6 +1376,25 @@ fn occurrence_tz(master: &RawIcalEvent, tz: &TzResolver, dt: NaiveDateTime) -> R
     }
 }
 
+/// What an occurrence of `event` counts against MAX_EXPANSION_BYTES: OCCURRENCE_BYTES and its texts
+/// and attendees, once for each day of the window (at most `window_days`) it is on.
+fn occurrence_weight(event: &RawIcalEvent, window_days: usize) -> usize {
+    let texts = event.summary.len()
+        + event.description.len()
+        + event.location.len()
+        + event
+            .attendees
+            .iter()
+            .map(|a| a.cn.len() + a.email.len() + 32)
+            .sum::<usize>()
+        + event.alarms.len() * 64;
+    // whole days, rounded up, and one more: an hour may cross midnight
+    let days = ((event.duration.num_seconds().max(0) as u64).div_ceil(86_400) as usize)
+        .saturating_add(1)
+        .min(window_days);
+    (OCCURRENCE_BYTES + texts).saturating_mul(days)
+}
+
 fn expand_events(
     raw_events: Vec<RawIcalEvent>,
     tz: &TzResolver,
@@ -1336,7 +1443,9 @@ fn expand_events(
                 .collect();
             long_overrides.sort();
             long_overrides.dedup();
-            for day in long_overrides {
+            // the nearest ones: each is an expansion of its own
+            let skip = long_overrides.len().saturating_sub(MAX_LONG_OVERRIDES);
+            for day in long_overrides.into_iter().skip(skip) {
                 let around = expand_recurring(
                     master,
                     tz,
@@ -1365,15 +1474,21 @@ fn expand_events(
                 format_datetime_with_tz(master.dtstart, &master.dtstart_tz)
             };
 
+            // each override by the instant it replaces, computed once (the first of an instant counts)
+            let mut by_instant: HashMap<i64, &RawIcalEvent> = HashMap::new();
+            for o in &overrides {
+                if let Some(rid) = o.recurrence_id {
+                    by_instant
+                        .entry(naive_to_utc_timestamp(rid, &o.recurrence_id_tz))
+                        .or_insert(o);
+                }
+            }
+            let window_days = (end - start).num_days().max(0) as usize + 1;
+            let mut spent = 0usize;
+
             for dt in expanded {
                 let dt_tz = occurrence_tz(master, tz, dt);
-                let matched_override = overrides.iter().find(|o| {
-                    o.recurrence_id.as_ref().map_or(false, |rid| {
-                        let rid_ts = naive_to_utc_timestamp(*rid, &o.recurrence_id_tz);
-                        let exp_ts = naive_to_utc_timestamp(dt, &dt_tz);
-                        rid_ts == exp_ts
-                    })
-                });
+                let matched_override = by_instant.get(&naive_to_utc_timestamp(dt, &dt_tz)).copied();
 
                 // the occurrence's original start, which an override keeps as its RECURRENCE-ID: what a save of
                 // this occurrence alone names (`original_dtstart`, `original_tz`), wherever an override moved it
@@ -1392,6 +1507,12 @@ fn expand_events(
                         continue;
                     }
                 }
+                // an object whose occurrences would multiply its texts past the bound shows its first ones
+                let weight = occurrence_weight(matched_override.unwrap_or(master), window_days);
+                if spent > 0 && spent.saturating_add(weight) > MAX_EXPANSION_BYTES {
+                    break;
+                }
+                spent = spent.saturating_add(weight);
                 let mut occurrence = if let Some(override_event) = matched_override {
                     create_event(
                         &override_event.uid,
