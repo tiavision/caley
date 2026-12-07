@@ -1014,6 +1014,7 @@ pub struct FlagsBody {
     request_body = FlagsBody,
     responses(
         (status = 200, description = "applied (empty body)"),
+        (status = 400, description = "a flag that is neither an IMAP system flag nor a keyword (plain text)"),
         (status = 404, description = "no such account (plain text)"),
         (status = 500, description = "database error (plain text)")
     )
@@ -1023,6 +1024,9 @@ pub async fn update_flags(
     user: CurrentUser,
     Json(body): Json<FlagsBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = check_flags(&body.flags) {
+        return response;
+    }
     let account = match super::owned_account(&state, &user.user_id, &body.account_id).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -1148,13 +1152,19 @@ pub struct BulkFlagsBody {
     patch,
     path = "/email/messages/flags",
     request_body = BulkFlagsBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages, or a flag that is neither an IMAP system flag nor a keyword (plain text)")
+    )
 )]
 pub async fn bulk_flags(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkFlagsBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()).and(check_flags(&body.flags)) {
+        return response;
+    }
     let items = body
         .messages
         .into_iter()
@@ -1166,7 +1176,26 @@ pub async fn bulk_flags(
             (m, change)
         })
         .collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
+}
+
+/// The most messages one bulk request changes (a page of the list is at most 200).
+const MAX_BULK: usize = 2000;
+
+/// 400 for more than `MAX_BULK` messages.
+fn check_bulk(n: usize) -> Result<(), Response> {
+    if n > MAX_BULK {
+        return Err((StatusCode::BAD_REQUEST, "too many messages").into_response());
+    }
+    Ok(())
+}
+
+/// 400 for a flag a client may not store (`imap_client::is_storable_flag`), before anything reaches a server.
+fn check_flags(flags: &[String]) -> Result<(), Response> {
+    if !flags.iter().all(|f| imap_client::is_storable_flag(f)) {
+        return Err((StatusCode::BAD_REQUEST, "invalid flag").into_response());
+    }
+    Ok(())
 }
 
 /// Moves several messages, each to its `dest_mailbox`.
@@ -1180,15 +1209,21 @@ pub struct BulkMoveBody {
     post,
     path = "/email/messages/move",
     request_body = BulkMoveBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn bulk_move(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkMoveBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let items = body.messages.into_iter().map(move_change).collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
 }
 
 /// Several messages.
@@ -1203,19 +1238,25 @@ pub struct BulkMessagesBody {
     post,
     path = "/email/messages/delete",
     request_body = BulkMessagesBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn bulk_delete(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkMessagesBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let items = body
         .messages
         .into_iter()
         .map(|m| (m, Change::Delete))
         .collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
 }
 
 /// Reports several messages as spam or as not spam.
@@ -1234,13 +1275,19 @@ pub struct ReportSpamBody {
     post,
     path = "/email/messages/spam",
     request_body = ReportSpamBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn report_spam(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<ReportSpamBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let mut failed = Vec::new();
     let refs: Vec<&MessageRef> = body.messages.iter().collect();
     let groups = accounts_of(&state, &user.user_id, &refs, &mut failed).await;
@@ -1284,7 +1331,7 @@ pub async fn report_spam(
             .collect();
         apply(&state, &user.user_id, &account, changes).await;
     }
-    Json(BulkResult { failed })
+    Json(BulkResult { failed }).into_response()
 }
 
 /// Where a report moves an account's messages: its junk mailbox (JMAP: the `junk` role) for spam, its inbox for not
@@ -2073,5 +2120,169 @@ mod raw_tests {
                 "{limit} {direction:?} {offset:?}"
             );
         }
+    }
+
+    #[test]
+    fn storable_flags() {
+        use crate::imap_client::is_storable_flag;
+        for ok in [
+            "\\Seen",
+            "\\seen",
+            "\\Flagged",
+            "\\Answered",
+            "\\Deleted",
+            "\\Draft",
+            "$Junk",
+            "$NotJunk",
+            "$Forwarded",
+            "$MDNSent",
+            "$label1",
+            "Work",
+        ] {
+            assert!(is_storable_flag(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "\\Recent",
+            "\\Seen) X",
+            "a b",
+            "a\r\nA1 LOGOUT",
+            "(x",
+            "x)",
+            "{5}",
+            "a%",
+            "a*",
+            "\"q\"",
+            "a]",
+            "\\Custom",
+            "\u{e9}t\u{e9}",
+        ] {
+            assert!(!is_storable_flag(bad), "{bad:?}");
+        }
+        assert!(is_storable_flag(&"k".repeat(255)));
+        assert!(!is_storable_flag(&"k".repeat(256)));
+    }
+
+    /// A flag that could inject into the IMAP command, or too many messages, is a 400 before the account is even
+    /// looked up (here: none exists, which would be a 404).
+    #[tokio::test]
+    async fn flags_and_bulk_sizes_are_checked_first() {
+        use crate::jmap::api_tests::{app_state, user};
+        let state = app_state().await;
+        let one = |uid| MessageRef {
+            account_id: "nobody".into(),
+            mailbox: "INBOX".into(),
+            uid,
+        };
+        let status = update_flags(
+            State(state.clone()),
+            user(),
+            Json(FlagsBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid: 1,
+                flags: vec!["\\Seen)\r\nA1 DELETE INBOX".into()],
+                set: true,
+            }),
+        )
+        .await
+        .into_response()
+        .status();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let status = update_flags(
+            State(state.clone()),
+            user(),
+            Json(FlagsBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid: 1,
+                flags: vec!["$Junk".into()],
+                set: true,
+            }),
+        )
+        .await
+        .into_response()
+        .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let flags = |messages: Vec<MessageRef>, flag: &str| BulkFlagsBody {
+            messages,
+            flags: vec![flag.into()],
+            set: true,
+        };
+        let bulk = |n: u32| (0..n).map(one).collect::<Vec<_>>();
+        let status = |r: Response| r.status();
+        assert_eq!(
+            status(bulk_flags(State(state.clone()), user(), Json(flags(bulk(1), "a b"))).await),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                bulk_flags(
+                    State(state.clone()),
+                    user(),
+                    Json(flags(bulk(2001), "\\Seen"))
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                bulk_flags(
+                    State(state.clone()),
+                    user(),
+                    Json(flags(bulk(2000), "\\Seen"))
+                )
+                .await
+            ),
+            StatusCode::OK
+        );
+        assert_eq!(
+            status(
+                bulk_delete(
+                    State(state.clone()),
+                    user(),
+                    Json(BulkMessagesBody {
+                        messages: bulk(2001)
+                    })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                report_spam(
+                    State(state.clone()),
+                    user(),
+                    Json(ReportSpamBody {
+                        messages: bulk(2001),
+                        spam: true
+                    })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        let moves = (0..2001)
+            .map(|uid| MoveMessageBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid,
+                dest_mailbox: "Archive".into(),
+            })
+            .collect();
+        assert_eq!(
+            status(
+                bulk_move(
+                    State(state.clone()),
+                    user(),
+                    Json(BulkMoveBody { messages: moves })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
     }
 }

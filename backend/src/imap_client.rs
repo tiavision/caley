@@ -360,13 +360,34 @@ pub async fn delete_on_server_batch(session: &mut ImapSession, uids: &[u32]) -> 
     Ok(())
 }
 
-/// Sets or clears flags on the server.
+/// Whether a client may set or clear `flag`: one of the system flags a client stores (RFC 3501 2.3.2; not
+/// `\Recent`), or a keyword: an atom (no space, control, `(`, `)`, `{`, `%`, `*`, `"`, `\` or `]`) of at most 255
+/// characters, as JMAP limits keywords (`$Junk`, `$NotJunk`, `$Forwarded`, `$MDNSent`, …). The STORE command is
+/// written with the flags as they are, so anything else could end the command and start another.
+pub fn is_storable_flag(flag: &str) -> bool {
+    const SYSTEM: [&str; 5] = ["\\Seen", "\\Answered", "\\Flagged", "\\Deleted", "\\Draft"];
+    if SYSTEM.iter().any(|s| s.eq_ignore_ascii_case(flag)) {
+        return true;
+    }
+    !flag.is_empty()
+        && flag.len() <= 255
+        && flag.bytes().all(|b| {
+            b.is_ascii_graphic()
+                && !matches!(b, b'(' | b')' | b'{' | b'%' | b'*' | b'"' | b'\\' | b']')
+        })
+}
+
+/// Sets or clears flags on the server. Only flags `is_storable_flag` allows.
 pub async fn set_flags(
     session: &mut ImapSession,
     uid: u32,
     flags: &[&str],
     set: bool,
 ) -> Result<()> {
+    anyhow::ensure!(
+        flags.iter().all(|f| is_storable_flag(f)),
+        "not an IMAP flag: {flags:?}"
+    );
     let uid_str = uid.to_string();
     let flag_list = flags.join(" ");
     let cmd = if set {

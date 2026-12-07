@@ -1757,6 +1757,9 @@
           "200": {
             "description": "applied (empty body)"
           },
+          "400": {
+            "description": "a flag that is neither an IMAP system flag nor a keyword (plain text)"
+          },
           "404": {
             "description": "no such account (plain text)"
           },
@@ -2006,6 +2009,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
@@ -2033,6 +2039,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages, or a flag that is neither an IMAP system flag nor a keyword (plain text)"
           }
         }
       }
@@ -2060,6 +2069,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
@@ -2087,6 +2099,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
