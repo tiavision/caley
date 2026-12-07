@@ -22,7 +22,7 @@ import { autocryptKeys } from '../lib/pgp/autocrypt.ts';
 import {
   keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, savePublicKey, trustedKeys, type PublicKeyBody, type StoredPublicKey,
 } from '../lib/pgp/public-keys.ts';
-import { attachedKey, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
+import { attachedKey, harvestsAutocrypt, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
 import { knownKeys, settle, type Results } from '../lib/pgp/steps.ts';
 import {
   decryptPrivateKeys, eraseBytes, localActiveDevice, readVault, rememberLocalDevice, unwrapVaultKey, validateVault, vouchedOwnFingerprints, type VaultData,
@@ -158,11 +158,12 @@ async function bytes(url: string): Promise<Uint8Array> {
 
 /**
  * Stores the sender's Autocrypt keys, for the sender's address as the server parsed it (Message.from_address; none
- * without a single sender); in the background (body() does not wait), errors ignored.
+ * without a single sender), waiting to be accepted; never from mail its server refused or in Junk or Trash
+ * (harvestsAutocrypt). In the background (body() does not wait), errors ignored.
  */
 async function harvestAutocrypt(headers: readonly string[], msg: Message) {
   const sender = msg.from_address;
-  if (headers.length === 0 || !sender) return;
+  if (headers.length === 0 || !sender || !harvestsAutocrypt(msg)) return;
   const raw = new TextEncoder().encode(`${headers.map((v) => `Autocrypt: ${v}`).join('\r\n')}\r\n\r\n`);
   for (const key of await autocryptKeys(raw, sender)) {
     await savePublicKey(key, 'harvested_autocrypt', sender).catch(() => {});

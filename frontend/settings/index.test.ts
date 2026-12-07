@@ -472,13 +472,13 @@ test('encryption tab: switching away and back keeps its data (no new load, no em
   expect(root.querySelector('#settings-panel-encryption code')!.textContent).toBe('AAAA1111');
 });
 
-test('encryption tab: approving a pending device asks with its pairing code', async () => {
+test('encryption tab: approving a pending device asks with its pairing code, and only for a device the user is adding now', async () => {
   const { root, settle, pgp } = await encryptionTab({ ...lockedVault, unlocked: true });
   const questions: string[] = [];
   configure({ confirm: (q: string) => { questions.push(q); return true; } });
   button(root, m.pgp_approveDevice()).click();
   await settle();
-  expect(questions[0]).toContain('123 456');
+  expect(questions[0]).toBe(m.pgp_confirmApprove({ sas: '123 456' }));
   expect(pgp.calls.at(-1)).toEqual(['approve', ['c2']]);
   expect(button(root, m.pgp_approveDevice())).toBeUndefined();
 });
@@ -654,7 +654,10 @@ test('encryption tab: a key found in mail for an address with a trusted key is a
   button(root, m.pgp_reviewKey()).click();
   await settle();
   const dialog = root.querySelector<HTMLDialogElement>('#pgp-accept-dialog')!;
-  expect(dialog.textContent).toContain(m.pgp_acceptChangeHint({ email: 'Bob@example.com' }));
+  // what is known: a mail that claims the address carried the key, its fingerprint to compare first
+  expect(dialog.textContent).toContain(m.pgp_acceptHint({ email: 'Bob@example.com' }));
+  expect(dialog.textContent).toContain(m.pgp_acceptFoundChangeHint({ email: 'Bob@example.com' }));
+  expect(dialog.querySelector('.key-fingerprint')!.textContent).toBe('BBBB');
   button(dialog, m.pgp_acceptNewKey()).click();
   await settle();
   expect(requests.calls.find((c) => c.path === '/api/pgp/key/accept')!.body).toEqual({ fingerprint: 'BBBB', replace: true });

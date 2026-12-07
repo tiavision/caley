@@ -129,7 +129,7 @@
               <div class="compose-keys" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm">
                 <template data-sn-for="k in waiting" data-sn-key="k.fingerprint">
                   <div data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
-                    <p data-sn-text="k.change ? m.pgp_composeKeyChanged({ email: k.email }) : m.pgp_composeKeyWaiting({ email: k.email })"></p>
+                    <p data-sn-text="k.change ? m.pgp_composeKeyChangeFound({ email: k.email }) : m.pgp_composeKeyWaiting({ email: k.email })"></p>
                     <pgp-key-facts data-sn-with="{ fingerprint: k.fingerprint, userIds: k.userIds }"></pgp-key-facts>
                     <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-self="start" data-tm-icon="shield-check"
                             data-sn-post="/pgp/key/accept" data-sn-body="{ fingerprint: k.fingerprint, replace: k.change }"

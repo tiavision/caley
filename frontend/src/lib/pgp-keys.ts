@@ -4,6 +4,8 @@
 // after seeing its full fingerprint and user IDs; and only for the address it was stored for.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { PublicKeyBody, StoredPublicKey } from './pgp/public-keys.ts';
+import type { Message } from './MailTypes.ts';
+import { folderKind } from './mailUtils.ts';
 
 /** What a key says of itself: its fingerprint and user IDs (`Name <addr>`), and the addresses among them. */
 export interface KeyFacts { fingerprint: string; userIds: string[]; emails: string[] }
@@ -26,6 +28,18 @@ export function attachedKey(body: PublicKeyBody, facts: KeyFacts, sender: string
   const claimsAddress = !!address && facts.emails.includes(address);
   const changes = facts.emails.filter((email) => keyChanges({ fingerprint: facts.fingerprint, email }, all));
   return { body: { ...body, email: claimsAddress ? address : '' }, facts, sender: address, claimsAddress, changes };
+}
+
+/**
+ * Whether the Autocrypt key of an opened message is kept (stored waiting to be accepted) for its sender's address: not
+ * from a mail the account's own mail server says failed its sender's check (`sender.auth` `fail`), nor from one in a
+ * Junk or Trash mailbox (the message's own, also in a virtual folder): anyone can write a From, and such mail is the
+ * forged kind. A key attached to the mail is still imported when the user chooses to.
+ */
+export function harvestsAutocrypt(msg: Pick<Message, 'mailbox' | 'from_address' | 'sender'>): boolean {
+  if (!msg.from_address || msg.sender?.auth?.result === 'fail') return false;
+  const kind = folderKind(msg.mailbox);
+  return kind !== 'junk' && kind !== 'trash';
 }
 
 /** A key found in mail that waits to be accepted; `change`: another key is trusted for its address. */

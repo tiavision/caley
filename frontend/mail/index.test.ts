@@ -906,6 +906,26 @@ test('compose shows a recipient\'s key found in mail with its full fingerprint a
   expect(dialog.querySelector('.compose-keys')).toBeNull();
 });
 
+test('compose shows a key change found in mail as what is known: a mail claiming the address carried it, its full fingerprint to compare', async () => {
+  composeKeysResult = {
+    keys: [{ fingerprint: '1111222233334444555566667777888899990000', emails: ['s1@x'], is_own: false }], vault: [], unlocked: [],
+    pending: [{ fingerprint: 'ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234', email: 's1@x', userIds: ['Sender 1 <s1@x>'], change: true }],
+  };
+  const { root, settle, requests } = await show({ 'POST /api/pgp/key/accept': (call) => ({ ...(call.body as object), trust: 'trusted' }) });
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const box = root.querySelector('#email-compose .compose-keys')!;
+  expect(box.textContent).toContain(m.pgp_composeKeyChangeFound({ email: 's1@x' }));
+  expect(box.textContent).not.toContain(m.pgp_composeKeyWaiting({ email: 's1@x' }));
+  expect(box.querySelector('.key-fingerprint')!.textContent).toBe('ABCD 1234 ABCD 1234 ABCD 1234 ABCD 1234 ABCD 1234');
+  expect(requests.calls.some((c) => c.path === '/api/pgp/key/accept')).toBe(false);
+  [...box.querySelectorAll('button')].find((b) => b.textContent === m.pgp_acceptNewKey())!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.path === '/api/pgp/key/accept')!.body).toEqual({ fingerprint: 'ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234', replace: true });
+});
+
 test('leaving the page is refused while the open draft has been edited, with a note; untouched or discarded, it goes', async () => {
   const { root, settle, advance } = await show();
   rows(root)[2].click();
