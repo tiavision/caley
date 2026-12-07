@@ -281,6 +281,11 @@ pub async fn delete_account(pool: &SqlitePool, account: MailAccountId<'_>) -> Re
         .bind(account_id)
         .execute(&mut *tx)
         .await?;
+    // no foreign key to cascade through (as in `db::delete_user`)
+    sqlx::query("DELETE FROM email_imported_events WHERE email_account_id = ?")
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM imap_accounts WHERE account_id = ?")
         .bind(account_id)
         .execute(&mut *tx)

@@ -670,13 +670,9 @@ pub async fn delete_account(
         Ok(account) => account,
         Err(response) => return response,
     };
-    // Delete all .eml files for this account
-    let _ = tokio::fs::remove_dir_all(crate::email_sync::account_dir(
-        &state.data_dir,
-        account.id(),
-    ))
-    .await;
-
+    // The tasks stop and the rows go before the files: a sync batch still running then finds the account gone
+    // and removes what it wrote (`EmailSyncManager::store_bodies`), where removing the files first would leave
+    // that batch's files on disk for good.
     state.email_sync_manager.stop_idle_for(&q.account_id);
     state.email_sync_manager.stop_task_for(&q.account_id);
 
@@ -684,6 +680,12 @@ pub async fn delete_account(
         eprintln!("[email] delete_account error: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
     }
+
+    let _ = tokio::fs::remove_dir_all(crate::email_sync::account_dir(
+        &state.data_dir,
+        account.id(),
+    ))
+    .await;
 
     state
         .sse_broadcaster
@@ -1286,4 +1288,80 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(send::routes())
         .merge(sender::routes())
         .merge(locate::routes())
+}
+
+#[cfg(test)]
+mod delete_account_tests {
+    use super::*;
+    use crate::jmap::api_tests::{USER, app_state, user};
+
+    /// The account's rows go, its imported events' links among them, then its files; another account keeps its own.
+    #[tokio::test]
+    async fn deleting_an_account_removes_its_rows_and_files() {
+        let state = app_state().await;
+        for id in ["leaving", "staying"] {
+            email_db::upsert_account(
+                &state.db,
+                USER,
+                id,
+                id,
+                "127.0.0.1",
+                1,
+                "me",
+                "pw",
+                false,
+                None,
+                None,
+                &email_db::AccountProtocol {
+                    protocol: "imap",
+                    jmap_url: None,
+                    auth: "password",
+                    oauth_client_id: None,
+                    oauth_client_secret: None,
+                },
+                &state.encryption_key,
+            )
+            .await
+            .unwrap();
+            let path = crate::email_sync::eml_path(
+                &state.data_dir,
+                email_db::MailAccountId::internal(id),
+                "INBOX",
+                1,
+            );
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO email_imported_events
+             (email_account_id, email_mailbox, email_uid, cal_account_id, calendar_href, event_uid)
+             VALUES ('leaving', 'INBOX', 1, 'x', '/cal/', 'e1'), ('staying', 'INBOX', 1, 'x', '/cal/', 'e1')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        let response = delete_account(
+            State(state.clone()),
+            user(),
+            Query(AccountIdQuery {
+                account_id: "leaving".into(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let links: Vec<String> =
+            sqlx::query_scalar("SELECT email_account_id FROM email_imported_events")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(links, ["staying"]);
+        let dir = |id| {
+            crate::email_sync::account_dir(&state.data_dir, email_db::MailAccountId::internal(id))
+        };
+        assert!(!dir("leaving").exists());
+        assert!(dir("staying").exists());
+    }
 }
