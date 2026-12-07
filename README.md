@@ -94,11 +94,11 @@ Messages have styled HTML bodies. Unread/read state, flags, delete, and move all
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks-board.png"><img src="docs/screenshots/caley-tasks-board.png" alt="Caley demo task board with To do, Doing, Done and Cancelled columns in light theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail.png"><img src="docs/screenshots/caley-mail.png" alt="Caley demo mail inbox and message view in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail.png"><img src="docs/screenshots/caley-mail.png" alt="Caley demo mail inbox with an invoice open and the task made from it in light theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-compose.png"><img src="docs/screenshots/caley-compose.png" alt="Caley demo email compose dialog in light theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts.png"><img src="docs/screenshots/caley-contacts.png" alt="Caley demo contacts in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts.png"><img src="docs/screenshots/caley-contacts.png" alt="Caley demo contacts list in light theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search.png"><img src="docs/screenshots/caley-search.png" alt="Caley demo calendar search results in light theme" width="49%"></a>
@@ -112,11 +112,11 @@ Messages have styled HTML bodies. Unread/read state, flags, delete, and move all
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-tasks-board-dark.png"><img src="docs/screenshots/caley-tasks-board-dark.png" alt="Caley demo task board with To do, Doing, Done and Cancelled columns in dark theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail-dark.png"><img src="docs/screenshots/caley-mail-dark.png" alt="Caley demo mail inbox and message view in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-mail-dark.png"><img src="docs/screenshots/caley-mail-dark.png" alt="Caley demo mail inbox with an invoice open and the task made from it in dark theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-compose-dark.png"><img src="docs/screenshots/caley-compose-dark.png" alt="Caley demo email compose dialog in dark theme" width="49%"></a>
-  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts-dark.png"><img src="docs/screenshots/caley-contacts-dark.png" alt="Caley demo contacts in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-contacts-dark.png"><img src="docs/screenshots/caley-contacts-dark.png" alt="Caley demo contacts list in dark theme" width="49%"></a>
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search-dark.png"><img src="docs/screenshots/caley-search-dark.png" alt="Caley demo calendar search results in dark theme" width="49%"></a>
