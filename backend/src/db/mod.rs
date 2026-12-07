@@ -155,10 +155,21 @@ pub async fn clear_user_cache(pool: &SqlitePool, user_id: &str) -> anyhow::Resul
 }
 
 pub async fn delete_user(pool: &SqlitePool, user_id: &str) -> anyhow::Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // the one table of a user's data without a foreign key to cascade through
+    sqlx::query(
+        "DELETE FROM email_imported_events
+         WHERE email_account_id IN (SELECT account_id FROM imap_accounts WHERE user_id = ?1)
+            OR cal_account_id IN (SELECT account_id FROM caldav_accounts WHERE user_id = ?1)",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     // ON DELETE CASCADE propagates to all child tables.
     sqlx::query("DELETE FROM user_settings WHERE user_id = ?")
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }

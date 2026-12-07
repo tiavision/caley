@@ -749,6 +749,23 @@ impl EmailSyncManager {
             });
         }
 
+        // A sync still running when its user deleted their account (local_auth.rs) would leave these files on disk
+        // for good: that deletion removes the files after the rows, so a batch that finds the account gone after
+        // writing removes them itself.
+        let exists = sqlx::query("SELECT 1 FROM imap_accounts WHERE account_id = ?")
+            .bind(account_id)
+            .fetch_optional(&self.db)
+            .await?
+            .is_some();
+        if !exists {
+            let _ = tokio::fs::remove_dir_all(account_dir(
+                &self.data_dir,
+                MailAccountId::internal(account_id),
+            ))
+            .await;
+            anyhow::bail!("account {account_id} was deleted");
+        }
+
         // Commit all DB writes for the chunk in a single transaction (one fsync
         // instead of dozens), then yield so concurrent calendar syncs can write.
         let mut tx = self.db.begin().await?;
