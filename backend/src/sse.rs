@@ -12,7 +12,9 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use crate::db;
 use crate::oidc::{AppState, CurrentUser};
 
-const CHANNEL_CAPACITY: usize = 64;
+const CHANNEL_CAPACITY: usize = 256;
+/// how often an idle stream sends its `heartbeat` event (the pages' `<sn-sync heartbeat>`)
+const HEARTBEAT_SECS: u64 = 30;
 
 #[derive(Clone, Debug)]
 pub enum SseMessage {
@@ -153,7 +155,26 @@ impl SseBroadcaster {
     }
 }
 
-/// The live updates of the signed-in user (server-sent events; a `heartbeat` comment every 30 s).
+/// The user's messages until the receiver lags: a page that read too slowly (a frozen background tab, a
+/// burst bigger than the channel) has lost messages, so its stream ends instead of skipping them. The
+/// browser reconnects, and sinter reloads every resource the stream feeds.
+pub(crate) fn until_lagged(
+    rx: broadcast::Receiver<SseMessage>,
+) -> impl tokio_stream::Stream<
+    Item = Result<SseMessage, tokio_stream::wrappers::errors::BroadcastStreamRecvError>,
+> {
+    BroadcastStream::new(rx).take_while(|msg| match msg {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!(
+                "[sse] a client fell behind ({e}): ending its stream, it reconnects and reloads"
+            );
+            false
+        }
+    })
+}
+
+/// The live updates of the signed-in user (server-sent events; a `heartbeat` event after 30 s without one).
 /// Starts the user's CalDAV and email sync tasks.
 #[utoipa::path(
     get,
@@ -177,7 +198,8 @@ devices, e.g. a pending device approved). With JSON data: \
 `email_removed` `{account_id, uid: number, mailbox}`, \
 `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, \
 `mailboxes_changed` `{account_id}`, \
-`sync_started` and `sync_completed` `{account_id, mailbox}`."
+`sync_started` and `sync_completed` `{account_id, mailbox}`, \
+`heartbeat` (data `1`) after 30 s without another event."
     ))
 )]
 pub async fn events_stream(
@@ -195,7 +217,7 @@ pub async fn events_stream(
             .ensure_tasks_for_user(&user.user_id)
             .await;
     }
-    let stream = BroadcastStream::new(rx).filter_map(|msg| {
+    let stream = until_lagged(rx).filter_map(|msg| {
         let event: Option<Event> = match msg {
             Ok(SseMessage::EventsRefetch) => {
                 Some(Event::default().event("events_refetch").data("1"))
@@ -303,15 +325,18 @@ pub async fn events_stream(
             Ok(SseMessage::VaultChanged) => {
                 Some(Event::default().event("vault_changed").data("1"))
             }
+            // (until_lagged ends the stream at the first error)
             Err(_) => None,
         };
         event.map(Ok::<_, std::convert::Infallible>)
     });
 
+    // after 30 s without an event, a `heartbeat` event: unlike an SSE comment the page sees it, and sinter's
+    // `<sn-sync heartbeat="30s">` gives up a stream that sends nothing for twice that (a connection that died silently)
     Sse::new(stream).keep_alive(
         KeepAlive::new()
-            .interval(Duration::from_secs(30))
-            .text("heartbeat"),
+            .interval(Duration::from_secs(HEARTBEAT_SECS))
+            .event(Event::default().event("heartbeat").data("1")),
     )
 }
 
@@ -400,4 +425,35 @@ pub fn routes() -> OpenApiRouter<AppState> {
 /// This module's public routes, relative to `/api` (api.rs).
 pub fn public_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(push_webhook))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_lagging_stream_ends() {
+        let b = SseBroadcaster::new();
+        let rx = b.subscribe("u");
+        for _ in 0..CHANNEL_CAPACITY + 1 {
+            b.send("u", SseMessage::EventsRefetch);
+        }
+        // the sender lives on, so only the lag can end the stream
+        let got: Vec<_> = tokio::time::timeout(Duration::from_secs(5), until_lagged(rx).collect())
+            .await
+            .expect("the stream ends");
+        assert!(got.is_empty(), "nothing after the lag: {got:?}");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_keeps_up_delivers_everything() {
+        let b = SseBroadcaster::new();
+        let rx = b.subscribe("u");
+        for _ in 0..CHANNEL_CAPACITY {
+            b.send("u", SseMessage::EventsRefetch);
+        }
+        let got: Vec<_> = until_lagged(rx).take(CHANNEL_CAPACITY).collect().await;
+        assert_eq!(got.len(), CHANNEL_CAPACITY);
+        assert!(got.iter().all(Result::is_ok));
+    }
 }

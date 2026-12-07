@@ -17,7 +17,7 @@
   <sn-resource name="contacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" order="fn_name" cache></sn-resource>
   <sn-resource name="addressbooks" src="/contacts" select="addressbooks" key="account_id,href" cache></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
-  <sn-sync src="/events/stream">
+  <sn-sync src="/events/stream" heartbeat="30s">
     <!-- An update without the contact (it could not be read back) reloads the list. -->
     <sn-event name="contact_updated" resource="contacts" op="upsert" value="$event.contact" when="$event.contact" type="ContactUpdatedEvent"></sn-event>
     <sn-event name="contact_updated" resource="contacts" op="refresh" when="!$event.contact" type="ContactUpdatedEvent"></sn-event>

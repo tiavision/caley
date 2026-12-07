@@ -9,7 +9,7 @@
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
-  <sn-sync src="/events/stream">
+  <sn-sync src="/events/stream" heartbeat="30s">
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="caldavAccounts" op="refresh"></sn-event>
   </sn-sync>

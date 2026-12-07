@@ -152,7 +152,7 @@
       <sn-resource name="seenAddrs" src="/email/suggest-addrs?q={search.addrQ}" when="search.addrQ.trim()"></sn-resource>
 
       <!-- The page's server events (shares the rail's connection). -->
-      <sn-sync src="/events/stream">
+      <sn-sync src="/events/stream" heartbeat="30s">
         <sn-event name="emails_refetch" resource="messages" op="refresh" type="MailboxEvent"
                   when="!cur.folder_id && $event.account_id === cur.account_id && $event.mailbox === cur.mailbox"></sn-event>
         <sn-event name="emails_refetch" resource="unread" op="refresh"></sn-event>

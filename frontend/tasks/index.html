@@ -22,7 +22,7 @@
     <!-- the tasks shown: a smart list, or a task list (its done ones too on its board and with "Show completed") -->
     <sn-resource name="tasks"
                  src="/tasks?list={realListOf($url.list)}&smart={smartOf($url.list)}&completed={withCompleted($url.list, taskView($url.view, views, shownList($url.list)), showDone)}&tz={userTz()}"></sn-resource>
-    <sn-sync src="/events/stream">
+    <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="task_updated" resource="tasks" op="refresh"></sn-event>
       <sn-event name="task_updated" resource="openTasks" op="refresh"></sn-event>
       <sn-event name="task_removed" resource="tasks" op="refresh"></sn-event>
