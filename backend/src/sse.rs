@@ -13,6 +13,8 @@ use crate::db;
 use crate::oidc::{AppState, CurrentUser};
 
 const CHANNEL_CAPACITY: usize = 256;
+/// how often an idle stream sends its `heartbeat` event (the pages' `<sn-sync heartbeat>`)
+const HEARTBEAT_SECS: u64 = 30;
 
 #[derive(Clone, Debug)]
 pub enum SseMessage {
@@ -172,7 +174,7 @@ pub(crate) fn until_lagged(
     })
 }
 
-/// The live updates of the signed-in user (server-sent events; a `heartbeat` comment every 30 s).
+/// The live updates of the signed-in user (server-sent events; a `heartbeat` event after 30 s without one).
 /// Starts the user's CalDAV and email sync tasks.
 #[utoipa::path(
     get,
@@ -196,7 +198,8 @@ devices, e.g. a pending device approved). With JSON data: \
 `email_removed` `{account_id, uid: number, mailbox}`, \
 `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, \
 `mailboxes_changed` `{account_id}`, \
-`sync_started` and `sync_completed` `{account_id, mailbox}`."
+`sync_started` and `sync_completed` `{account_id, mailbox}`, \
+`heartbeat` (data `1`) after 30 s without another event."
     ))
 )]
 pub async fn events_stream(
@@ -328,10 +331,12 @@ pub async fn events_stream(
         event.map(Ok::<_, std::convert::Infallible>)
     });
 
+    // after 30 s without an event, a `heartbeat` event: unlike an SSE comment the page sees it, and sinter's
+    // `<sn-sync heartbeat="30s">` gives up a stream that sends nothing for twice that (a connection that died silently)
     Sse::new(stream).keep_alive(
         KeepAlive::new()
-            .interval(Duration::from_secs(30))
-            .text("heartbeat"),
+            .interval(Duration::from_secs(HEARTBEAT_SECS))
+            .event(Event::default().event("heartbeat").data("1")),
     )
 }
 
