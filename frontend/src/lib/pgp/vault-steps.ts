@@ -92,11 +92,15 @@ async function cacheOwnPublicKeys(keys: StoredPublicKey[]) {
   ownPublic = new Map();
   storedIdentities = new Map();
   for (const record of keys.filter((k) => k.is_own)) {
-    ownPublic.set(record.fingerprint, record);
     try {
-      storedIdentities.set(record.fingerprint, getKeyIdentities(await parsePublicKey(record.armored)).map((i) => i.userID));
+      // a copy whose armor is another key than its fingerprint (any request in the session can store one) is not
+      // offered for download as the user's own public key, nor are its User IDs shown
+      const key = await parsePublicKey(record.armored);
+      if (getFingerprint(key) !== record.fingerprint) continue;
+      ownPublic.set(record.fingerprint, record);
+      storedIdentities.set(record.fingerprint, getKeyIdentities(key).map((i) => i.userID));
     } catch {
-      // A malformed public copy must not prevent the private vault from loading.
+      // A malformed public copy (or openpgp that could not be loaded) must not prevent the private vault from loading.
     }
   }
 }

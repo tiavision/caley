@@ -24,7 +24,9 @@ import {
 } from '../lib/pgp/public-keys.ts';
 import { attachedKey, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
 import { knownKeys, settle, type Results } from '../lib/pgp/steps.ts';
-import { decryptPrivateKeys, eraseBytes, localActiveDevice, readVault, rememberLocalDevice, unwrapVaultKey, validateVault } from '../lib/pgp/vault.ts';
+import {
+  decryptPrivateKeys, eraseBytes, localActiveDevice, readVault, rememberLocalDevice, unwrapVaultKey, validateVault, vouchedOwnFingerprints, type VaultData,
+} from '../lib/pgp/vault.ts';
 import { unlock as webauthnUnlock } from '../lib/pgp/webauthn.ts';
 import { buildProtectedMime, parseEnvelopeAddresses } from '../lib/pgp/compose.ts';
 import type * as openpgp from 'openpgp';
@@ -502,12 +504,16 @@ export function popout(msg: MessageRef | null): void {
  */
 export async function composeKeys(): Promise<ComposeKeys> {
   const [records, vault] = await Promise.all([listPublicKeys().catch(() => []), readVault().catch(() => null)]);
+  const own = ownKeyFilter(records, vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
   const keys = [];
   const pending: PendingKey[] = [];
   for (const record of records) {
     try {
       const key = await parsePublicKey(record.armored);
-      if (record.trust === 'trusted') {
+      // a record whose armor is another key than its fingerprint says is no key; an own record the vault does not
+      // vouch for counts for nothing (see ownKeyFilter)
+      if (keyFacts(key).fingerprint !== record.fingerprint.toUpperCase()) continue;
+      if (record.trust === 'trusted' && (!record.is_own || own(record))) {
         const emails = record.is_own ? keyFacts(key).emails : [record.email.trim().toLowerCase()].filter(Boolean);
         keys.push({ fingerprint: record.fingerprint, emails, is_own: record.is_own });
       } else if (!record.is_own && record.email) {
@@ -525,6 +531,24 @@ export async function composeKeys(): Promise<ComposeKeys> {
     vault: vault && localActiveDevice(vault) ? vault.keys.map((r) => r.fingerprint.toUpperCase()) : [],
     unlocked: unlockedEmails,
   };
+}
+
+const unlockedFingerprints = () => getKeys().map((k) => k.getFingerprint().toUpperCase());
+
+/**
+ * Which stored keys marked `is_own` are the user's own, for encrypting to them: `is_own` is what a POST /pgp/key in
+ * the session said, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a passkey), and the
+ * keys of the last manifest this browser validated or wrote (`vouched`, vouchedOwnFingerprints: kept in this
+ * browser), of those the server's vault still holds. Without either (this browser never unlocked the vault since the
+ * checkpoints kept its keys, or it is no device of the vault) the own records the server's vault holds count, as
+ * before (`vault` null: every own record).
+ */
+export function ownKeyFilter(records: StoredPublicKey[], vault: Pick<VaultData, 'keys'> | null, unlocked: string[], vouched: string[] | null): (r: StoredPublicKey) => boolean {
+  const inVault = vault ? new Set(vault.keys.map((k) => k.fingerprint.toUpperCase())) : null;
+  const own = unlocked.length || vouched
+    ? new Set([...unlocked, ...(vouched ?? []).filter((fp) => !inVault || inVault.has(fp))].map((fp) => fp.toUpperCase()))
+    : inVault ?? new Set(records.filter((r) => r.is_own).map((r) => r.fingerprint.toUpperCase()));
+  return (r) => r.is_own && own.has(r.fingerprint.toUpperCase());
 }
 
 /**
@@ -578,13 +602,15 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
     if (to.length + cc.length + bcc.length === 0) throw new Error(m.pgp_composeNoRecipients());
     const keys = await composeKeys();
     if (!canEncrypt(draft, identities, keys)) throw new Error(m.pgp_composeMissingKeys({ emails: missingKeys(draft, identities, keys).join(', ') }));
-    const records = await listPublicKeys();
+    const [records, vault] = await Promise.all([listPublicKeys(), readVault().catch(() => null)]);
+    const own = ownKeyFilter(records, vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
     const parsed = new Map<string, openpgp.PublicKey>();
     for (const r of trustedKeys(records)) {
-      const key = await parsePublicKey(r.armored).catch(() => null);
-      if (key) parsed.set(r.fingerprint, key);
+      const key = await parsePublicKey(r.armored).catch((e) => { if (e instanceof SinterError) throw e; return null; });
+      // a record whose armor is another key than its fingerprint says is no key at all
+      if (key && key.getFingerprint().toUpperCase() === r.fingerprint.toUpperCase()) parsed.set(r.fingerprint, key);
     }
-    const ownMatches = (r: StoredPublicKey) => { const key = parsed.get(r.fingerprint); return !!key && keyHasEmail(key, identity.email); };
+    const ownMatches = (r: StoredPublicKey) => { const key = parsed.get(r.fingerprint); return own(r) && !!key && keyHasEmail(key, identity.email); };
     encryptionKeys = encryptionRecords(records, [...to, ...cc, ...bcc], ownMatches).flatMap((r) => parsed.get(r.fingerprint) ?? []);
   }
 

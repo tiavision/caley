@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as openpgp from 'openpgp';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
-import { composeKeys, send } from './mail.ts';
+import { composeKeys, ownKeyFilter, send } from './mail.ts';
+import { lock, openVault } from '../lib/pgp/session.ts';
 import { canEncrypt, composeDraft, waitingKeys, type ComposeDraft, type Identity } from '../lib/mail.ts';
 import type { StoredPublicKey } from '../lib/pgp/public-keys.ts';
 
@@ -18,11 +19,21 @@ const record = (key: openpgp.PublicKey, email: string, extra: Partial<StoredPubl
 const identities: Identity[] = [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@example.com', is_default: true, sort_order: 0 } as Identity];
 
 let stored: StoredPublicKey[] = [];
+let vault: object | null = null;   // GET /api/pgp/vault (null: none, 204)
+let storage = new Map<string, string>();
 beforeEach(() => {
   stored = [];
-  vi.stubGlobal('fetch', async (url: string) => (url === '/api/pgp/keys' ? Response.json(stored) : new Response('', { status: 404 })));
+  vault = null;
+  storage = new Map();
+  vi.stubGlobal('fetch', async (url: string) => (
+    url === '/api/pgp/keys' ? Response.json(stored)
+      : url === '/api/pgp/vault' ? (vault ? Response.json(vault) : new Response(null, { status: 204 }))
+        : new Response('', { status: 404 })));
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k),
+  });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { lock(); vi.unstubAllGlobals(); });
 
 function draft(to: string): ComposeDraft {
   return { ...composeDraft('new', null, identities), to, subject: 'Hi', body: 'Secret', encrypt: true };
@@ -83,4 +94,76 @@ test('a key found in mail that differs from the trusted one is a key change: the
   const d = draft('bob@example.com');
   expect(waitingKeys(d, ck).map((k) => k.change)).toEqual([true]);
   expect(await sentTo(d)).toEqual([await encryptionKeyId(bob.publicKey), await encryptionKeyId(me.publicKey)].sort());
+});
+
+// ── The user's own keys: only what the vault vouches for ─────────────────────────────────────────────────────────
+
+/** The server's vault: its key records (only their fingerprints matter here) and this browser's approved device c1. */
+function serverVault(...fingerprints: string[]) {
+  return {
+    revision: 3, manifest: { iv: '', ciphertext: '' }, keys: fingerprints.map((fingerprint) => ({ fingerprint, iv: '', ciphertext: '' })),
+    devices: [{ cred_id: 'c1', status: 'active', wrap: { cred_id: 'c1' } }],
+  };
+}
+/** What this browser kept of the last manifest it validated: device c1, the manifest's key fingerprints. */
+function checkpoint(...fingerprints: string[]) {
+  storage.set('caley-pgp-local-device-credential-ids', JSON.stringify(['c1']));
+  storage.set('caley-pgp-vault-checkpoints-v2', JSON.stringify({ 'vault|c1': { epoch: 3, commitment: 'x', keys: fingerprints } }));
+}
+const fp = (key: openpgp.PublicKey) => key.getFingerprint().toUpperCase();
+
+/** Me (in the vault), Bob, and a key any request in the session could store: own, with a user ID of my address. */
+async function withPlantedOwnKey() {
+  const me = await keys('me@example.com');
+  const bob = await keys('bob@example.com');
+  const planted = await keys('me@example.com');
+  stored = [
+    record(me.publicKey, 'me@example.com', { is_own: true }),
+    record(bob.publicKey, 'bob@example.com'),
+    record(planted.publicKey, 'me@example.com', { is_own: true }),
+  ];
+  return { me, bob, planted };
+}
+
+test('unlocked: a stored own key that the vault does not hold is not encrypted to; the vault\'s key and the recipient\'s are', async () => {
+  const { me, bob, planted } = await withPlantedOwnKey();
+  vault = serverVault(fp(me.publicKey));
+  openVault({} as CryptoKey, new Map([[fp(me.publicKey), me.privateKey]]));
+  expect((await composeKeys()).keys.map((k) => k.fingerprint)).not.toContain(fp(planted.publicKey));
+  expect(await sentTo(draft('bob@example.com'))).toEqual([await encryptionKeyId(bob.publicKey), await encryptionKeyId(me.publicKey)].sort());
+});
+
+test('locked: the own keys are the ones of the manifest this browser last validated, even when the server\'s vault lists another', async () => {
+  const { me, bob, planted } = await withPlantedOwnKey();
+  checkpoint(fp(me.publicKey));
+  vault = serverVault(fp(me.publicKey), fp(planted.publicKey));   // a key record any session request can add
+  const ck = await composeKeys();
+  expect(ck.keys.filter((k) => k.is_own).map((k) => k.fingerprint)).toEqual([fp(me.publicKey)]);
+  expect(canEncrypt(draft('bob@example.com'), identities, ck)).toBe(true);
+  expect(await sentTo(draft('bob@example.com'))).toEqual([await encryptionKeyId(bob.publicKey), await encryptionKeyId(me.publicKey)].sort());
+});
+
+test('an own record whose armor is another key than its fingerprint says is not encrypted to', async () => {
+  const me = await keys('me@example.com');
+  const bob = await keys('bob@example.com');
+  const planted = await keys('me@example.com');
+  stored = [{ ...record(me.publicKey, 'me@example.com', { is_own: true }), armored: planted.publicKey.armor() }, record(bob.publicKey, 'bob@example.com')];
+  checkpoint(fp(me.publicKey));
+  vault = serverVault(fp(me.publicKey));
+  expect((await composeKeys()).keys.map((k) => k.fingerprint)).toEqual([fp(bob.publicKey)]);
+  await expect(sentTo(draft('bob@example.com'))).rejects.toThrow(m.pgp_composeMissingKeys({ emails: 'me@example.com' }));
+});
+
+test('ownKeyFilter: with nothing kept in this browser, the own records the server\'s vault holds count, as before', () => {
+  const own = (fingerprint: string) => ({ fingerprint, email: '', armored: '', is_own: true, source: 'imported', trust: 'trusted' });
+  const records = [own('AA'), own('BB'), { ...own('CC'), is_own: false }];
+  const vaultOf = (...fps: string[]) => ({ keys: fps.map((fingerprint) => ({ fingerprint, iv: '', ciphertext: '' })) });
+  const pick = (f: (r: StoredPublicKey) => boolean) => records.filter(f).map((r) => r.fingerprint);
+  expect(pick(ownKeyFilter(records, vaultOf('AA'), [], null))).toEqual(['AA']);
+  expect(pick(ownKeyFilter(records, null, [], null))).toEqual(['AA', 'BB']);
+  // kept in this browser: those of them the server's vault still holds, and the unlocked keys
+  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), [], ['BB']))).toEqual(['BB']);
+  expect(pick(ownKeyFilter(records, vaultOf('BB'), [], ['AA']))).toEqual([]);
+  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), ['AA'], null))).toEqual(['AA']);
+  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), [], []))).toEqual([]);
 });

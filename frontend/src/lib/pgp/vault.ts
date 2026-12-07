@@ -76,6 +76,8 @@ export interface VaultManifest {
 interface VaultCheckpoint {
   epoch: number;
   commitment: string;
+  /** the fingerprints of the private keys of that manifest (uppercase): the keys this browser saw the vault hold */
+  keys?: string[];
 }
 
 const LOCAL_DEVICE_IDS_KEY = 'caley-pgp-local-device-credential-ids';
@@ -311,11 +313,31 @@ export async function rememberVaultCheckpoint(
     checkpoints[checkpointStorageKey(manifest.vault_id, credentialId)] = {
       epoch: manifest.epoch,
       commitment: await manifestCommitment(encryptedManifest),
+      keys: manifest.keys.map(k => k.fingerprint.toUpperCase()),
     };
     localStorage.setItem(CHECKPOINTS_KEY, JSON.stringify(checkpoints));
   } catch {
     // Checkpoints improve rollback detection but local storage is not always available.
   }
+}
+
+/**
+ * The fingerprints of the user's own keys as this browser last saw them in a manifest it validated or wrote itself
+ * (with a passkey: the server cannot author one), kept with the local checkpoint; `vault` the server's copy, whose
+ * local active device's checkpoint is read first, else this browser's devices in the order they were last used.
+ * null when no checkpoint here lists them (the vault never unlocked in this browser since checkpoints kept them).
+ * The server's own records (`is_own`) and the vault's key records are not this: any request in the session writes them.
+ */
+export function vouchedOwnFingerprints(vault: VaultData | null): string[] | null {
+  const checkpoints = readCheckpoints();
+  const preferred = vault ? localActiveDevices(vault).map(device => device.cred_id) : [];
+  for (const credentialId of [...preferred, ...readLocalDeviceIds()]) {
+    const found = Object.entries(checkpoints)
+      .filter(([id, checkpoint]) => id.slice(id.indexOf('|') + 1) === credentialId && Array.isArray(checkpoint?.keys))
+      .sort(([, a], [, b]) => b.epoch - a.epoch)[0];
+    if (found) return found[1].keys!.filter((fp): fp is string => typeof fp === 'string');
+  }
+  return null;
 }
 
 export async function validateVault(
