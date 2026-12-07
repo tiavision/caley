@@ -576,35 +576,68 @@ pub async fn subscribe(
         )
             .into_response();
     }
-    // An endpoint of another user's moves to this one only with the same keys (the same device's subscription,
-    // signed in to another account): knowing the endpoint alone takes nothing over.
-    let result = sqlx::query(
-        "INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, timezone, created_at) VALUES(?, ?, ?, ?, ?, ?)
-         ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
-           timezone = excluded.timezone
-         WHERE notification_subscriptions.user_id = excluded.user_id
-            OR (notification_subscriptions.p256dh = excluded.p256dh AND notification_subscriptions.auth = excluded.auth)",
-    )
-    .bind(&body.endpoint)
-    .bind(&user.user_id)
-    .bind(&body.p256dh)
-    .bind(&body.auth)
-    .bind(&body.timezone)
-    .bind(chrono::Utc::now().timestamp())
-    .execute(&state.db)
-    .await;
-    match result {
-        Ok(r) if r.rows_affected() == 0 => (
+    match store_subscription(&state.db, &user.user_id, &body).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
             StatusCode::CONFLICT,
             Json(ApiError::new("endpoint of another subscription")),
         )
             .into_response(),
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => {
             eprintln!("[notifications] subscribe: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
         }
     }
+}
+
+/// The most subscriptions a user keeps: every notification is sent to each.
+const MAX_SUBSCRIPTIONS: i64 = 20;
+
+/// Stores a subscription for `user_id`; false when the endpoint is another user's with other keys. `created_at` is
+/// when the device last registered (the app sends its subscription again once per run), and past
+/// `MAX_SUBSCRIPTIONS` the user's least recently registered ones go: an endpoint a device no longer uses (a new
+/// distributor, a push service that is gone) stays until a push to it is refused, so refusing a new one instead
+/// could keep a user's phone from registering at all.
+async fn store_subscription(
+    db: &sqlx::SqlitePool,
+    user_id: &str,
+    body: &Subscription,
+) -> sqlx::Result<bool> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    // An endpoint of another user's moves to this one only with the same keys (the same device's subscription,
+    // signed in to another account): knowing the endpoint alone takes nothing over.
+    let stored = sqlx::query(
+        "INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, timezone, created_at) VALUES(?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+           timezone = excluded.timezone, created_at = excluded.created_at
+         WHERE notification_subscriptions.user_id = excluded.user_id
+            OR (notification_subscriptions.p256dh = excluded.p256dh AND notification_subscriptions.auth = excluded.auth)",
+    )
+    .bind(&body.endpoint)
+    .bind(user_id)
+    .bind(&body.p256dh)
+    .bind(&body.auth)
+    .bind(&body.timezone)
+    .bind(chrono::Utc::now().timestamp())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if !stored {
+        return Ok(false);
+    }
+    sqlx::query(
+        "DELETE FROM notification_subscriptions WHERE user_id = ?1 AND endpoint NOT IN (
+             SELECT endpoint FROM notification_subscriptions WHERE user_id = ?1
+             ORDER BY endpoint = ?2 DESC, created_at DESC, rowid DESC LIMIT ?3)",
+    )
+    .bind(user_id)
+    .bind(&body.endpoint)
+    .bind(MAX_SUBSCRIPTIONS)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Forgets a device's subscription (also when there was none).
@@ -923,5 +956,73 @@ mod tests {
             serde_json::from_slice(&b64(unsigned.split('.').nth(1).unwrap())).unwrap();
         assert_eq!(claims["aud"], "https://push.example");
         assert_eq!(claims["sub"], "https://caley.example");
+    }
+
+    /// A user keeps at most `MAX_SUBSCRIPTIONS`: a new one replaces the least recently registered, a device that
+    /// registers again is recent again, another user's are untouched, and a registration is never refused for it.
+    #[tokio::test]
+    async fn subscriptions_per_user_are_capped_by_recency() {
+        let dir = std::env::temp_dir().join(format!("caley-notify-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+            .await
+            .unwrap();
+        for user in ["u@example", "other@example"] {
+            crate::db::ensure_user(&db, user, None).await.unwrap();
+            for i in 1..=MAX_SUBSCRIPTIONS {
+                sqlx::query("INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, created_at) VALUES(?, ?, 'k', 'a', ?)")
+                    .bind(format!("https://push.example/{user}/{i}"))
+                    .bind(user)
+                    .bind(i)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+        }
+        let sub = |i: i64| Subscription {
+            endpoint: format!("https://push.example/u@example/{i}"),
+            p256dh: "k".into(),
+            auth: "a".into(),
+            timezone: None,
+        };
+        let endpoints = |user: &'static str| {
+            let db = db.clone();
+            async move {
+                let mut list: Vec<String> = sqlx::query_scalar(
+                    "SELECT endpoint FROM notification_subscriptions WHERE user_id = ?",
+                )
+                .bind(user)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+                list.sort();
+                list
+            }
+        };
+        let has =
+            |list: &[String], i: i64| list.contains(&format!("https://push.example/u@example/{i}"));
+
+        assert!(
+            store_subscription(&db, "u@example", &sub(21))
+                .await
+                .unwrap()
+        );
+        let list = endpoints("u@example").await;
+        assert_eq!(list.len(), 20);
+        assert!(!has(&list, 1) && has(&list, 21));
+
+        // the device of 2 registers again: now 3 is the oldest
+        assert!(store_subscription(&db, "u@example", &sub(2)).await.unwrap());
+        assert!(
+            store_subscription(&db, "u@example", &sub(22))
+                .await
+                .unwrap()
+        );
+        let list = endpoints("u@example").await;
+        assert_eq!(list.len(), 20);
+        assert!(has(&list, 2) && !has(&list, 3) && has(&list, 22));
+
+        assert_eq!(endpoints("other@example").await.len(), 20);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
