@@ -21,7 +21,7 @@
     <!-- sinter-mail's warm-up: parses a sample mail while the page waits for the message, so the parser is compiled
          before the real body arrives. -->
     <mail-warm></mail-warm>
-    <sn-sync src="/events/stream">
+    <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="emails_refetch" resource="message" op="refresh" type="MailboxEvent"
                 when="open && $event.account_id === open.account_id && $event.mailbox === open.mailbox"></sn-event>
       <sn-event name="emails_refetch" resource="body" op="refresh" type="MailboxEvent"

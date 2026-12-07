@@ -3,11 +3,13 @@
      opened by <nav-toggle>. It reads the layout's `user` resource (its `logout_token`: /logout ends the session only
      with it, so a link to /logout in a mail does not).
      New-mail notifications: <email-notifier> (src/components/email-notifier.ts) shows the `new_email` events of the
-     rail's own <sn-sync>; a page's <sn-sync> for the same URL shares its connection. /mail/ shows its own notifications. -->
+     rail's own <sn-sync>; a page's <sn-sync> for the same URL shares its connection. /mail/ shows its own notifications.
+     heartbeat="30s" (on every /events/stream sync, the same value): the backend sends a `heartbeat` event every 30 s;
+     a minute of silence while the page is shown (a connection that died in the background) reconnects and reloads. -->
 <template data-sn-props="{ here: string }">
   <nav data-tm-rail popover id="nav" data-sn-permanent="rail" data-sn-attr="{'aria-label': m.nav_label()}" data-sn-state="{ collapsed: false }">
     <sn-resource name="notifications" call="notify.status()"></sn-resource>
-    <sn-sync src="/events/stream"></sn-sync>
+    <sn-sync src="/events/stream" heartbeat="30s"></sn-sync>
     <header>
       <a href="/" class="nav-brand" data-sn-attr="{'aria-label': m.app_brand()}">
         <img src="/icons/favicon-48x48.png" alt="">

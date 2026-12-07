@@ -27,7 +27,7 @@
          "Tasks from this mail"), open and done, kept current by the server's task events. -->
     <sn-resource name="taskCalendars" src="/calendars"></sn-resource>
     <sn-resource name="mailTasks" src="/tasks?mid={mailMid(message)}&tz={userTz()}" when="message && mailMid(message)"></sn-resource>
-    <sn-sync src="/events/stream">
+    <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="task_updated" resource="mailTasks" op="refresh"></sn-event>
       <sn-event name="task_removed" resource="mailTasks" op="refresh"></sn-event>
       <sn-event name="tasks_refetch" resource="mailTasks" op="refresh"></sn-event>

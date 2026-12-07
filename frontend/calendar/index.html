@@ -64,7 +64,7 @@
   <sn-resource name="pickerGrid" when="pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
   <!-- The page's server events (shares the rail's connection). A changed event can move between
        days, so the day lists reload rather than patch one item. -->
-  <sn-sync src="/events/stream">
+  <sn-sync src="/events/stream" heartbeat="30s">
     <sn-event name="events_refetch" resource="weekDays" op="refresh"></sn-event>
     <sn-event name="events_refetch" resource="monthDays" op="refresh"></sn-event>
     <sn-event name="events_refetch" resource="nearDays" op="refresh"></sn-event>
