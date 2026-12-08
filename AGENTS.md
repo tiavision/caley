@@ -1,11 +1,14 @@
 # AGENTS.md
 
+A short orientation. `CLAUDE.md` is the full guide (modules, API, conventions, demo data): read it before changing code.
+
 ## Structure
 
-Two-package monorepo with no root-level tooling:
+Three independent packages, no root-level tooling:
 
-- **`backend/`** — Rust 2024 Axum binary. Handles auth, CalDAV/CardDAV/IMAP/SMTP clients, SQLite persistence, encryption, background sync, SSE, WebAuthn/OpenPGP endpoints, and static frontend serving.
-- **`frontend/`** — Vite static multi-page app of sinter-compiled HTML pages (`@tiaforge-ui/sinter`). temper CSS (`@tiaforge-ui/temper`, `data-*` attributes) + Sass for app-specific rules, TypeScript strict mode, i18n via `@inlang/paraglide-js`.
+- **`backend/`** — Rust 2024 Axum binary. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, background sync, SSE, Web Push, WebAuthn/OpenPGP endpoints, and static frontend serving.
+- **`frontend/`** — Vite static multi-page app of sinter-compiled HTML pages (`@tiaforge-ui/sinter`). temper CSS (`@tiaforge-ui/temper`, `data-tm-*` attributes) + Sass for app-specific rules, TypeScript strict mode, sinter's messages (`messages/{locale}.json`, an inlang project) for i18n.
+- **`native/`** — Tauri 2 app shell (Android, desktop): a server picker that opens a Caley server's own pages in the app's webview.
 
 There is no root `package.json`, Cargo workspace, or shared command runner. Work inside the package directory.
 
@@ -13,64 +16,75 @@ There is no root `package.json`, Cargo workspace, or shared command runner. Work
 
 Caley is a personal groupware app, not just a calendar viewer:
 
-- Calendar: CalDAV accounts, calendar listing/filtering, event create/edit/delete, recurring event overrides, ICS import/preview, calendar search.
+- Calendar: CalDAV accounts, calendar listing/filtering, read-only calendars, event create/edit/delete, multi-day events, recurring event overrides, drag to another day, ICS import/preview, reminders, calendar search.
+- Tasks: CalDAV tasks (VTODO) on `/tasks/`: smart lists (Today, Scheduled, Important, From mail, Completed) and task lists, list view in manual order and board view by status, due/start dates, priority, progress, tags, repeat rules, subtasks, moves between lists. Tasks also show in the calendar on their due day.
 - Contacts: CardDAV addressbooks, contact list/search/filtering, create/edit/delete contacts, contact photos, address map links.
-- Email: IMAP accounts, autodiscovery, SMTP sending, multiple identities, mailboxes, unread counts, threads, flags/read state, move/delete, attachments, export, virtual folders, full-text mail search, remote image privacy controls, new-mail SSE notifications.
+- Email: IMAP/SMTP accounts with autodiscovery and JMAP accounts (password, API token, OAuth at the mail server, or the user's OIDC sign-in), multiple identities, mailboxes, unread counts, threads, flags/read state, move/delete, spam/not spam, drafts, attachments, export, virtual folders, full-text mail search, remote image privacy controls, phishing hints, new-mail notifications, tasks made from mail.
+- Notifications: Web Push to the Android app's UnifiedPush registrations (new mail, calendar reminders).
 - Encryption: WebAuthn/passkey enrollment, OpenPGP public key storage, synced encrypted private-key vault, device approval flow, key import, own-key identity management, trusted sender keys, PGP-aware mail display and compose paths.
 
 ## Backend
 
 - Run: `cargo run` from `backend/` -> `localhost:3000`.
-- Check/test: `cargo check`, `cargo test` from `backend/`.
+- Check/test: `cargo check`, `cargo test`, `cargo fmt --check` from `backend/`.
 - Configuration is via CLI/env vars; `backend/.env` is loaded automatically by `dotenvy`.
 - Required: `APP_BASE_URL`, `ENCRYPTION_KEY`, and the OIDC variables `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (OIDC is the only sign-in; without them the backend refuses to start unless `DEMO_MODE=true`).
-- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`.
+- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `OIDC_SCOPES`, `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`, `TRUSTED_PROXIES`, `NOTIFICATIONS_ALLOW_PRIVATE`, `ALLOW_PRIVATE_SERVERS` (the users' mail and calendar servers are reached only on public addresses; this lists the exceptions: IPs, CIDRs, exact host names).
 - SQLite via `sqlx` with bundled SQLite; migrations live in `backend/migrations/`.
-- Database parent directory is created automatically.
-- Sessions are stored in SQLite via `tower-sessions-sqlx-store` and expire after 7 days of inactivity.
-- CalDAV and IMAP passwords are encrypted at rest with AES-256-GCM. The key is derived from `ENCRYPTION_KEY` via HKDF-SHA256.
+- The JSON API is described by OpenAPI (utoipa); the spec is `frontend/openapi.json`. After changing a route run `UPDATE_OPENAPI=1 cargo test openapi`, then `npx sinter check --strict` in `frontend/`.
+- Sessions are stored in SQLite: a signed-in one is kept 7 days from its last change, one nobody signed in with an hour. Requests with an unsafe method from another site are refused (`cross_site.rs`, 403 `cross_site`).
+- Stored passwords and tokens are encrypted at rest with AES-256-GCM. The key is derived from `ENCRYPTION_KEY` via HKDF-SHA256.
 - PGP private keys are managed through the frontend vault flow and stored only as encrypted vault/key records.
 
 ## Authentication
 
-OIDC is the only sign-in. There is no sign-in with CalDAV credentials (it would let anyone create an account with a CalDAV server of their own); CalDAV accounts are added in Settings after signing in.
+OIDC is the only sign-in. There is no sign-in with CalDAV credentials (it would let anyone create an account with a CalDAV server of their own); CalDAV, email, and encryption settings are configured in the app after signing in.
 
-- Login page: `/`.
+- Login page: `/` (`/en/`, `/de/`).
 - `POST /auth/login`: the demo's sign-in, registered only with `DEMO_MODE=true` (no credentials, the fixed demo user).
-- `/auth/oidc`: OIDC login trigger/callback. Register `{APP_BASE_URL}/auth/oidc` at the provider.
+- `/auth/oidc`: OIDC login trigger/callback. Register `{origin}/auth/oidc` at the provider for every origin the app is opened at.
 - `GET /logout`: unified logout.
 - `GET /api/auth/config`: public endpoint reporting what the login page offers (`oidc_enabled`, `demo_mode`).
-- Protected handlers should use `CurrentUser` from `oidc.rs`, which reads OIDC claims first and then the server-side session.
-- Do not use `OidcClaims` directly in route handlers.
+- Protected handlers use `CurrentUser` from `oidc.rs`, which reads OIDC claims first and then the server-side session. Do not use `OidcClaims` directly in route handlers.
 - `RequireAuthLayer` allows public routes/static assets and otherwise requires OIDC claims or a session user.
 
 ## Important Backend Modules
 
 - `main.rs`: config, state, routes, auth layers, WebAuthn setup, security headers.
-- `oidc.rs`, `local_auth.rs`: auth/session/current-user behavior.
+- `api.rs`: the `/api` router built from the handlers' OpenAPI annotations.
+- `oidc.rs`, `local_auth.rs`, `landing.rs`, `public_origin.rs`: auth, session, current user, where a sign-in lands.
 - `settings.rs`, `caldav.rs`, `calendar.rs`, `sync.rs`: CalDAV settings, calendar/event APIs, background calendar sync.
+- `tasks.rs`, `caldav/tasks.rs`, `db/task_db.rs`: tasks (VTODO) API, parsing and in-place edits, cache.
 - `carddav.rs`, `contacts.rs`: CardDAV addressbook/contact support.
-- `email.rs`, `email_db.rs`, `email_sync.rs`, `imap_client.rs`, `email_autodiscover.rs`: email accounts, sync/cache, SMTP, identities, mail APIs.
+- `email.rs`, `email_db.rs`, `email_sync.rs`, `imap_client.rs`, `email_autodiscover.rs`, `jmap/`: email accounts, sync/cache, SMTP, JMAP, identities, mail APIs.
+- `notifications.rs`, `reminders.rs`: Web Push (new mail, calendar reminders).
 - `pgp.rs`: WebAuthn and OpenPGP vault/public-key endpoints.
 - `crypto.rs`: encrypted-at-rest helpers.
 - `search.rs`: calendar/mail FTS normalization and query generation.
-- `sse.rs`: live calendar/contact/email update events.
+- `sse.rs`: live calendar/task/contact/email update events.
+- `embed.rs`, `static_files.rs`: the pages with their API data embedded, static file caching.
+- `demo/`: demo mode seed data.
 
 ## Frontend
 
 - Install: `npm install` from `frontend/`.
 - Dev server: `npm run dev` -> usually `localhost:5173`, proxying `/api`, `/auth`, and `/logout` to the backend.
-- Build: `npm run build` -> `frontend/dist/`.
+- Build: `npm run build` -> `frontend/dist/` (one copy of each page per language: `dist/en/…`, `dist/de/…`). Restart the backend after a build: it reads the pages at startup.
 - Preview: `npm run preview`.
-- Tests: `npm test` (Vitest with jsdom).
-- SCSS uses `sass-embedded`, not dart-sass.
-- Pages: `/`, `/calendar/`, `/contacts/`, `/mail/`, `/mail/view/`, `/search/`, `/settings/`.
-- Each page is an HTML file compiled by sinter (`<page>/index.html`, entry script `src/main/<page>.ts`); shared markup lives in `partials/`, imperative code in `src/actions/`, custom elements in `src/islands/`. See CLAUDE.md "Frontend Notes" for the conventions.
-- `settings/` includes CalDAV/account settings and encryption/key management (`partials/pgp-settings.html`); `mail/` is the main mail UI with PGP-aware viewing/compose (`partials/mail-reader.html`, `partials/mail-compose.html`, `src/actions/mail.ts`).
+- Tests: `npm test` (Vitest with jsdom, sinter's testing helpers).
+- Rendered-page audit: `npm run inspect` (needs a `DEMO_MODE` backend on `:3000`).
+- Pages: `/`, `/calendar/`, `/tasks/`, `/contacts/`, `/mail/`, `/mail/view/`, `/search/`, `/settings/`.
+- Each page is an HTML file compiled by sinter (`<page>/index.html`, entry script `src/main/<page>.ts`); shared markup is sinter components in `src/components/`, the app pages share `src/layouts/app-layout.html`, imperative code is in `src/actions/`, page-wide listeners in `src/islands/`, shared TS in `src/lib/`. See CLAUDE.md "Frontend Notes" for the conventions.
+- Verify changes against the build served by a `DEMO_MODE` backend, not the Vite dev server.
+
+## App Shell
+
+- From `native/`: `npm run dev` (desktop), `npm run android:init` (once), `npm run android:dev`, `npm run android:build`, `npm run build:windows`.
+- It bundles only the server picker (`native/ui/`); the servers' pages are served by the backend. Android-specific code lives in `src-tauri/gen/android` (committed).
 
 ## Account Deletion
 
-`DELETE /api/account` deletes all user data from the database. It also clears the session and redirects to `/`.
+`DELETE /api/account` deletes all user data from the database and clears the session.
 
 ## Demo Mode
 
@@ -83,15 +97,15 @@ DEMO_MODE=true APP_BASE_URL=http://localhost:3000 ENCRYPTION_KEY=demo-key cargo 
 
 - Uses an isolated `./data/demo.db` (never touches the configured `DATABASE_PATH`).
 - The login page's "Enter the demo" button signs in without credentials as the fixed demo user `demo@demo.example` (`POST /auth/login`, only registered in demo mode). The OIDC variables are not needed.
-- Seed data is inserted with `INSERT OR IGNORE` on startup, so the DB survives restarts and the user can make edits that persist. Account rows (IMAP/CalDAV credentials) use `ON CONFLICT DO UPDATE` so re-keying with a different `ENCRYPTION_KEY` is corrected automatically.
-- Pre-seeded: 3 calendars, ~16 events (including recurring), 1 addressbook, 31 contacts, 2 IMAP accounts (Work + Personal), 6 mailboxes each, 22+ messages with styled HTML bodies.
-- All outbound network calls are suppressed: CalDAV PUT/DELETE, IMAP connect (sync, IDLE, flag updates, delete, move), SMTP send, email autodiscovery.
+- Seed data is inserted with `INSERT OR IGNORE` on startup, so the DB survives restarts and edits persist. Account rows (IMAP/CalDAV credentials) are re-encrypted with the current `ENCRYPTION_KEY`.
+- Pre-seeded: 3 calendars and a read-only Birthdays calendar, ~18 events (including recurring), task lists Work, Home, and Caley with 18 tasks (dated relative to the first start), 1 addressbook with 31 contacts, 2 email accounts (Work + Personal) with 23 inbox messages, including a phishing example.
+- No outbound network calls, except Web Push to devices that registered: CalDAV/CardDAV writes, IMAP, SMTP, and autodiscovery stay local.
 - SMTP compose returns 200 OK without sending. Flag changes, deletes, and moves update only the local DB.
 - OIDC is not available in demo mode. WebAuthn/PGP work when the page origin is `APP_BASE_URL` or listed in `WEBAUTHN_EXTRA_ORIGINS`.
 
 ## Notes
 
-- No CI is configured.
+- CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo test --locked`, `npm test`, and `npm run build` on every push and pull request.
 - Keep the independent package structure unless explicitly asked to change it.
 - Preserve existing encrypted-at-rest patterns when adding stored credentials or secrets.
 - OpenPGP private-key material should remain client-side decrypted only.
