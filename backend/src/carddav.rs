@@ -494,7 +494,9 @@ pub async fn put_contact(
         .await?;
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = crate::public_net::read_text_limited(resp, crate::caldav::MAX_DAV_ERROR_BYTES)
+            .await
+            .unwrap_or_default();
         bail!("PUT contact returned {status}: {text}");
     }
     let new_etag = resp

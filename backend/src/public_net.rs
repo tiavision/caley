@@ -391,6 +391,58 @@ pub(crate) fn request_error(what: &str, e: reqwest::Error) -> anyhow::Error {
     }
 }
 
+// ── Bounded reads ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A response body over the cap a caller set: not read further.
+#[derive(Debug)]
+pub(crate) struct TooLarge {
+    pub cap: usize,
+}
+
+impl fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the answer is larger than {} bytes: not read", self.cap)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
+/// A response's body, unless it is (or says it is) more than `cap` bytes: a `TooLarge` error then, and reading
+/// stops there (as `read_capped` of the image proxy).
+pub(crate) async fn read_limited(
+    mut resp: reqwest::Response,
+    cap: usize,
+) -> anyhow::Result<Vec<u8>> {
+    if resp.content_length().is_some_and(|n| n > cap as u64) {
+        return Err(TooLarge { cap }.into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > cap {
+            return Err(TooLarge { cap }.into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// `read_limited` as text (invalid UTF-8 replaced, as `Response::text` does without a charset).
+pub(crate) async fn read_text_limited(
+    resp: reqwest::Response,
+    cap: usize,
+) -> anyhow::Result<String> {
+    let bytes = read_limited(resp, cap).await?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
+}
+
+/// Whether `e` is a `TooLarge`.
+pub(crate) fn is_too_large(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<TooLarge>().is_some()
+}
+
 /// Whether `ip` is on the public internet: not loopback, private (RFC 1918, IPv6 unique local), link-local,
 /// shared (100.64/10), unspecified ("this network", 0/8), broadcast, multicast, IETF protocol assignments
 /// (192.0.0/24), benchmarking, documentation or reserved (240/4). IPv6 that carries an IPv4 address
@@ -750,5 +802,36 @@ mod tests {
             .unwrap();
         assert!(r.status().is_success());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    /// A body over the cap is refused, whether its length is given or it only turns out so; one within it is read.
+    #[tokio::test]
+    async fn bodies_are_read_up_to_their_cap() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let app = axum::Router::new()
+            .route("/sized", axum::routing::get(|| async { "x".repeat(1000) }))
+            .route(
+                "/streamed",
+                axum::routing::get(|| async {
+                    let chunks = (0..10).map(|_| Ok::<_, std::io::Error>("x".repeat(100)));
+                    axum::body::Body::from_stream(futures_util::stream::iter(chunks))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        let get = |path: &str| client.get(format!("{base}{path}")).send();
+
+        for path in ["/sized", "/streamed"] {
+            let e = read_limited(get(path).await.unwrap(), 999)
+                .await
+                .unwrap_err();
+            assert!(is_too_large(&e), "{path}: {e}");
+            let body = read_text_limited(get(path).await.unwrap(), 1000)
+                .await
+                .unwrap();
+            assert_eq!(body.len(), 1000, "{path}");
+        }
     }
 }

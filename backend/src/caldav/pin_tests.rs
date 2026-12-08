@@ -391,3 +391,56 @@ async fn an_account_on_a_private_address_is_refused() {
     }
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// A client of `limits` for `base`.
+fn limited(base: &str, limits: super::DavLimits) -> CalDavClient {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    CalDavClient::with_limits(
+        base.to_owned(),
+        "alice".into(),
+        "secret".into(),
+        &crate::public_net::ServerPolicy::allowing_loopback(),
+        limits,
+    )
+    .unwrap()
+}
+
+/// An answer larger than the client reads is an error, not held; a server that does not answer is given up on.
+#[tokio::test]
+async fn answers_are_bounded_in_size_and_time() {
+    let (base, _) = server(|_, _| (207, vec![], multistatus(&"x".repeat(4000)))).await;
+    let small = super::DavLimits {
+        max_response: 1000,
+        ..super::DavLimits::DEFAULT
+    };
+    let e = limited(&base, small)
+        .propfind(&format!("{base}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("larger than 1000 bytes"), "{e:#}");
+    client(&base)
+        .propfind(&format!("{base}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap();
+
+    // accepts connections and never answers
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    let quick = super::DavLimits {
+        read_timeout: std::time::Duration::from_millis(200),
+        timeout: std::time::Duration::from_secs(5),
+        ..super::DavLimits::DEFAULT
+    };
+    let started = std::time::Instant::now();
+    limited(&silent, quick)
+        .propfind(&format!("{silent}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+}

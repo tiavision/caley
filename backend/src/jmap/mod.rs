@@ -16,7 +16,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::public_net::{ServerPolicy, request_error};
+use crate::public_net::{ServerPolicy, read_limited, request_error};
 
 pub(crate) mod oauth;
 pub(crate) mod ops;
@@ -39,6 +39,26 @@ pub const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 /// The OAuth scope of mail access (draft-ietf-mailmaint-oauth-public; Stalwart 1.x gives a token without it no mail
 /// account).
 pub const MAIL_SCOPE: &str = "urn:ietf:params:oauth:scope:mail";
+
+/// What a JMAP server's answers may make the process hold: one account's server must not exhaust the memory every
+/// user shares. Limits no real server reaches.
+///
+/// A JSON answer (the session, a batch of method responses: an Email/get of 500 emails with their header fields is
+/// a few MB).
+pub const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
+/// A small JSON answer (an upload's).
+const MAX_SMALL_JSON_BYTES: usize = 1024 * 1024;
+/// A message's source (a blob download): mail providers take messages of up to 50–150 MB (base64 included).
+pub const MAX_MESSAGE_BYTES: usize = 150 * 1024 * 1024;
+/// The email ids one Email/query listing collects (a mailbox of a million messages; each id is held until the
+/// listing is stored).
+pub const MAX_QUERY_IDS: usize = 1_000_000;
+/// The pages of one Foo/changes: past this (or a state seen before) the server is taken not to know the changes.
+const MAX_CHANGES_PAGES: usize = 10_000;
+/// One line (and one event's data) of the push stream.
+pub const MAX_EVENT_BYTES: usize = 1024 * 1024;
+/// How deep a mailbox's path is followed (its parents beyond are left out of its name).
+const MAX_MAILBOX_DEPTH: usize = 64;
 
 /// Keywords the server sets about the message itself (RFC 8621 and the IANA registry: `$hasattachment` and
 /// `$hasnoattachment`, which Stalwart sets): not flags a user sets, and the cache finds attachments itself.
@@ -351,7 +371,7 @@ impl Client {
             return Err(anyhow!("JMAP session request answered {status}"));
         }
         let base = resp.url().clone();
-        let body = resp.bytes().await?;
+        let body = read_limited(resp, MAX_JSON_BYTES).await?;
         let session: Session = serde_json::from_slice(&body)
             .map_err(|e| anyhow!("not a JMAP session resource: {e}"))?;
         let account_id = session
@@ -418,7 +438,7 @@ impl Client {
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
         }
-        let bytes = resp.bytes().await?;
+        let bytes = read_limited(resp, MAX_JSON_BYTES).await?;
         if !status.is_success() {
             // a request-level error is a problem details object (RFC 8620 §3.6.1)
             let detail = serde_json::from_slice::<Value>(&bytes)
@@ -483,8 +503,14 @@ impl Client {
         Ok((list, state_of(&r)))
     }
 
-    /// The ids of every email `filter` matches (all of them with `null`), newest first, page by page.
+    /// The ids of every email `filter` matches (all of them with `null`), newest first, page by page; an error past
+    /// `MAX_QUERY_IDS` (a listing cut short would read as emails destroyed).
     pub async fn query_ids(&self, filter: Value) -> Result<Vec<String>> {
+        self.query_ids_up_to(filter, MAX_QUERY_IDS).await
+    }
+
+    /// `query_ids` with its limit.
+    pub(crate) async fn query_ids_up_to(&self, filter: Value, max: usize) -> Result<Vec<String>> {
         let page = self.session.max_objects_in_get();
         let mut ids: Vec<String> = Vec::new();
         loop {
@@ -508,6 +534,9 @@ impl Client {
             ids.extend(batch);
             if done {
                 return Ok(ids);
+            }
+            if ids.len() > max {
+                return Err(anyhow!("the JMAP server lists more than {max} emails"));
             }
         }
     }
@@ -558,11 +587,28 @@ impl Client {
         Ok(state_of(&r))
     }
 
-    /// Foo/changes since `since`, every page of it. `cannotCalculateChanges` is a `JmapError::Method`.
+    /// Foo/changes since `since`, every page of it. `cannotCalculateChanges` is a `JmapError::Method`; so are
+    /// changes that do not end (a state seen before, more than `MAX_CHANGES_PAGES` pages or `MAX_QUERY_IDS` ids), and
+    /// the sync then lists the account anew.
     pub async fn changes(&self, kind: &str, since: &str) -> Result<Changes> {
+        self.changes_up_to(kind, since, MAX_CHANGES_PAGES).await
+    }
+
+    /// `changes` with its page limit.
+    pub(crate) async fn changes_up_to(
+        &self,
+        kind: &str,
+        since: &str,
+        max_pages: usize,
+    ) -> Result<Changes> {
         let mut out = Changes::default();
         let mut since = since.to_owned();
-        loop {
+        let mut seen = std::collections::HashSet::from([since.clone()]);
+        let endless = || JmapError::Method {
+            kind: "cannotCalculateChanges".into(),
+            description: Some("the changes do not end".into()),
+        };
+        for _ in 0..max_pages {
             let r = self
                 .method(
                     &format!("{kind}/changes"),
@@ -592,8 +638,13 @@ impl Client {
             if !more || new_state.is_empty() || new_state == since {
                 return Ok(out);
             }
+            let ids = out.created.len() + out.updated.len() + out.destroyed.len();
+            if !seen.insert(new_state.clone()) || ids > MAX_QUERY_IDS {
+                return Err(endless().into());
+            }
             since = new_state;
         }
+        Err(endless().into())
     }
 
     /// Email/set with `update` (id → patch) and `destroy`: the ids the server did not change (with its reason).
@@ -627,8 +678,8 @@ impl Client {
         Ok(failed)
     }
 
-    /// A blob's bytes (an email's `blobId`: its whole message).
-    pub async fn download(&self, blob_id: &str) -> Result<Vec<u8>> {
+    /// A blob's bytes (an email's `blobId`: its whole message); a `TooLarge` error past `max` (`MAX_MESSAGE_BYTES`).
+    pub async fn download(&self, blob_id: &str, max: usize) -> Result<Vec<u8>> {
         let url = self
             .session
             .download_url
@@ -650,7 +701,7 @@ impl Client {
         if !status.is_success() {
             return Err(anyhow!("JMAP download of {blob_id} answered {status}"));
         }
-        Ok(resp.bytes().await?.to_vec())
+        read_limited(resp, max).await
     }
 
     /// Uploads bytes; the new blob's id.
@@ -672,7 +723,8 @@ impl Client {
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
         }
-        let body: Value = serde_json::from_slice(&resp.bytes().await?).unwrap_or_default();
+        let body: Value = serde_json::from_slice(&read_limited(resp, MAX_SMALL_JSON_BYTES).await?)
+            .unwrap_or_default();
         if !status.is_success() {
             return Err(anyhow!("JMAP upload answered {status}"));
         }
@@ -704,12 +756,15 @@ impl Client {
             .event_source_url(types, ping_secs)
             .ok_or_else(|| anyhow!("the JMAP server offers no push"))??;
         let url = self.http.checked(url).await?;
-        let resp = self
+        // no total timeout (the stream stays open): the answer's head, then each chunk, within their time
+        let request = self
             .auth
             .apply(self.http.client.get(url))
             .header("accept", "text/event-stream")
-            .send()
+            .send();
+        let resp = tokio::time::timeout(Duration::from_secs(30), request)
             .await
+            .map_err(|_| anyhow!("JMAP event source did not answer"))?
             .map_err(|e| request_error("JMAP event source failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
@@ -727,7 +782,7 @@ impl Client {
                 Ok(None) => return Ok(()),
                 Ok(Some(chunk)) => chunk?,
             };
-            for event in parser.push(&chunk) {
+            for event in parser.push(&chunk)? {
                 if let Some(changed) = state_change(&event, &self.account_id) {
                     on_change(&changed);
                 }
@@ -802,17 +857,47 @@ pub struct ServerEvent {
 }
 
 /// The text/event-stream format, fed chunk by chunk (a chunk may end in the middle of a line or of a UTF-8
-/// sequence).
-#[derive(Default)]
+/// sequence). A line or an event's data longer than its limit is an error: the stream is dropped (and opened again)
+/// rather than held.
 pub struct EventStreamParser {
     buf: Vec<u8>,
     event: String,
     data: Vec<String>,
+    data_len: usize,
+    max: usize,
+}
+
+impl Default for EventStreamParser {
+    fn default() -> Self {
+        Self::with_limit(MAX_EVENT_BYTES)
+    }
 }
 
 impl EventStreamParser {
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<ServerEvent> {
+    /// A parser whose lines and events hold at most `max` bytes.
+    pub fn with_limit(max: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            event: String::new(),
+            data: Vec::new(),
+            data_len: 0,
+            max,
+        }
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<ServerEvent>> {
         self.buf.extend_from_slice(chunk);
+        let out = self.events();
+        if self.buf.len() > self.max || self.data_len > self.max {
+            return Err(anyhow!(
+                "the JMAP event source sent more than {} bytes in one line or event",
+                self.max
+            ));
+        }
+        Ok(out)
+    }
+
+    fn events(&mut self) -> Vec<ServerEvent> {
         let mut out = Vec::new();
         while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
             let mut line: Vec<u8> = self.buf.drain(..=pos).collect();
@@ -822,6 +907,7 @@ impl EventStreamParser {
             }
             let line = String::from_utf8_lossy(&line);
             if line.is_empty() {
+                self.data_len = 0;
                 if !self.data.is_empty() || !self.event.is_empty() {
                     out.push(ServerEvent {
                         event: std::mem::take(&mut self.event),
@@ -839,7 +925,10 @@ impl EventStreamParser {
             };
             match field {
                 "event" => self.event = value.to_owned(),
-                "data" => self.data.push(value.to_owned()),
+                "data" => {
+                    self.data_len += value.len() + 1;
+                    self.data.push(value.to_owned());
+                }
                 _ => {}
             }
         }
@@ -883,7 +972,8 @@ pub fn mailbox_names(mailboxes: &[Mailbox]) -> HashMap<String, String> {
         let mut cur = Some(mb);
         let mut seen = std::collections::HashSet::new();
         while let Some(m) = cur {
-            if !seen.insert(m.id.as_str()) {
+            // a cycle, or a chain deeper than any real one (walking it for each mailbox would be quadratic)
+            if !seen.insert(m.id.as_str()) || segments.len() >= MAX_MAILBOX_DEPTH {
                 break;
             }
             let top = m.parent_id.as_deref().and_then(|p| by_id.get(p)).is_none();

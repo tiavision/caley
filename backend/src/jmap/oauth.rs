@@ -27,6 +27,7 @@ use crate::crypto;
 use crate::email_db::{self, ImapAccountRow};
 use crate::oidc::AppState;
 use crate::oidc_tokens::{RenewError, TokenResponse, now, token_request};
+use crate::public_net::read_limited;
 
 /// The scopes asked for: mail (draft-ietf-mailmaint-oauth-public; Stalwart lists no mail account without it) and a
 /// refresh token.
@@ -34,6 +35,8 @@ pub const SCOPES: &str = "offline_access urn:ietf:params:oauth:scope:mail";
 
 /// A token this close to its expiry is renewed before use.
 const MARGIN_SECS: i64 = 60;
+/// An OAuth metadata document (a few KB).
+const MAX_METADATA_BYTES: usize = 1024 * 1024;
 /// How long an authorization may take.
 const PENDING_SECS: i64 = 30 * 60;
 
@@ -117,7 +120,8 @@ async fn anonymous_session(
         .send()
         .await?;
     let final_url = r.url().clone();
-    let body: serde_json::Value = serde_json::from_slice(&r.bytes().await?).unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_slice(&read_limited(r, super::MAX_JSON_BYTES).await?).unwrap_or_default();
     let api = body
         .get("apiUrl")
         .and_then(serde_json::Value::as_str)
@@ -132,7 +136,7 @@ trait JsonBytes {
 
 impl JsonBytes for reqwest::Response {
     async fn json_bytes(self) -> Result<Endpoints> {
-        let bytes = self.bytes().await?;
+        let bytes = read_limited(self, MAX_METADATA_BYTES).await?;
         let e: Endpoints =
             serde_json::from_slice(&bytes).map_err(|e| anyhow!("not OAuth metadata: {e}"))?;
         if e.authorization_endpoint.is_empty() || e.token_endpoint.is_empty() {

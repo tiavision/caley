@@ -298,7 +298,13 @@ async fn stalwart_session_headers_and_keywords() {
         e.keywords
     );
     assert_eq!(e.flags(), vec!["\\Flagged", "\\Seen"]);
-    assert_eq!(client.download(&e.blob_id).await.unwrap(), raw.as_bytes());
+    assert_eq!(
+        client
+            .download(&e.blob_id, super::MAX_MESSAGE_BYTES)
+            .await
+            .unwrap(),
+        raw.as_bytes()
+    );
     destroy_mailboxes(&client, &[&mbox]).await;
 }
 

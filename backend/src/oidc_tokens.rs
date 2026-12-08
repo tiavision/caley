@@ -14,6 +14,8 @@ use crate::crypto;
 
 /// A token this close to its expiry is renewed before use.
 const MARGIN_SECS: i64 = 60;
+/// A token endpoint's answer (tokens are a few KB; a JMAP server's own endpoint is anyone's to run).
+const MAX_TOKEN_ANSWER_BYTES: usize = 1024 * 1024;
 
 /// Where and how to renew tokens: the provider's token endpoint and the client's credentials.
 pub struct Refresher {
@@ -240,10 +242,9 @@ pub(crate) async fn token_request(
         .await
         .map_err(|e| RenewError::Failed(crate::public_net::request_error("token endpoint", e)))?;
     let status = resp.status();
-    let bytes = resp
-        .bytes()
+    let bytes = crate::public_net::read_limited(resp, MAX_TOKEN_ANSWER_BYTES)
         .await
-        .map_err(|e| RenewError::Failed(e.into()))?;
+        .map_err(RenewError::Failed)?;
     if status.is_client_error() {
         return Err(RenewError::Rejected(
             String::from_utf8_lossy(&bytes).into_owned(),

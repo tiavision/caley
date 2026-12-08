@@ -329,9 +329,9 @@ fn a_parent_cycle_does_not_loop() {
 #[test]
 fn event_streams_are_parsed_across_chunks() {
     let mut p = EventStreamParser::default();
-    assert!(p.push(b": ping\n\nevent: sta").is_empty());
-    assert!(p.push(b"te\ndata: {\"a\":").is_empty());
-    let events = p.push(b"1}\r\n\r\nevent: ping\ndata: {}\n\n");
+    assert!(p.push(b": ping\n\nevent: sta").unwrap().is_empty());
+    assert!(p.push(b"te\ndata: {\"a\":").unwrap().is_empty());
+    let events = p.push(b"1}\r\n\r\nevent: ping\ndata: {}\n\n").unwrap();
     assert_eq!(
         events,
         vec![
@@ -346,7 +346,7 @@ fn event_streams_are_parsed_across_chunks() {
         ]
     );
     let mut p = EventStreamParser::default();
-    let events = p.push(b"data: a\ndata: b\n\n");
+    let events = p.push(b"data: a\ndata: b\n\n").unwrap();
     assert_eq!(events[0].data, "a\nb");
 }
 
@@ -1373,7 +1373,7 @@ async fn urls_the_session_names_are_held_to_the_policy() {
     )
     .await
     .unwrap();
-    let e = client.download("b1").await.unwrap_err();
+    let e = client.download("b1", MAX_MESSAGE_BYTES).await.unwrap_err();
     assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
     let e = client.state("Email").await.unwrap_err();
     assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
@@ -1387,7 +1387,7 @@ async fn urls_the_session_names_are_held_to_the_policy() {
     )
     .await
     .unwrap();
-    client.download("b1").await.unwrap();
+    client.download("b1", MAX_MESSAGE_BYTES).await.unwrap();
     assert_eq!(count(), 1);
     let _ = client.state("Email").await;
     assert_eq!(count(), 2);
@@ -1402,4 +1402,124 @@ async fn urls_the_session_names_are_held_to_the_policy() {
     .err()
     .unwrap();
     assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+}
+
+#[test]
+fn a_mailbox_chain_is_followed_only_so_deep() {
+    let chain: Vec<Mailbox> = (0..100)
+        .map(|i| {
+            let parent = (i > 0).then(|| format!("m{}", i - 1));
+            mb(&format!("m{i}"), &format!("M{i}"), parent.as_deref(), None)
+        })
+        .collect();
+    let names = mailbox_names(&chain);
+    assert_eq!(names.len(), 100);
+    assert_eq!(names["m3"], "M0/M1/M2/M3");
+    assert_eq!(names["m99"].split('/').count(), 64);
+}
+
+#[test]
+fn an_endless_line_or_event_of_the_push_stream_is_an_error() {
+    let mut p = EventStreamParser::with_limit(64);
+    assert_eq!(p.push(b"data: short\n\n").unwrap().len(), 1);
+    assert!(p.push(&[b'x'; 40]).unwrap().is_empty());
+    assert!(p.push(&[b'x'; 40]).is_err(), "a line without its end");
+
+    let mut p = EventStreamParser::with_limit(64);
+    for _ in 0..5 {
+        p.push(b"data: 0123456789\n").unwrap();
+    }
+    assert!(
+        p.push(b"data: 0123456789\n").is_err(),
+        "an event without its end"
+    );
+}
+
+#[tokio::test]
+async fn listings_and_changes_that_do_not_end_are_refused() {
+    let fake = FakeJmap::start().await;
+    fake.set_max_objects(2);
+    let inbox = fake.mailbox_id("inbox");
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
+    let client = Client::connect(&http, &fake.url, fake.auth())
+        .await
+        .unwrap();
+    let since = client.state("Email").await.unwrap();
+    for i in 0..7 {
+        fake.deliver(&[&inbox], &mail(&format!("m{i}"), "a@example.org"), &[]);
+    }
+    assert_eq!(
+        client
+            .query_ids_up_to(serde_json::Value::Null, 7)
+            .await
+            .unwrap()
+            .len(),
+        7
+    );
+    assert!(
+        client
+            .query_ids_up_to(serde_json::Value::Null, 3)
+            .await
+            .is_err()
+    );
+    // four pages of changes: past two, the sync lists the account anew
+    client.changes_up_to("Email", &since, 4).await.unwrap();
+    let e = client.changes_up_to("Email", &since, 2).await.unwrap_err();
+    assert_eq!(method_error(&e), Some("cannotCalculateChanges"));
+}
+
+/// A message larger than the limit is not downloaded: skipped by its size, or, larger than its size said, its size
+/// recorded so that the next syncs skip it.
+#[tokio::test]
+async fn a_message_too_large_is_skipped_and_not_downloaded_again() {
+    let env = env().await;
+    let inbox = env.fake.mailbox_id("inbox");
+    let raw = mail("Large", "a@example.org");
+    let id = env.fake.deliver(&[&inbox], &raw, &[]);
+    let blob = env.fake.email(&id).unwrap().blob_id;
+    let client = env.client().await;
+    let e = client.download(&blob, raw.len() - 1).await.unwrap_err();
+    assert!(crate::public_net::is_too_large(&e), "{e}");
+
+    // the first sync caches the header, not the source (the download fails)
+    let saved = env.fake.inner.lock().unwrap().blobs.remove(&blob).unwrap();
+    env.sync().await;
+    env.fake.inner.lock().unwrap().blobs.insert(blob, saved);
+    let uid = env.cached("INBOX").await[0].0;
+    let size = || async {
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT size FROM cached_messages WHERE account_id = ? AND uid = ?",
+        )
+        .bind(ACC)
+        .bind(uid as i64)
+        .fetch_one(&env.db)
+        .await
+        .unwrap()
+    };
+    let max = raw.len() - 1;
+
+    // by its size
+    email_db::set_message_size(&env.db, ACC, "INBOX", uid, max as u64 + 5)
+        .await
+        .unwrap();
+    env.mgr
+        .jmap_sync_bodies_up_to(&client, ACC, max)
+        .await
+        .unwrap();
+    assert!(env.eml("INBOX", uid).is_none());
+
+    // a size that says less: downloaded, found too large, its size recorded
+    email_db::set_message_size(&env.db, ACC, "INBOX", uid, 10)
+        .await
+        .unwrap();
+    env.mgr
+        .jmap_sync_bodies_up_to(&client, ACC, max)
+        .await
+        .unwrap();
+    assert!(env.eml("INBOX", uid).is_none());
+    assert_eq!(size().await, Some(max as i64 + 1));
+
+    // within the limit
+    env.sync().await;
+    assert_eq!(env.eml("INBOX", uid).unwrap(), raw);
 }

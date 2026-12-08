@@ -1,16 +1,120 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use async_imap::Client;
 use futures_util::StreamExt;
 use rustls_pki_types::ServerName;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, rustls};
 
 use crate::email_db::MessageHeader;
 use crate::public_net::ServerPolicy;
 
-pub type ImapSession = async_imap::Session<tokio_rustls::client::TlsStream<TcpStream>>;
+pub type ImapSession = async_imap::Session<tokio_rustls::client::TlsStream<Deadline<TcpStream>>>;
+
+/// How long an IMAP server may take: one account's server must not hold its sync (or a request) forever. Limits
+/// no real server reaches.
+///
+/// Connecting (TCP).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The TLS handshake, the greeting and the sign-in.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// A connection on which nothing moves (no byte read or written while one is awaited) this long is dropped.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(300);
+/// The same for an IDLE connection, which waits 25 minutes between its commands (RFC 2177).
+pub const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// A message's source fetched: larger ones are skipped (logged) by the sizes the server gives, and dropped when
+/// they turn out larger. Mail providers take messages of up to 50–150 MB; IMAP providers' limits are lower.
+pub const MAX_MESSAGE_BYTES: u64 = 150 * 1024 * 1024;
+/// The UIDs whose headers one fetch asks for.
+pub const HEADER_FETCH_UIDS: usize = 500;
+
+/// A stream whose reads and writes fail with `TimedOut` once one has waited `timeout` without progress.
+#[derive(Debug)]
+pub struct Deadline<S> {
+    inner: S,
+    timeout: Duration,
+    read: Option<Pin<Box<tokio::time::Sleep>>>,
+    write: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S> Deadline<S> {
+    pub fn new(inner: S, timeout: Duration) -> Self {
+        Self {
+            inner,
+            timeout,
+            read: None,
+            write: None,
+        }
+    }
+}
+
+/// `Ready` progress clears the timer; `Pending` starts it (once) and fails when it ran out.
+fn waited<T>(
+    poll: Poll<std::io::Result<T>>,
+    timer: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    timeout: Duration,
+    cx: &mut Context<'_>,
+) -> Poll<std::io::Result<T>> {
+    match poll {
+        Poll::Ready(r) => {
+            *timer = None;
+            Poll::Ready(r)
+        }
+        Poll::Pending => {
+            let sleep = timer.get_or_insert_with(|| Box::pin(tokio::time::sleep(timeout)));
+            match sleep.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    *timer = None;
+                    Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the server did not answer in time",
+                    )))
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Deadline<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_read(cx, buf);
+        waited(poll, &mut this.read, this.timeout, cx)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Deadline<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_write(cx, buf);
+        waited(poll, &mut this.write, this.timeout, cx)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_flush(cx);
+        waited(poll, &mut this.write, this.timeout, cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
 
 /// Shared TLS config (bundled webpki roots) for IMAP and reqwest, so no system CA store is needed.
 pub fn tls_config() -> rustls::ClientConfig {
@@ -34,18 +138,38 @@ pub async fn connect(
     username: &str,
     password: &str,
 ) -> Result<ImapSession> {
+    connect_with_timeout(servers, host, port, username, password, READ_TIMEOUT).await
+}
+
+/// `connect`, the connection dropped once it waited `read_timeout` without progress (`Deadline`).
+pub async fn connect_with_timeout(
+    servers: &ServerPolicy,
+    host: &str,
+    port: u16,
+    username: &str,
+    password: &str,
+    read_timeout: Duration,
+) -> Result<ImapSession> {
     let connector = tls_connector()?;
     let addrs = servers.connect_addrs(host, port).await?;
-    let tcp = TcpStream::connect(&addrs[..]).await?;
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&addrs[..]))
+        .await
+        .map_err(|_| anyhow!("IMAP connection to {host} timed out"))??;
     let server_name: ServerName<'static> = ServerName::try_from(host.to_owned())
         .map_err(|_| anyhow!("invalid IMAP hostname: {host}"))?;
-    let tls_stream = connector.connect(server_name, tcp).await?;
-    let client = Client::new(tls_stream);
-    let session = client
-        .login(username, password)
+    let login = async {
+        let tls_stream = connector
+            .connect(server_name, Deadline::new(tcp, read_timeout))
+            .await?;
+        let client = Client::new(tls_stream);
+        client
+            .login(username, password)
+            .await
+            .map_err(|(e, _)| anyhow!("IMAP login failed: {e}"))
+    };
+    tokio::time::timeout(LOGIN_TIMEOUT, login)
         .await
-        .map_err(|(e, _)| anyhow!("IMAP login failed: {e}"))?;
-    Ok(session)
+        .map_err(|_| anyhow!("IMAP sign-in at {host} timed out"))?
 }
 
 /// Returns (name, delimiter, subscribed) for every mailbox on the server.
@@ -255,14 +379,69 @@ pub fn detect_pgp_signed(raw: &[u8]) -> bool {
 /// A message's source as the sync caches it: (UID, raw bytes, render body, has attachments, attachments).
 pub type FetchedBody = (u32, Vec<u8>, MessageRenderBody, bool, Vec<AttachmentPart>);
 
-/// Returns raw bytes plus the small render body and attachment index for each UID.
-pub async fn fetch_bodies(session: &mut ImapSession, uids: &[u32]) -> Result<Vec<FetchedBody>> {
+/// What becomes of a fetched source in `fetch_bodies`.
+#[derive(Debug, PartialEq)]
+enum Take {
+    Keep,
+    /// larger than a message may be: not kept, its size recorded
+    Oversized,
+    /// the batch holds enough already: fetched again next time
+    Later,
+}
+
+/// The sources one fetch keeps: each at most `max_message` bytes, together at most `max_total` (the first one
+/// always, so that every fetch makes progress).
+struct BodyBudget {
+    max_message: u64,
+    max_total: u64,
+    kept: u64,
+}
+
+impl BodyBudget {
+    fn new(max_message: u64, max_total: u64) -> Self {
+        Self {
+            max_message,
+            max_total,
+            kept: 0,
+        }
+    }
+
+    fn take(&mut self, len: u64) -> Take {
+        if len > self.max_message {
+            Take::Oversized
+        } else if self.kept > 0 && self.kept.saturating_add(len) > self.max_total {
+            Take::Later
+        } else {
+            self.kept += len;
+            Take::Keep
+        }
+    }
+}
+
+/// What `fetch_bodies` got:the sources it kept, and the messages larger than the limit (UID, size), which were
+/// not.
+#[derive(Default)]
+pub struct FetchedBodies {
+    pub bodies: Vec<FetchedBody>,
+    pub oversized: Vec<(u32, u64)>,
+}
+
+/// Returns raw bytes plus the small render body and attachment index for each UID. A source larger than
+/// `max_message` is not kept (`oversized`); once the kept sources hold `max_total` bytes (the server's sizes said
+/// less), the rest of the answer is read and dropped, for the next fetch.
+pub async fn fetch_bodies(
+    session: &mut ImapSession,
+    uids: &[u32],
+    max_message: u64,
+    max_total: u64,
+) -> Result<FetchedBodies> {
+    let mut out = FetchedBodies::default();
     if uids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let uid_set = uids_to_set(uids);
     let mut stream = session.uid_fetch(&uid_set, "(BODY.PEEK[])").await?;
-    let mut results = Vec::new();
+    let mut budget = BodyBudget::new(max_message, max_total);
     while let Some(item) = stream.next().await {
         let fetch = item?;
         let uid = match fetch.uid {
@@ -270,12 +449,22 @@ pub async fn fetch_bodies(session: &mut ImapSession, uids: &[u32]) -> Result<Vec
             None => continue,
         };
         if let Some(body_bytes) = fetch.body() {
+            let len = body_bytes.len() as u64;
+            match budget.take(len) {
+                Take::Keep => {}
+                Take::Oversized => {
+                    out.oversized.push((uid, len));
+                    continue;
+                }
+                Take::Later => continue,
+            }
             let raw = body_bytes.to_vec();
             let (render_body, has_attach, attachments) = parse_body_bytes(body_bytes)?;
-            results.push((uid, raw, render_body, has_attach, attachments));
+            out.bodies
+                .push((uid, raw, render_body, has_attach, attachments));
         }
     }
-    Ok(results)
+    Ok(out)
 }
 
 /// Moves a message to `dest_mailbox` using MOVE (RFC 6851) when the server
@@ -1257,6 +1446,43 @@ pub(crate) mod tests {
                 .is_err()
         );
         assert_eq!(count(), 1);
+    }
+
+    /// A connection on which nothing arrives fails once the timeout ran out; one on which bytes keep arriving
+    /// does not, however long it lasts in all.
+    #[tokio::test]
+    async fn a_silent_server_is_given_up_on() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (near, mut far) = tokio::io::duplex(64);
+        let mut conn = Deadline::new(near, Duration::from_millis(400));
+        let mut buf = [0u8; 8];
+        let feed = tokio::spawn(async move {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                far.write_all(b"x").await.unwrap();
+            }
+            far
+        });
+        for _ in 0..5 {
+            assert_eq!(conn.read(&mut buf).await.unwrap(), 1);
+        }
+        let _far = feed.await.unwrap();
+        let e = conn.read(&mut buf).await.unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    /// Sources over the per-message limit are not kept; once a fetch holds its bytes, the rest wait for the next
+    /// one, except the first, which is always kept.
+    #[test]
+    fn a_fetch_keeps_what_its_limits_allow() {
+        let mut b = BodyBudget::new(100, 150);
+        assert_eq!(b.take(101), Take::Oversized);
+        assert_eq!(b.take(100), Take::Keep);
+        assert_eq!(b.take(60), Take::Later);
+        assert_eq!(b.take(50), Take::Keep);
+        assert_eq!(b.take(1), Take::Later);
+        let mut b = BodyBudget::new(100, 10);
+        assert_eq!(b.take(90), Take::Keep, "the first always");
     }
 
     #[test]

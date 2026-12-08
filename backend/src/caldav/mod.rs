@@ -1,6 +1,7 @@
 use anyhow::{Context, bail};
 use chrono::Utc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use reqwest::{Client, Method};
@@ -8,7 +9,7 @@ use tokio::sync::OnceCell;
 use url::Url;
 use uuid::Uuid;
 
-use crate::public_net::{ServerPolicy, refusal};
+use crate::public_net::{ServerPolicy, read_text_limited, refusal};
 use crate::version;
 
 pub(crate) mod generation;
@@ -179,6 +180,32 @@ fn response_etag(headers: &HeaderMap) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// What a DAV server's answers may make the process hold, and how long it may keep a request waiting: one account's
+/// server must not exhaust the memory or the tasks every user shares. Limits no real server reaches.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DavLimits {
+    /// an answer read
+    pub max_response: usize,
+    /// waiting for the next bytes of an answer
+    pub read_timeout: Duration,
+    /// a whole request, the answer read
+    pub timeout: Duration,
+}
+
+impl DavLimits {
+    pub(crate) const DEFAULT: DavLimits = DavLimits {
+        // a REPORT of a large calendar or address book, embedded photos included, is tens of MB
+        max_response: 128 * 1024 * 1024,
+        read_timeout: Duration::from_secs(120),
+        timeout: Duration::from_secs(600),
+    };
+}
+
+/// An error answer's text, kept for the message.
+pub(crate) const MAX_DAV_ERROR_BYTES: usize = 64 * 1024;
+/// Connecting.
+const DAV_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct CalDavClient {
     client: Client,
@@ -190,6 +217,8 @@ pub struct CalDavClient {
     well_known: Arc<[OnceCell<Option<Url>>; 2]>,
     /// where the account's server may be (`ALLOW_PRIVATE_SERVERS`): checked for every request, beneath the pin
     servers: ServerPolicy,
+    /// the largest answer read (`DavLimits`)
+    max_response: usize,
     pub demo_mode: bool,
 }
 
@@ -216,8 +245,22 @@ impl CalDavClient {
         password: String,
         servers: &ServerPolicy,
     ) -> anyhow::Result<Self> {
+        Self::with_limits(base_url, username, password, servers, DavLimits::DEFAULT)
+    }
+
+    /// `new` with other limits.
+    pub(crate) fn with_limits(
+        base_url: String,
+        username: String,
+        password: String,
+        servers: &ServerPolicy,
+        limits: DavLimits,
+    ) -> anyhow::Result<Self> {
         // redirects are followed by `send` (the pin), names resolved to the addresses `servers` allows
         let client = Client::builder()
+            .connect_timeout(DAV_CONNECT_TIMEOUT)
+            .read_timeout(limits.read_timeout)
+            .timeout(limits.timeout)
             .dns_resolver(servers.resolver())
             .user_agent(version::USER_AGENT)
             .use_preconfigured_tls(crate::imap_client::tls_config())
@@ -230,6 +273,7 @@ impl CalDavClient {
             password,
             well_known: Arc::default(),
             servers: servers.clone(),
+            max_response: limits.max_response,
             demo_mode: false,
         })
     }
@@ -242,6 +286,7 @@ impl CalDavClient {
             password: String::new(),
             well_known: Arc::default(),
             servers: ServerPolicy::default(),
+            max_response: DavLimits::DEFAULT.max_response,
             demo_mode: true,
         }
     }
@@ -475,7 +520,7 @@ impl CalDavClient {
         if !status.is_success() && status.as_u16() != 207 {
             bail!("PROPFIND returned {status}");
         }
-        resp.text()
+        read_text_limited(resp, self.max_response)
             .await
             .context("failed to read PROPFIND response")
     }
@@ -500,7 +545,9 @@ impl CalDavClient {
         if !status.is_success() && status.as_u16() != 207 {
             bail!("REPORT returned {status}");
         }
-        resp.text().await.context("failed to read REPORT response")
+        read_text_limited(resp, self.max_response)
+            .await
+            .context("failed to read REPORT response")
     }
 
     /// PUTs the calendar object at `event_href` (`new_event_href`, or the href it has) under `condition`:
@@ -541,7 +588,9 @@ impl CalDavClient {
             return Err(PreconditionFailed.into());
         }
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
+            let text = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+                .await
+                .unwrap_or_default();
             bail!("PUT returned {status}: {text}");
         }
         Ok(response_etag(resp.headers()))
@@ -585,7 +634,9 @@ impl CalDavClient {
             bail!("GET returned {status}");
         }
         let etag = response_etag(resp.headers());
-        let body = resp.text().await.context("failed to read GET response")?;
+        let body = read_text_limited(resp, self.max_response)
+            .await
+            .context("failed to read GET response")?;
         Ok((body, etag))
     }
 
@@ -717,14 +768,18 @@ impl CalDavClient {
             return Ok(None);
         }
         if status.is_client_error() {
-            let body_text = resp.text().await.unwrap_or_default();
+            let body_text = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+                .await
+                .unwrap_or_default();
             bail!("push-register rejected ({status}): {body_text}");
         }
         if !status.is_success() && status.as_u16() != 201 {
             bail!("push-register returned {status}");
         }
 
-        let xml = resp.text().await.unwrap_or_default();
+        let xml = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+            .await
+            .unwrap_or_default();
         let expires_at = parsing::extract_push_expiry(&xml).unwrap_or(expires_at_default);
         Ok(Some(expires_at))
     }
@@ -788,7 +843,9 @@ impl CalDavClient {
             403 => bail!("Calendar creation forbidden — server does not allow MKCALENDAR"),
             405 => bail!("Calendar creation not supported by this server (405)"),
             s => {
-                let text = resp.text().await.unwrap_or_default();
+                let text = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+                    .await
+                    .unwrap_or_default();
                 bail!("MKCALENDAR returned {s}: {text}")
             }
         }

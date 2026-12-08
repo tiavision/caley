@@ -199,6 +199,27 @@ pub async fn replace_message_addresses(
     Ok(())
 }
 
+/// Records the size a message's source turned out to have (more than the server said): a sync that finds it over
+/// its limit skips it by this size from then on, without fetching it again.
+pub async fn set_message_size(
+    pool: &SqlitePool,
+    account_id: &str,
+    mailbox: &str,
+    uid: u32,
+    size: u64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE cached_messages SET size = ? WHERE account_id = ? AND mailbox = ? AND uid = ?",
+    )
+    .bind(i64::try_from(size).unwrap_or(i64::MAX))
+    .bind(account_id)
+    .bind(mailbox)
+    .bind(uid as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn update_message_flags(
     pool: &SqlitePool,
     account_id: &str,

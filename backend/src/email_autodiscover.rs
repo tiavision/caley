@@ -3,7 +3,10 @@ use std::time::Duration;
 use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
 
-use crate::public_net::ServerPolicy;
+use crate::public_net::{ServerPolicy, read_limited, read_text_limited};
+
+/// An autodiscovery answer read (a config file of a few KB, a JMAP session): larger ones are not one.
+const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
 
 pub struct AutodiscoverResult {
     pub provider_name: Option<String>,
@@ -93,7 +96,10 @@ async fn is_jmap_session(url: &str, client: &reqwest::Client, servers: &ServerPo
     };
     let status = resp.status().as_u16();
     let path = resp.url().path().to_owned();
-    looks_like_jmap(status, &path, &resp.bytes().await.unwrap_or_default())
+    let body = read_limited(resp, MAX_DISCOVERY_BYTES)
+        .await
+        .unwrap_or_default();
+    looks_like_jmap(status, &path, &body)
 }
 
 /// Whether an answer to `/.well-known/jmap` (after redirects) is a JMAP server's: a session resource, or a 401 from
@@ -126,7 +132,7 @@ async fn try_url(
     if !resp.status().is_success() {
         return None;
     }
-    let text = resp.text().await.ok()?;
+    let text = read_text_limited(resp, MAX_DISCOVERY_BYTES).await.ok()?;
     parse_autoconfig_xml(&text, email)
 }
 
