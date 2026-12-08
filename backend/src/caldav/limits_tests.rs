@@ -314,3 +314,108 @@ fn a_vtimezone_of_unusual_shape_is_bounded() {
     });
     assert_eq!(events.len(), 1);
 }
+
+/// An hourly event with a description of a megabyte and thousands of attendees: each occurrence's
+/// texts are bounded, and what the occurrences add up to as well.
+#[test]
+fn an_event_cannot_multiply_its_size() {
+    use super::parsing::{MAX_ATTENDEES, MAX_DESCRIPTION_BYTES, MAX_EXPANSION_BYTES};
+    let attendees: String = (0..2500)
+        .map(|i| format!("ATTENDEE;CN=Person {i}:mailto:p{i}@example.com\r\n"))
+        .collect();
+    let raw = cal(&format!(
+        "DTSTART:20261101T000000Z\r\nDTEND:20261101T003000Z\r\nRRULE:FREQ=HOURLY\r\nDESCRIPTION:{}\r\n{attendees}",
+        "x".repeat(1024 * 1024)
+    ));
+    let events = timed("a huge hourly event", BUDGET * 10, || {
+        CalDavClient::events_from_raw_ical(&raw, d(2026, 11, 1), d(2026, 12, 12))
+    });
+    assert!(!events.is_empty());
+    let mut total = 0;
+    for event in &events {
+        assert_eq!(event.description.len(), MAX_DESCRIPTION_BYTES);
+        assert_eq!(event.attendees.len(), MAX_ATTENDEES);
+        total += event.description.len();
+    }
+    assert!(total <= MAX_EXPANSION_BYTES, "{total}");
+    // the same event with ordinary texts: every occurrence, up to the cap
+    let plain = cal(
+        "DTSTART:20261101T000000Z\r\nDTEND:20261101T003000Z\r\nRRULE:FREQ=HOURLY\r\nDESCRIPTION:Standup\r\n",
+    );
+    assert_eq!(
+        CalDavClient::events_from_raw_ical(&plain, d(2026, 11, 1), d(2026, 12, 12)).len(),
+        1000
+    );
+}
+
+/// A daily event with an ordinary long description is shown whole on every day of a month view.
+#[test]
+fn ordinary_long_descriptions_are_whole() {
+    let description = "Agenda line\\n".repeat(2500);
+    let raw = cal(&format!(
+        "DTSTART:20261101T090000Z\r\nDTEND:20261101T100000Z\r\nRRULE:FREQ=DAILY\r\nDESCRIPTION:{description}\r\n"
+    ));
+    let events = CalDavClient::events_from_raw_ical(&raw, d(2026, 10, 25), d(2026, 12, 7));
+    assert_eq!(events.len(), 37);
+    assert!(events.iter().all(|e| e.description.len() == 12 * 2500));
+}
+
+/// Texts, attendees and alarms each have a bound; past it the rest is cut or ignored.
+#[test]
+fn texts_attendees_and_alarms_are_capped() {
+    use super::parsing::{MAX_ALARMS, MAX_ATTENDEE_TEXT_BYTES, MAX_SHORT_TEXT_BYTES};
+    let alarms: String = (0..200)
+        .map(|i| format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT{i}M\r\nEND:VALARM\r\n"))
+        .collect();
+    // a multibyte character across the cut
+    let summary = format!("a{}", "ä".repeat(MAX_SHORT_TEXT_BYTES));
+    let raw = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:{summary}\r\nLOCATION:{}\r\nDTSTART:20261125T080000Z\r\nATTENDEE;CN={}:mailto:{}@example.com\r\n{alarms}END:VEVENT\r\nEND:VCALENDAR\r\n",
+        "l".repeat(100_000),
+        "n".repeat(10_000),
+        "e".repeat(10_000)
+    );
+    let events = expand(&raw);
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.summary.len(), MAX_SHORT_TEXT_BYTES - 1);
+    assert!(event.summary.starts_with("aä"));
+    assert_eq!(event.location.len(), MAX_SHORT_TEXT_BYTES);
+    assert_eq!(event.attendees[0].cn.len(), MAX_ATTENDEE_TEXT_BYTES);
+    assert_eq!(event.attendees[0].email.len(), MAX_ATTENDEE_TEXT_BYTES);
+    assert_eq!(event.alarms.len(), MAX_ALARMS);
+}
+
+/// Thousands of overrides of a frequent event: each occurrence finds its override at once (not by
+/// scanning them all), and those past MAX_OBJECT_EVENTS are ignored.
+#[test]
+fn many_overrides_are_not_quadratic() {
+    use super::parsing::MAX_OBJECT_EVENTS;
+    let mut raw = String::from(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:Master\r\nDTSTART;TZID=Europe/Berlin:20260101T080000\r\nRRULE:FREQ=HOURLY\r\nEND:VEVENT\r\n",
+    );
+    let first = dt(2026, 1, 1) + chrono::TimeDelta::hours(8);
+    for i in 0..2500i64 {
+        let at = (first + chrono::TimeDelta::hours(i)).format("%Y%m%dT%H%M%S");
+        raw.push_str(&format!(
+            "BEGIN:VEVENT\r\nUID:e1\r\nRECURRENCE-ID;TZID=Europe/Berlin:{at}\r\nDTSTART;TZID=Europe/Berlin:{at}\r\nSUMMARY:Moved {i}\r\nEND:VEVENT\r\n",
+        ));
+    }
+    raw.push_str("END:VCALENDAR\r\n");
+    let events = timed("2,500 overrides of an hourly event", BUDGET * 5, || {
+        CalDavClient::events_from_raw_ical(&raw, d(2026, 1, 1), d(2026, 3, 31))
+    });
+    assert_eq!(events.len(), 1000);
+    let moved = events
+        .iter()
+        .filter(|e| e.summary.starts_with("Moved"))
+        .count();
+    assert_eq!(moved, 1000);
+
+    // at most MAX_OBJECT_EVENTS VEVENTs of an object are read
+    let many: String = (0..MAX_OBJECT_EVENTS + 500)
+        .map(|i| format!("BEGIN:VEVENT\r\nUID:e{i}\r\nDTSTART:20261125T080000Z\r\nEND:VEVENT\r\n"))
+        .collect();
+    let raw = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{many}END:VCALENDAR\r\n");
+    assert_eq!(expand(&raw).len(), MAX_OBJECT_EVENTS);
+}

@@ -64,8 +64,10 @@ pub struct EmailSyncManager {
     /// persistent IDLE connections (JMAP: push streams), one per account — keyed by account_id
     idle_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     demo_mode: bool,
-    /// the HTTP client of JMAP accounts
-    pub(crate) http: reqwest::Client,
+    /// where the accounts' servers may be (`ALLOW_PRIVATE_SERVERS`): IMAP and SMTP connect, autodiscovery asks
+    pub(crate) servers: crate::public_net::ServerPolicy,
+    /// the HTTP client of JMAP accounts (following `servers`)
+    pub(crate) http: crate::jmap::Http,
     /// the users' OIDC tokens, for JMAP accounts that sign in with them
     pub(crate) oidc_tokens: Arc<OidcTokens>,
     /// one JMAP sync of an account at a time (a task restarted while its last sync runs would otherwise give an
@@ -85,9 +87,11 @@ impl EmailSyncManager {
         data_dir: PathBuf,
         demo_mode: bool,
         oidc_tokens: Arc<OidcTokens>,
+        servers: crate::public_net::ServerPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
-            http: crate::jmap::http_client().expect("the JMAP HTTP client"),
+            http: crate::jmap::http_client(&servers).expect("the JMAP HTTP client"),
+            servers,
             oidc_tokens,
             jmap_locks: Mutex::new(HashMap::new()),
             oauth_locks: Default::default(),
@@ -266,12 +270,24 @@ impl EmailSyncManager {
         &self,
         account_id: &str,
     ) -> anyhow::Result<(imap_client::ImapSession, String)> {
+        self.load_session_waiting(account_id, imap_client::READ_TIMEOUT)
+            .await
+    }
+
+    /// `load_session`, the connection dropped once it waited `read_timeout` without progress.
+    async fn load_session_waiting(
+        &self,
+        account_id: &str,
+        read_timeout: Duration,
+    ) -> anyhow::Result<(imap_client::ImapSession, String)> {
         let (account, user_id) = self.load_account(account_id).await?;
-        let session = imap_client::connect(
+        let session = imap_client::connect_with_timeout(
+            &self.servers,
             &account.host,
             account.port as u16,
             &account.username,
             &account.password,
+            read_timeout,
         )
         .await?;
         Ok((session, user_id))
@@ -423,7 +439,9 @@ impl EmailSyncManager {
     /// Returns `Ok(true)` on a clean disconnect/reconnect cycle, `Ok(false)` if
     /// the server doesn't support IDLE, and `Err` on any other failure.
     async fn idle_once(&self, account_id: &str) -> anyhow::Result<bool> {
-        let (mut session, _user_id) = self.load_session(account_id).await?;
+        let (mut session, _user_id) = self
+            .load_session_waiting(account_id, imap_client::IDLE_READ_TIMEOUT)
+            .await?;
 
         let caps = session
             .capabilities()
@@ -590,8 +608,11 @@ impl EmailSyncManager {
         // New on server — fetch headers
         let new_uids: Vec<u32> = server_uids.difference(&cached_uids).copied().collect();
         let mut unstored: HashSet<u32> = HashSet::new();
-        if !new_uids.is_empty() {
-            let headers = imap_client::fetch_headers(session, &new_uids).await?;
+        let mut fetched_headers = false;
+        // a few hundred at a time: a large mailbox's answer is not held at once
+        for chunk in new_uids.chunks(imap_client::HEADER_FETCH_UIDS) {
+            let headers = imap_client::fetch_headers(session, chunk).await?;
+            fetched_headers |= !headers.is_empty();
             for h in &headers {
                 // one message that cannot be stored is tried again with the next sync, the others still stored
                 if let Err(e) = self
@@ -602,15 +623,15 @@ impl EmailSyncManager {
                     unstored.insert(h.uid as u32);
                 }
             }
-            if !headers.is_empty() {
-                self.broadcaster.send(
-                    user_id,
-                    SseMessage::EmailsRefetch {
-                        account_id: account_id.to_owned(),
-                        mailbox: mailbox.to_owned(),
-                    },
-                );
-            }
+        }
+        if fetched_headers {
+            self.broadcaster.send(
+                user_id,
+                SseMessage::EmailsRefetch {
+                    account_id: account_id.to_owned(),
+                    mailbox: mailbox.to_owned(),
+                },
+            );
         }
 
         // Fetch bodies + attachments eagerly for any cached messages missing them (the new ones among them),
@@ -621,16 +642,40 @@ impl EmailSyncManager {
                 .into_iter()
                 .filter(|(uid, _)| !unstored.contains(uid))
                 .collect();
+        // larger than a message may be (by the size the server gave): not fetched, here or later
+        let (missing, too_large): (Vec<_>, Vec<_>) = missing
+            .into_iter()
+            .partition(|(_, size)| !size.is_some_and(|s| s > imap_client::MAX_MESSAGE_BYTES));
+        if !too_large.is_empty() {
+            eprintln!(
+                "[email_sync] {mailbox}: {} message(s) larger than {} bytes not fetched",
+                too_large.len(),
+                imap_client::MAX_MESSAGE_BYTES
+            );
+        }
 
         for batch in body_batches(&missing, BODY_BATCH_MESSAGES, BODY_BATCH_BYTES) {
-            let bodies = match imap_client::fetch_bodies(session, &batch).await {
+            let fetched = match imap_client::fetch_bodies(
+                session,
+                &batch,
+                imap_client::MAX_MESSAGE_BYTES,
+                BODY_BATCH_BYTES,
+            )
+            .await
+            {
                 Ok(b) => b,
                 Err(e) => {
                     eprintln!("[email_sync] fetch_bodies error for {mailbox}: {e}");
                     continue;
                 }
             };
-            self.store_bodies(account_id, mailbox, bodies).await?;
+            // larger than its size said: its size recorded, so that the next syncs skip it
+            for (uid, size) in fetched.oversized {
+                eprintln!("[email_sync] {mailbox} UID {uid}: {size} bytes, not kept");
+                email_db::set_message_size(&self.db, account_id, mailbox, uid, size).await?;
+            }
+            self.store_bodies(account_id, mailbox, fetched.bodies)
+                .await?;
         }
 
         Ok(())
@@ -747,6 +792,23 @@ impl EmailSyncManager {
                 is_signed: render_body.is_signed,
                 attachments: att_params,
             });
+        }
+
+        // A sync still running when its user deleted their account (local_auth.rs) would leave these files on disk
+        // for good: that deletion removes the files after the rows, so a batch that finds the account gone after
+        // writing removes them itself.
+        let exists = sqlx::query("SELECT 1 FROM imap_accounts WHERE account_id = ?")
+            .bind(account_id)
+            .fetch_optional(&self.db)
+            .await?
+            .is_some();
+        if !exists {
+            let _ = tokio::fs::remove_dir_all(account_dir(
+                &self.data_dir,
+                MailAccountId::internal(account_id),
+            ))
+            .await;
+            anyhow::bail!("account {account_id} was deleted");
         }
 
         // Commit all DB writes for the chunk in a single transaction (one fsync

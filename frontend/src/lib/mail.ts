@@ -902,13 +902,14 @@ export function forwardDraft(msg: Message, b: DraftBody | null, identities: Iden
 
 /**
  * The recipients (and the sender's identity) an encrypted draft has no trusted key for: while encryption is on and
- * this is not empty, the draft is not sent (mail.send refuses it); turning encryption off is the user's choice.
+ * this is not empty, the draft is not sent (mail.send refuses it); turning encryption off is the user's choice. While
+ * the own keys are `unvouched` the identity is not listed: compose asks to unlock the vault instead (vaultUnlockNeeded).
  */
 export function missingKeys(draft: ComposeDraft, identities: Identity[], keys: ComposeKeys | null): string[] {
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!keys) return [];
   const missing = draftRecipients(draft).filter((r) => !keys.keys.some((k) => hasEmail(k, r)));
-  if (identity && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
+  if (identity && !keys.unvouched && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
   return [...new Set(missing)];
 }
 
@@ -976,19 +977,44 @@ export function senderLabel(addr: string, contacts: AddressSuggestion[]): string
 
 /**
  * Public keys the compose dialog may encrypt to (mail.composeKeys): per trusted key the address it was stored for (an
- * own key: the addresses its user IDs name); `pending`: keys found in mail that wait to be accepted.
+ * own key: the addresses its user IDs name); `pending`: keys found in mail that wait to be accepted; `vault`: the
+ * server's vault's key fingerprints when this browser is one of its devices; `unlocked`: the unlocked keys' emails;
+ * `unvouched`: the server lists own trusted keys, but nothing is unlocked and this browser kept no manifest's keys,
+ * so none of them counts (mail.ownKeyFilter) until the vault is unlocked here.
  */
 export interface ComposeKey { fingerprint: string; emails: string[]; is_own: boolean }
-export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[] }
+export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[]; unvouched: boolean }
 
 const hasEmail = (k: ComposeKey, email: string) => k.emails.includes(email.trim().toLowerCase());
 
-/** Can the draft be signed: an unlocked key for the identity, or an own key stored in the vault. */
+/**
+ * Can the draft be signed: an unlocked key for the identity, or an own key stored in the vault (while the own keys
+ * are `unvouched`: a vault this browser is a device of, which sending unlocks).
+ */
 export function canSign(draft: ComposeDraft, identities: Identity[], keys: ComposeKeys | null): boolean {
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!identity || !keys) return false;
   return keys.unlocked.includes(identity.email.toLowerCase()) ||
-    keys.keys.some((k) => k.is_own && keys.vault.includes(k.fingerprint.toUpperCase()));
+    keys.keys.some((k) => k.is_own && keys.vault.includes(k.fingerprint.toUpperCase())) ||
+    (keys.unvouched && keys.vault.length > 0);
+}
+
+/**
+ * Does compose say that the vault must be unlocked in this browser before it encrypts: the own keys are `unvouched`,
+ * and encryption is on or would be possible but for the own key (a recipient, each with a trusted key).
+ */
+export function vaultUnlockNeeded(draft: ComposeDraft, keys: ComposeKeys | null): boolean {
+  if (!keys?.unvouched) return false;
+  const recipients = draftRecipients(draft);
+  return draft.encrypt || (recipients.length > 0 && recipients.every((r) => keys.keys.some((k) => hasEmail(k, r))));
+}
+
+/**
+ * Why an `unvouched` browser does not encrypt yet: it unlocks the vault once (a device of the vault: `vault` lists its
+ * keys), or it is added to the vault in Settings first.
+ */
+export function unvouchedNote(keys: ComposeKeys): string {
+  return keys.vault.length > 0 ? m.pgp_composeUnlockToEncrypt() : m.pgp_composePairToEncrypt();
 }
 
 /** Can the draft be encrypted: a trusted key for every recipient and an own key for the identity. */
@@ -1035,7 +1061,12 @@ export interface AccountForm {
   oauth_client_id: string; oauth_client_secret: string; authorize: boolean;
   /** the authserv-ids of the account's own mail server (spaces between them): whose Authentication-Results count */
   authserv_id: string;
+  /** an existing account's sign-in as the dialog was opened with it (`passwordAgain`, `secretAgain`); null for a new one */
+  stored: AccountTarget | null;
 }
+
+/** Where and as whom an account's stored password (or client secret) is sent: what the server compares before reusing it. */
+export type AccountTarget = Pick<AccountForm, 'protocol' | 'auth' | 'jmap_url' | 'host' | 'port' | 'use_tls' | 'username' | 'smtp_host' | 'smtp_port' | 'oauth_client_id'>;
 
 /**
  * GET /api/email/autodiscover: `{ found: false }` alone, or `found: true` with the IMAP and SMTP servers; `jmap_url`
@@ -1050,18 +1081,19 @@ export function newAccount(): AccountForm {
   return {
     account_id: null, display_name: '', sender_name: '', protocol: 'imap', jmap_url: '', auth: 'password', host: '', port: 993,
     username: '', password: '', use_tls: true, smtp_host: '', smtp_port: 587, oauth_client_id: '', oauth_client_secret: '', authorize: false,
-    authserv_id: '',
+    authserv_id: '', stored: null,
   };
 }
 
 export function editAccount(acc: Account, identities: Identity[]): AccountForm {
+  const stored: AccountTarget = {
+    protocol: acc.protocol, jmap_url: acc.jmap_url ?? '', auth: acc.auth, host: acc.host, port: acc.port, username: acc.username,
+    use_tls: acc.use_tls, smtp_host: acc.smtp_host || '', smtp_port: acc.smtp_port || 587, oauth_client_id: acc.oauth_client_id ?? '',
+  };
   return {
-    account_id: acc.account_id, display_name: acc.display_name,
+    ...stored, account_id: acc.account_id, display_name: acc.display_name,
     sender_name: identities.find((i) => i.account_id === acc.account_id && i.is_default)?.name ?? '',
-    protocol: acc.protocol, jmap_url: acc.jmap_url ?? '', auth: acc.auth,
-    host: acc.host, port: acc.port, username: acc.username, password: '', use_tls: acc.use_tls,
-    smtp_host: acc.smtp_host || '', smtp_port: acc.smtp_port || 587,
-    oauth_client_id: acc.oauth_client_id ?? '', oauth_client_secret: '', authorize: false, authserv_id: acc.authserv_id ?? '',
+    password: '', oauth_client_secret: '', authorize: false, authserv_id: acc.authserv_id ?? '', stored,
   };
 }
 
@@ -1104,6 +1136,52 @@ export function discovered(form: AccountForm, d: Autodiscovery | null, oidc = fa
 /** Whether the account dialog asks for a password (or token): not for a JMAP account that signs in with OIDC or at the server. */
 export function needsPassword(f: AccountForm): boolean {
   return !(f.protocol === 'jmap' && (f.auth === 'oidc' || f.auth === 'oauth'));
+}
+
+/** A JMAP URL's origin as the server reads it (`https://` when none is given), or null when it is no URL. */
+function jmapOrigin(input: string): string | null {
+  const url = input.trim();
+  if (!url) return null;
+  try {
+    return new URL(url.includes('://') ? url : `https://${url}`).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether an existing account's password (or API token) has to be entered again: the server keeps the stored one only
+ * while everything deciding where and as whom it is sent is unchanged (the protocol and sign-in, the username; IMAP:
+ * its server, port and TLS, and the SMTP server and port, the IMAP host and 587 when empty; JMAP: the URL's origin).
+ */
+export function passwordAgain(f: AccountForm): boolean {
+  const s = f.stored;
+  if (!s || !needsPassword(f)) return false;
+  if (s.protocol !== f.protocol || (f.protocol === 'jmap' && s.auth !== f.auth) || s.username !== f.username) return true;
+  if (f.protocol === 'jmap') {
+    const origin = jmapOrigin(f.jmap_url);
+    return !origin || origin !== jmapOrigin(s.jmap_url);
+  }
+  const smtp = (host: string, port: number | null, imap: string) => `${(host || imap).toLowerCase()}:${port || 587}`;
+  return s.host.toLowerCase() !== f.host.toLowerCase() || s.port !== f.port || s.use_tls !== f.use_tls
+    || smtp(s.smtp_host, s.smtp_port, s.host) !== smtp(f.smtp_host, f.smtp_port, f.host);
+}
+
+/**
+ * Whether an account that signs in at the server is moved to another server with the same OAuth client: its stored
+ * client secret (if it has one) is not sent there, so it has to be entered again.
+ */
+export function secretAgain(f: AccountForm): boolean {
+  const s = f.stored;
+  return !!s && signsInAtServer(f) && s.auth === 'oauth' && s.oauth_client_id === f.oauth_client_id.trim()
+    && jmapOrigin(s.jmap_url) !== jmapOrigin(f.jmap_url);
+}
+
+/** The account dialog's error: the server's refusal to reuse a stored secret as the hint's sentence, else its words. */
+export function accountSaveError(error: { detail?: string | null }): string {
+  if (error.detail === 'password_required') return m.mail_passwordAgain();
+  if (error.detail === 'client_secret_required') return m.mail_clientSecretAgain();
+  return error.detail ?? m.mail_saveAccountError();
 }
 
 /** Whether the account signs in at the mail server itself (saving it may go to the server's sign-in page). */

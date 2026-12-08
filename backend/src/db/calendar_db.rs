@@ -102,15 +102,25 @@ pub async fn deactivate_calendar(
     key: &[u8; 32],
 ) -> anyhow::Result<()> {
     let account_id = account.as_str();
+    // the href is encrypted with a random nonce, so the unique key never matches: a row of the href
+    // is looked for by decrypting, in the transaction that adds it
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let rows = sqlx::query("SELECT calendar_href FROM deactivated_calendars WHERE account_id = ?")
+        .bind(account_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    for row in rows {
+        if decrypt_field(&row.get::<String, _>(0), key)? == calendar_href {
+            return Ok(());
+        }
+    }
     let enc_href = encrypt_field(calendar_href, key)?;
-    sqlx::query(
-        "INSERT INTO deactivated_calendars (account_id, calendar_href) VALUES (?, ?)
-         ON CONFLICT(account_id, calendar_href) DO NOTHING",
-    )
-    .bind(account_id)
-    .bind(enc_href)
-    .execute(pool)
-    .await?;
+    sqlx::query("INSERT INTO deactivated_calendars (account_id, calendar_href) VALUES (?, ?)")
+        .bind(account_id)
+        .bind(enc_href)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -129,12 +139,12 @@ pub async fn activate_calendar(
     for row in rows {
         let rowid: i64 = row.get(0);
         let enc_href: String = row.get(1);
+        // every row of the href: earlier versions added one at each toggle
         if decrypt_field(&enc_href, key)? == calendar_href {
             sqlx::query("DELETE FROM deactivated_calendars WHERE rowid = ?")
                 .bind(rowid)
                 .execute(pool)
                 .await?;
-            break;
         }
     }
     Ok(())
@@ -1401,6 +1411,47 @@ mod object_tests {
         (db, acc)
     }
 
+    /// Switching a calendar off again adds no row, and switching it on removes every row of it
+    /// (rows earlier versions added at each toggle included).
+    #[tokio::test]
+    async fn toggling_a_calendar_is_idempotent() {
+        let (db, acc) = calendar().await;
+        let key = [9; 32];
+        let account = CalDavAccountId::internal(&acc);
+        let count = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM deactivated_calendars")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        for _ in 0..5 {
+            deactivate_calendar(&db, account, "/cal/", &key)
+                .await
+                .unwrap();
+        }
+        deactivate_calendar(&db, account, "/other/", &key)
+            .await
+            .unwrap();
+        assert_eq!(count().await, 2);
+        // duplicates as earlier versions wrote them
+        for _ in 0..3 {
+            sqlx::query(
+                "INSERT INTO deactivated_calendars (account_id, calendar_href) VALUES (?, ?)",
+            )
+            .bind(&acc)
+            .bind(encrypt_field("/cal/", &key).unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        activate_calendar(&db, account, "/cal/", &key)
+            .await
+            .unwrap();
+        let left = get_deactivated_calendars(&db, &acc, &key).await.unwrap();
+        assert_eq!(left, HashSet::from(["/other/".to_string()]));
+        assert_eq!(count().await, 1);
+    }
+
     /// Dates with a multibyte character where the digits should be, and an object that cannot be
     /// read at all: stored or skipped, the collection's others and its sync token stored.
     #[tokio::test]
@@ -1624,5 +1675,31 @@ mod object_tests {
                 .await
                 .unwrap();
         assert_eq!(token.as_deref(), Some("t"));
+    }
+
+    /// The public webhook's lookups by token use an index, not a scan of the table.
+    #[tokio::test]
+    async fn push_tokens_are_looked_up_by_index() {
+        let dir = std::env::temp_dir().join(format!("caley-push-index-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+            .await
+            .unwrap();
+        for table in ["push_subscriptions", "contact_push_subscriptions"] {
+            let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN SELECT account_id FROM {table} WHERE webhook_token = 'x'"
+            )))
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get::<String, _>(3))
+            .collect();
+            assert!(
+                plan.iter().any(|d| d.contains("USING INDEX")),
+                "{table}: {plan:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

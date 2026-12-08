@@ -79,6 +79,53 @@ impl OriginConfig {
         host.and_then(|host| origin(&proto, &host))
             .unwrap_or_else(|| self.fallback.clone())
     }
+
+    /// Whether a request's `Origin` header names the host the request was made to: its `Host` (or URI
+    /// authority), or from a trusted proxy the host it forwarded (cross_site.rs). Hosts and ports are
+    /// compared, not schemes: without `TRUSTED_PROXIES` a request through a TLS proxy is `http://` here
+    /// while the browser's Origin says `https://`. `null` (or anything but an http(s) origin) is no match.
+    pub fn is_request_origin(
+        &self,
+        request_origin: &str,
+        headers: &HeaderMap,
+        authority: Option<&str>,
+        peer: Option<IpAddr>,
+    ) -> bool {
+        let Some(wanted) = url::Url::parse(request_origin)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .and_then(|u| host_and_port(&u))
+        else {
+            return false;
+        };
+        let mut hosts: Vec<String> = headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .or(authority)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        if self.is_trusted(peer) {
+            hosts.extend(forwarded(headers).and_then(|f| f.1));
+            hosts.extend(first(headers, "x-forwarded-host"));
+        }
+        hosts
+            .iter()
+            .filter_map(|host| origin("http", host))
+            .filter_map(|o| url::Url::parse(&o).ok())
+            .filter_map(|u| host_and_port(&u))
+            .any(|host| host == wanted)
+    }
+}
+
+/// `host[:port]` of a URL, a default port (80 or 443, of either scheme) left out: a `Host` header says no
+/// scheme, so `example.com:443` and `https://example.com` are the same place.
+fn host_and_port(url: &url::Url) -> Option<String> {
+    let host = url.host_str()?;
+    Some(match url.port_or_known_default() {
+        Some(80 | 443) | None => host.to_owned(),
+        Some(port) => format!("{host}:{port}"),
+    })
 }
 
 /// The first value of a comma-separated header (the client-facing hop).
@@ -219,6 +266,42 @@ mod tests {
             cfg().resolve(&HeaderMap::new(), Some("h2.local:3000"), CLIENT),
             "http://h2.local:3000"
         );
+    }
+
+    #[test]
+    fn an_origin_matches_the_host_asked_not_the_scheme() {
+        let is = |origin: &str, h: &HeaderMap, peer| cfg().is_request_origin(origin, h, None, peer);
+        let h = headers(&[("host", "cal.example.com")]);
+        // a TLS proxy that is not in TRUSTED_PROXIES: the browser's https origin is still this host
+        assert!(is("https://cal.example.com", &h, CLIENT));
+        assert!(is("http://cal.example.com", &h, CLIENT));
+        assert!(is("https://CAL.example.com:443", &h, CLIENT));
+        assert!(!is("https://other.example.com", &h, CLIENT));
+        assert!(!is("https://cal.example.com:8443", &h, CLIENT));
+        assert!(!is("https://example.com", &h, CLIENT));
+        assert!(!is("null", &h, CLIENT));
+        assert!(!is("", &h, CLIENT));
+        assert!(!is("chrome-extension://cal.example.com", &h, CLIENT));
+        let h = headers(&[("host", "10.0.0.5:3000")]);
+        assert!(is("http://10.0.0.5:3000", &h, CLIENT));
+        assert!(!is("http://10.0.0.5", &h, CLIENT));
+        let h2 = Some("h2.local:3000");
+        assert!(cfg().is_request_origin("http://h2.local:3000", &HeaderMap::new(), h2, CLIENT));
+        assert!(!is("http://x", &HeaderMap::new(), CLIENT));
+        // the forwarded host counts from a trusted proxy only
+        let h = headers(&[
+            ("host", "caley:3000"),
+            ("x-forwarded-host", "cal.example.com"),
+        ]);
+        assert!(is("https://cal.example.com", &h, PROXY));
+        assert!(is("http://caley:3000", &h, PROXY));
+        assert!(!is("https://cal.example.com", &h, CLIENT));
+        let h = headers(&[
+            ("host", "caley:3000"),
+            ("forwarded", "proto=https;host=cal.example.org"),
+        ]);
+        assert!(is("https://cal.example.org", &h, PROXY));
+        assert!(!is("https://cal.example.org", &h, CLIENT));
     }
 
     #[test]

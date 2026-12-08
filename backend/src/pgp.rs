@@ -1,5 +1,4 @@
 use axum::{
-    body::Body,
     extract::{Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Json, Response},
@@ -1331,30 +1330,42 @@ pub async fn raw_email(
     };
 
     let path = eml_path(&state.data_dir, account.id(), &q.mailbox, q.uid);
-    let compressed = match tokio::fs::read(&path).await {
+    let raw = match crate::email::source::with_source(path, |raw| raw.to_vec()).await {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(crate::email::source::SourceError::Missing) => {
             return (StatusCode::NOT_FOUND, "message not cached").into_response();
         }
-        Err(e) => {
-            eprintln!("[pgp] raw_email read: {e}");
+        Err(e @ crate::email::source::SourceError::Read(_)) => {
+            eprintln!("[pgp] raw_email: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "read error").into_response();
         }
-    };
-
-    let raw = match zstd::decode_all(compressed.as_slice()) {
-        Ok(b) => b,
         Err(e) => {
-            eprintln!("[pgp] raw_email decompress: {e}");
+            eprintln!("[pgp] raw_email: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "decompress error").into_response();
         }
     };
 
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "message/rfc822")
-        .body(Body::from(raw))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    raw_email_response(raw)
+}
+
+/// A raw message as `raw_email` answers it: never cached, never sniffed, and if a browser ever showed it as a page,
+/// a sandbox without script and a download.
+fn raw_email_response(raw: Vec<u8>) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "message/rfc822"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                crate::email::messages::RAW_CSP,
+            ),
+            (header::CONTENT_DISPOSITION, "attachment"),
+        ],
+        raw,
+    )
+        .into_response()
 }
 
 /// This module's routes that need a signed-in user, relative to `/api` (api.rs).
@@ -1373,6 +1384,20 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(save_public_key, delete_public_key))
         .routes(routes!(accept_public_key))
         .routes(routes!(raw_email))
+}
+
+#[cfg(test)]
+mod raw_email_tests {
+    #[test]
+    fn the_raw_message_is_never_cached_or_shown_as_a_page() {
+        let response = super::raw_email_response(b"Subject: x\r\n\r\n<script>".to_vec());
+        let h = response.headers();
+        assert_eq!(h["content-type"], "message/rfc822");
+        assert_eq!(h["cache-control"], "private, no-store");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        assert_eq!(h["content-security-policy"], "sandbox; default-src 'none'");
+        assert_eq!(h["content-disposition"], "attachment");
+    }
 }
 
 #[cfg(test)]

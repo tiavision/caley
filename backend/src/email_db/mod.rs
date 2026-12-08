@@ -20,9 +20,9 @@ pub use messages_db::{
     get_cached_message_flags, get_cached_uids, get_cached_uids_missing_body,
     get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
     list_attachments, list_messages, list_messages_virtual, list_thread_messages, recent_uids,
-    replace_message_addresses, search_messages, set_message_reply_to, suggest_addrs,
-    uids_with_message_id, update_message_body, update_message_flags, upsert_message_header,
-    upsert_message_render_body,
+    replace_message_addresses, search_messages, set_message_reply_to, set_message_size,
+    suggest_addrs, uids_with_message_id, update_message_body, update_message_flags,
+    upsert_message_header, upsert_message_render_body,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────
@@ -278,6 +278,11 @@ pub async fn delete_account(pool: &SqlitePool, account: MailAccountId<'_>) -> Re
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM virtual_folder_rules WHERE account_id = ?")
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await?;
+    // no foreign key to cascade through (as in `db::delete_user`)
+    sqlx::query("DELETE FROM email_imported_events WHERE email_account_id = ?")
         .bind(account_id)
         .execute(&mut *tx)
         .await?;

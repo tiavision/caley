@@ -32,7 +32,7 @@ use crate::caldav::tasks::{
 };
 use crate::caldav::{CalDavClient, Precondition, generate_new_uid, is_precondition_failed};
 use crate::calendar::events::{delete_object, write_error};
-use crate::calendar::{owned_account, require_account_client, require_writable};
+use crate::calendar::{MAX_DAYS, owned_account, require_account_client, require_writable};
 use crate::db::{self, CalDavAccount, task_db::TaskRow};
 use crate::oidc::{AppState, CurrentUser};
 use crate::sse::{SseMessage, TaskSse};
@@ -40,8 +40,6 @@ use crate::sync::SyncTrigger;
 
 /// At most this many tasks in the `completed` smart list.
 const MAX_COMPLETED: usize = 200;
-/// At most this many days in one `/tasks/days` request.
-const MAX_DAYS: i64 = 366;
 /// The longest URL a task may be given.
 const MAX_URL: usize = 4096;
 /// The colour of a list without one (as the calendars').

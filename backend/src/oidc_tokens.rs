@@ -14,6 +14,8 @@ use crate::crypto;
 
 /// A token this close to its expiry is renewed before use.
 const MARGIN_SECS: i64 = 60;
+/// A token endpoint's answer (tokens are a few KB; a JMAP server's own endpoint is anyone's to run).
+const MAX_TOKEN_ANSWER_BYTES: usize = 1024 * 1024;
 
 /// Where and how to renew tokens: the provider's token endpoint and the client's credentials.
 pub struct Refresher {
@@ -21,6 +23,16 @@ pub struct Refresher {
     pub token_url: String,
     pub client_id: String,
     pub client_secret: String,
+}
+
+/// The HTTP client for the app's own identity provider (`OIDC_ISSUER`'s token endpoint): the operator configured
+/// it, so it is not held to public addresses as the users' servers are (`public_net::ServerPolicy`).
+pub fn provider_http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(crate::version::USER_AGENT)
+        .use_preconfigured_tls(crate::imap_client::tls_config())
+        .connect_timeout(Duration::from_secs(10))
+        .build()?)
 }
 
 pub struct OidcTokens {
@@ -228,12 +240,11 @@ pub(crate) async fn token_request(
         .timeout(Duration::from_secs(30))
         .send()
         .await
-        .map_err(|e| RenewError::Failed(anyhow!("token endpoint: {e}")))?;
+        .map_err(|e| RenewError::Failed(crate::public_net::request_error("token endpoint", e)))?;
     let status = resp.status();
-    let bytes = resp
-        .bytes()
+    let bytes = crate::public_net::read_limited(resp, MAX_TOKEN_ANSWER_BYTES)
         .await
-        .map_err(|e| RenewError::Failed(e.into()))?;
+        .map_err(RenewError::Failed)?;
     if status.is_client_error() {
         return Err(RenewError::Rejected(
             String::from_utf8_lossy(&bytes).into_owned(),
@@ -326,7 +337,7 @@ mod tests {
     fn refresher(token_url: String) -> Refresher {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Refresher {
-            http: crate::jmap::http_client().unwrap(),
+            http: provider_http_client().unwrap(),
             token_url,
             client_id: "caley".into(),
             client_secret: "s3cret".into(),

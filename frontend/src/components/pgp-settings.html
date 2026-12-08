@@ -549,7 +549,7 @@
         <div data-tm-layout="stack" data-tm-gap="md">
           <p data-sn-text="m.pgp_acceptHint({ email: accepting.key.email })"></p>
           <template data-sn-if="accepting.change">
-            <p data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_acceptChangeHint({ email: accepting.key.email })"></p>
+            <p data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_acceptFoundChangeHint({ email: accepting.key.email })"></p>
           </template>
           <pgp-key-facts data-sn-with="{ fingerprint: accepting.facts.fingerprint, userIds: accepting.facts.userIds }"></pgp-key-facts>
           <footer>

@@ -59,7 +59,7 @@
     },
     "/caldav/account": {
       "put": {
-        "summary": "Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty\npassword keeps the stored one. PUT is the same.",
+        "summary": "Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty password keeps the\nstored one while the account URL's origin and the username are unchanged, otherwise it is a 400\n`{\"error\": \"password_required\"}` (nothing saved or sent). PUT is the same.",
         "operationId": "save_caldav_account",
         "requestBody": {
           "content": {
@@ -82,6 +82,7 @@
             }
           },
           "400": {
+            "description": "the connection failed, a new account has no password, or `password_required`: the password was left empty while the URL's origin or the username changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -93,7 +94,7 @@
         }
       },
       "post": {
-        "summary": "Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty\npassword keeps the stored one. PUT is the same.",
+        "summary": "Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty password keeps the\nstored one while the account URL's origin and the username are unchanged, otherwise it is a 400\n`{\"error\": \"password_required\"}` (nothing saved or sent). PUT is the same.",
         "operationId": "save_caldav_account",
         "requestBody": {
           "content": {
@@ -116,6 +117,7 @@
             }
           },
           "400": {
+            "description": "the connection failed, a new account has no password, or `password_required`: the password was left empty while the URL's origin or the username changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -250,6 +252,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MonthGridJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a month at the edge of the dates the server knows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -642,7 +654,7 @@
             }
           },
           "400": {
-            "description": "password required for new account, or the JMAP server refused the sign-in or could not be reached (plain text)"
+            "description": "password required for new account, or the JMAP server refused the sign-in or could not be reached (plain text); `password_required`: the password (or token) was left empty while where or as whom it is sent changed (the IMAP or SMTP server, the JMAP URL's origin, the username, the protocol or sign-in); `client_secret_required`: the OAuth client secret was left empty for the same client on another JMAP server (nothing is saved or sent then)"
           },
           "500": {
             "description": "database error"
@@ -673,7 +685,7 @@
             }
           },
           "400": {
-            "description": "password required for new account, or the JMAP server refused the sign-in or could not be reached (plain text)"
+            "description": "password required for new account, or the JMAP server refused the sign-in or could not be reached (plain text); `password_required`: the password (or token) was left empty while where or as whom it is sent changed (the IMAP or SMTP server, the JMAP URL's origin, the username, the protocol or sign-in); `client_secret_required`: the OAuth client secret was left empty for the same client on another JMAP server (nothing is saved or sent then)"
           },
           "500": {
             "description": "database error"
@@ -732,6 +744,38 @@
           },
           "500": {
             "description": "database error (plain text)"
+          }
+        }
+      }
+    },
+    "/email/account/error": {
+      "get": {
+        "summary": "The error of the caller's last failed sign-in at a mail server (`/auth/jmap` redirects to\n`/mail/?account_error=1` with it kept in the session). Reading does not clear it (GETs are prefetched and\nretried): the next sign-in that starts or succeeds does, and the DELETE.",
+        "operationId": "sign_in_error",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clears the error of the last failed sign-in at a mail server (the mail page's alert dismissed).",
+        "operationId": "clear_sign_in_error",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
           }
         }
       }
@@ -1747,6 +1791,9 @@
           "200": {
             "description": "applied (empty body)"
           },
+          "400": {
+            "description": "a flag that is neither an IMAP system flag nor a keyword (plain text)"
+          },
           "404": {
             "description": "no such account (plain text)"
           },
@@ -1996,6 +2043,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
@@ -2023,6 +2073,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages, or a flag that is neither an IMAP system flag nor a keyword (plain text)"
           }
         }
       }
@@ -2050,6 +2103,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
@@ -2077,6 +2133,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "more than 2,000 messages (plain text)"
           }
         }
       }
@@ -2625,7 +2684,7 @@
             "description": "saved (empty body); the event arrives as an `event_updated` SSE event"
           },
           "400": {
-            "description": "a required field is missing (plain text)"
+            "description": "a required field is missing, or `tz` is no timezone name or `recurrence` no valid rule (plain text)"
           },
           "403": {
             "description": "`read_only`: the event's collection (or the one it moves to or from) is read-only",
@@ -2811,7 +2870,7 @@
           {
             "name": "end",
             "in": "query",
-            "description": "last day, `YYYY-MM-DD` (default: Sunday of the current week)",
+            "description": "last day, `YYYY-MM-DD` (default: Sunday of the current week); at most 366 days after `start`",
             "required": false,
             "schema": {
               "type": "string",
@@ -2838,6 +2897,16 @@
                   "items": {
                     "$ref": "#/components/schemas/DayEventsJson"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -3420,7 +3489,7 @@
     },
     "/settings": {
       "post": {
-        "summary": "Saves the single CalDAV login after testing it; an empty password keeps the stored one.",
+        "summary": "Saves the single CalDAV login after testing it; an empty password keeps the stored one while the URL's origin and\nthe username are unchanged, otherwise it is a 400 `{\"error\": \"password_required\"}` (nothing saved or sent).",
         "operationId": "save_settings",
         "requestBody": {
           "content": {
@@ -3443,6 +3512,7 @@
             }
           },
           "400": {
+            "description": "the connection failed, there is no password, or `password_required`: the password was left empty while the URL's origin or the username changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -4375,7 +4445,7 @@
               "string",
               "null"
             ],
-            "description": "empty or missing: keep the stored one (required for a new account, unless it signs in with OIDC)"
+            "description": "empty or missing: keep the stored one, while the servers and username it is sent to are unchanged (required\nfor a new account, unless it signs in with OIDC)"
           },
           "use_tls": {
             "type": [
@@ -4417,7 +4487,7 @@
               "string",
               "null"
             ],
-            "description": "its secret; empty or missing: keep the stored one (none for a public client)"
+            "description": "its secret; empty or missing: keep the stored one for the same client on the same server (none for a public\nclient)"
           },
           "authorize": {
             "type": [
@@ -6986,6 +7056,22 @@
           },
           "has_password": {
             "type": "boolean"
+          }
+        }
+      },
+      "SignInError": {
+        "type": "object",
+        "description": "The last failed sign-in at a mail server, as the mail page shows it.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the error's text, null for none"
           }
         }
       },

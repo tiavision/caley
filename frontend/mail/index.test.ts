@@ -906,6 +906,26 @@ test('compose shows a recipient\'s key found in mail with its full fingerprint a
   expect(dialog.querySelector('.compose-keys')).toBeNull();
 });
 
+test('compose shows a key change found in mail as what is known: a mail claiming the address carried it, its full fingerprint to compare', async () => {
+  composeKeysResult = {
+    keys: [{ fingerprint: '1111222233334444555566667777888899990000', emails: ['s1@x'], is_own: false }], vault: [], unlocked: [],
+    pending: [{ fingerprint: 'ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234', email: 's1@x', userIds: ['Sender 1 <s1@x>'], change: true }],
+  };
+  const { root, settle, requests } = await show({ 'POST /api/pgp/key/accept': (call) => ({ ...(call.body as object), trust: 'trusted' }) });
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const box = root.querySelector('#email-compose .compose-keys')!;
+  expect(box.textContent).toContain(m.pgp_composeKeyChangeFound({ email: 's1@x' }));
+  expect(box.textContent).not.toContain(m.pgp_composeKeyWaiting({ email: 's1@x' }));
+  expect(box.querySelector('.key-fingerprint')!.textContent).toBe('ABCD 1234 ABCD 1234 ABCD 1234 ABCD 1234 ABCD 1234');
+  expect(requests.calls.some((c) => c.path === '/api/pgp/key/accept')).toBe(false);
+  [...box.querySelectorAll('button')].find((b) => b.textContent === m.pgp_acceptNewKey())!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.path === '/api/pgp/key/accept')!.body).toEqual({ fingerprint: 'ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234', replace: true });
+});
+
 test('leaving the page is refused while the open draft has been edited, with a note; untouched or discarded, it goes', async () => {
   const { root, settle, advance } = await show();
   rows(root)[2].click();
@@ -1223,12 +1243,31 @@ test('a failed sign-in at the mail server comes back as an error above the mail,
   // a visit before: the page's remembered state must not hide the error
   const storage = memoryStorage();
   (await show({}, null, storage)).root.remove();
-  const { root, settle } = await show({}, null, storage, 'http://localhost/mail/?account_error=the%20server%20said%20no');
+  const { root, settle, requests } = await show({
+    'GET /api/email/account/error': { error: 'the server said no' },
+    'DELETE /api/email/account/error': { status: 'ok' },
+  }, null, storage, 'http://localhost/mail/?account_error=1');
+  await settle();
   const alert = root.querySelector('.account-error')!;
   expect(alert.textContent).toContain(m.mail_accountError({ error: 'the server said no' }));
+  // closed: gone at once, and the server's copy cleared
   alert.querySelector<HTMLButtonElement>('button')!.click();
   await settle();
   expect(root.querySelector('.account-error')).toBeNull();
+  expect(requests.calls.filter((c) => c.path === '/api/email/account/error').map((c) => c.method)).toEqual(['GET', 'DELETE']);
+});
+
+test('the sign-in error is the server\'s: a text in the URL is never shown, and without the flag nothing is asked', async () => {
+  const { root, settle, requests } = await show({ 'GET /api/email/account/error': { error: null } }, null, memoryStorage(),
+    'http://localhost/mail/?account_error=Your%20session%20expired%2C%20sign%20in%20at%20https%3A%2F%2Fevil.example');
+  await settle();
+  expect(root.querySelector('.account-error')).toBeNull();
+  expect(root.textContent).not.toContain('evil.example');
+  expect(requests.calls.filter((c) => c.path === '/api/email/account/error')).toHaveLength(1);
+
+  const plain = await show({}, null, memoryStorage());
+  await plain.settle();
+  expect(plain.requests.calls.some((c) => c.path === '/api/email/account/error')).toBe(false);
 });
 
 test('an account\'s authserv-ids: the ids seen on its recent mail offered when its settings are open, saved with the account', async () => {
@@ -1258,6 +1297,45 @@ test('an account\'s authserv-ids: the ids seen on its recent mail offered when i
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();
   expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
+});
+
+test('editing an account: a changed server asks for the password again, and the server\'s refusal says so', async () => {
+  const { root, settle, requests } = await show({
+    'POST /api/email/account': { status: 400, body: 'password_required' },
+    'GET /api/email/account/authserv': { ids: [], messages: 0 },
+    'GET /api/email/accounts': { accounts: [{ account_id: 'work', display_name: 'Work', protocol: 'imap', auth: 'password', host: 'imap', port: 993,
+      username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null }] },
+  });
+  root.querySelector<HTMLButtonElement>('.section-header button[data-tm-icon="ellipsis"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#account-menu button[data-tm-icon="pencil"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-account')!;
+  const password = () => dialog.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+  // as it was opened: the password may stay empty
+  expect([password().required, password().placeholder]).toEqual([false, m.mail_passwordPlaceholderKeep()]);
+  expect(dialog.querySelector('#email-password-again')).toBeNull();
+
+  const smtp = dialog.querySelector<HTMLInputElement>(`input[placeholder="${m.mail_smtpHostPlaceholder()}"]`)!;
+  smtp.value = 'smtp.elsewhere.example';
+  smtp.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(dialog.querySelector('#email-password-again')!.textContent).toBe(m.mail_passwordAgain());
+  expect([password().required, password().getAttribute('aria-describedby')]).toEqual([true, 'email-password-again']);
+
+  // back to the server it had (the IMAP host, as an empty field means): no longer asked
+  smtp.value = 'imap';
+  smtp.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(dialog.querySelector('#email-password-again')).toBeNull();
+  expect(password().required).toBe(false);
+
+  // the server refuses anyway (the account changed elsewhere): its refusal is the same sentence, not its code
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+  await settle();
+  expect(requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/email/account')).toHaveLength(1);
+  expect(dialog.querySelector('[role="alert"]')!.textContent).toBe(m.mail_passwordAgain());
+  expect(dialog.open).toBe(true);
 });
 
 test('a link to a mail by its Message-ID (?mid=, a task\'s URL) shows the message where it is, in place of the link', async () => {

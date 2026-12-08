@@ -59,15 +59,19 @@
     <template data-sn-if="$url.mid && $meta.located.error && !$url.uid">
       <div class="account-error" data-tm-callout data-tm-tone="warning" role="alert" data-sn-text="m.mail_locateNotFound()"></div>
     </template>
-    <!-- An account that signed in at its mail server comes back with ?account_error= when that failed. The URL keeps
-         only the view, so the text is kept in state: its own, not <main>'s, which is remembered (data-sn-persist) and
-         would bring back an old value over the URL's. -->
-    <div class="account-error-slot" data-sn-state="{ accountError: $url.account_error ?? '' }">
-      <template data-sn-if="accountError">
+    <!-- An account that signed in at its mail server comes back with ?account_error=1 when that failed: a flag only,
+         the text is the server's (kept in the session, GET /email/account/error), never the URL's, which anyone could
+         write. The URL keeps only the view, so the flag is kept in state: its own, not <main>'s, which is remembered
+         (data-sn-persist) and would bring back an old value over the URL's. Closing it clears the server's copy. -->
+    <div class="account-error-slot" data-sn-state="{ accountFailed: !!$url.account_error }">
+      <sn-resource name="accountError" src="/email/account/error" when="accountFailed"></sn-resource>
+      <template data-sn-if="accountFailed && accountError?.error">
         <div class="account-error" data-tm-callout data-tm-tone="danger" role="alert" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-          <span data-tm-grow data-sn-text="m.mail_accountError({error: accountError})"></span>
+          <span data-tm-grow data-sn-text="m.mail_accountError({error: accountError?.error ?? ''})"></span>
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-tm-tooltip
-                  data-sn-on-click="accountError = ''" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+                  data-sn-delete="/email/account/error" data-sn-then="accountFailed = false"
+                  data-sn-optimistic="merge(accountError, { error: null })"
+                  data-sn-attr="{'aria-label': m.mail_close()}"></button>
         </div>
       </template>
     </div>

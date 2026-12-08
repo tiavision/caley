@@ -5,8 +5,8 @@ import {
   accountUi, addableSender, afterBulk, bodyOf, canDrop, dragOf, mailboxOfKey, messageKey, cleared, currentView, folderView, inMailbox, mailboxView, noView, listStatus, markedRead, noReader, noSearch,
   noSelection, openedAt, opensRow, pageKey, readerOn, rowClick, scrollTopFor, searchActive, senderAdded, sharedDraft,
   siblingRow, unmarked, urlRef, urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch, newAccount, editAccount, discovered,
-  accountBody, needsPassword, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
-  recipientHits, contactAddresses, canEncrypt, draftRecipients, isSentMailbox, junkMailbox, inJunk, isDraft, bulkOf, spamBody, type Account, type Mailbox, type Message, type VirtualFolder,
+  accountBody, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
+  recipientHits, contactAddresses, canEncrypt, canSign, vaultUnlockNeeded, unvouchedNote, draftRecipients, isSentMailbox, junkMailbox, inJunk, isDraft, bulkOf, spamBody, type Account, type Mailbox, type Message, type VirtualFolder,
 } from './mail.ts';
 import { caldavBody, caldavDraft, enrollErrorText, keyImportError, withCalendarActive } from './settings.ts';
 import { loadErrorOr } from './errors.ts';
@@ -214,6 +214,30 @@ describe('dialogs', () => {
     expect(accountBody(f)).toMatchObject({ auth: 'oauth', password: '', oauth_client_id: 'caley', oauth_client_secret: null, authorize: false });
     expect(accountBody({ ...f, auth: 'password' })).not.toHaveProperty('oauth_client_id');
   });
+  test('a stored password is kept only for the servers, username and sign-in it was entered for', () => {
+    const acc = { account_id: 'a', display_name: 'Work', protocol: 'imap', jmap_url: null, auth: 'password', host: 'imap.x', port: 993,
+      username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null, oauth_client_id: null, authserv_id: null } as Account;
+    const f = editAccount(acc, []);
+    expect(passwordAgain(newAccount())).toBe(false);
+    expect(passwordAgain(f)).toBe(false);
+    expect(passwordAgain({ ...f, display_name: 'Other', authserv_id: 'mx.x', smtp_host: 'IMAP.x', smtp_port: 587 })).toBe(false);
+    for (const change of [{ host: 'evil.x' }, { port: 143 }, { use_tls: false }, { username: 'eve@x' }, { smtp_host: 'smtp.evil' }, { smtp_port: 465 },
+      { protocol: 'jmap' as const, jmap_url: 'imap.x' }]) {
+      expect(passwordAgain({ ...f, ...change })).toBe(true);
+    }
+    const jmap = editAccount({ ...acc, protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'bearer' } as Account, []);
+    expect(passwordAgain({ ...jmap, jmap_url: 'mail.x' })).toBe(false);
+    expect(passwordAgain({ ...jmap, jmap_url: 'https://mail.x:8443/' })).toBe(true);
+    expect(passwordAgain({ ...jmap, auth: 'password' })).toBe(true);
+    expect(passwordAgain({ ...jmap, auth: 'oidc' })).toBe(false);
+    const oauth = editAccount({ ...acc, protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'oauth', oauth_client_id: 'caley' } as Account, []);
+    expect(secretAgain(oauth)).toBe(false);
+    expect(secretAgain({ ...oauth, jmap_url: 'https://other.x/' })).toBe(true);
+    expect(secretAgain({ ...oauth, jmap_url: 'https://other.x/', oauth_client_id: 'another' })).toBe(false);
+    expect(accountSaveError({ detail: 'password_required' })).toBe(m.mail_passwordAgain());
+    expect(accountSaveError({ detail: 'client_secret_required' })).toBe(m.mail_clientSecretAgain());
+    expect(accountSaveError({ detail: null })).toBe(m.mail_saveAccountError());
+  });
   test('editing an account keeps its protocol, URL and sign-in', () => {
     const acc = { account_id: 'a', display_name: 'Stalwart', protocol: 'jmap', jmap_url: 'https://mail.x/.well-known/jmap', auth: 'oidc', host: 'mail.x',
       port: 443, username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null, oauth_client_id: null, authserv_id: 'mx.x' } as Account;
@@ -223,7 +247,8 @@ describe('dialogs', () => {
   test('the CalDAV account draft and body, the calendar toggle, the import summary and the PGP errors', () => {
     const account = { account_id: 'x', display_name: 'Work', caldav_base_url: 'https://dav', caldav_username: 'me', has_password: true, sort_order: 0, calendars: [
       { href: '/a/', is_active: true }, { href: '/b/', is_active: false }], addressbooks: [] } as never;
-    expect(caldavDraft(account)).toEqual({ account_id: 'x', display_name: 'Work', caldav_base_url: 'https://dav', caldav_username: 'me', caldav_password: '', has_password: true });
+    expect(caldavDraft(account)).toEqual({ account_id: 'x', display_name: 'Work', caldav_base_url: 'https://dav', caldav_username: 'me', caldav_password: '', has_password: true,
+      stored_url: 'https://dav', stored_username: 'me' });
     expect(caldavDraft(null).account_id).toBe('');
     expect(caldavBody(caldavDraft(null)).account_id).toBeNull();
     expect(withCalendarActive(account, '/b/', true).calendars.map((c) => c.is_active)).toEqual([true, true]);
@@ -284,11 +309,31 @@ describe('replies and forwards of encrypted mail', () => {
     expect(forwardDraft(from, null, ids, null, [])).toMatchObject({ encrypt: false, decrypted: false });
   });
   test('missingKeys: the recipients and the identity an encrypted draft has no trusted key for', () => {
-    const keys = { keys: [{ fingerprint: 'A', emails: ['alice@x'], is_own: false }, { fingerprint: 'M', emails: ['me@x'], is_own: true }], pending: [], vault: [], unlocked: [] };
+    const keys = { keys: [{ fingerprint: 'A', emails: ['alice@x'], is_own: false }, { fingerprint: 'M', emails: ['me@x'], is_own: true }], pending: [], vault: [], unlocked: [], unvouched: false };
     const draft = { ...replyDraft('reply', from, secret, ids), cc: 'Bob <bob@x>' };
     expect(missingKeys(draft, ids, keys)).toEqual(['bob@x']);
     expect(missingKeys(draft, ids, { ...keys, keys: keys.keys.slice(0, 1) })).toEqual(['bob@x', 'me@x']);
     expect(missingKeys({ ...draft, cc: '' }, ids, keys)).toEqual([]);
+  });
+  test('own keys this browser cannot vouch for: the identity is not missing a key, compose asks to unlock the vault', () => {
+    const keys = { keys: [{ fingerprint: 'A', emails: ['alice@x'], is_own: false }], pending: [], vault: ['M'], unlocked: [], unvouched: true };
+    const draft = { ...replyDraft('reply', from, secret, ids), cc: 'Bob <bob@x>' };
+    expect(missingKeys(draft, ids, keys)).toEqual(['bob@x']);
+    expect(missingKeys({ ...draft, cc: '' }, ids, keys)).toEqual([]);
+    expect(canEncrypt({ ...draft, cc: '' }, ids, keys)).toBe(false);
+    // shown while encryption is on, or would be possible but for the own key
+    expect(vaultUnlockNeeded(draft, keys)).toBe(true);
+    expect(vaultUnlockNeeded({ ...draft, cc: '', encrypt: false }, keys)).toBe(true);
+    expect(vaultUnlockNeeded({ ...draft, encrypt: false }, keys)).toBe(false);
+    expect(vaultUnlockNeeded({ ...draft, to: '', cc: '', encrypt: false }, keys)).toBe(false);
+    expect(vaultUnlockNeeded(draft, { ...keys, unvouched: false })).toBe(false);
+    expect(vaultUnlockNeeded(draft, null)).toBe(false);
+    // unlocked here (a device of the vault), or added to the vault in Settings first
+    expect(unvouchedNote(keys)).toBe(m.pgp_composeUnlockToEncrypt());
+    expect(unvouchedNote({ ...keys, vault: [] })).toBe(m.pgp_composePairToEncrypt());
+    // signing stays offered on a device of the vault: sending unlocks it
+    expect(canSign(draft, ids, keys)).toBe(true);
+    expect(canSign(draft, ids, { ...keys, vault: [] })).toBe(false);
   });
 });
 
@@ -309,7 +354,7 @@ describe('recipients with commas in names', () => {
     const draft = { ...replyDraft('reply', from, plain, ids), encrypt: true };
     expect(draft.to).toBe('"Doe, Jane" <jane@x>');
     expect(draftRecipients(draft)).toEqual(['jane@x']);
-    const keys = { keys: [{ fingerprint: 'J', emails: ['jane@x'], is_own: false }, { fingerprint: 'M', emails: ['me@x'], is_own: true }], pending: [], vault: [], unlocked: [] };
+    const keys = { keys: [{ fingerprint: 'J', emails: ['jane@x'], is_own: false }, { fingerprint: 'M', emails: ['me@x'], is_own: true }], pending: [], vault: [], unlocked: [], unvouched: false };
     expect(canEncrypt(draft, ids, keys)).toBe(true);
     expect(missingKeys(draft, ids, keys)).toEqual([]);
   });

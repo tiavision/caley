@@ -29,10 +29,10 @@ Caley is a personal groupware app, not just a calendar viewer:
 - Check/test: `cargo check`, `cargo test`, `cargo fmt --check` from `backend/`.
 - Configuration is via CLI/env vars; `backend/.env` is loaded automatically by `dotenvy`.
 - Required: `APP_BASE_URL`, `ENCRYPTION_KEY`, and the OIDC variables `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (OIDC is the only sign-in; without them the backend refuses to start unless `DEMO_MODE=true`).
-- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `OIDC_SCOPES`, `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`, `TRUSTED_PROXIES`, `NOTIFICATIONS_ALLOW_PRIVATE`.
+- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `OIDC_SCOPES`, `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`, `TRUSTED_PROXIES`, `NOTIFICATIONS_ALLOW_PRIVATE`, `ALLOW_PRIVATE_SERVERS` (the users' mail and calendar servers are reached only on public addresses; this lists the exceptions: IPs, CIDRs, exact host names).
 - SQLite via `sqlx` with bundled SQLite; migrations live in `backend/migrations/`.
 - The JSON API is described by OpenAPI (utoipa); the spec is `frontend/openapi.json`. After changing a route run `UPDATE_OPENAPI=1 cargo test openapi`, then `npx sinter check --strict` in `frontend/`.
-- Sessions are stored in SQLite and expire after 7 days of inactivity.
+- Sessions are stored in SQLite: a signed-in one is kept 7 days from its last change, one nobody signed in with an hour. Requests with an unsafe method from another site are refused (`cross_site.rs`, 403 `cross_site`).
 - Stored passwords and tokens are encrypted at rest with AES-256-GCM. The key is derived from `ENCRYPTION_KEY` via HKDF-SHA256.
 - PGP private keys are managed through the frontend vault flow and stored only as encrypted vault/key records.
 

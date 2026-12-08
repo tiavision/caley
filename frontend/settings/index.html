@@ -165,7 +165,7 @@
               data-sn-body="caldavBody(draft)"
               data-sn-on-submit="draftError = ''"
               data-sn-then="refresh(caldavAccounts); closeDialog()"
-              data-sn-catch="draftError = $error.status ? ($error.detail ?? m.event_error()) : m.event_error()">
+              data-sn-catch="draftError = caldavSaveError($error)">
           <label>
             <span data-sn-text="m.settings_accountName()"></span>
             <input type="text" data-sn-model="draft.display_name">
@@ -178,12 +178,18 @@
             <span data-sn-text="m.settings_username()"></span>
             <input type="text" autocomplete="username" required data-sn-attr="{placeholder: m.settings_usernamePlaceholder()}" data-sn-model="draft.caldav_username">
           </label>
+          <!-- an existing account's password is kept when left empty, while the URL's origin and the username are the
+               ones it was entered for: changing either asks for it again (the server refuses it otherwise) -->
           <label>
             <span data-sn-text="m.settings_password()"></span>
             <input type="password" autocomplete="current-password"
-                   data-sn-attr="{placeholder: draft.has_password ? m.settings_passwordHint() : m.settings_passwordPlaceholder()}"
+                   data-sn-attr="{placeholder: draft.has_password && !caldavPasswordAgain(draft) ? m.settings_passwordHint() : m.settings_passwordPlaceholder(),
+                                  required: caldavPasswordAgain(draft), 'aria-describedby': caldavPasswordAgain(draft) ? 'caldav-password-again' : null}"
                    data-sn-model="draft.caldav_password">
           </label>
+          <template data-sn-if="caldavPasswordAgain(draft)">
+            <small id="caldav-password-again" data-tm-tone="warning" data-sn-text="m.settings_passwordAgain()"></small>
+          </template>
           <template data-sn-if="draftError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="draftError"></div>
           </template>

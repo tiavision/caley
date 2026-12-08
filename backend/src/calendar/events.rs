@@ -10,6 +10,7 @@ use super::{
     CalendarJson, build_event_json, extract_vevent, parse_alarm_from_fields,
     require_account_client, require_writable,
 };
+use crate::caldav::generation::{recurrence_is_valid, zone_is_valid};
 use crate::caldav::{
     Alarm, Attendee, CalDavClient, Components, PartStat, Precondition, RecurrenceInfo, StartForm,
     add_exdate, add_recurrence_override, generate_ical_event, generate_new_uid,
@@ -30,10 +31,19 @@ fn check_event_span(
     end_time: Option<&str>,
     is_all_day: bool,
 ) -> Result<(), &'static str> {
+    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    // iCalendar's dates have four digits: a later year would be written `+10000…`, which no reader takes
+    if [Some(date), end_date]
+        .into_iter()
+        .flatten()
+        .filter_map(day)
+        .any(|d| !(0..=9999).contains(&chrono::Datelike::year(&d)))
+    {
+        return Err("Invalid date");
+    }
     let Some(end_date) = end_date else {
         return Ok(());
     };
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
     let (Some(start), Some(end)) = (day(date), day(end_date)) else {
         return Err("Invalid date");
     };
@@ -234,7 +244,7 @@ pub(crate) struct CreateCalendarForm {
     request_body(content = EventForm, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "saved (empty body); the event arrives as an `event_updated` SSE event"),
-        (status = 400, description = "a required field is missing (plain text)"),
+        (status = 400, description = "a required field is missing, or `tz` is no timezone name or `recurrence` no valid rule (plain text)"),
         (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
         (status = 409, body = crate::api::ApiError, description = "`uid_exists`: the calendar moved to holds an event of this UID already (nothing written); else, in plain text, the event changed on the CalDAV server while it was written, twice"),
@@ -326,6 +336,13 @@ pub async fn save_event(
     }
     if let Err(e) = check_event_span(&date, end_date, start_time, end_time, is_all_day) {
         return (StatusCode::BAD_REQUEST, e).into_response();
+    }
+    // both are written into the event's lines
+    if !zone_is_valid(&tz) {
+        return (StatusCode::BAD_REQUEST, "Invalid tz").into_response();
+    }
+    if recurrence.as_ref().is_some_and(|r| !recurrence_is_valid(r)) {
+        return (StatusCode::BAD_REQUEST, "Invalid recurrence").into_response();
     }
 
     let (account, client) = match require_account_client(&state, &user, &account_id).await {
@@ -1081,6 +1098,14 @@ pub(super) async fn create_calendar(
 #[cfg(test)]
 mod span_tests {
     use super::check_event_span;
+
+    /// A year iCalendar cannot write is refused.
+    #[test]
+    fn years_past_9999_are_refused() {
+        assert!(check_event_span("9999-12-31", None, None, None, true).is_ok());
+        assert!(check_event_span("+10000-01-01", None, None, None, true).is_err());
+        assert!(check_event_span("2026-12-01", Some("+262142-01-01"), None, None, true).is_err());
+    }
 
     #[test]
     fn the_end_is_not_before_the_start() {

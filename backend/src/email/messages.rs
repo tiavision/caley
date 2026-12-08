@@ -202,10 +202,11 @@ pub async fn list_messages(
     user: CurrentUser,
     Query(q): Query<ListMessagesQuery>,
 ) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(50).min(200);
+    // at least 1: a page of none would divide by zero (`direction=last`) and `LIMIT -1` is every row
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let cursor = parse_cursor(q.cursor_sent_at, q.cursor_rowid);
     let direction = parse_direction(q.direction.as_deref());
-    let offset = q.offset;
+    let offset = q.offset.map(|o| o.max(0));
 
     let result = if let Some(folder_id) = q.folder_id {
         email_db::list_messages_virtual(
@@ -362,13 +363,14 @@ async fn load_raw_eml(
 ) -> Option<Vec<u8>> {
     let account_id = account.as_str();
     let path = eml_path(data_dir, account, mailbox, uid);
-    let compressed = tokio::fs::read(&path).await.ok()?;
-    let raw = zstd::decode_all(compressed.as_slice())
-        .map_err(|e| {
-            eprintln!("[email] raw_eml decompress error for {account_id}/{mailbox}/{uid}: {e}")
-        })
-        .ok()?;
-    Some(raw)
+    match super::source::with_source(path, |raw| raw.to_vec()).await {
+        Ok(raw) => Some(raw),
+        Err(super::source::SourceError::Missing) => None,
+        Err(e) => {
+            eprintln!("[email] raw_eml {account_id}/{mailbox}/{uid}: {e}");
+            None
+        }
+    }
 }
 
 /// The start of a message's cached source, enough for its header section (`imap_client::single_sender_mailbox`
@@ -435,16 +437,31 @@ pub async fn get_raw_message(
         Err(response) => return response,
     };
 
-    let Some(raw) = load_raw_eml(&state.data_dir, account.id(), &q.mailbox, q.uid).await else {
-        return (StatusCode::NOT_FOUND, "message source not found").into_response();
-    };
-    raw_response(raw, q.omit, &headers)
+    // the cut, the digest and the copy are work on the whole message: off the async workers with the reading
+    let path = eml_path(&state.data_dir, account.id(), &q.mailbox, q.uid);
+    let omit = q.omit;
+    match super::source::with_source(path, move |raw| raw_response(raw, omit, &headers)).await {
+        Ok(response) => response,
+        Err(e) => {
+            if !matches!(e, super::source::SourceError::Missing) {
+                let account_id = account.id().as_str();
+                eprintln!(
+                    "[email] raw message {account_id}/{}/{}: {e}",
+                    q.mailbox, q.uid
+                );
+            }
+            (StatusCode::NOT_FOUND, "message source not found").into_response()
+        }
+    }
 }
 
+/// The policy of a raw message's responses: a sandbox (an opaque origin, no script) that loads nothing.
+pub(crate) const RAW_CSP: &str = "sandbox; default-src 'none'";
+
 /// The response of `get_raw_message` for the whole message `raw`.
-fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderMap) -> Response {
+fn raw_response(raw: &[u8], omit: Option<usize>, request: &axum::http::HeaderMap) -> Response {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(&raw);
+    let digest = Sha256::digest(raw);
     let etag = format!(
         "\"{}\"",
         digest[..16]
@@ -459,6 +476,10 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             "nosniff".to_owned(),
         ),
         (header::ETAG, etag.clone()),
+        // read by the app with fetch(), which neither header affects; a browser that would ever show the message
+        // as a page gets an opaque origin without script, and a download
+        (header::CONTENT_SECURITY_POLICY, RAW_CSP.to_owned()),
+        (header::CONTENT_DISPOSITION, "attachment".to_owned()),
     ];
 
     if let Some(over) = omit {
@@ -467,7 +488,7 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             related_over: over.max(512 * 1024),
             ..Default::default()
         };
-        let (cut, holes) = super::cut::cut(&raw, &options);
+        let (cut, holes) = super::cut::cut(raw, &options);
         let holes = serde_json::to_string(&holes).unwrap_or_else(|_| "[]".to_owned());
         return (
             common,
@@ -514,7 +535,7 @@ fn raw_response(raw: Vec<u8>, omit: Option<usize>, request: &axum::http::HeaderM
             (header::CONTENT_TYPE, "message/rfc822".to_owned()),
             (header::ACCEPT_RANGES, "bytes".to_owned()),
         ],
-        raw,
+        raw.to_vec(),
     )
         .into_response()
 }
@@ -731,6 +752,7 @@ async fn apply(
         apply_on_jmap(state, user_id, account, &changes).await;
     } else {
         match imap_client::connect(
+            &state.email_sync_manager.servers,
             &account.host,
             account.port as u16,
             &account.username,
@@ -993,6 +1015,7 @@ pub struct FlagsBody {
     request_body = FlagsBody,
     responses(
         (status = 200, description = "applied (empty body)"),
+        (status = 400, description = "a flag that is neither an IMAP system flag nor a keyword (plain text)"),
         (status = 404, description = "no such account (plain text)"),
         (status = 500, description = "database error (plain text)")
     )
@@ -1002,6 +1025,9 @@ pub async fn update_flags(
     user: CurrentUser,
     Json(body): Json<FlagsBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = check_flags(&body.flags) {
+        return response;
+    }
     let account = match super::owned_account(&state, &user.user_id, &body.account_id).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -1127,13 +1153,19 @@ pub struct BulkFlagsBody {
     patch,
     path = "/email/messages/flags",
     request_body = BulkFlagsBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages, or a flag that is neither an IMAP system flag nor a keyword (plain text)")
+    )
 )]
 pub async fn bulk_flags(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkFlagsBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()).and(check_flags(&body.flags)) {
+        return response;
+    }
     let items = body
         .messages
         .into_iter()
@@ -1145,7 +1177,26 @@ pub async fn bulk_flags(
             (m, change)
         })
         .collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
+}
+
+/// The most messages one bulk request changes (a page of the list is at most 200).
+const MAX_BULK: usize = 2000;
+
+/// 400 for more than `MAX_BULK` messages.
+fn check_bulk(n: usize) -> Result<(), Response> {
+    if n > MAX_BULK {
+        return Err((StatusCode::BAD_REQUEST, "too many messages").into_response());
+    }
+    Ok(())
+}
+
+/// 400 for a flag a client may not store (`imap_client::is_storable_flag`), before anything reaches a server.
+fn check_flags(flags: &[String]) -> Result<(), Response> {
+    if !flags.iter().all(|f| imap_client::is_storable_flag(f)) {
+        return Err((StatusCode::BAD_REQUEST, "invalid flag").into_response());
+    }
+    Ok(())
 }
 
 /// Moves several messages, each to its `dest_mailbox`.
@@ -1159,15 +1210,21 @@ pub struct BulkMoveBody {
     post,
     path = "/email/messages/move",
     request_body = BulkMoveBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn bulk_move(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkMoveBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let items = body.messages.into_iter().map(move_change).collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
 }
 
 /// Several messages.
@@ -1182,19 +1239,25 @@ pub struct BulkMessagesBody {
     post,
     path = "/email/messages/delete",
     request_body = BulkMessagesBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn bulk_delete(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<BulkMessagesBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let items = body
         .messages
         .into_iter()
         .map(|m| (m, Change::Delete))
         .collect();
-    Json(apply_bulk(&state, &user.user_id, items).await)
+    Json(apply_bulk(&state, &user.user_id, items).await).into_response()
 }
 
 /// Reports several messages as spam or as not spam.
@@ -1213,13 +1276,19 @@ pub struct ReportSpamBody {
     post,
     path = "/email/messages/spam",
     request_body = ReportSpamBody,
-    responses((status = 200, body = BulkResult))
+    responses(
+        (status = 200, body = BulkResult),
+        (status = 400, description = "more than 2,000 messages (plain text)")
+    )
 )]
 pub async fn report_spam(
     State(state): State<AppState>,
     user: CurrentUser,
     Json(body): Json<ReportSpamBody>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Err(response) = check_bulk(body.messages.len()) {
+        return response;
+    }
     let mut failed = Vec::new();
     let refs: Vec<&MessageRef> = body.messages.iter().collect();
     let groups = accounts_of(&state, &user.user_id, &refs, &mut failed).await;
@@ -1263,7 +1332,7 @@ pub async fn report_spam(
             .collect();
         apply(&state, &user.user_id, &account, changes).await;
     }
-    Json(BulkResult { failed })
+    Json(BulkResult { failed }).into_response()
 }
 
 /// Where a report moves an account's messages: its junk mailbox (JMAP: the `junk` role) for spam, its inbox for not
@@ -1361,6 +1430,7 @@ pub async fn empty_trash(
         }
     } else {
         let mut session = match imap_client::connect(
+            &state.email_sync_manager.servers,
             &account.host,
             account.port as u16,
             &account.username,
@@ -1918,7 +1988,7 @@ mod raw_tests {
         let raw = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
                     --b\r\nContent-Type: application/pdf\r\n\r\n0123456789abcdef\r\n--b--\r\n".to_vec();
         let none = axum::http::HeaderMap::new();
-        let cut = raw_response(raw.clone(), Some(8), &none);
+        let cut = raw_response(&raw, Some(8), &none);
         assert_eq!(cut.status(), StatusCode::OK);
         let holes: serde_json::Value =
             serde_json::from_str(cut.headers()["mail-holes"].to_str().unwrap()).unwrap();
@@ -1935,14 +2005,286 @@ mod raw_tests {
             format!("bytes={start}-{}", end - 1).parse().unwrap(),
         );
         ranged.insert(header::IF_RANGE, etag);
-        let part = raw_response(raw.clone(), None, &ranged);
+        let part = raw_response(&raw, None, &ranged);
         assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        for response in [&cut, &part, &raw_response(&raw, None, &none)] {
+            let h = response.headers();
+            assert_eq!(h[header::CONTENT_SECURITY_POLICY], RAW_CSP);
+            assert_eq!(h[header::CONTENT_DISPOSITION], "attachment");
+            assert_eq!(h[header::CACHE_CONTROL], "private, no-store");
+        }
         let body = axum::body::to_bytes(part.into_body(), usize::MAX)
             .await
             .unwrap();
         assert_eq!(&body[..], b"0123456789abcdef");
 
         ranged.insert(header::IF_RANGE, "\"other\"".parse().unwrap());
-        assert_eq!(raw_response(raw, None, &ranged).status(), StatusCode::OK); // changed: the whole message
+        assert_eq!(raw_response(&raw, None, &ranged).status(), StatusCode::OK); // changed: the whole message
+    }
+
+    /// A page size of zero or less is one of 1 (no division by zero for the last page, no `LIMIT -1`), a negative
+    /// offset the first page.
+    #[tokio::test]
+    async fn page_sizes_are_at_least_one() {
+        use crate::email_db::AccountProtocol;
+        use crate::jmap::api_tests::{USER, app_state, user};
+        let state = app_state().await;
+        let account = "limits";
+        email_db::upsert_account(
+            &state.db,
+            USER,
+            account,
+            account,
+            "127.0.0.1",
+            1,
+            "me",
+            "pw",
+            false,
+            None,
+            None,
+            &AccountProtocol {
+                protocol: "imap",
+                jmap_url: None,
+                auth: "password",
+                oauth_client_id: None,
+                oauth_client_secret: None,
+            },
+            &state.encryption_key,
+        )
+        .await
+        .unwrap();
+        for uid in 1..=3 {
+            email_db::upsert_message_header(
+                &state.db,
+                account,
+                "INBOX",
+                &email_db::MessageHeader {
+                    uid,
+                    message_id: Some(format!("<{uid}@x>")),
+                    thread_id: None,
+                    from_addr: Some("bob@example.org".into()),
+                    to_addrs: Some("[]".into()),
+                    cc_addrs: None,
+                    reply_to_addrs: Some("[]".into()),
+                    subject: Some("Hi".into()),
+                    sent_at: Some(uid),
+                    flags: Some("[]".into()),
+                    has_attachments: false,
+                    size: Some(1),
+                    from_emails: vec![],
+                    to_emails: vec![],
+                    cc_emails: vec![],
+                },
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        for (limit, direction, offset) in [
+            (0, Some("last"), None),
+            (-1, Some("last"), None),
+            (0, None, None),
+            (-1, None, Some(0)),
+            (-1, None, Some(-5)),
+            (0, None, Some(1)),
+        ] {
+            let response = list_messages(
+                State(state.clone()),
+                user(),
+                Query(ListMessagesQuery {
+                    account_id: Some(account.into()),
+                    mailbox: Some("INBOX".into()),
+                    folder_id: None,
+                    limit: Some(limit),
+                    cursor_sent_at: None,
+                    cursor_rowid: None,
+                    direction: direction.map(Into::into),
+                    offset,
+                }),
+            )
+            .await
+            .into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{limit} {direction:?} {offset:?}"
+            );
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["total"], 3);
+            assert_eq!(
+                json["messages"].as_array().unwrap().len(),
+                1,
+                "{limit} {direction:?} {offset:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn storable_flags() {
+        use crate::imap_client::is_storable_flag;
+        for ok in [
+            "\\Seen",
+            "\\seen",
+            "\\Flagged",
+            "\\Answered",
+            "\\Deleted",
+            "\\Draft",
+            "$Junk",
+            "$NotJunk",
+            "$Forwarded",
+            "$MDNSent",
+            "$label1",
+            "Work",
+        ] {
+            assert!(is_storable_flag(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "\\Recent",
+            "\\Seen) X",
+            "a b",
+            "a\r\nA1 LOGOUT",
+            "(x",
+            "x)",
+            "{5}",
+            "a%",
+            "a*",
+            "\"q\"",
+            "a]",
+            "\\Custom",
+            "\u{e9}t\u{e9}",
+        ] {
+            assert!(!is_storable_flag(bad), "{bad:?}");
+        }
+        assert!(is_storable_flag(&"k".repeat(255)));
+        assert!(!is_storable_flag(&"k".repeat(256)));
+    }
+
+    /// A flag that could inject into the IMAP command, or too many messages, is a 400 before the account is even
+    /// looked up (here: none exists, which would be a 404).
+    #[tokio::test]
+    async fn flags_and_bulk_sizes_are_checked_first() {
+        use crate::jmap::api_tests::{app_state, user};
+        let state = app_state().await;
+        let one = |uid| MessageRef {
+            account_id: "nobody".into(),
+            mailbox: "INBOX".into(),
+            uid,
+        };
+        let status = update_flags(
+            State(state.clone()),
+            user(),
+            Json(FlagsBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid: 1,
+                flags: vec!["\\Seen)\r\nA1 DELETE INBOX".into()],
+                set: true,
+            }),
+        )
+        .await
+        .into_response()
+        .status();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let status = update_flags(
+            State(state.clone()),
+            user(),
+            Json(FlagsBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid: 1,
+                flags: vec!["$Junk".into()],
+                set: true,
+            }),
+        )
+        .await
+        .into_response()
+        .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let flags = |messages: Vec<MessageRef>, flag: &str| BulkFlagsBody {
+            messages,
+            flags: vec![flag.into()],
+            set: true,
+        };
+        let bulk = |n: u32| (0..n).map(one).collect::<Vec<_>>();
+        let status = |r: Response| r.status();
+        assert_eq!(
+            status(bulk_flags(State(state.clone()), user(), Json(flags(bulk(1), "a b"))).await),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                bulk_flags(
+                    State(state.clone()),
+                    user(),
+                    Json(flags(bulk(2001), "\\Seen"))
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                bulk_flags(
+                    State(state.clone()),
+                    user(),
+                    Json(flags(bulk(2000), "\\Seen"))
+                )
+                .await
+            ),
+            StatusCode::OK
+        );
+        assert_eq!(
+            status(
+                bulk_delete(
+                    State(state.clone()),
+                    user(),
+                    Json(BulkMessagesBody {
+                        messages: bulk(2001)
+                    })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(
+                report_spam(
+                    State(state.clone()),
+                    user(),
+                    Json(ReportSpamBody {
+                        messages: bulk(2001),
+                        spam: true
+                    })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
+        let moves = (0..2001)
+            .map(|uid| MoveMessageBody {
+                account_id: "nobody".into(),
+                mailbox: "INBOX".into(),
+                uid,
+                dest_mailbox: "Archive".into(),
+            })
+            .collect();
+        assert_eq!(
+            status(
+                bulk_move(
+                    State(state.clone()),
+                    user(),
+                    Json(BulkMoveBody { messages: moves })
+                )
+                .await
+            ),
+            StatusCode::BAD_REQUEST
+        );
     }
 }

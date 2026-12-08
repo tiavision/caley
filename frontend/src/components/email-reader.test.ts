@@ -11,7 +11,7 @@ import { messages } from '../test-messages.ts';
 import * as helpers from '../sinter.helpers.ts';
 import page from '../../mail/view/index.html?raw';
 import { app } from '../test-components.ts';
-import type { Message, SenderFacts } from '../lib/mail.ts';
+import type { ComposeKeys, Message, SenderFacts } from '../lib/mail.ts';
 import type { Task } from '../lib/tasks.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
@@ -38,8 +38,11 @@ const PHISH_HTML = '<p>Confirm on <a href="https://acrne-payments.example/confir
 let html = '';
 let text = 'body';
 let bodyExtra: object = {};
+const noKeys = (): ComposeKeys => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false });
+let keysOf = noKeys;
+let unlocks = 0;
 
-beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; configure({ confirm: () => true }); });
+beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; keysOf = noKeys; unlocks = 0; configure({ confirm: () => true }); });
 afterEach(() => configure({ confirm: null as never }));
 
 const calendars = [
@@ -79,7 +82,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
           forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
         };
       },
-      wipe: () => {}, verify: () => {}, openPart: () => {}, unlock: async () => true, popout: () => {}, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [] }),
+      wipe: () => {}, verify: () => {}, openPart: () => {}, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
       forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },
@@ -367,4 +370,48 @@ test('a tick of a task from this mail that fails is said, and the tick undone', 
 test('a mail without tasks shows no task line', async () => {
   const { root } = await show(message());
   expect(root.querySelector('.mail-tasks')).toBeNull();
+});
+
+// ── Compose in a browser that cannot yet tell the user's own keys (mail.composeKeys().unvouched) ──────────────────
+
+const alice = { fingerprint: 'A1', emails: ['alice@acme.example'], is_own: false };
+const contacts = { 'GET /api/contacts': { contacts: [] } };
+const composeNote = (root: HTMLElement) => root.querySelector('#email-compose [role="status"] [data-tm-tone="warning"]');
+const reply = async (root: HTMLElement, settle: () => Promise<void>) => {
+  click(root.querySelector('.reader button[data-shortcut="r"]')!);
+  await settle();
+};
+
+test('replying encrypted before this browser unlocked the vault: a note to unlock it, not the own address as missing a key', async () => {
+  bodyExtra = { decrypted: true, encrypted: true, reply: ['Alice Brennan <alice@acme.example>'], replyCc: [] };
+  keysOf = () => (unlocks
+    ? { keys: [alice, { fingerprint: 'M1', emails: ['me@work.example'], is_own: true }], pending: [], vault: ['M1'], unlocked: ['me@work.example'], unvouched: false }
+    : { keys: [alice], pending: [], vault: ['M1'], unlocked: [], unvouched: true });
+  const { root, settle } = await show(message({ is_encrypted: true }), contacts);
+  await reply(root, settle);
+  expect(root.querySelector('#email-compose [role="status"]')!.textContent).not.toContain('me@work.example');
+  expect(root.querySelector('#email-compose [data-tm-tone="danger"]')).toBeNull();
+  expect(composeNote(root)!.querySelector('p')!.textContent).toBe(m.pgp_composeUnlockToEncrypt());
+  click(composeNote(root)!.querySelector('button')!);
+  await settle();
+  expect(unlocks).toBe(1);
+  expect(composeNote(root)).toBeNull();
+  expect(root.querySelector('#email-compose [data-tm-tone="danger"]')).toBeNull();
+});
+
+test('a plain reply that could be encrypted but for the own key says so too; a browser that is no device of the vault is sent to Settings', async () => {
+  keysOf = () => ({ keys: [alice], pending: [], vault: [], unlocked: [], unvouched: true });
+  const { root, settle } = await show(message(), contacts);
+  await reply(root, settle);
+  expect(composeNote(root)!.querySelector('p')!.textContent).toBe(m.pgp_composePairToEncrypt());
+  expect(composeNote(root)!.querySelector('button')).toBeNull();
+  expect(root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="lock"]')!.disabled).toBe(true);
+});
+
+test('own keys this browser vouches for, or no own key at all: no note', async () => {
+  keysOf = () => ({ keys: [alice], pending: [], vault: [], unlocked: [], unvouched: false });
+  const { root, settle } = await show(message(), contacts);
+  await reply(root, settle);
+  expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(true);
+  expect(composeNote(root)).toBeNull();
 });

@@ -17,18 +17,18 @@ use crate::sync::SyncTrigger;
 
 #[derive(serde::Deserialize, ToSchema)]
 pub(crate) struct SettingsForm {
-    caldav_base_url: String,
-    caldav_username: String,
-    caldav_password: String,
+    pub(crate) caldav_base_url: String,
+    pub(crate) caldav_username: String,
+    pub(crate) caldav_password: String,
 }
 
 #[derive(serde::Deserialize, ToSchema)]
 pub(crate) struct CalDavAccountForm {
-    account_id: Option<String>,
-    display_name: Option<String>,
-    caldav_base_url: String,
-    caldav_username: String,
-    caldav_password: String,
+    pub(crate) account_id: Option<String>,
+    pub(crate) display_name: Option<String>,
+    pub(crate) caldav_base_url: String,
+    pub(crate) caldav_username: String,
+    pub(crate) caldav_password: String,
 }
 
 #[derive(serde::Deserialize, IntoParams)]
@@ -69,6 +69,33 @@ pub struct SettingsFormJson {
     pub caldav_base_url: String,
     pub caldav_username: String,
     pub has_password: bool,
+}
+
+/// Whether a stored password may be sent with the settings a save gives: only to the server and as the user it was
+/// entered for. The server is the account URL's origin (scheme, host, port, as parsed: the pin, caldav/pin.rs, keeps a
+/// DAV account's credentials on it); another path on it is the same server. Anything else, an URL that does not parse
+/// included, needs the password again: a session could otherwise point the account at a server of its own and be
+/// sent the stored password without knowing it.
+pub(crate) fn same_destination(
+    stored_url: &str,
+    stored_username: &str,
+    url: &str,
+    username: &str,
+) -> bool {
+    let origin = |u: &str| url::Url::parse(u.trim()).ok().map(|u| u.origin());
+    match (origin(stored_url), origin(url)) {
+        (Some(a), Some(b)) => a.is_tuple() && a == b && stored_username == username,
+        _ => false,
+    }
+}
+
+/// The answer to a save that would send the stored password elsewhere: 400 `{"error": "password_required"}`.
+fn password_required() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiError::new("password_required")),
+    )
+        .into_response()
 }
 
 fn account_label(account: &CalDavAccount) -> String {
@@ -186,13 +213,18 @@ pub async fn order_caldav_accounts(
     list_caldav_accounts(State(state), user).await
 }
 
-/// Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty
-/// password keeps the stored one. PUT is the same.
+/// Adds (no `account_id`) or updates a CalDAV account after testing the connection; an empty password keeps the
+/// stored one while the account URL's origin and the username are unchanged, otherwise it is a 400
+/// `{"error": "password_required"}` (nothing saved or sent). PUT is the same.
 #[utoipa::path(
     method(post, put),
     path = "/caldav/account",
     request_body(content = CalDavAccountForm, content_type = "application/x-www-form-urlencoded"),
-    responses((status = 200, body = CalDavAccountSaved), (status = 400, body = ApiError))
+    responses(
+        (status = 200, body = CalDavAccountSaved),
+        (status = 400, body = ApiError, description = "the connection failed, a new account has no password, or \
+            `password_required`: the password was left empty while the URL's origin or the username changed")
+    )
 )]
 pub async fn save_caldav_account(
     State(state): State<AppState>,
@@ -211,7 +243,17 @@ pub async fn save_caldav_account(
     };
     let password = if form.caldav_password.is_empty() {
         match existing {
-            Some(account) => account.caldav_password,
+            Some(account)
+                if same_destination(
+                    &account.caldav_base_url,
+                    &account.caldav_username,
+                    &form.caldav_base_url,
+                    &form.caldav_username,
+                ) =>
+            {
+                account.caldav_password
+            }
+            Some(_) => return password_required(),
             None => {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -237,6 +279,7 @@ pub async fn save_caldav_account(
             settings.caldav_base_url.clone(),
             settings.caldav_username.clone(),
             settings.caldav_password.clone(),
+            &state.sync_manager.servers,
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -366,12 +409,17 @@ pub async fn settings_form(State(state): State<AppState>, user: CurrentUser) -> 
     .into_response()
 }
 
-/// Saves the single CalDAV login after testing it; an empty password keeps the stored one.
+/// Saves the single CalDAV login after testing it; an empty password keeps the stored one while the URL's origin and
+/// the username are unchanged, otherwise it is a 400 `{"error": "password_required"}` (nothing saved or sent).
 #[utoipa::path(
     post,
     path = "/settings",
     request_body(content = SettingsForm, content_type = "application/x-www-form-urlencoded"),
-    responses((status = 200, body = StatusOk), (status = 400, body = ApiError))
+    responses(
+        (status = 200, body = StatusOk),
+        (status = 400, body = ApiError, description = "the connection failed, there is no password, or \
+            `password_required`: the password was left empty while the URL's origin or the username changed")
+    )
 )]
 pub async fn save_settings(
     State(state): State<AppState>,
@@ -380,7 +428,17 @@ pub async fn save_settings(
 ) -> Response {
     let password = if form.caldav_password.is_empty() {
         match crate::db::get_settings(&state.db, &user.user_id, &state.encryption_key).await {
-            Ok(Some(s)) => s.caldav_password,
+            Ok(Some(s))
+                if same_destination(
+                    &s.caldav_base_url,
+                    &s.caldav_username,
+                    &form.caldav_base_url,
+                    &form.caldav_username,
+                ) =>
+            {
+                s.caldav_password
+            }
+            Ok(Some(_)) => return password_required(),
             _ => {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -404,6 +462,7 @@ pub async fn save_settings(
             settings.caldav_base_url.clone(),
             settings.caldav_username.clone(),
             settings.caldav_password.clone(),
+            &state.sync_manager.servers,
         ) {
             Ok(c) => c,
             Err(e) => {

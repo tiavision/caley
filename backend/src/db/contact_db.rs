@@ -191,9 +191,50 @@ pub async fn upsert_contact(
     Ok(())
 }
 
-pub async fn get_contacts(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Vec<CachedContact>> {
-    let contacts = sqlx::query_as::<_, CachedContact>(
-        "SELECT c.account_id, c.uid, c.addressbook_href, c.href, c.etag, c.raw_vcard, c.fn_name, c.emails, c.phones, c.addresses, c.org, c.photo
+/// A contact as the list shows it: neither its vCard nor its photo, only the photo's version.
+#[derive(sqlx::FromRow)]
+pub struct ContactListRow {
+    pub account_id: String,
+    pub uid: String,
+    pub addressbook_href: String,
+    pub fn_name: String,
+    pub emails: String,
+    pub phones: String,
+    pub addresses: String,
+    pub org: String,
+    /// `contacts::photo_rev`; empty for no photo the server serves
+    pub photo_rev: String,
+}
+
+pub async fn get_contacts(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Vec<ContactListRow>> {
+    // the versions not computed yet (photos stored or changed since), once each
+    let pending: Vec<i64> = sqlx::query_scalar(
+        "SELECT c.rowid FROM cached_contacts c
+         JOIN caldav_accounts ca ON ca.account_id = c.account_id
+         WHERE ca.user_id = ? AND c.photo_rev IS NULL",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    for rowid in pending {
+        let photo: Option<Option<String>> =
+            sqlx::query_scalar("SELECT photo FROM cached_contacts WHERE rowid = ?")
+                .bind(rowid)
+                .fetch_optional(pool)
+                .await?;
+        let photo = photo.flatten();
+        let rev = crate::contacts::photo_rev(photo.as_deref()).unwrap_or_default();
+        // not when a sync changed the photo meanwhile: its version is computed next time
+        sqlx::query("UPDATE cached_contacts SET photo_rev = ? WHERE rowid = ? AND photo IS ?")
+            .bind(rev)
+            .bind(rowid)
+            .bind(photo)
+            .execute(pool)
+            .await?;
+    }
+    let contacts = sqlx::query_as::<_, ContactListRow>(
+        "SELECT c.account_id, c.uid, c.addressbook_href, c.fn_name, c.emails, c.phones, c.addresses, c.org,
+                COALESCE(c.photo_rev, '') AS photo_rev
          FROM cached_contacts c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
          WHERE ca.user_id = ?
@@ -263,12 +304,14 @@ pub async fn apply_incremental_contact_sync(
     new_token: &str,
     stored_ctag: Option<&str>,
 ) -> anyhow::Result<ContactSyncApplyResult> {
-    use crate::carddav::parse_vcard;
+    use crate::carddav::parse_server_vcard;
     let mut tx = pool.begin().await?;
 
     let mut changed_result: Vec<ContactRef> = Vec::new();
     for (href, etag, raw_vcard) in changed {
-        let fields = parse_vcard(&raw_vcard);
+        let Some(fields) = parse_server_vcard(&raw_vcard) else {
+            continue;
+        };
         if fields.uid.is_empty() {
             continue;
         }
@@ -375,7 +418,7 @@ pub async fn replace_addressbook_contacts(
     new_ctag: Option<&str>,
     new_token: Option<&str>,
 ) -> anyhow::Result<()> {
-    use crate::carddav::parse_vcard;
+    use crate::carddav::parse_server_vcard;
     let mut tx = pool.begin().await?;
 
     sqlx::query("DELETE FROM cached_contacts WHERE account_id = ? AND addressbook_href = ?")
@@ -385,7 +428,9 @@ pub async fn replace_addressbook_contacts(
         .await?;
 
     for (href, etag, raw_vcard) in all_raw {
-        let fields = parse_vcard(&raw_vcard);
+        let Some(fields) = parse_server_vcard(&raw_vcard) else {
+            continue;
+        };
         if fields.uid.is_empty() {
             continue;
         }

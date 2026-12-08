@@ -122,7 +122,8 @@ pub async fn reorder(
             return Err(OrderError::Duplicate(id.clone()));
         }
     }
-    let mut tx = pool.begin().await?;
+    // reads, then writes: begun deferred, another connection's commit in between would fail the first write at once
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current: Vec<String> = sqlx::query_scalar(list.select())
         .bind(user_id)
         .fetch_all(&mut *tx)

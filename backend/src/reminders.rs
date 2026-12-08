@@ -123,40 +123,55 @@ async fn user_tick(
         .into_iter()
         .filter_map(|name| name.parse().ok().map(|tz| (name, tz)))
         .collect();
-    let (mut sent, mut tried) = (0, 0);
-    for (account_id, calendar_href, raw_ical) in active_events(db, key, user_id, start, end).await?
-    {
-        for (key, name, payload, fire) in due(
-            &account_id,
-            &calendar_href,
-            &raw_ical,
-            &timezones,
-            (start, end),
-            now,
-        ) {
-            let new = sqlx::query(
-                "INSERT OR IGNORE INTO sent_reminders(user_id, key, fire_at) VALUES(?, ?, ?)",
-            )
-            .bind(user_id)
-            .bind(&key)
-            .bind(fire)
-            .execute(db)
-            .await?
-            .rows_affected()
-                == 1;
-            if !new {
-                continue;
-            }
-            if notifier.send(user_id, Some(&name), &payload).await > 0 {
-                sent += 1;
-            }
-            tried += 1;
-            if tried >= MAX_PER_USER {
+    let objects = active_events(db, key, user_id, start, end).await?;
+    // expanding is synchronous work, as long as the user's calendars make it: off the async workers, so
+    // it holds up no other task, and stopped at the user's budget (the timeout cannot interrupt it)
+    let deadline = std::time::Instant::now() + USER_BUDGET;
+    let all_due = tokio::task::spawn_blocking(move || {
+        let mut all = Vec::new();
+        for (account_id, calendar_href, raw_ical) in &objects {
+            if std::time::Instant::now() >= deadline {
                 eprintln!(
-                    "[reminders] {MAX_PER_USER} reminders for one user in a tick; the rest next minute"
+                    "[reminders] a user's calendars took too long to read; the rest next minute"
                 );
-                return Ok(sent);
+                break;
             }
+            all.extend(due(
+                account_id,
+                calendar_href,
+                raw_ical,
+                &timezones,
+                (start, end),
+                now,
+            ));
+        }
+        all
+    })
+    .await?;
+    let (mut sent, mut tried) = (0, 0);
+    for (key, name, payload, fire) in all_due {
+        let new = sqlx::query(
+            "INSERT OR IGNORE INTO sent_reminders(user_id, key, fire_at) VALUES(?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(&key)
+        .bind(fire)
+        .execute(db)
+        .await?
+        .rows_affected()
+            == 1;
+        if !new {
+            continue;
+        }
+        if notifier.send(user_id, Some(&name), &payload).await > 0 {
+            sent += 1;
+        }
+        tried += 1;
+        if tried >= MAX_PER_USER {
+            eprintln!(
+                "[reminders] {MAX_PER_USER} reminders for one user in a tick; the rest next minute"
+            );
+            return Ok(sent);
         }
     }
     Ok(sent)

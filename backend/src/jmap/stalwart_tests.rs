@@ -59,7 +59,7 @@ fn tag() -> String {
 
 async fn connect(url: &str, user: &str, password: &str) -> Client {
     Client::connect(
-        &http_client().unwrap(),
+        &http_client(&ServerPolicy::allowing_loopback()).unwrap(),
         url,
         Auth::Basic {
             username: user.into(),
@@ -182,6 +182,7 @@ async fn cache(s: &Server, auth: &str, refresher: Option<Refresher>) -> Cache {
         dir.clone(),
         false,
         Arc::clone(&tokens),
+        ServerPolicy::allowing_loopback(),
     );
     Cache {
         mgr,
@@ -297,7 +298,13 @@ async fn stalwart_session_headers_and_keywords() {
         e.keywords
     );
     assert_eq!(e.flags(), vec!["\\Flagged", "\\Seen"]);
-    assert_eq!(client.download(&e.blob_id).await.unwrap(), raw.as_bytes());
+    assert_eq!(
+        client
+            .download(&e.blob_id, super::MAX_MESSAGE_BYTES)
+            .await
+            .unwrap(),
+        raw.as_bytes()
+    );
     destroy_mailboxes(&client, &[&mbox]).await;
 }
 
@@ -567,7 +574,9 @@ async fn oauth_sign_in(s: &Server, scope: &str) -> Value {
     let client_id = std::env::var("JMAP_TEST_OAUTH_CLIENT_ID").unwrap();
     let secret = std::env::var("JMAP_TEST_OAUTH_CLIENT_SECRET").unwrap();
     let redirect = std::env::var("JMAP_TEST_OAUTH_REDIRECT").unwrap();
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback())
+        .unwrap()
+        .client;
     let query: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("response_type", "code")
         .append_pair("client_id", &client_id)
@@ -643,7 +652,7 @@ async fn stalwart_oidc_sign_in_syncs_and_renews() {
         .expect("offline_access gives a refresh token");
 
     let refresher = Refresher {
-        http: http_client().unwrap(),
+        http: crate::oidc_tokens::provider_http_client().unwrap(),
         token_url: format!("{}/auth/token", s.url),
         client_id: std::env::var("JMAP_TEST_OAUTH_CLIENT_ID").unwrap(),
         client_secret: std::env::var("JMAP_TEST_OAUTH_CLIENT_SECRET").unwrap(),
@@ -681,10 +690,14 @@ async fn stalwart_a_token_without_the_mail_scope_names_it() {
     }
     let tokens = oauth_sign_in(&s, "openid offline_access").await;
     let access = tokens["access_token"].as_str().unwrap().to_owned();
-    let e = Client::connect(&http_client().unwrap(), &s.url, Auth::Bearer(access))
-        .await
-        .err()
-        .unwrap();
+    let e = Client::connect(
+        &http_client(&ServerPolicy::allowing_loopback()).unwrap(),
+        &s.url,
+        Auth::Bearer(access),
+    )
+    .await
+    .err()
+    .unwrap();
     assert!(e.to_string().contains(MAIL_SCOPE), "{e}");
 }
 
@@ -692,7 +705,7 @@ async fn stalwart_a_token_without_the_mail_scope_names_it() {
 async fn stalwart_wrong_password() {
     let s = server_or_skip!();
     let e = Client::connect(
-        &http_client().unwrap(),
+        &http_client(&ServerPolicy::allowing_loopback()).unwrap(),
         &s.url,
         Auth::Basic {
             username: s.user.clone(),
@@ -763,7 +776,9 @@ async fn stalwart_an_account_signs_in_at_the_server() {
     // Caley sends the browser to Stalwart's sign-in, whose page signs in through /api/auth with the request's query
     let to_server = url::Url::parse(&callback(start.to_owned()).await).unwrap();
     let query = to_server.query().unwrap().to_owned();
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback())
+        .unwrap()
+        .client;
     let login = |body: Value| {
         let (http, url) = (http.clone(), format!("{}/api/auth", s.url));
         async move {

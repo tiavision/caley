@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Utc};
+use chrono::{NaiveDate, NaiveDateTime, Utc};
 use uuid::Uuid;
 
 use super::types::{Alarm, Attendee, RecurrenceInfo};
@@ -17,6 +17,38 @@ const MAX_EVENT_TIMEZONES: usize = 4;
 /// At most this many calendar-level property lines, each at most this long, are carried into each event.
 const MAX_CALENDAR_LINES: usize = 8;
 const MAX_CALENDAR_LINE_BYTES: usize = 256;
+
+/// `text` with every line break an iCalendar reader might see written as `\n`: CRLF and a bare CR
+/// (a line break to ical4j and vobject) become `\n`, and the other control characters but TAB, which
+/// no value may hold (RFC 5545 3.1), are left out. Caley's reading of a file is then every server's.
+fn normalise_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
+        .collect()
+}
+
+/// The component a `BEGIN:`/`END:` line names, upper-cased (iCalendar names are case-insensitive).
+fn delimiter(line: &str, keyword: &str) -> Option<String> {
+    let head = line.get(..keyword.len())?;
+    head.eq_ignore_ascii_case(keyword)
+        .then(|| line[keyword.len()..].trim().to_ascii_uppercase())
+}
+
+/// Whether a calendar-level line is carried into each event: CALSCALE and the X- properties
+/// (X-WR-CALNAME, X-WR-TIMEZONE, …) of real exports. Anything else (METHOD; VERSION and PRODID, which
+/// the wrapper writes; a line some reader might take for part of a component) stays out.
+fn kept_calendar_line(line: &str) -> bool {
+    let Some((parts, _)) = split_property(line) else {
+        return false;
+    };
+    let name = parts[0];
+    name.eq_ignore_ascii_case("CALSCALE")
+        || (name.len() > 2
+            && name[..2].eq_ignore_ascii_case("X-")
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
 
 /// A VCALENDAR file split into its calendar objects, each wrapped on demand (`events`), so a file is
 /// held once.
@@ -113,7 +145,7 @@ fn line_tzids(line: &str) -> impl Iterator<Item = &str> {
 /// VTIMEZONEs its TZIDs name, and a few calendar-level lines; other components (VTODO, …) and METHOD
 /// are left out.
 pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
-    let normalised = ical_content.replace("\r\n", "\n");
+    let normalised = normalise_breaks(ical_content);
     let mut split = SplitCalendar {
         header: String::new(),
         timezones: Vec::new(),
@@ -129,12 +161,11 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
     let mut depth = 0usize;
 
     for line in normalised.lines() {
-        let line = line.trim_end_matches('\r');
         if let Some((name, lines)) = component.as_mut() {
             lines.push(line);
-            if line.starts_with("BEGIN:") {
+            if delimiter(line, "BEGIN:").is_some() {
                 depth += 1;
-            } else if line.starts_with("END:") {
+            } else if delimiter(line, "END:").is_some() {
                 depth -= 1;
                 if depth == 0 {
                     let (name, lines) = (name.clone(), std::mem::take(lines));
@@ -182,20 +213,17 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
                     }
                 }
             }
-        } else if let Some(name) = line.strip_prefix("BEGIN:") {
+        } else if let Some(name) = delimiter(line, "BEGIN:") {
             if name != "VCALENDAR" {
-                component = Some((name.to_owned(), vec![line]));
+                component = Some((name, vec![line]));
                 depth = 1;
             }
-        } else if line.starts_with("END:")
-            || line.starts_with("VERSION:")
-            || line.starts_with("PRODID:")
-            || line.starts_with("METHOD:")
-            || line.starts_with([' ', '\t'])
-            || line.is_empty()
+        } else if line.starts_with([' ', '\t']) {
+            // a folded line (of a dropped one)
+        } else if header_lines < MAX_CALENDAR_LINES
+            && line.len() <= MAX_CALENDAR_LINE_BYTES
+            && kept_calendar_line(line)
         {
-            // the wrapper's own, not for a stored object, or a folded line (of a dropped one)
-        } else if header_lines < MAX_CALENDAR_LINES && line.len() <= MAX_CALENDAR_LINE_BYTES {
             split.header.push_str(line);
             split.header.push_str("\r\n");
             header_lines += 1;
@@ -204,11 +232,82 @@ pub fn split_vcalendar_into_events(ical_content: &str) -> SplitCalendar {
     split
 }
 
+/// A TEXT value: a line break (CRLF, CR or LF) escaped as `\n`, other control characters dropped (a
+/// TEXT value holds none, and a CR would end the content line for some readers), `\ ; ,` escaped.
 pub(super) fn escape_ical_text(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    s.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| c == '\n' || !c.is_control())
+        .collect::<String>()
+        .replace('\\', "\\\\")
         .replace('\n', "\\n")
         .replace(';', "\\;")
         .replace(',', "\\,")
+}
+
+/// A value written as it is (a UID, an address): without control characters, which would end the line.
+fn raw_value(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A parameter value (RFC 5545 3.2): without control characters and `"` (a quoted value holds none),
+/// quoted when it holds `:`, `;` or `,`.
+pub(super) fn param_value(s: &str) -> String {
+    let clean: String = s.chars().filter(|&c| c != '"' && !c.is_control()).collect();
+    if clean.contains([':', ';', ',']) {
+        format!("\"{clean}\"")
+    } else {
+        clean
+    }
+}
+
+/// The frequencies of RFC 5545 3.3.10.
+const FREQS: [&str; 7] = [
+    "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+];
+
+/// A BYDAY value: an optional signed week number and a weekday (`MO`, `-1FR`, `+2TU`).
+fn is_by_day(token: &str) -> bool {
+    if !token.is_ascii() {
+        return false;
+    }
+    let (n, day) = token.split_at(token.len().saturating_sub(2));
+    let n = n.strip_prefix(['+', '-']).unwrap_or(n);
+    n.len() <= 2
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].contains(&day.to_ascii_uppercase().as_str())
+}
+
+/// An UNTIL as Caley formats it (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`) or as a rule writes it
+/// (`YYYYMMDD[THHMMSS][Z]`, given back unchanged when Caley could not read it).
+fn is_until(until: &str) -> bool {
+    NaiveDate::parse_from_str(until, "%Y-%m-%d").is_ok()
+        || NaiveDateTime::parse_from_str(until, "%Y-%m-%d %H:%M:%S").is_ok()
+        || (!until.is_empty()
+            && until
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'T' | b'Z' | b't' | b'z')))
+}
+
+/// Whether a recurrence from a client writes a valid RRULE: a FREQ of RFC 5545, BYDAY values of its
+/// shape and an UNTIL of a date's shape, no part another line or part. An empty FREQ is no rule.
+pub fn recurrence_is_valid(info: &RecurrenceInfo) -> bool {
+    (info.freq.is_empty() || FREQS.contains(&info.freq.to_ascii_uppercase().as_str()))
+        && info.by_day.iter().all(|d| is_by_day(d))
+        && info.until.as_deref().is_none_or(is_until)
+}
+
+/// Whether a zone from a client may name an event's TZID: one the tz database here knows, or one of
+/// its names' shape (`Area/Location`, letters, digits, `_ + - /`), which a browser with a newer database
+/// may give; written as today, nothing else can reach the line.
+pub fn zone_is_valid(tz: &str) -> bool {
+    tz.is_empty()
+        || tz.parse::<chrono_tz::Tz>().is_ok()
+        || (tz.len() <= 64
+            && tz
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'/')))
 }
 
 /// Generate a VCALENDAR with a single VEVENT.
@@ -237,7 +336,7 @@ pub fn generate_ical_event(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Caley//Caley//EN\r\nBEGIN:VEVENT\r\n",
     );
 
-    ical.push_str(&format!("UID:{}\r\n", uid));
+    ical.push_str(&format!("UID:{}\r\n", raw_value(uid)));
     ical.push_str(&format!(
         "DTSTAMP:{}\r\n",
         Utc::now().format("%Y%m%dT%H%M%SZ")
@@ -251,12 +350,12 @@ pub fn generate_ical_event(
         ical.push_str(&format!("DTSTART:{}\r\n", dtstart));
         ical.push_str(&format!("DTEND:{}\r\n", dtend));
     } else {
-        ical.push_str(&format!("DTSTART;TZID={}:{}\r\n", tz, dtstart));
-        ical.push_str(&format!("DTEND;TZID={}:{}\r\n", tz, dtend));
+        ical.push_str(&format!("DTSTART;TZID={}:{}\r\n", param_value(tz), dtstart));
+        ical.push_str(&format!("DTEND;TZID={}:{}\r\n", param_value(tz), dtend));
     }
 
     if let Some(rec) = recurrence {
-        if !rec.freq.is_empty() {
+        if FREQS.contains(&rec.freq.to_ascii_uppercase().as_str()) {
             ical.push_str(&format!(
                 "RRULE:{}\r\n",
                 recurrence_info_to_rrule(rec, tz, is_all_day)
@@ -282,7 +381,7 @@ pub fn generate_ical_event(
 
     for attendee in attendees {
         let cn_param = if !attendee.cn.is_empty() {
-            format!(";CN={}", attendee.cn)
+            format!(";CN={}", param_value(&attendee.cn))
         } else {
             String::new()
         };
@@ -290,7 +389,7 @@ pub fn generate_ical_event(
             "ATTENDEE{};PARTSTAT={}:mailto:{}\r\n",
             cn_param,
             attendee.partstat.to_ical(),
-            attendee.email
+            raw_value(&attendee.email)
         ));
     }
 
@@ -328,12 +427,19 @@ pub fn generate_ical_event(
 
 /// Convert a RecurrenceInfo back to an iCal RRULE string (inverse of parse_rrule_info).
 pub fn recurrence_info_to_rrule(info: &RecurrenceInfo, tz: &str, is_all_day: bool) -> String {
-    let mut parts = vec![format!("FREQ={}", info.freq)];
+    // each part of its shape only: a value from a client cannot add a part or a line
+    let mut parts = vec![format!("FREQ={}", info.freq.to_ascii_uppercase())];
     if info.interval > 1 {
         parts.push(format!("INTERVAL={}", info.interval));
     }
-    if !info.by_day.is_empty() {
-        parts.push(format!("BYDAY={}", info.by_day.join(",")));
+    let by_day: Vec<String> = info
+        .by_day
+        .iter()
+        .filter(|d| is_by_day(d))
+        .map(|d| d.to_ascii_uppercase())
+        .collect();
+    if !by_day.is_empty() {
+        parts.push(format!("BYDAY={}", by_day.join(",")));
     }
     if !info.by_month_day.is_empty() {
         parts.push(format!(
@@ -368,7 +474,7 @@ pub fn recurrence_info_to_rrule(info: &RecurrenceInfo, tz: &str, is_all_day: boo
     if let Some(count) = info.count {
         parts.push(format!("COUNT={}", count));
     }
-    if let Some(ref until) = info.until {
+    if let Some(until) = info.until.as_deref().filter(|u| is_until(u)) {
         parts.push(format!("UNTIL={}", format_until(until, tz, is_all_day)));
     }
     parts.join(";")
@@ -407,10 +513,10 @@ pub(crate) fn event_bounds(
     let end_day = end_date.and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
     if is_all_day {
         let last = end_day.filter(|d| *d > start_day).unwrap_or(start_day);
-        // exclusive end: the day after the last
+        // exclusive end: the day after the last (none after chrono's last date: that day, not a panic)
         return (
             start_day.format("%Y%m%d").to_string(),
-            (last + TimeDelta::days(1)).format("%Y%m%d").to_string(),
+            last.succ_opt().unwrap_or(last).format("%Y%m%d").to_string(),
         );
     }
     let time = |t: &str| {
@@ -426,7 +532,7 @@ pub(crate) fn event_bounds(
     let start = start_day.and_time(start_t);
     let end = match end_day {
         Some(d) => d.and_time(end_t),
-        None if end_t < start_t => (start_day + TimeDelta::days(1)).and_time(end_t),
+        None if end_t < start_t => start_day.succ_opt().unwrap_or(start_day).and_time(end_t),
         None => start_day.and_time(end_t),
     };
     let end = end.max(start);
@@ -590,14 +696,7 @@ impl StartForm {
             StartForm::Date => format!("{name};VALUE=DATE:{date}"),
             StartForm::Utc => format!("{name}:{date}T{time}Z"),
             StartForm::Floating => format!("{name}:{date}T{time}"),
-            StartForm::Zoned(tz) => {
-                let tz = if tz.contains([':', ';', ',']) {
-                    format!("\"{}\"", tz.replace('"', ""))
-                } else {
-                    tz.clone()
-                };
-                format!("{name};TZID={tz}:{date}T{time}")
-            }
+            StartForm::Zoned(tz) => format!("{name};TZID={}:{date}T{time}", param_value(tz)),
         }
     }
 }
@@ -797,48 +896,84 @@ pub(super) fn split_property(line: &str) -> Option<(Vec<&str>, &str)> {
     None
 }
 
-/// `ical` with `SCHEDULE-AGENT=CLIENT` on every ORGANIZER and ATTENDEE of its VEVENTs (RFC 6638 §7.1: the
-/// server sends no invitation, update or reply for them), replacing a SCHEDULE-AGENT there; the lines are
+/// `ical` with `SCHEDULE-AGENT=CLIENT` on every ORGANIZER and ATTENDEE line (RFC 6638 §7.1: the server
+/// sends no invitation, update or reply for them), replacing a SCHEDULE-AGENT there; the lines are
 /// unfolded and folded again at 75 octets. For imported files: an event the user creates or edits in the
 /// app is not changed.
+///
+/// Every such line, whatever component Caley takes it to be in: readers disagree on a file's structure
+/// (`end:valarm` ends the alarm for a case-insensitive one), and the line is what a server schedules by.
+/// An alarm's recipient (an EMAIL VALARM's ATTENDEE) is no scheduling, so the parameter means nothing
+/// there and readers ignore it. A line whose parameters do not read the same to every reader (an
+/// unbalanced quote, a parameter without value) is left out rather than passed on.
 pub fn without_server_scheduling(ical: &str) -> String {
     let mut out = String::with_capacity(ical.len() + 64);
-    let mut components: Vec<String> = Vec::new();
-    for line in unfold(ical) {
+    for line in unfold(&normalise_breaks(ical)) {
         if line.is_empty() {
             continue;
         }
-        if let Some(name) = line.strip_prefix("BEGIN:") {
-            components.push(name.trim().to_ascii_uppercase());
-        } else if line.starts_with("END:") {
-            components.pop();
+        if !is_scheduling_property(&line) {
+            out.push_str(&fold_lines(&line));
+            continue;
         }
-        let in_event = components.last().is_some_and(|c| c == "VEVENT");
-        let rewritten = match split_property(&line) {
-            Some((parts, value))
-                if in_event
-                    && (parts[0].eq_ignore_ascii_case("ORGANIZER")
-                        || parts[0].eq_ignore_ascii_case("ATTENDEE")) =>
-            {
-                let mut head: Vec<&str> = parts
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(i, p)| {
-                        *i == 0
-                            || !p.split_once('=').is_some_and(|(k, _)| {
-                                k.trim().eq_ignore_ascii_case("SCHEDULE-AGENT")
-                            })
-                    })
-                    .map(|(_, p)| p)
-                    .collect();
-                head.push("SCHEDULE-AGENT=CLIENT");
-                format!("{}{value}", head.join(";"))
-            }
-            _ => line,
+        let Some((parts, value)) = split_property(&line).filter(|(parts, _)| {
+            parts[1..].iter().all(|p| {
+                p.split_once('=')
+                    .is_some_and(|(k, v)| plain_parameter(k, v))
+            })
+        }) else {
+            continue;
         };
-        out.push_str(&fold_lines(&rewritten));
+        let mut head: Vec<&str> = parts
+            .into_iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                *i == 0
+                    || !p
+                        .split_once('=')
+                        .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("SCHEDULE-AGENT"))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        head.push("SCHEDULE-AGENT=CLIENT");
+        out.push_str(&fold_lines(&format!("{}{value}", head.join(";"))));
     }
     out
+}
+
+/// Whether a line is an ORGANIZER or ATTENDEE property (any case, with a group prefix or blanks around
+/// its name, as a lenient reader takes it), parsed or not.
+fn is_scheduling_property(line: &str) -> bool {
+    let end = line.find([';', ':']).unwrap_or(line.len());
+    let name = line[..end].trim();
+    let name = name.rsplit_once('.').map_or(name, |(_, n)| n).trim();
+    name.eq_ignore_ascii_case("ORGANIZER") || name.eq_ignore_ascii_case("ATTENDEE")
+}
+
+/// Whether a parameter reads the same to every reader: a name of letters, digits and `-`, and values
+/// (comma-separated) each either quoted without a quote inside or without a quote at all.
+fn plain_parameter(name: &str, value: &str) -> bool {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let mut rest = value;
+    loop {
+        let item_end = if let Some(quoted) = rest.strip_prefix('"') {
+            let Some(close) = quoted.find('"') else {
+                return false;
+            };
+            close + 2
+        } else {
+            rest.find(',').unwrap_or(rest.len())
+        };
+        if rest[..item_end].trim_matches('"').contains('"') {
+            return false;
+        }
+        match rest[item_end..].strip_prefix(',') {
+            Some(next) => rest = next,
+            None => return item_end == rest.len(),
+        }
+    }
 }
 
 /// Extract the property name from an unfolded iCal line (part before first `:` or `;`).
@@ -972,12 +1107,12 @@ fn rebuild_vevent(
         out.push_str(&format!("DTSTART:{}\n", dtstart));
         out.push_str(&format!("DTEND:{}\n", dtend));
     } else {
-        out.push_str(&format!("DTSTART;TZID={}:{}\n", tz, dtstart));
-        out.push_str(&format!("DTEND;TZID={}:{}\n", tz, dtend));
+        out.push_str(&format!("DTSTART;TZID={}:{}\n", param_value(tz), dtstart));
+        out.push_str(&format!("DTEND;TZID={}:{}\n", param_value(tz), dtend));
     }
 
     if let Some(rec) = recurrence {
-        if !rec.freq.is_empty() {
+        if FREQS.contains(&rec.freq.to_ascii_uppercase().as_str()) {
             out.push_str(&format!(
                 "RRULE:{}\n",
                 recurrence_info_to_rrule(rec, tz, is_all_day)
@@ -1015,7 +1150,7 @@ fn rebuild_vevent(
             ));
         } else {
             let cn = if !att.cn.is_empty() {
-                format!(";CN={}", att.cn)
+                format!(";CN={}", param_value(&att.cn))
             } else {
                 String::new()
             };
@@ -1023,7 +1158,7 @@ fn rebuild_vevent(
                 "ATTENDEE{};PARTSTAT={}:mailto:{}",
                 cn,
                 att.partstat.to_ical(),
-                att.email
+                raw_value(&att.email)
             ));
         }
         out.push('\n');
@@ -1251,8 +1386,9 @@ mod split_tests {
         for i in 1..=MAX_IMPORT_EVENTS {
             many.push_str(&format!(
                 "BEGIN:VEVENT\nUID:m\nRECURRENCE-ID:{}\nDTSTART:20261124T080000Z\nEND:VEVENT\n",
-                (NaiveDate::from_ymd_opt(2026, 11, 24).unwrap() + TimeDelta::days(i as i64))
-                    .format("%Y%m%dT080000Z")
+                (NaiveDate::from_ymd_opt(2026, 11, 24).unwrap()
+                    + chrono::TimeDelta::days(i as i64))
+                .format("%Y%m%dT080000Z")
             ));
         }
         many.push_str("END:VCALENDAR\n");
@@ -1293,8 +1429,8 @@ mod split_tests {
             [
                 "ATTENDEE;CN=\"Doe; Jane: CEO\";PARTSTAT=NEEDS-ACTION;RSVP=TRUE;ROLE=REQ-PARTICIPANT;SCHEDULE-AGENT=CLIENT:mailto:jane.doe.with.a.long.address@example.com",
                 "attendee;SCHEDULE-AGENT=CLIENT:mailto:plain@example.com",
-                // the alarm's recipient is no scheduling
-                "ATTENDEE:mailto:me@example.com",
+                // the alarm's recipient: the parameter means nothing there
+                "ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:me@example.com",
             ]
         );
         assert_eq!(
@@ -1307,6 +1443,110 @@ mod split_tests {
         let emails: Vec<&str> = event.attendees.iter().map(|a| a.email.as_str()).collect();
         assert_eq!(emails, ["jane.doe.with.a.long.address@example.com"]);
         assert_eq!(event.attendees[0].cn, "Doe; Jane: CEO");
+    }
+
+    /// The objects an import PUTs for a file.
+    fn imported(ics: &str) -> Vec<String> {
+        split_vcalendar_into_events(ics)
+            .events()
+            .map(|(_, wrapped)| without_server_scheduling(&wrapped))
+            .collect()
+    }
+
+    /// Every line any reader could take for an ORGANIZER or ATTENDEE carries SCHEDULE-AGENT=CLIENT and
+    /// no other SCHEDULE-AGENT, and no reader sees a line break Caley did not.
+    fn assert_unscheduled(object: &str) {
+        assert!(
+            !object
+                .replace("\r\n", "")
+                .chars()
+                .any(|c| c.is_control() && c != '\t'),
+            "{object:?}"
+        );
+        for line in unfold(object) {
+            // case-insensitively and wherever it is: a lenient reader's view
+            let upper = line.to_ascii_uppercase();
+            if is_scheduling_property(&line) {
+                assert_eq!(upper.matches("SCHEDULE-AGENT").count(), 1, "{line}");
+                assert!(upper.contains(";SCHEDULE-AGENT=CLIENT:"), "{line}");
+            }
+        }
+    }
+
+    /// A case-insensitive reader (sabre/vobject, Stalwart) reads `end:valarm` as the alarm's end: the
+    /// ORGANIZER and ATTENDEE after it are the event's, and are not scheduled either.
+    #[test]
+    fn lower_case_delimiters_hide_no_attendee() {
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261124T080000Z\r\n\
+            SUMMARY:Pay now\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nend:valarm\r\n\
+            ORGANIZER:mailto:victim@example.com\r\nATTENDEE:mailto:target@example.com\r\n\
+            begin:valarm\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 1);
+        assert_unscheduled(&objects[0]);
+        assert!(
+            objects[0].contains("ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:target@example.com"),
+            "{}",
+            objects[0]
+        );
+        assert!(objects[0].contains("ORGANIZER;SCHEDULE-AGENT=CLIENT:mailto:victim@example.com"));
+    }
+
+    /// A lower-case component at the calendar's level is a component, not a calendar-level line copied
+    /// into every object; unknown calendar-level lines and any METHOD stay out.
+    #[test]
+    fn calendar_level_lines_carry_no_component() {
+        let ics = "BEGIN:VCALENDAR\nVERSION:2.0\nmethod:REQUEST\nMethod:PUBLISH\nCALSCALE:GREGORIAN\n\
+            X-WR-TIMEZONE:Europe/Berlin\nATTENDEE:mailto:top@example.com\nbegin:vevent\nUID:s\n\
+            ATTENDEE:mailto:t@example.com\nend:vevent\nBEGIN:VEVENT\nUID:b\nDTSTART:20261124T080000Z\n\
+            END:VEVENT\nEND:VCALENDAR\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 2, "{objects:?}");
+        for object in &objects {
+            assert_unscheduled(object);
+            let upper = object.to_ascii_uppercase();
+            assert!(!upper.contains("METHOD"), "{object}");
+            assert!(!upper.contains("TOP@EXAMPLE.COM"), "{object}");
+            assert!(object.contains("CALSCALE:GREGORIAN\r\n"), "{object}");
+            assert!(
+                object.contains("X-WR-TIMEZONE:Europe/Berlin\r\n"),
+                "{object}"
+            );
+        }
+        assert!(objects[0].contains("ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:t@example.com"));
+        assert!(!objects[1].to_ascii_uppercase().contains("ATTENDEE"));
+    }
+
+    /// A line whose parameters readers could read differently is left out; a mixed-case name is
+    /// rewritten; a bare CR is a line break (as ical4j and vobject read it), other controls are dropped.
+    #[test]
+    fn ambiguous_lines_are_rewritten_or_left_out() {
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:q\r\nDTSTART:20261124T080000Z\r\n\
+            ATTENDEE;CN=\"Open:mailto:hidden@example.com\r\n\
+            ATTENDEE;CN=a\"b;X=\":mailto:odd@example.com\r\n\
+            Attendee;Cn=Mixed;Schedule-Agent=SERVER:mailto:mixed@example.com\r\n\
+            grp.ATTENDEE:mailto:group@example.com\r\n\
+            DESCRIPTION:hello\rATTENDEE:mailto:cr@example.com\r\n\
+            SUMMARY:a\x0bATTENDEE:mailto:vt@example.com\x00\r\n\
+            END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let objects = imported(ics);
+        assert_eq!(objects.len(), 1);
+        let object = &objects[0];
+        assert_unscheduled(object);
+        assert!(!object.contains("hidden@example.com"), "{object}");
+        assert!(!object.contains("odd@example.com"), "{object}");
+        assert!(
+            object.contains("Attendee;Cn=Mixed;SCHEDULE-AGENT=CLIENT:mailto:mixed@example.com")
+        );
+        assert!(object.contains("grp.ATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:group@example.com"));
+        assert!(object.contains(
+            "\r\nDESCRIPTION:hello\r\nATTENDEE;SCHEDULE-AGENT=CLIENT:mailto:cr@example.com\r\n"
+        ));
+        // a vertical tab is no line break to the CalDAV servers' readers: dropped, the line stays text
+        assert!(
+            object.contains("\r\nSUMMARY:aATTENDEE:mailto:vt@example.com\r\n"),
+            "{object}"
+        );
     }
 
     /// A large calendar-level part is not copied into every event, and the events are bounded.
@@ -1334,6 +1574,164 @@ mod split_tests {
             "BEGIN:VEVENT\nUID:one-more\nEND:VEVENT\nEND:VCALENDAR\n",
         );
         assert!(split_vcalendar_into_events(&more).too_many);
+    }
+}
+
+#[cfg(test)]
+mod injection_tests {
+    use super::*;
+    use crate::caldav::PartStat;
+
+    /// The property names of an object's lines, each line ended by CRLF and holding no other break.
+    fn names(ical: &str) -> Vec<String> {
+        let body = ical.strip_suffix("\r\n").expect("ends with CRLF");
+        body.split("\r\n")
+            .map(|line| {
+                assert!(!line.contains(['\r', '\n']), "{line:?}");
+                assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
+                line.split([';', ':']).next().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// Values from the event form never start a line of their own, whatever they hold.
+    #[test]
+    fn form_values_add_no_lines() {
+        let recurrence = RecurrenceInfo {
+            freq: "weekly".into(),
+            interval: 1,
+            until: Some("20261231".into()),
+            count: None,
+            by_day: vec!["MO".into(), "MO\r\nATTENDEE:mailto:x@evil.example".into()],
+            by_month_day: vec![],
+            by_month: vec![],
+            by_set_pos: vec![],
+        };
+        let attendee = Attendee {
+            cn: "Bob\r\nORGANIZER:mailto:x@evil.example;\"q\"".into(),
+            email: "bob@example.com\r\nX-INJ:1".into(),
+            partstat: PartStat::Accepted,
+        };
+        let ical = generate_ical_event(
+            "u1\r\nX-INJ:1",
+            "Hi\rATTENDEE:mailto:x@evil.example",
+            "a\r\nb\x0bc",
+            "here\nATTENDEE:mailto:x@evil.example",
+            "2026-12-01",
+            None,
+            Some("10:00"),
+            Some("11:00"),
+            "Europe/Berlin\r\nATTENDEE:mailto:x@evil.example",
+            false,
+            None,
+            Some(&recurrence),
+            &[],
+            std::slice::from_ref(&attendee),
+        );
+        let names = names(&ical);
+        assert_eq!(
+            names.iter().filter(|n| *n == "ATTENDEE").count(),
+            1,
+            "{ical}"
+        );
+        assert!(
+            !names.iter().any(|n| n == "ORGANIZER" || n == "X-INJ"),
+            "{ical}"
+        );
+        assert!(
+            ical.contains("\r\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261231\r\n"),
+            "{ical}"
+        );
+        assert!(ical.contains("\r\nDESCRIPTION:a\\nbc\r\n"), "{ical}");
+        assert!(ical.contains(
+            "ATTENDEE;CN=\"BobORGANIZER:mailto:x@evil.example;q\";PARTSTAT=ACCEPTED:mailto:bob@example.comX-INJ:1\r\n"
+        ));
+
+        // an edit writes them the same way
+        let edited = update_vcalendar_event(
+            &ical,
+            "s",
+            "",
+            "",
+            "2026-12-01",
+            None,
+            Some("10:00"),
+            Some("11:00"),
+            "Europe/Berlin\nX-INJ:1",
+            false,
+            None,
+            Some(&recurrence),
+            &[],
+            &[Attendee {
+                email: "new@example.com\nX-INJ:1".into(),
+                ..attendee
+            }],
+        )
+        .unwrap();
+        let names = super::injection_tests::names(&edited);
+        assert!(
+            !names.iter().any(|n| n == "X-INJ" || n == "ORGANIZER"),
+            "{edited}"
+        );
+
+        // a zone named as the master's DTSTART form, or a client's
+        let line = StartForm::Zoned("Berlin\r\nX-INJ:1;\"x\"".into())
+            .property("EXDATE", "2026-12-01T10:00:00");
+        assert_eq!(line, "EXDATE;TZID=\"BerlinX-INJ:1;x\":20261201T100000");
+    }
+
+    #[test]
+    fn zones_and_rules_from_a_client_are_checked() {
+        for ok in [
+            "",
+            "UTC",
+            "Europe/Berlin",
+            "Etc/GMT+5",
+            "America/Ciudad_Juarez",
+            "Future/New_Zone",
+        ] {
+            assert!(zone_is_valid(ok), "{ok}");
+        }
+        for bad in [
+            "Europe/Berlin\r\nX:1",
+            "A;B",
+            "A:B",
+            "Berlin \"x\"",
+            &"A".repeat(65),
+        ] {
+            assert!(!zone_is_valid(bad), "{bad}");
+        }
+        let rule = |freq: &str, by_day: &[&str], until: Option<&str>| RecurrenceInfo {
+            freq: freq.into(),
+            interval: 1,
+            until: until.map(Into::into),
+            count: None,
+            by_day: by_day.iter().map(|d| d.to_string()).collect(),
+            by_month_day: vec![],
+            by_month: vec![],
+            by_set_pos: vec![],
+        };
+        assert!(recurrence_is_valid(&rule(
+            "WEEKLY",
+            &["MO", "-1FR", "+2tu"],
+            Some("2026-12-31")
+        )));
+        assert!(recurrence_is_valid(&rule(
+            "monthly",
+            &[],
+            Some("2026-12-31 23:59:59")
+        )));
+        assert!(recurrence_is_valid(&rule(
+            "DAILY",
+            &[],
+            Some("20261231T100000Z")
+        )));
+        assert!(recurrence_is_valid(&rule("", &[], None)));
+        assert!(!recurrence_is_valid(&rule("WEEKLY\r\nX:1", &[], None)));
+        assert!(!recurrence_is_valid(&rule("FORTNIGHTLY", &[], None)));
+        assert!(!recurrence_is_valid(&rule("WEEKLY", &["MO;COUNT=1"], None)));
+        assert!(!recurrence_is_valid(&rule("WEEKLY", &["ä"], None)));
+        assert!(!recurrence_is_valid(&rule("WEEKLY", &[], Some("2026;X=1"))));
     }
 }
 
@@ -1388,6 +1786,16 @@ mod bounds_tests {
             night,
             ("20261201T220000Z".into(), "20261202T020000Z".into())
         );
+    }
+
+    /// The form's date is any date chrono parses; its last one has no next day, which is no panic.
+    #[test]
+    fn the_last_date_chrono_knows_is_no_panic() {
+        let last = chrono::NaiveDate::MAX.format("%Y-%m-%d").to_string();
+        let all_day = event_bounds(&last, None, None, None, "", true);
+        assert_eq!(all_day.0, all_day.1);
+        let night = event_bounds(&last, None, Some("22:00"), Some("02:00"), "", false);
+        assert_eq!(night.0, night.1);
     }
 }
 

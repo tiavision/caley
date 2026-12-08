@@ -3,6 +3,7 @@ mod caldav;
 mod calendar;
 mod carddav;
 mod contacts;
+mod cross_site;
 #[cfg(test)]
 mod cross_user_tests;
 mod crypto;
@@ -35,6 +36,8 @@ mod session_store;
 mod settings;
 mod sse;
 mod static_files;
+#[cfg(test)]
+mod stored_secret_tests;
 mod sync;
 mod tasks;
 mod version;
@@ -109,6 +112,11 @@ struct Cli {
     /// for a push service such as ntfy on the server's own network.
     #[arg(long, env = "NOTIFICATIONS_ALLOW_PRIVATE", default_value_t = false)]
     notifications_allow_private: bool,
+    /// The users' mail and calendar servers (IMAP, SMTP, JMAP, CalDAV/CardDAV) are reached only on public
+    /// addresses, besides these (comma-separated): IP addresses, networks (CIDR) and exact host names
+    /// (public_net.rs), for servers on the instance's own network.
+    #[arg(long, env = "ALLOW_PRIVATE_SERVERS", value_delimiter = ',')]
+    allow_private_servers: Vec<String>,
 }
 
 #[tokio::main]
@@ -146,6 +154,9 @@ async fn main() -> anyhow::Result<()> {
     } else {
         args.database_path.clone()
     };
+
+    // checked before anything is set up: an invalid entry stops the server
+    let servers = public_net::ServerPolicy::parse(&args.allow_private_servers)?;
 
     let db = db::init_db(&database_path).await?;
 
@@ -185,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
         args.sync_interval_mins,
         search_mode.clone(),
         args.demo_mode,
+        servers.clone(),
     );
 
     let session_store = SqliteStore::new(db.clone());
@@ -255,8 +267,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let refresher = match (use_oidc, token_url) {
+        // the app's own identity provider, which the operator configured: not restricted to public addresses
         (true, Some(token_url)) => Some(oidc_tokens::Refresher {
-            http: jmap::http_client()?,
+            http: oidc_tokens::provider_http_client()?,
             token_url,
             client_id: args.oidc_client_id.clone().unwrap_or_default(),
             client_secret: args.oidc_client_secret.clone().unwrap_or_default(),
@@ -278,6 +291,7 @@ async fn main() -> anyhow::Result<()> {
         data_dir.clone(),
         args.demo_mode,
         Arc::clone(&oidc_tokens),
+        servers,
     );
 
     let state = AppState {
@@ -316,9 +330,38 @@ async fn main() -> anyhow::Result<()> {
         .static_dir
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/dist").to_string());
 
+    match (args.demo_mode, use_oidc) {
+        (true, true) => println!("Auth: demo sign-in + OIDC"),
+        (true, false) => println!("Auth: demo sign-in"),
+        _ => println!("Auth: OIDC"),
+    }
+    let app = app(state, session_store, &static_dir)?;
+
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
+    println!("Listening on {}", listener.local_addr()?);
+    let listener = listener
+        // An embedded page is two writes (the head at once, then its data): without TCP_NODELAY the
+        // second can wait for the first's ACK (~40 ms).
+        .tap_io(|tcp| {
+            let _ = tcp.set_nodelay(true);
+        });
+    // the peer address tells a trusted proxy from a direct request (public_origin.rs)
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// The whole app as it is served: the routes, the static files and every layer over them.
+fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow::Result<Router> {
+    // A session lives an hour until someone signs in with it, then 7 days of inactivity (session_store.rs).
     let session_layer = SessionManagerLayer::new(session_store)
         .with_same_site(SameSite::Lax)
-        .with_expiry(Expiry::OnInactivity(time::Duration::days(7)));
+        .with_expiry(Expiry::OnInactivity(session_store::SIGNED_OUT));
+    let sessions = middleware::from_fn(session_store::signed_in_expiry);
 
     // The JSON API (api.rs): every route under /api, described by frontend/openapi.json.
     // Public — no authentication required
@@ -341,61 +384,46 @@ async fn main() -> anyhow::Result<()> {
     let embed_api = Router::new()
         .merge(public.clone())
         .merge(shared_private.clone().with_state(state.clone()))
+        .layer(sessions.clone())
         .layer(session_layer.clone());
     let mut private = shared_private
         .route("/auth/oidc", get(oidc::oidc_handler))
         .route("/auth/jmap", get(jmap::oauth::callback))
         .route("/logout", get(oidc::logout_handler));
     // the demo's sign-in, without credentials (local_auth.rs); a real instance signs in only with OIDC
-    if args.demo_mode {
+    if state.demo_mode {
         private = private.route("/auth/login", post(local_auth::demo_login));
     }
     let mut private = private
         .with_state(state.clone())
-        .fallback_service(static_files::service(&static_dir));
-    if let Some(embed) = embed::layer(&static_dir, embed_api)? {
+        .fallback_service(static_files::service(static_dir));
+    if let Some(embed) = embed::layer(static_dir, embed_api)? {
         private = private.layer(embed);
     }
     let private = private.layer(oidc::RequireAuthLayer {
-        oidc_enabled: use_oidc,
+        oidc_enabled: state.oidc_enabled,
     });
-
-    match (args.demo_mode, use_oidc) {
-        (true, true) => println!("Auth: demo sign-in + OIDC"),
-        (true, false) => println!("Auth: demo sign-in"),
-        _ => println!("Auth: OIDC"),
-    }
 
     let app = Router::new()
         .merge(public)
         .merge(private)
+        .layer(sessions)
         .layer(session_layer);
 
     // Every response compressed (br, zstd, gzip or deflate, as the browser accepts), except what
     // tower-http's default predicate leaves alone: event streams (compressing them would hold events
     // back), images (already compressed) and bodies under 32 bytes.
-    let app = app
+    Ok(app
+        // writes another site makes are refused before any session, handler or body (cross_site.rs);
+        // inside the security headers, which its refusals get too
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state.origin),
+            cross_site::refuse,
+        ))
         // validators for the API's JSON (etag.rs): a reload that changed nothing is a 304
         .layer(middleware::from_fn(etag::etag))
         .layer(middleware::from_fn(security_headers))
-        .layer(CompressionLayer::new());
-
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
-    println!("Listening on {}", listener.local_addr()?);
-    let listener = listener
-        // An embedded page is two writes (the head at once, then its data): without TCP_NODELAY the
-        // second can wait for the first's ACK (~40 ms).
-        .tap_io(|tcp| {
-            let _ = tcp.set_nodelay(true);
-        });
-    // the peer address tells a trusted proxy from a direct request (public_origin.rs)
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await?;
-
-    Ok(())
+        .layer(CompressionLayer::new()))
 }
 
 /// Defense-in-depth response headers applied to every response.

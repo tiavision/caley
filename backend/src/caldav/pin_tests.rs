@@ -44,7 +44,13 @@ async fn server(
 
 fn client(base: &str) -> CalDavClient {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    CalDavClient::new(base.to_owned(), "alice".into(), "secret".into()).unwrap()
+    CalDavClient::new(
+        base.to_owned(),
+        "alice".into(),
+        "secret".into(),
+        &crate::public_net::ServerPolicy::allowing_loopback(),
+    )
+    .unwrap()
 }
 
 fn multistatus(responses: &str) -> String {
@@ -351,4 +357,90 @@ async fn conditional_writes_send_their_precondition() {
             h("PUT", None, None),
         ]
     );
+}
+
+/// Saving an account on a server at an address that is not public (an address or a name resolving to one) is
+/// refused before anything is sent there, and the answer says why (and how the operator allows it).
+#[tokio::test]
+async fn an_account_on_a_private_address_is_refused() {
+    let (base, seen) = other().await;
+    let state =
+        crate::jmap::api_tests::app_state_with(crate::public_net::ServerPolicy::default()).await;
+    let port = url::Url::parse(&base).unwrap().port().unwrap();
+    for url in [
+        format!("{base}/dav/"),
+        format!("http://localhost:{port}/dav/"),
+    ] {
+        let form = serde_json::from_value(serde_json::json!({
+            "caldav_base_url": url,
+            "caldav_username": "alice",
+            "caldav_password": "secret",
+        }))
+        .unwrap();
+        let r = crate::settings::save_caldav_account(
+            axum::extract::State(state.clone()),
+            crate::jmap::api_tests::user(),
+            axum::extract::Form(form),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
+        let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("not on a public address"), "{url}: {body}");
+        assert!(body.contains("ALLOW_PRIVATE_SERVERS"), "{url}: {body}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A client of `limits` for `base`.
+fn limited(base: &str, limits: super::DavLimits) -> CalDavClient {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    CalDavClient::with_limits(
+        base.to_owned(),
+        "alice".into(),
+        "secret".into(),
+        &crate::public_net::ServerPolicy::allowing_loopback(),
+        limits,
+    )
+    .unwrap()
+}
+
+/// An answer larger than the client reads is an error, not held; a server that does not answer is given up on.
+#[tokio::test]
+async fn answers_are_bounded_in_size_and_time() {
+    let (base, _) = server(|_, _| (207, vec![], multistatus(&"x".repeat(4000)))).await;
+    let small = super::DavLimits {
+        max_response: 1000,
+        ..super::DavLimits::DEFAULT
+    };
+    let e = limited(&base, small)
+        .propfind(&format!("{base}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("larger than 1000 bytes"), "{e:#}");
+    client(&base)
+        .propfind(&format!("{base}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap();
+
+    // accepts connections and never answers
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    let quick = super::DavLimits {
+        read_timeout: std::time::Duration::from_millis(200),
+        timeout: std::time::Duration::from_secs(5),
+        ..super::DavLimits::DEFAULT
+    };
+    let started = std::time::Instant::now();
+    limited(&silent, quick)
+        .propfind(&format!("{silent}/cal/"), "0", "<propfind/>")
+        .await
+        .unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
 }

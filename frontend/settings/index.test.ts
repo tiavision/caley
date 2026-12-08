@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import { calendarValue, importEventDate, importDraft, importSummary } from '../src/lib/import.ts';
-import { caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from '../src/lib/settings.ts';
+import { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from '../src/lib/settings.ts';
 import { loadErrorOr } from '../src/lib/errors.ts';
 import { fingerprintText, keyChanges, keyState, keyStateLabel } from '../src/lib/pgp-keys.ts';
 import { localeUrl, pagePath } from '../src/lib/locale-path.ts';
@@ -20,7 +20,7 @@ import { sortableText } from '../src/lib/alloy-text.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
-const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
+const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, sortableText };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
@@ -268,6 +268,34 @@ test('edits an account: prefilled, keeps the password when left empty', async ()
   expect(String(requests.calls.find((c) => c.method === 'POST')!.body)).toBe('account_id=acc&display_name=Home&caldav_base_url=https%3A%2F%2Fdav.example%2F&caldav_username=ada&caldav_password=');
 });
 
+test('edits an account: another server or username asks for the password again, and the server\'s refusal says so', async () => {
+  const { root, settle } = await show({ 'POST /api/caldav/account': { status: 400, body: { error: 'password_required' } } });
+  button(root, m.contacts_edit()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#caldav-account-dialog')!;
+  const [, url, username, password] = [...dialog.querySelectorAll('input')];
+  // another path on the same server: still kept
+  type(url!, 'https://dav.example/other/');
+  await settle();
+  expect([password!.required, dialog.querySelector('#caldav-password-again')]).toEqual([false, null]);
+  type(url!, 'https://evil.example/');
+  await settle();
+  expect(dialog.querySelector('#caldav-password-again')!.textContent).toBe(m.settings_passwordAgain());
+  expect([password!.required, password!.placeholder]).toEqual([true, m.settings_passwordPlaceholder()]);
+  type(url!, 'https://dav.example/');
+  type(username!, 'eve');
+  await settle();
+  expect(password!.required).toBe(true);
+  type(username!, 'ada');
+  await settle();
+  expect([password!.required, dialog.querySelector('#caldav-password-again')]).toEqual([false, null]);
+
+  // the server refuses anyway (the account changed elsewhere): its refusal is the same sentence, not its code
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.settings_passwordAgain());
+});
+
 test('removes an account after confirmation', async () => {
   const { root, requests, settle } = await show({ 'DELETE /api/caldav/account': { status: 'ok' } });
   confirmAnswer = false;
@@ -472,13 +500,13 @@ test('encryption tab: switching away and back keeps its data (no new load, no em
   expect(root.querySelector('#settings-panel-encryption code')!.textContent).toBe('AAAA1111');
 });
 
-test('encryption tab: approving a pending device asks with its pairing code', async () => {
+test('encryption tab: approving a pending device asks with its pairing code, and only for a device the user is adding now', async () => {
   const { root, settle, pgp } = await encryptionTab({ ...lockedVault, unlocked: true });
   const questions: string[] = [];
   configure({ confirm: (q: string) => { questions.push(q); return true; } });
   button(root, m.pgp_approveDevice()).click();
   await settle();
-  expect(questions[0]).toContain('123 456');
+  expect(questions[0]).toBe(m.pgp_confirmApprove({ sas: '123 456' }));
   expect(pgp.calls.at(-1)).toEqual(['approve', ['c2']]);
   expect(button(root, m.pgp_approveDevice())).toBeUndefined();
 });
@@ -654,7 +682,10 @@ test('encryption tab: a key found in mail for an address with a trusted key is a
   button(root, m.pgp_reviewKey()).click();
   await settle();
   const dialog = root.querySelector<HTMLDialogElement>('#pgp-accept-dialog')!;
-  expect(dialog.textContent).toContain(m.pgp_acceptChangeHint({ email: 'Bob@example.com' }));
+  // what is known: a mail that claims the address carried the key, its fingerprint to compare first
+  expect(dialog.textContent).toContain(m.pgp_acceptHint({ email: 'Bob@example.com' }));
+  expect(dialog.textContent).toContain(m.pgp_acceptFoundChangeHint({ email: 'Bob@example.com' }));
+  expect(dialog.querySelector('.key-fingerprint')!.textContent).toBe('BBBB');
   button(dialog, m.pgp_acceptNewKey()).click();
   await settle();
   expect(requests.calls.find((c) => c.path === '/api/pgp/key/accept')!.body).toEqual({ fingerprint: 'BBBB', replace: true });

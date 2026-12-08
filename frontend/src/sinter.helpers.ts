@@ -105,7 +105,7 @@ export { threadRows } from './lib/thread.ts';
 export { calendarValue, importEventDate, importDraft, importSummary } from './lib/import.ts';
 
 // Settings page: the CalDAV account dialog, calendar toggles, encryption tab errors.
-export { caldavDraft, caldavBody, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
+export { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
 // Errors of calls that may load openpgp: "reload the page" for a stale one (encryption tab, mail reader, compose).
 export { loadErrorOr } from './lib/errors.ts';
 // Public keys before they are trusted (src/components/pgp-key-facts.html, the settings' key list, the reader, compose).
@@ -123,7 +123,7 @@ export {
   junkMailbox, inJunk, isDraft, spamBody,
   isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
-  recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, signsInAtServer, jmapRedirectUri,
+  recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, vaultUnlockNeeded, unvouchedNote, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, jmapRedirectUri,
   identityBody, folderDraft, folderBody, subscribed, canPreviewAttachment, folderKind, htmlAddsValue,
   isIcsAttachment, formatDate, humanSize, textSegments, messageKey, senderName, bareMailbox,
   // page state (src/lib/mail.ts "Page state") and the keys without a control of their own

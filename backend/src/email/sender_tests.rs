@@ -819,7 +819,7 @@ mod endpoint {
         let session = crate::jmap::api_tests::session(&state).await;
         let mut body: crate::email::AccountBody = serde_json::from_value(serde_json::json!({
             "account_id": ACCOUNT, "display_name": "Home", "host": "127.0.0.1", "port": 1,
-            "username": "me@home.example", "authserv_id": "mail.home.example, MX2.home.example",
+            "username": "me@home.example", "use_tls": false, "authserv_id": "mail.home.example, MX2.home.example",
         }))
         .unwrap();
         let saved = crate::jmap::api_tests::save_in(&state, &session, body).await;
@@ -834,7 +834,7 @@ mod endpoint {
         );
         body = serde_json::from_value(serde_json::json!({
             "account_id": ACCOUNT, "display_name": "Home", "host": "127.0.0.1", "port": 1,
-            "username": "me@home.example", "authserv_id": "",
+            "username": "me@home.example", "use_tls": false, "authserv_id": "",
         }))
         .unwrap();
         crate::jmap::api_tests::save_in(&state, &session, body).await;

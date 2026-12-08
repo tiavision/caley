@@ -12,6 +12,9 @@ export interface AccountDraft {
   caldav_username: string;
   caldav_password: string;
   has_password: boolean;
+  /** the URL and username the dialog was opened with: the stored password is kept only for those (`caldavPasswordAgain`) */
+  stored_url: string;
+  stored_username: string;
 }
 
 /** The dialog for `account`, or for a new account; the password stays empty (kept when left so). */
@@ -19,7 +22,33 @@ export function caldavDraft(account: CalDavAccountJson | null): AccountDraft {
   return {
     account_id: account?.account_id ?? '', display_name: account?.display_name || '', caldav_base_url: account?.caldav_base_url || '',
     caldav_username: account?.caldav_username || '', caldav_password: '', has_password: !!account?.has_password,
+    stored_url: account?.caldav_base_url || '', stored_username: account?.caldav_username || '',
   };
+}
+
+/** A URL's origin (scheme, host, port), or null when it is no URL. */
+function origin(url: string): string | null {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the stored password has to be entered again: the server keeps it only while the URL's origin (another path
+ * is fine) and the username are the ones it was entered for.
+ */
+export function caldavPasswordAgain(d: AccountDraft): boolean {
+  if (!d.has_password) return false;
+  const now = origin(d.caldav_base_url);
+  return !now || now !== origin(d.stored_url) || d.caldav_username !== d.stored_username;
+}
+
+/** The account dialog's error: the server's refusal to reuse the stored password as the hint's sentence, else its words. */
+export function caldavSaveError(error: { status?: number | null; detail?: string | null }): string {
+  if (error.detail === 'password_required') return m.settings_passwordAgain();
+  return error.status ? (error.detail ?? m.event_error()) : m.event_error();
 }
 
 /** POST /api/caldav/account (form encoded). */

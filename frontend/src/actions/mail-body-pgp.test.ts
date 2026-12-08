@@ -50,6 +50,8 @@ let cutOptions: { rootCiphertext?: boolean } = {};   // the stand-in server's ma
 let serverFrom = 'Alice <alice@example.com>';        // the From the stand-in server reports (Message.from)
 let serverSender: string | null = 'alice@example.com';   // and its sender's address (Message.from_address)
 let posted: { email: string; source: string }[] = [];    // the keys POSTed to /api/pgp/key
+let serverMailbox = 'INBOX';                              // the message's own mailbox (Message.mailbox)
+let serverFacts: object | null = null;                    // what the server says of the sender (Message.sender)
 let attachments: { filename: string; content_type: string; size: number; content_id: null; bytes: string }[] = [];   // the server's list
 
 beforeEach(() => {
@@ -59,14 +61,16 @@ beforeEach(() => {
   serverFrom = 'Alice <alice@example.com>';
   serverSender = 'alice@example.com';
   posted = [];
+  serverMailbox = 'INBOX';
+  serverFacts = null;
   attachments = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const range = new Headers(init?.headers).get('Range');
     calls.push(range ? `${url} ${range}` : url);
     if (url.startsWith('/api/email/message?')) {
       return Response.json({
-        uid: Number(new URL(url, 'http://x').searchParams.get('uid')), account_id: 'work', mailbox: 'INBOX', rowid: 1,
-        message_id: null, thread_id: null, from: serverFrom, from_address: serverSender, to: ['bob@example.com'], cc: [], subject: '...',
+        uid: Number(new URL(url, 'http://x').searchParams.get('uid')), account_id: 'work', mailbox: serverMailbox, rowid: 1,
+        message_id: null, thread_id: null, from: serverFrom, from_address: serverSender, sender: serverFacts, to: ['bob@example.com'], cc: [], subject: '...',
         sent_at: 1, flags: [], has_attachments: true, body_cached: true, is_read: true, is_flagged: false,
         attachments: attachments.map(({ bytes: _, ...a }) => a), ...flags,
       });
@@ -288,6 +292,27 @@ test('the sender\'s own Autocrypt key is harvested for its address; none without
   await settled();
   expect(posted).toEqual([]);
   expect(b.importable['a.asc']).toMatchObject({ claimsAddress: false, sender: '', body: { email: '' } });
+});
+
+test('no Autocrypt key is kept from a mail its server refused, or from one in Junk or Trash; an inbox mail\'s is', async () => {
+  const attacker = await keys('attacker@evil.example');
+  whole = await fromAttacker([autocrypt('attacker@evil.example', attacker.publicKey)]);
+  flags = { is_encrypted: false, is_signed: false };
+  serverFrom = 'attacker@evil.example';
+  serverSender = 'attacker@evil.example';
+  const facts = (result: string) => ({ known: 'new', impersonates: null, resembles: null, auth: { result, domain: null } });
+  for (const [mailbox, sender] of [['INBOX', facts('fail')], ['Junk', null], ['INBOX.Spam', facts('pass')], ['Trash', null], ['Deleted Items', null]] as const) {
+    serverMailbox = mailbox;
+    serverFacts = sender;
+    await read();
+    await settled();
+    expect(posted, mailbox).toEqual([]);
+  }
+  serverMailbox = 'Archive/2026';
+  serverFacts = facts('none');
+  await read();
+  await settled();
+  expect(posted).toMatchObject([{ email: 'attacker@evil.example', source: 'harvested_autocrypt' }]);
 });
 
 test('an attached key for an address another trusted key is stored for: its key change is listed', async () => {

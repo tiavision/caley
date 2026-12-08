@@ -19,6 +19,18 @@ pub(crate) mod import;
 
 pub(super) const NEUTRAL_DOT_COLOR: &str = "var(--tm-text-muted)";
 
+/// At most this many days in one `/events` (or `/tasks/days`) request: the pages ask for a day, a week, a month
+/// or a month grid, and each day of a range is an entry of the answer.
+pub(crate) const MAX_DAYS: i64 = 366;
+
+fn bad_request(msg: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(crate::api::ApiError::new(msg)),
+    )
+        .into_response()
+}
+
 // ── JSON response types ────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone, ToSchema)]
@@ -204,7 +216,8 @@ pub(super) fn parse_alarm_from_fields(
     } else {
         let val = value.parse::<i64>().ok().filter(|&v| v > 0)?;
         let mult = unit.parse::<i64>().unwrap_or(1).max(1);
-        let total = val * mult;
+        // an alarm more than ~100 years from its event is no alarm, as the parser reads one
+        let total = val.checked_mul(mult).filter(|t| *t <= 100 * 366 * 1440)?;
         let (trigger_type, sign): (&str, i64) = match direction {
             "before-start" => ("start", -1),
             "after-start" => ("start", 1),
@@ -310,6 +323,7 @@ pub(crate) async fn require_account_client(
         account.caldav_base_url.clone(),
         account.caldav_username.clone(),
         account.caldav_password.clone(),
+        &state.sync_manager.servers,
     )
     .map_err(|e| {
         eprintln!("CalDAV client error: {e}");
@@ -471,7 +485,7 @@ pub(crate) struct EventsQuery {
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     #[param(value_type = Option<String>, format = Date)]
     start: Option<NaiveDate>,
-    /// last day, `YYYY-MM-DD` (default: Sunday of the current week)
+    /// last day, `YYYY-MM-DD` (default: Sunday of the current week); at most 366 days after `start`
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     #[param(value_type = Option<String>, format = Date)]
     end: Option<NaiveDate>,
@@ -541,7 +555,10 @@ pub async fn list_calendars(State(state): State<AppState>, user: CurrentUser) ->
     get,
     path = "/events",
     params(EventsQuery),
-    responses((status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>))
+    responses(
+        (status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>),
+        (status = 400, body = crate::api::ApiError, description = "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows")
+    )
 )]
 pub async fn list_events(
     State(state): State<AppState>,
@@ -557,6 +574,16 @@ pub async fn list_events(
     let week_start = today - chrono::TimeDelta::days(weekday as i64);
     let start = start.unwrap_or(week_start);
     let end = end.unwrap_or(week_start + chrono::TimeDelta::days(6));
+    // each day is an entry of the answer, so the range is bounded before anything is read
+    if end < start || (end - start).num_days() >= MAX_DAYS {
+        return bad_request("`end` must be from `start` to 366 days after it");
+    }
+    // Source-tz date columns and source-tz expansion can differ from the
+    // viewer-local bucket date by up to a day (real-world offsets < ±14h),
+    // so fetch and expand with one day of slack on both sides.
+    let (Some(fetch_start), Some(fetch_end)) = (start.pred_opt(), end.succ_opt()) else {
+        return bad_request("dates out of range");
+    };
 
     let calendars = db::get_cached_calendars(&state.db, &user.user_id)
         .await
@@ -582,11 +609,6 @@ pub async fn list_events(
         }
     }
 
-    // Source-tz date columns and source-tz expansion can differ from the
-    // viewer-local bucket date by up to a day (real-world offsets < ±14h),
-    // so fetch and expand with one day of slack on both sides.
-    let fetch_start = start - chrono::TimeDelta::days(1);
-    let fetch_end = end + chrono::TimeDelta::days(1);
     let start_str = fetch_start.format("%Y-%m-%d").to_string();
     let end_str = fetch_end.format("%Y-%m-%d").to_string();
 
@@ -594,22 +616,29 @@ pub async fn list_events(
         .await
         .unwrap_or_default();
 
-    // each event with the first and last day it is on
-    let mut all_events: Vec<(NaiveDate, NaiveDate, EventJson)> = Vec::new();
-    for (account_id, calendar_href, raw_ical) in raw_pairs {
-        let color = color_map
-            .get(&format!("{}\0{}", account_id, calendar_href))
-            .map(|s| s.as_str())
-            .unwrap_or("");
-        for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
-            let (first, last) = viewer_local_span(&event, viewer_tz);
-            if last < start || first > end {
-                continue;
+    // each event with the first and last day it is on; expanding is synchronous work, off the async workers
+    let expanded = tokio::task::spawn_blocking(move || {
+        let mut all_events: Vec<(NaiveDate, NaiveDate, EventJson)> = Vec::new();
+        for (account_id, calendar_href, raw_ical) in raw_pairs {
+            let color = color_map
+                .get(&format!("{}\0{}", account_id, calendar_href))
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
+                let (first, last) = viewer_local_span(&event, viewer_tz);
+                if last < start || first > end {
+                    continue;
+                }
+                let json = build_event_json(&event, &account_id, color, &calendar_href, viewer_tz);
+                all_events.push((first, last, json));
             }
-            let json = build_event_json(&event, &account_id, color, &calendar_href, viewer_tz);
-            all_events.push((first, last, json));
         }
-    }
+        all_events
+    })
+    .await;
+    let Ok(mut all_events) = expanded else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+    };
 
     mark_read_only(
         &state,
@@ -649,7 +678,15 @@ pub async fn list_events(
     Json(days).into_response()
 }
 
-#[utoipa::path(get, path = "/calendar", params(MonthQuery), responses((status = 200, body = MonthGridJson)))]
+#[utoipa::path(
+    get,
+    path = "/calendar",
+    params(MonthQuery),
+    responses(
+        (status = 200, body = MonthGridJson),
+        (status = 400, body = crate::api::ApiError, description = "a month at the edge of the dates the server knows")
+    )
+)]
 pub async fn list_calendar(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -665,17 +702,18 @@ pub async fn list_calendar(
         None => today.with_day(1).unwrap_or(today),
     };
 
-    let next_first = if first_day.month() == 12 {
-        NaiveDate::from_ymd_opt(first_day.year() + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(first_day.year(), first_day.month() + 1, 1).unwrap()
+    // the months either side and the grid's days before the month (the week before it covers them and the ±1 day
+    // slack below) must exist: a month at the edge of chrono's dates is refused, not a panic. The grid's days
+    // after the month are in the month after it.
+    let months = chrono::Months::new(1);
+    let (Some(next_first), Some(prev_first), Some(_)) = (
+        first_day.checked_add_months(months),
+        first_day.checked_sub_months(months),
+        first_day.checked_sub_days(chrono::Days::new(7)),
+    ) else {
+        return bad_request("month out of range");
     };
     let last_day = next_first - chrono::TimeDelta::days(1);
-    let prev_first = if first_day.month() == 1 {
-        NaiveDate::from_ymd_opt(first_day.year() - 1, 12, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(first_day.year(), first_day.month() - 1, 1).unwrap()
-    };
 
     let calendars = db::get_cached_calendars(&state.db, &user.user_id)
         .await
@@ -706,8 +744,6 @@ pub async fn list_calendar(
     let fetch_start = first_day - chrono::TimeDelta::days(1);
     let fetch_end = last_day + chrono::TimeDelta::days(1);
 
-    let mut colors_map: HashMap<NaiveDate, Vec<String>> = HashMap::new();
-
     let raw_pairs = db::get_raw_events(
         &state.db,
         &active_hrefs,
@@ -716,25 +752,34 @@ pub async fn list_calendar(
     )
     .await
     .unwrap_or_default();
-    for (account_id, calendar_href, raw_ical) in raw_pairs {
-        let color = color_map
-            .get(&format!("{}\0{}", account_id, calendar_href))
-            .map(|s| s.as_str())
-            .unwrap_or("");
-        let dot_color = if color.is_empty() {
-            NEUTRAL_DOT_COLOR.to_string()
-        } else {
-            color.to_string()
-        };
-        for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
-            let (first, last) = viewer_local_span(&event, viewer_tz);
-            let mut date = first.max(first_day);
-            while date <= last.min(last_day) {
-                colors_map.entry(date).or_default().push(dot_color.clone());
-                date = date + chrono::TimeDelta::days(1);
+    // expanding is synchronous work, off the async workers
+    let expanded = tokio::task::spawn_blocking(move || {
+        let mut colors_map: HashMap<NaiveDate, Vec<String>> = HashMap::new();
+        for (account_id, calendar_href, raw_ical) in raw_pairs {
+            let color = color_map
+                .get(&format!("{}\0{}", account_id, calendar_href))
+                .map(|s| s.as_str())
+                .unwrap_or("");
+            let dot_color = if color.is_empty() {
+                NEUTRAL_DOT_COLOR.to_string()
+            } else {
+                color.to_string()
+            };
+            for event in CalDavClient::events_from_raw_ical(&raw_ical, fetch_start, fetch_end) {
+                let (first, last) = viewer_local_span(&event, viewer_tz);
+                let mut date = first.max(first_day);
+                while date <= last.min(last_day) {
+                    colors_map.entry(date).or_default().push(dot_color.clone());
+                    date = date + chrono::TimeDelta::days(1);
+                }
             }
         }
-    }
+        colors_map
+    })
+    .await;
+    let Ok(mut colors_map) = expanded else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+    };
 
     for colors in colors_map.values_mut() {
         colors.sort();
@@ -889,6 +934,31 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(import::get_thread_events))
         .routes(routes!(import::get_event_source_emails))
         .routes(routes!(import::search_events))
+}
+
+#[cfg(test)]
+mod range_tests;
+
+#[cfg(test)]
+mod alarm_field_tests {
+    use super::parse_alarm_from_fields;
+
+    /// A huge value or unit is no alarm, not an overflow.
+    #[test]
+    fn alarms_out_of_range_are_none() {
+        let alarm = parse_alarm_from_fields("before-start", "2", "1440", "", "UTC").unwrap();
+        assert_eq!(alarm.minutes, Some(-2880));
+        for (value, unit) in [
+            ("9223372036854775807", "1440"),
+            ("4611686018427387904", "2"),
+            ("52704001", "1"),
+        ] {
+            assert!(
+                parse_alarm_from_fields("before-start", value, unit, "", "UTC").is_none(),
+                "{value} × {unit}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

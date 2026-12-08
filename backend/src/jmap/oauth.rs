@@ -25,8 +25,9 @@ use tower_sessions::Session;
 
 use crate::crypto;
 use crate::email_db::{self, ImapAccountRow};
-use crate::oidc::AppState;
+use crate::oidc::{AppState, CurrentUser};
 use crate::oidc_tokens::{RenewError, TokenResponse, now, token_request};
+use crate::public_net::read_limited;
 
 /// The scopes asked for: mail (draft-ietf-mailmaint-oauth-public; Stalwart lists no mail account without it) and a
 /// refresh token.
@@ -34,6 +35,8 @@ pub const SCOPES: &str = "offline_access urn:ietf:params:oauth:scope:mail";
 
 /// A token this close to its expiry is renewed before use.
 const MARGIN_SECS: i64 = 60;
+/// An OAuth metadata document (a few KB).
+const MAX_METADATA_BYTES: usize = 1024 * 1024;
 /// How long an authorization may take.
 const PENDING_SECS: i64 = 30 * 60;
 
@@ -49,7 +52,9 @@ pub struct Endpoints {
 /// than the server: a domain's `/.well-known/jmap` handed on to the mail server, whose API is on its own host), then
 /// on the session URL's origins (after its redirects, and as given). An answer that is not metadata (a web server
 /// answering every path with an empty 200) is passed over.
-pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<Endpoints> {
+pub async fn discover(http: &super::Http, session_url: &url::Url) -> Result<Endpoints> {
+    // the session URL's own address first: a refusal is the answer, not "no OAuth metadata"
+    http.checked(session_url.clone()).await?;
     let mut origins: Vec<String> = Vec::new();
     if let Ok((api, final_url)) = anonymous_session(http, session_url).await {
         origins.extend(api);
@@ -68,8 +73,16 @@ pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<
             "/.well-known/openid-configuration",
         ] {
             let url = super::rewrite(format!("{origin}{path}"));
+            let Ok(url) = url::Url::parse(&url) else {
+                continue;
+            };
+            // an origin the session names, which may be any host: only where the policy allows
+            let Ok(url) = http.checked(url).await else {
+                continue;
+            };
             let Ok(r) = http
-                .get(&url)
+                .client
+                .get(url)
                 .header("accept", "application/json")
                 .timeout(Duration::from_secs(10))
                 .send()
@@ -93,17 +106,22 @@ pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<
 /// The session as the server answers it without credentials (Stalwart: its URLs, no account): the origin of its
 /// `apiUrl` if it says one, and the URL it was answered from.
 async fn anonymous_session(
-    http: &reqwest::Client,
+    http: &super::Http,
     session_url: &url::Url,
 ) -> Result<(Option<String>, url::Url)> {
+    let url = http
+        .checked(url::Url::parse(&super::rewrite(session_url.to_string()))?)
+        .await?;
     let r = http
-        .get(super::rewrite(session_url.to_string()))
+        .client
+        .get(url)
         .header("accept", "application/json")
         .timeout(Duration::from_secs(10))
         .send()
         .await?;
     let final_url = r.url().clone();
-    let body: serde_json::Value = serde_json::from_slice(&r.bytes().await?).unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_slice(&read_limited(r, super::MAX_JSON_BYTES).await?).unwrap_or_default();
     let api = body
         .get("apiUrl")
         .and_then(serde_json::Value::as_str)
@@ -118,7 +136,7 @@ trait JsonBytes {
 
 impl JsonBytes for reqwest::Response {
     async fn json_bytes(self) -> Result<Endpoints> {
-        let bytes = self.bytes().await?;
+        let bytes = read_limited(self, MAX_METADATA_BYTES).await?;
         let e: Endpoints =
             serde_json::from_slice(&bytes).map_err(|e| anyhow!("not OAuth metadata: {e}"))?;
         if e.authorization_endpoint.is_empty() || e.token_endpoint.is_empty() {
@@ -188,14 +206,19 @@ impl Pending {
     }
 }
 
-/// Keeps an account to authorize in the session; the link that starts the authorization.
+/// Keeps an account to authorize in the session; the link that starts the authorization. An error a sign-in before
+/// left for the mail page is cleared.
 pub async fn begin(session: &Session, mut pending: Pending) -> Result<String> {
     let state = random_token();
     pending.verifier = random_token();
     pending.created_at = now();
     session.insert(&pending_key(&state), &pending).await?;
+    let _ = session.remove::<String>(ERROR_KEY).await;
     Ok(format!("/auth/jmap?start={state}"))
 }
+
+/// The session key of the last failed sign-in's error, which the mail page reads (`GET /api/email/account/error`).
+const ERROR_KEY: &str = "jmap_oauth_error";
 
 #[derive(Deserialize)]
 pub struct CallbackQuery {
@@ -225,13 +248,19 @@ pub async fn callback(
         {
             Some(p) => match p.authorization_url(&state) {
                 Ok(url) => Redirect::to(url.as_str()).into_response(),
-                Err(e) => failed(&e.to_string()),
+                Err(e) => failed(&session, &e.to_string()).await,
             },
-            None => failed("the sign-in at the mail server has expired: add the account again"),
+            None => {
+                failed(
+                    &session,
+                    "the sign-in at the mail server has expired: add the account again",
+                )
+                .await
+            }
         };
     }
     let Some(state) = q.state else {
-        return failed("the mail server answered without a state");
+        return failed(&session, "the mail server answered without a state").await;
     };
     let pending = session
         .remove::<Pending>(&pending_key(&state))
@@ -239,17 +268,26 @@ pub async fn callback(
         .ok()
         .flatten();
     let Some(pending) = pending.filter(|p| now() - p.created_at < PENDING_SECS) else {
-        return failed("the sign-in at the mail server has expired: add the account again");
+        return failed(
+            &session,
+            "the sign-in at the mail server has expired: add the account again",
+        )
+        .await;
     };
     if let Some(error) = q.error {
         let detail = q.error_description.unwrap_or(error);
-        return failed(&format!("the mail server refused the sign-in: {detail}"));
+        return failed(
+            &session,
+            &format!("the mail server refused the sign-in: {detail}"),
+        )
+        .await;
     }
     let Some(code) = q.code else {
-        return failed("the mail server answered without a code");
+        return failed(&session, "the mail server answered without a code").await;
     };
     match finish(&app, &user_id, &pending, &code).await {
         Ok(account_id) => {
+            let _ = session.remove::<String>(ERROR_KEY).await;
             let to: String = url::form_urlencoded::Serializer::for_suffix("/mail/?".to_owned(), 7)
                 .append_pair("account_id", &account_id)
                 .append_pair("mailbox", "INBOX")
@@ -258,17 +296,60 @@ pub async fn callback(
         }
         Err(e) => {
             eprintln!("[jmap] OAuth sign-in for {}: {e}", pending.account_id);
-            failed(&e.to_string())
+            failed(&session, &e.to_string()).await
         }
     }
 }
 
-/// Back to the mail page, which shows the error.
-fn failed(message: &str) -> Response {
-    let to: String = url::form_urlencoded::Serializer::for_suffix("/mail/?".to_owned(), 7)
-        .append_pair("account_error", message)
-        .finish();
-    Redirect::to(&to).into_response()
+/// Back to the mail page, which shows the error. The text is kept in the session, the URL only says there is one
+/// (`?account_error=1`): a text in the URL would let any link show its words in the app's own alert.
+async fn failed(session: &Session, message: &str) -> Response {
+    if let Err(e) = session.insert(ERROR_KEY, message).await {
+        eprintln!("[jmap] OAuth sign-in error not kept: {e}");
+    }
+    Redirect::to("/mail/?account_error=1").into_response()
+}
+
+/// The last failed sign-in at a mail server, as the mail page shows it.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SignInError {
+    /// the error's text, null for none
+    #[schema(required)]
+    pub error: Option<String>,
+}
+
+/// The error of the caller's last failed sign-in at a mail server (`/auth/jmap` redirects to
+/// `/mail/?account_error=1` with it kept in the session). Reading does not clear it (GETs are prefetched and
+/// retried): the next sign-in that starts or succeeds does, and the DELETE.
+#[utoipa::path(
+    get,
+    path = "/email/account/error",
+    responses((status = 200, body = SignInError))
+)]
+pub async fn sign_in_error(_user: CurrentUser, session: Session) -> axum::Json<SignInError> {
+    axum::Json(SignInError {
+        error: session.get::<String>(ERROR_KEY).await.ok().flatten(),
+    })
+}
+
+/// Clears the error of the last failed sign-in at a mail server (the mail page's alert dismissed).
+#[utoipa::path(
+    delete,
+    path = "/email/account/error",
+    responses((status = 200, body = crate::api::StatusOk))
+)]
+pub async fn clear_sign_in_error(
+    _user: CurrentUser,
+    session: Session,
+) -> axum::Json<crate::api::StatusOk> {
+    let _ = session.remove::<String>(ERROR_KEY).await;
+    axum::Json(crate::api::StatusOk::OK)
+}
+
+/// This module's routes, relative to `/api` (api.rs).
+pub fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
+    utoipa_axum::router::OpenApiRouter::new()
+        .routes(utoipa_axum::routes!(sign_in_error, clear_sign_in_error))
 }
 
 /// Exchanges the code, fetches the JMAP session with the token, saves the account and its tokens.
@@ -279,9 +360,10 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
         .as_deref()
         .map(|s| crypto::decrypt(s, &app.encryption_key))
         .transpose()?;
+    let token_url = checked_token_url(&mgr.http, &p.endpoints.token_endpoint).await?;
     let tokens = token_request(
-        &mgr.http,
-        &super::rewrite(p.endpoints.token_endpoint.clone()),
+        &mgr.http.client,
+        &token_url,
         &p.client_id,
         secret.as_deref(),
         &[
@@ -384,6 +466,14 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
     Ok(p.account_id.clone())
 }
 
+/// The token endpoint the server's metadata named, as requested (`rewrite`), if the policy allows its address: it
+/// may name any host.
+async fn checked_token_url(http: &super::Http, token_endpoint: &str) -> Result<String> {
+    let url = url::Url::parse(&super::rewrite(token_endpoint.to_owned()))
+        .map_err(|e| anyhow!("invalid token endpoint: {e}"))?;
+    Ok(http.checked(url).await?.to_string())
+}
+
 /// Keeps an account's tokens (a renewal without a new refresh token keeps the old one, `keep_refresh`).
 pub async fn store_tokens(
     db: &SqlitePool,
@@ -481,7 +571,7 @@ impl Locks {
 
 /// A valid access token of an account, renewed first when it has expired (or is about to).
 pub async fn access_token(
-    http: &reqwest::Client,
+    http: &super::Http,
     db: &SqlitePool,
     key: &[u8; 32],
     locks: &Locks,
@@ -508,13 +598,14 @@ pub async fn access_token(
     // The renewal and the storing of its tokens run on their own: the server takes each refresh token once, so a
     // caller cancelled in between (a sync task stopped as its account is edited) would otherwise leave the spent
     // token stored, and every later renewal refused. The account's lock goes with it until the tokens are stored.
-    let (http, db, key) = (http.clone(), db.clone(), *key);
+    let token_url = checked_token_url(http, &s.token_url).await?;
+    let (http, db, key) = (http.client.clone(), db.clone(), *key);
     let (id, secret) = (id.to_owned(), account.oauth_client_secret.clone());
     tokio::spawn(async move {
         let _one = one;
         match token_request(
             &http,
-            &super::rewrite(s.token_url.clone()),
+            &token_url,
             &client_id,
             secret.as_deref(),
             &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],

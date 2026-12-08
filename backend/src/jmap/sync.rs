@@ -139,12 +139,11 @@ impl EmailSyncManager {
                         .collect::<BTreeSet<_>>()
                         .into_iter()
                         .collect();
-                    let (emails, _) = client.emails(&ids).await?;
-                    let got: HashSet<&str> = emails.iter().map(|e| e.id.as_str()).collect();
-                    for email in &emails {
-                        self.jmap_reconcile(account_id, user_id, email, &names, true, &mut added)
-                            .await?;
-                    }
+                    let got = self
+                        .jmap_reconcile_all(
+                            client, account_id, user_id, &ids, &names, true, &mut added,
+                        )
+                        .await?;
                     // destroyed, or created and destroyed again before this sync asked
                     let gone = changes
                         .destroyed
@@ -179,12 +178,9 @@ impl EmailSyncManager {
             // the state before the listing: changes made during it come again with the next sync (harmless)
             let state = client.state("Email").await?;
             let ids = client.query_ids(serde_json::Value::Null).await?;
-            let (emails, _) = client.emails(&ids).await?;
-            let listed: HashSet<&str> = emails.iter().map(|e| e.id.as_str()).collect();
-            for email in &emails {
-                self.jmap_reconcile(account_id, user_id, email, &names, false, &mut added)
-                    .await?;
-            }
+            let listed = self
+                .jmap_reconcile_all(client, account_id, user_id, &ids, &names, false, &mut added)
+                .await?;
             for id in jmap_db::jmap_email_ids(&self.db, account_id).await? {
                 if !listed.contains(id.as_str()) {
                     self.jmap_forget_email(account_id, user_id, &id).await?;
@@ -194,11 +190,10 @@ impl EmailSyncManager {
         } else {
             for mailbox_id in requery {
                 let ids = client.query_ids(json!({ "inMailbox": mailbox_id })).await?;
-                let (emails, _) = client.emails(&ids).await?;
-                for email in &emails {
-                    self.jmap_reconcile(account_id, user_id, email, &names, false, &mut added)
-                        .await?;
-                }
+                self.jmap_reconcile_all(
+                    client, account_id, user_id, &ids, &names, false, &mut added,
+                )
+                .await?;
             }
         }
 
@@ -261,6 +256,31 @@ impl EmailSyncManager {
             },
         );
         Ok((names, requery))
+    }
+
+    /// Fetches the emails of `ids` a batch (`maxObjectsInGet`) at a time and reconciles each (`jmap_reconcile`), so
+    /// that only one batch is held at once; the ids the server had.
+    #[allow(clippy::too_many_arguments)]
+    async fn jmap_reconcile_all(
+        &self,
+        client: &Client,
+        account_id: &str,
+        user_id: &str,
+        ids: &[String],
+        names: &HashMap<String, String>,
+        notify: bool,
+        added: &mut HashSet<String>,
+    ) -> Result<HashSet<String>> {
+        let mut got = HashSet::new();
+        for chunk in ids.chunks(client.session.max_objects_in_get()) {
+            let (emails, _) = client.emails(chunk).await?;
+            for email in &emails {
+                self.jmap_reconcile(account_id, user_id, email, names, notify, added)
+                    .await?;
+                got.insert(email.id.clone());
+            }
+        }
+        Ok(got)
     }
 
     /// Makes the cache hold an email where the server has it: removed from the mailboxes it left, added (with a new
@@ -405,25 +425,64 @@ impl EmailSyncManager {
     }
 
     /// Downloads the sources of the messages that have none yet and caches them as an IMAP body fetch would. An
-    /// email in several mailboxes is downloaded once. A failed download is tried again with the next sync.
+    /// email in several mailboxes is downloaded once. A failed download is tried again with the next sync; a message
+    /// larger than `MAX_MESSAGE_BYTES` (by its size, or by what the download turned out to be) is skipped, logged,
+    /// and not downloaded again.
     async fn jmap_sync_bodies(&self, client: &Client, account_id: &str) -> Result<()> {
+        self.jmap_sync_bodies_up_to(client, account_id, super::MAX_MESSAGE_BYTES)
+            .await
+    }
+
+    /// `jmap_sync_bodies` with its limit.
+    pub(crate) async fn jmap_sync_bodies_up_to(
+        &self,
+        client: &Client,
+        account_id: &str,
+        max: usize,
+    ) -> Result<()> {
         let missing = jmap_db::jmap_messages_missing_body(&self.db, account_id).await?;
         let mut by_blob: Vec<(String, Vec<(String, u32)>)> = Vec::new();
-        for (mailbox, uid, blob) in missing {
+        let mut too_large = 0;
+        for (mailbox, uid, blob, size) in missing {
+            if size.is_some_and(|s| s > max as i64) {
+                too_large += 1;
+                continue;
+            }
             match by_blob.last_mut() {
                 Some((b, places)) if *b == blob => places.push((mailbox, uid)),
                 _ => by_blob.push((blob, vec![(mailbox, uid)])),
             }
         }
+        if too_large > 0 {
+            eprintln!(
+                "[jmap] {account_id}: {too_large} message(s) larger than {max} bytes not downloaded"
+            );
+        }
         for batch in by_blob.chunks(DOWNLOADS_AT_ONCE) {
-            let raws =
-                futures_util::future::join_all(batch.iter().map(|(blob, _)| client.download(blob)))
-                    .await;
+            let raws = futures_util::future::join_all(
+                batch.iter().map(|(blob, _)| client.download(blob, max)),
+            )
+            .await;
             let downloads = raws.into_iter().zip(batch.iter().map(|(_, places)| places));
             let mut per_mailbox: HashMap<String, Vec<_>> = HashMap::new();
             for (raw, places) in downloads {
                 let raw = match raw {
                     Ok(raw) => raw,
+                    // larger than its size said: recorded, so that the next syncs skip it by its size
+                    Err(e) if crate::public_net::is_too_large(&e) => {
+                        eprintln!("[jmap] {account_id}: a message not downloaded: {e}");
+                        for (mailbox, uid) in places {
+                            email_db::set_message_size(
+                                &self.db,
+                                account_id,
+                                mailbox,
+                                *uid,
+                                max as u64 + 1,
+                            )
+                            .await?;
+                        }
+                        continue;
+                    }
                     Err(e) => {
                         eprintln!("[jmap] {account_id}: download failed: {e}");
                         continue;

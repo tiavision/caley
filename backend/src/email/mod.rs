@@ -22,6 +22,7 @@ pub(crate) mod locate;
 pub(crate) mod messages;
 pub(crate) mod send;
 pub(crate) mod sender;
+pub(crate) mod source;
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
 
@@ -224,7 +225,8 @@ pub struct AccountBody {
     pub host: String,
     pub port: u16,
     pub username: String,
-    /// empty or missing: keep the stored one (required for a new account, unless it signs in with OIDC)
+    /// empty or missing: keep the stored one, while the servers and username it is sent to are unchanged (required
+    /// for a new account, unless it signs in with OIDC)
     pub password: Option<String>,
     /// default true
     pub use_tls: Option<bool>,
@@ -235,7 +237,8 @@ pub struct AccountBody {
     /// `oauth`: the OAuth client the server has for Caley
     #[serde(default)]
     pub oauth_client_id: Option<String>,
-    /// its secret; empty or missing: keep the stored one (none for a public client)
+    /// its secret; empty or missing: keep the stored one for the same client on the same server (none for a public
+    /// client)
     #[serde(default)]
     pub oauth_client_secret: Option<String>,
     /// `oauth`: sign in at the server again (a new account, or one on another server or client, always does)
@@ -258,7 +261,10 @@ pub struct AccountBody {
     responses(
         (status = 200, body = AccountSaved),
         (status = 400, description = "password required for new account, or the JMAP server refused the sign-in or \
-            could not be reached (plain text)"),
+            could not be reached (plain text); `password_required`: the password (or token) was left empty while \
+            where or as whom it is sent changed (the IMAP or SMTP server, the JMAP URL's origin, the username, the \
+            protocol or sign-in); `client_secret_required`: the OAuth client secret was left empty for the same \
+            client on another JMAP server (nothing is saved or sent then)"),
         (status = 500, description = "database error")
     )
 )]
@@ -303,11 +309,16 @@ pub async fn save_account(
         )
         .await;
     }
+    let reusable = existing
+        .as_ref()
+        .is_some_and(|e| password_reusable(e, protocol, auth, &body));
     let password = match body.password.filter(|p| !p.is_empty()) {
         Some(p) => p,
         None if auth == AccountAuth::Oidc => String::new(),
         None => match &existing {
-            Some(existing) => existing.password.clone(),
+            Some(existing) if reusable => existing.password.clone(),
+            // before anything is sent: a check of the new server would send it the stored password
+            Some(_) => return (StatusCode::BAD_REQUEST, "password_required").into_response(),
             None => {
                 return (StatusCode::BAD_REQUEST, "password required for new account")
                     .into_response();
@@ -481,15 +492,25 @@ async fn save_oauth_account(
     let same_client = existing
         .as_ref()
         .is_some_and(|e| e.oauth_client_id.as_deref() == Some(client_id.as_str()));
-    let client_secret = body
-        .oauth_client_secret
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            existing
-                .as_ref()
-                .filter(|_| same_client)
-                .and_then(|e| e.oauth_client_secret.clone())
-        });
+    // The stored secret goes to the token endpoint the server's metadata names: it is kept for the same client on the
+    // same server (the JMAP URL's origin) only. Another client is another secret (none: a public client); the same
+    // client on another server needs its secret entered again.
+    let stored_secret = existing
+        .as_ref()
+        .filter(|_| same_client)
+        .and_then(|e| e.oauth_client_secret.clone());
+    let same_server = existing
+        .as_ref()
+        .and_then(|e| e.jmap_url.as_deref())
+        .and_then(|u| crate::jmap::session_url(u).ok())
+        .is_some_and(|stored| stored.origin() == url.origin());
+    let client_secret = match body.oauth_client_secret.filter(|s| !s.is_empty()) {
+        Some(secret) => Some(secret),
+        None if stored_secret.is_some() && !same_server => {
+            return (StatusCode::BAD_REQUEST, "client_secret_required").into_response();
+        }
+        None => stored_secret,
+    };
     let username = if body.username.is_empty() {
         existing
             .as_ref()
@@ -600,6 +621,50 @@ async fn save_oauth_account(
     .into_response()
 }
 
+/// Whether an existing account's stored password (or API token) may be sent with the account a save gives: only where
+/// and as whom it was entered for. IMAP: the IMAP host, port, TLS and username, and the SMTP host and port (TLS goes
+/// by the port, email/send.rs; no SMTP host is the IMAP host, no port 587), since the same password signs in there.
+/// JMAP: the session URL's origin and the username. Either: the same protocol and sign-in. Anything else needs the
+/// password again: a session could otherwise point the account at a server of its own and be sent the stored one.
+fn password_reusable(
+    existing: &email_db::ImapAccountRow,
+    protocol: Protocol,
+    auth: AccountAuth,
+    body: &AccountBody,
+) -> bool {
+    if existing.auth != auth.as_str() || existing.username != body.username {
+        return false;
+    }
+    match protocol {
+        Protocol::Imap => {
+            let smtp = |host: Option<&str>, port: Option<i64>, imap_host: &str| {
+                let host = host.filter(|h| !h.is_empty()).unwrap_or(imap_host);
+                (host.to_ascii_lowercase(), port.unwrap_or(587))
+            };
+            !existing.is_jmap()
+                && existing.host.eq_ignore_ascii_case(&body.host)
+                && existing.port == i64::from(body.port)
+                && existing.use_tls == body.use_tls.unwrap_or(true)
+                && smtp(
+                    existing.smtp_host.as_deref(),
+                    existing.smtp_port,
+                    &existing.host,
+                ) == smtp(
+                    body.smtp_host.as_deref(),
+                    body.smtp_port.map(i64::from),
+                    &body.host,
+                )
+        }
+        Protocol::Jmap => {
+            let origin = |u: &str| crate::jmap::session_url(u).ok().map(|u| u.origin());
+            let stored = existing.jmap_url.as_deref().and_then(origin);
+            existing.is_jmap()
+                && stored.is_some()
+                && stored == origin(body.jmap_url.as_deref().unwrap_or_default())
+        }
+    }
+}
+
 /// A JMAP server that answered its session.
 struct CheckedJmap {
     url: url::Url,
@@ -669,13 +734,9 @@ pub async fn delete_account(
         Ok(account) => account,
         Err(response) => return response,
     };
-    // Delete all .eml files for this account
-    let _ = tokio::fs::remove_dir_all(crate::email_sync::account_dir(
-        &state.data_dir,
-        account.id(),
-    ))
-    .await;
-
+    // The tasks stop and the rows go before the files: a sync batch still running then finds the account gone
+    // and removes what it wrote (`EmailSyncManager::store_bodies`), where removing the files first would leave
+    // that batch's files on disk for good.
     state.email_sync_manager.stop_idle_for(&q.account_id);
     state.email_sync_manager.stop_task_for(&q.account_id);
 
@@ -683,6 +744,12 @@ pub async fn delete_account(
         eprintln!("[email] delete_account error: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
     }
+
+    let _ = tokio::fs::remove_dir_all(crate::email_sync::account_dir(
+        &state.data_dir,
+        account.id(),
+    ))
+    .await;
 
     state
         .sse_broadcaster
@@ -1285,4 +1352,80 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(send::routes())
         .merge(sender::routes())
         .merge(locate::routes())
+}
+
+#[cfg(test)]
+mod delete_account_tests {
+    use super::*;
+    use crate::jmap::api_tests::{USER, app_state, user};
+
+    /// The account's rows go, its imported events' links among them, then its files; another account keeps its own.
+    #[tokio::test]
+    async fn deleting_an_account_removes_its_rows_and_files() {
+        let state = app_state().await;
+        for id in ["leaving", "staying"] {
+            email_db::upsert_account(
+                &state.db,
+                USER,
+                id,
+                id,
+                "127.0.0.1",
+                1,
+                "me",
+                "pw",
+                false,
+                None,
+                None,
+                &email_db::AccountProtocol {
+                    protocol: "imap",
+                    jmap_url: None,
+                    auth: "password",
+                    oauth_client_id: None,
+                    oauth_client_secret: None,
+                },
+                &state.encryption_key,
+            )
+            .await
+            .unwrap();
+            let path = crate::email_sync::eml_path(
+                &state.data_dir,
+                email_db::MailAccountId::internal(id),
+                "INBOX",
+                1,
+            );
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO email_imported_events
+             (email_account_id, email_mailbox, email_uid, cal_account_id, calendar_href, event_uid)
+             VALUES ('leaving', 'INBOX', 1, 'x', '/cal/', 'e1'), ('staying', 'INBOX', 1, 'x', '/cal/', 'e1')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        let response = delete_account(
+            State(state.clone()),
+            user(),
+            Query(AccountIdQuery {
+                account_id: "leaving".into(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let links: Vec<String> =
+            sqlx::query_scalar("SELECT email_account_id FROM email_imported_events")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(links, ["staying"]);
+        let dir = |id| {
+            crate::email_sync::account_dir(&state.data_dir, email_db::MailAccountId::internal(id))
+        };
+        assert!(!dir("leaving").exists());
+        assert!(dir("staying").exists());
+    }
 }

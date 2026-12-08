@@ -105,6 +105,7 @@ async fn env_with(fake: FakeJmap, auth: &str) -> Env {
         dir.clone(),
         false,
         Arc::clone(&tokens),
+        ServerPolicy::allowing_loopback(),
     );
     Env {
         fake,
@@ -328,9 +329,9 @@ fn a_parent_cycle_does_not_loop() {
 #[test]
 fn event_streams_are_parsed_across_chunks() {
     let mut p = EventStreamParser::default();
-    assert!(p.push(b": ping\n\nevent: sta").is_empty());
-    assert!(p.push(b"te\ndata: {\"a\":").is_empty());
-    let events = p.push(b"1}\r\n\r\nevent: ping\ndata: {}\n\n");
+    assert!(p.push(b": ping\n\nevent: sta").unwrap().is_empty());
+    assert!(p.push(b"te\ndata: {\"a\":").unwrap().is_empty());
+    let events = p.push(b"1}\r\n\r\nevent: ping\ndata: {}\n\n").unwrap();
     assert_eq!(
         events,
         vec![
@@ -345,7 +346,7 @@ fn event_streams_are_parsed_across_chunks() {
         ]
     );
     let mut p = EventStreamParser::default();
-    let events = p.push(b"data: a\ndata: b\n\n");
+    let events = p.push(b"data: a\ndata: b\n\n").unwrap();
     assert_eq!(events[0].data, "a\nb");
 }
 
@@ -391,7 +392,7 @@ fn identities_by_address_then_wildcard() {
 #[tokio::test]
 async fn connects_through_the_well_known_redirect_and_resolves_relative_urls() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -412,7 +413,7 @@ async fn connects_through_the_well_known_redirect_and_resolves_relative_urls() {
 #[tokio::test]
 async fn a_wrong_password_is_unauthorized() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let wrong = Auth::Basic {
         username: "user".into(),
         password: "nope".into(),
@@ -432,7 +433,7 @@ async fn queries_and_gets_page_by_max_objects() {
     for i in 0..7 {
         fake.deliver(&[&inbox], &mail(&format!("m{i}"), "a@example.org"), &[]);
     }
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -448,7 +449,7 @@ async fn changes_come_page_by_page() {
     let fake = FakeJmap::start().await;
     fake.set_max_objects(2);
     let inbox = fake.mailbox_id("inbox");
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -476,7 +477,7 @@ async fn changes_come_page_by_page() {
 #[tokio::test]
 async fn a_forgotten_state_is_cannot_calculate_changes() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -494,7 +495,7 @@ async fn a_forgotten_state_is_cannot_calculate_changes() {
 #[tokio::test]
 async fn push_reports_state_changes() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -1315,4 +1316,210 @@ async fn an_email_that_cannot_be_stored_does_not_stop_the_sync() {
         .await,
         2
     );
+}
+
+/// A local server counting the requests it gets (a service on the instance's network); its port.
+async fn victim() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    let app = axum::Router::new().fallback(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async { r#"{"methodResponses":[]}"# }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, hits)
+}
+
+/// A JMAP session at `http://localhost:<port>/session` whose API, download and upload URLs are at `urls_at`.
+async fn session_naming(urls_at: &str) -> String {
+    let session = json!({
+        "capabilities": { CORE: {}, MAIL: {} },
+        "primaryAccounts": { MAIL: "a1" },
+        "apiUrl": format!("{urls_at}/api"),
+        "downloadUrl": format!("{urls_at}/latest/meta-data/{{blobId}}"),
+        "uploadUrl": format!("{urls_at}/upload/{{accountId}}"),
+    });
+    let app = axum::Router::new().route(
+        "/session",
+        axum::routing::get(move || {
+            let session = session.clone();
+            async move { axum::Json(session) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://localhost:{port}/session")
+}
+
+/// A session may name URLs on any host: those at an address the policy does not allow get no request (the server
+/// the operator allowed by name, `localhost`, is reached; 127.0.0.1 itself is not), and do when the policy allows
+/// them.
+#[tokio::test]
+async fn urls_the_session_names_are_held_to_the_policy() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (port, hits) = victim().await;
+    let session = session_naming(&format!("http://127.0.0.1:{port}")).await;
+    let auth = Auth::Bearer("t".into());
+    let count = || hits.load(std::sync::atomic::Ordering::SeqCst);
+
+    let only_the_server = ServerPolicy::parse(&["localhost".into()]).unwrap();
+    let client = Client::connect(
+        &http_client(&only_the_server).unwrap(),
+        &session,
+        auth.clone(),
+    )
+    .await
+    .unwrap();
+    let e = client.download("b1", MAX_MESSAGE_BYTES).await.unwrap_err();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+    let e = client.state("Email").await.unwrap_err();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+    assert!(client.upload(b"x".to_vec(), "text/plain").await.is_err());
+    assert_eq!(count(), 0);
+
+    let client = Client::connect(
+        &http_client(&ServerPolicy::allowing_loopback()).unwrap(),
+        &session,
+        auth,
+    )
+    .await
+    .unwrap();
+    client.download("b1", MAX_MESSAGE_BYTES).await.unwrap();
+    assert_eq!(count(), 1);
+    let _ = client.state("Email").await;
+    assert_eq!(count(), 2);
+
+    // the session itself at a refused address
+    let e = Client::connect(
+        &http_client(&ServerPolicy::default()).unwrap(),
+        &session,
+        Auth::Bearer("t".into()),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+}
+
+#[test]
+fn a_mailbox_chain_is_followed_only_so_deep() {
+    let chain: Vec<Mailbox> = (0..100)
+        .map(|i| {
+            let parent = (i > 0).then(|| format!("m{}", i - 1));
+            mb(&format!("m{i}"), &format!("M{i}"), parent.as_deref(), None)
+        })
+        .collect();
+    let names = mailbox_names(&chain);
+    assert_eq!(names.len(), 100);
+    assert_eq!(names["m3"], "M0/M1/M2/M3");
+    assert_eq!(names["m99"].split('/').count(), 64);
+}
+
+#[test]
+fn an_endless_line_or_event_of_the_push_stream_is_an_error() {
+    let mut p = EventStreamParser::with_limit(64);
+    assert_eq!(p.push(b"data: short\n\n").unwrap().len(), 1);
+    assert!(p.push(&[b'x'; 40]).unwrap().is_empty());
+    assert!(p.push(&[b'x'; 40]).is_err(), "a line without its end");
+
+    let mut p = EventStreamParser::with_limit(64);
+    for _ in 0..5 {
+        p.push(b"data: 0123456789\n").unwrap();
+    }
+    assert!(
+        p.push(b"data: 0123456789\n").is_err(),
+        "an event without its end"
+    );
+}
+
+#[tokio::test]
+async fn listings_and_changes_that_do_not_end_are_refused() {
+    let fake = FakeJmap::start().await;
+    fake.set_max_objects(2);
+    let inbox = fake.mailbox_id("inbox");
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
+    let client = Client::connect(&http, &fake.url, fake.auth())
+        .await
+        .unwrap();
+    let since = client.state("Email").await.unwrap();
+    for i in 0..7 {
+        fake.deliver(&[&inbox], &mail(&format!("m{i}"), "a@example.org"), &[]);
+    }
+    assert_eq!(
+        client
+            .query_ids_up_to(serde_json::Value::Null, 7)
+            .await
+            .unwrap()
+            .len(),
+        7
+    );
+    assert!(
+        client
+            .query_ids_up_to(serde_json::Value::Null, 3)
+            .await
+            .is_err()
+    );
+    // four pages of changes: past two, the sync lists the account anew
+    client.changes_up_to("Email", &since, 4).await.unwrap();
+    let e = client.changes_up_to("Email", &since, 2).await.unwrap_err();
+    assert_eq!(method_error(&e), Some("cannotCalculateChanges"));
+}
+
+/// A message larger than the limit is not downloaded: skipped by its size, or, larger than its size said, its size
+/// recorded so that the next syncs skip it.
+#[tokio::test]
+async fn a_message_too_large_is_skipped_and_not_downloaded_again() {
+    let env = env().await;
+    let inbox = env.fake.mailbox_id("inbox");
+    let raw = mail("Large", "a@example.org");
+    let id = env.fake.deliver(&[&inbox], &raw, &[]);
+    let blob = env.fake.email(&id).unwrap().blob_id;
+    let client = env.client().await;
+    let e = client.download(&blob, raw.len() - 1).await.unwrap_err();
+    assert!(crate::public_net::is_too_large(&e), "{e}");
+
+    // the first sync caches the header, not the source (the download fails)
+    let saved = env.fake.inner.lock().unwrap().blobs.remove(&blob).unwrap();
+    env.sync().await;
+    env.fake.inner.lock().unwrap().blobs.insert(blob, saved);
+    let uid = env.cached("INBOX").await[0].0;
+    let size = || async {
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT size FROM cached_messages WHERE account_id = ? AND uid = ?",
+        )
+        .bind(ACC)
+        .bind(uid as i64)
+        .fetch_one(&env.db)
+        .await
+        .unwrap()
+    };
+    let max = raw.len() - 1;
+
+    // by its size
+    email_db::set_message_size(&env.db, ACC, "INBOX", uid, max as u64 + 5)
+        .await
+        .unwrap();
+    env.mgr
+        .jmap_sync_bodies_up_to(&client, ACC, max)
+        .await
+        .unwrap();
+    assert!(env.eml("INBOX", uid).is_none());
+
+    // a size that says less: downloaded, found too large, its size recorded
+    email_db::set_message_size(&env.db, ACC, "INBOX", uid, 10)
+        .await
+        .unwrap();
+    env.mgr
+        .jmap_sync_bodies_up_to(&client, ACC, max)
+        .await
+        .unwrap();
+    assert!(env.eml("INBOX", uid).is_none());
+    assert_eq!(size().await, Some(max as i64 + 1));
+
+    // within the limit
+    env.sync().await;
+    assert_eq!(env.eml("INBOX", uid).unwrap(), raw);
 }

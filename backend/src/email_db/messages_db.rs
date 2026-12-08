@@ -199,6 +199,27 @@ pub async fn replace_message_addresses(
     Ok(())
 }
 
+/// Records the size a message's source turned out to have (more than the server said): a sync that finds it over
+/// its limit skips it by this size from then on, without fetching it again.
+pub async fn set_message_size(
+    pool: &SqlitePool,
+    account_id: &str,
+    mailbox: &str,
+    uid: u32,
+    size: u64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE cached_messages SET size = ? WHERE account_id = ? AND mailbox = ? AND uid = ?",
+    )
+    .bind(i64::try_from(size).unwrap_or(i64::MAX))
+    .bind(account_id)
+    .bind(mailbox)
+    .bind(uid as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn update_message_flags(
     pool: &SqlitePool,
     account_id: &str,
@@ -581,28 +602,39 @@ pub async fn get_attachment_by_filename(
     }))
 }
 
-/// Returns the name of the first mailbox that looks like a Trash folder.
+/// The account's trash, by name: `trash_of` over its cached mailboxes.
 pub async fn find_trash_mailbox(
     pool: &SqlitePool,
     account: MailAccountId<'_>,
 ) -> Result<Option<String>> {
     let account_id = account.as_str();
-    let rows = sqlx::query("SELECT name FROM cached_mailboxes WHERE account_id = ? ORDER BY name")
-        .bind(account_id)
-        .fetch_all(pool)
-        .await?;
-    for row in &rows {
-        let name: String = row.get(0);
-        let leaf = name
-            .rsplit(|c| c == '/' || c == '.')
-            .next()
-            .unwrap_or(&name)
-            .to_ascii_lowercase();
-        if leaf.contains("trash") || leaf.contains("deleted") || leaf.contains("bin") {
-            return Ok(Some(name));
-        }
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM cached_mailboxes WHERE account_id = ? ORDER BY name")
+            .bind(account_id)
+            .fetch_all(pool)
+            .await?;
+    Ok(trash_of(&names))
+}
+
+/// Which of `names` (sorted) is the trash: the first a trash by its words (`mailbox_kind`: "Trash", "Deleted Items",
+/// "[Gmail]/Bin", the frontend's reading too), else, as before, the first whose last part contains "trash",
+/// "deleted" or "bin" ("Rubbish Bin", "Deleted Mail"). Words first, so a "Cabinet" or "Robin" sorted before the
+/// real trash is not taken for it; the fallback stays, since dropping it would lose trashes named otherwise.
+fn trash_of(names: &[String]) -> Option<String> {
+    if let Some(name) = names.iter().find(|n| super::mailbox_kind(n) == "trash") {
+        return Some(name.clone());
     }
-    Ok(None)
+    names
+        .iter()
+        .find(|name| {
+            let leaf = name
+                .rsplit(|c| c == '/' || c == '.')
+                .next()
+                .unwrap_or(name)
+                .to_ascii_lowercase();
+            leaf.contains("trash") || leaf.contains("deleted") || leaf.contains("bin")
+        })
+        .cloned()
 }
 
 /// The account's mailbox of a kind (`mailbox_kind`: `junk`, `drafts`, …) by its cached name: a subscribed one first,
@@ -1316,5 +1348,48 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(is_unread, 1);
+    }
+
+    #[test]
+    fn the_trash_by_its_words_first() {
+        let trash = |names: &[&str]| {
+            let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            names.sort();
+            trash_of(&names)
+        };
+        // a folder whose name only contains "bin" no longer wins over the real trash by sorting first
+        assert_eq!(
+            trash(&["INBOX", "Cabinet", "Trash"]).as_deref(),
+            Some("Trash")
+        );
+        assert_eq!(
+            trash(&["Combined", "Robin", "Deleted Items"]).as_deref(),
+            Some("Deleted Items")
+        );
+        assert_eq!(
+            trash(&["Archive", "[Gmail]/Bin", "[Gmail]/All Mail"]).as_deref(),
+            Some("[Gmail]/Bin")
+        );
+        assert_eq!(
+            trash(&["INBOX.Trash", "INBOX.Robin"]).as_deref(),
+            Some("INBOX.Trash")
+        );
+        assert_eq!(
+            trash(&["Deleted Messages", "Notes"]).as_deref(),
+            Some("Deleted Messages")
+        );
+        // a trash only the old reading found is still found
+        assert_eq!(
+            trash(&["INBOX", "Rubbish Bin"]).as_deref(),
+            Some("Rubbish Bin")
+        );
+        assert_eq!(
+            trash(&["INBOX", "Deleted Mail"]).as_deref(),
+            Some("Deleted Mail")
+        );
+        assert_eq!(trash(&["TrashBin", "INBOX"]).as_deref(), Some("TrashBin"));
+        // as before: alone, a "bin" name is still taken; a localized name is not recognized
+        assert_eq!(trash(&["INBOX", "Cabinet"]).as_deref(), Some("Cabinet"));
+        assert_eq!(trash(&["INBOX", "Papierkorb"]), None);
     }
 }

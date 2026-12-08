@@ -201,13 +201,13 @@ pub async fn jmap_email_ids(pool: &SqlitePool, account_id: &str) -> Result<Vec<S
     Ok(rows.iter().map(|r| r.get(0)).collect())
 }
 
-/// The messages of an account whose body has not been synced yet: (mailbox, UID, blob id).
+/// The messages of an account whose body has not been synced yet: (mailbox, UID, blob id, size as cached).
 pub async fn jmap_messages_missing_body(
     pool: &SqlitePool,
     account_id: &str,
-) -> Result<Vec<(String, u32, String)>> {
+) -> Result<Vec<(String, u32, String, Option<i64>)>> {
     let rows = sqlx::query(
-        "SELECT j.mailbox, j.uid, j.blob_id FROM jmap_messages j
+        "SELECT j.mailbox, j.uid, j.blob_id, m.size FROM jmap_messages j
          JOIN cached_messages m ON m.account_id = j.account_id AND m.mailbox = j.mailbox AND m.uid = j.uid
          WHERE j.account_id = ? AND m.body_idx IS NULL
          ORDER BY j.blob_id",
@@ -217,7 +217,7 @@ pub async fn jmap_messages_missing_body(
     .await?;
     Ok(rows
         .iter()
-        .map(|r| (r.get(0), r.get::<i64, _>(1) as u32, r.get(2)))
+        .map(|r| (r.get(0), r.get::<i64, _>(1) as u32, r.get(2), r.get(3)))
         .collect())
 }
 
