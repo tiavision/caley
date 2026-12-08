@@ -748,6 +748,38 @@
         }
       }
     },
+    "/email/account/error": {
+      "get": {
+        "summary": "The error of the caller's last failed sign-in at a mail server (`/auth/jmap` redirects to\n`/mail/?account_error=1` with it kept in the session). Reading does not clear it (GETs are prefetched and\nretried): the next sign-in that starts or succeeds does, and the DELETE.",
+        "operationId": "sign_in_error",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clears the error of the last failed sign-in at a mail server (the mail page's alert dismissed).",
+        "operationId": "clear_sign_in_error",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/email/accounts": {
       "get": {
         "summary": "The IMAP accounts.",
@@ -7024,6 +7056,22 @@
           },
           "has_password": {
             "type": "boolean"
+          }
+        }
+      },
+      "SignInError": {
+        "type": "object",
+        "description": "The last failed sign-in at a mail server, as the mail page shows it.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the error's text, null for none"
           }
         }
       },

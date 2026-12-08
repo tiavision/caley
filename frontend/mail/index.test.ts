@@ -1243,12 +1243,31 @@ test('a failed sign-in at the mail server comes back as an error above the mail,
   // a visit before: the page's remembered state must not hide the error
   const storage = memoryStorage();
   (await show({}, null, storage)).root.remove();
-  const { root, settle } = await show({}, null, storage, 'http://localhost/mail/?account_error=the%20server%20said%20no');
+  const { root, settle, requests } = await show({
+    'GET /api/email/account/error': { error: 'the server said no' },
+    'DELETE /api/email/account/error': { status: 'ok' },
+  }, null, storage, 'http://localhost/mail/?account_error=1');
+  await settle();
   const alert = root.querySelector('.account-error')!;
   expect(alert.textContent).toContain(m.mail_accountError({ error: 'the server said no' }));
+  // closed: gone at once, and the server's copy cleared
   alert.querySelector<HTMLButtonElement>('button')!.click();
   await settle();
   expect(root.querySelector('.account-error')).toBeNull();
+  expect(requests.calls.filter((c) => c.path === '/api/email/account/error').map((c) => c.method)).toEqual(['GET', 'DELETE']);
+});
+
+test('the sign-in error is the server\'s: a text in the URL is never shown, and without the flag nothing is asked', async () => {
+  const { root, settle, requests } = await show({ 'GET /api/email/account/error': { error: null } }, null, memoryStorage(),
+    'http://localhost/mail/?account_error=Your%20session%20expired%2C%20sign%20in%20at%20https%3A%2F%2Fevil.example');
+  await settle();
+  expect(root.querySelector('.account-error')).toBeNull();
+  expect(root.textContent).not.toContain('evil.example');
+  expect(requests.calls.filter((c) => c.path === '/api/email/account/error')).toHaveLength(1);
+
+  const plain = await show({}, null, memoryStorage());
+  await plain.settle();
+  expect(plain.requests.calls.some((c) => c.path === '/api/email/account/error')).toBe(false);
 });
 
 test('an account\'s authserv-ids: the ids seen on its recent mail offered when its settings are open, saved with the account', async () => {

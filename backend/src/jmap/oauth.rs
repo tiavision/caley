@@ -25,7 +25,7 @@ use tower_sessions::Session;
 
 use crate::crypto;
 use crate::email_db::{self, ImapAccountRow};
-use crate::oidc::AppState;
+use crate::oidc::{AppState, CurrentUser};
 use crate::oidc_tokens::{RenewError, TokenResponse, now, token_request};
 use crate::public_net::read_limited;
 
@@ -206,14 +206,19 @@ impl Pending {
     }
 }
 
-/// Keeps an account to authorize in the session; the link that starts the authorization.
+/// Keeps an account to authorize in the session; the link that starts the authorization. An error a sign-in before
+/// left for the mail page is cleared.
 pub async fn begin(session: &Session, mut pending: Pending) -> Result<String> {
     let state = random_token();
     pending.verifier = random_token();
     pending.created_at = now();
     session.insert(&pending_key(&state), &pending).await?;
+    let _ = session.remove::<String>(ERROR_KEY).await;
     Ok(format!("/auth/jmap?start={state}"))
 }
+
+/// The session key of the last failed sign-in's error, which the mail page reads (`GET /api/email/account/error`).
+const ERROR_KEY: &str = "jmap_oauth_error";
 
 #[derive(Deserialize)]
 pub struct CallbackQuery {
@@ -243,13 +248,19 @@ pub async fn callback(
         {
             Some(p) => match p.authorization_url(&state) {
                 Ok(url) => Redirect::to(url.as_str()).into_response(),
-                Err(e) => failed(&e.to_string()),
+                Err(e) => failed(&session, &e.to_string()).await,
             },
-            None => failed("the sign-in at the mail server has expired: add the account again"),
+            None => {
+                failed(
+                    &session,
+                    "the sign-in at the mail server has expired: add the account again",
+                )
+                .await
+            }
         };
     }
     let Some(state) = q.state else {
-        return failed("the mail server answered without a state");
+        return failed(&session, "the mail server answered without a state").await;
     };
     let pending = session
         .remove::<Pending>(&pending_key(&state))
@@ -257,17 +268,26 @@ pub async fn callback(
         .ok()
         .flatten();
     let Some(pending) = pending.filter(|p| now() - p.created_at < PENDING_SECS) else {
-        return failed("the sign-in at the mail server has expired: add the account again");
+        return failed(
+            &session,
+            "the sign-in at the mail server has expired: add the account again",
+        )
+        .await;
     };
     if let Some(error) = q.error {
         let detail = q.error_description.unwrap_or(error);
-        return failed(&format!("the mail server refused the sign-in: {detail}"));
+        return failed(
+            &session,
+            &format!("the mail server refused the sign-in: {detail}"),
+        )
+        .await;
     }
     let Some(code) = q.code else {
-        return failed("the mail server answered without a code");
+        return failed(&session, "the mail server answered without a code").await;
     };
     match finish(&app, &user_id, &pending, &code).await {
         Ok(account_id) => {
+            let _ = session.remove::<String>(ERROR_KEY).await;
             let to: String = url::form_urlencoded::Serializer::for_suffix("/mail/?".to_owned(), 7)
                 .append_pair("account_id", &account_id)
                 .append_pair("mailbox", "INBOX")
@@ -276,17 +296,60 @@ pub async fn callback(
         }
         Err(e) => {
             eprintln!("[jmap] OAuth sign-in for {}: {e}", pending.account_id);
-            failed(&e.to_string())
+            failed(&session, &e.to_string()).await
         }
     }
 }
 
-/// Back to the mail page, which shows the error.
-fn failed(message: &str) -> Response {
-    let to: String = url::form_urlencoded::Serializer::for_suffix("/mail/?".to_owned(), 7)
-        .append_pair("account_error", message)
-        .finish();
-    Redirect::to(&to).into_response()
+/// Back to the mail page, which shows the error. The text is kept in the session, the URL only says there is one
+/// (`?account_error=1`): a text in the URL would let any link show its words in the app's own alert.
+async fn failed(session: &Session, message: &str) -> Response {
+    if let Err(e) = session.insert(ERROR_KEY, message).await {
+        eprintln!("[jmap] OAuth sign-in error not kept: {e}");
+    }
+    Redirect::to("/mail/?account_error=1").into_response()
+}
+
+/// The last failed sign-in at a mail server, as the mail page shows it.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SignInError {
+    /// the error's text, null for none
+    #[schema(required)]
+    pub error: Option<String>,
+}
+
+/// The error of the caller's last failed sign-in at a mail server (`/auth/jmap` redirects to
+/// `/mail/?account_error=1` with it kept in the session). Reading does not clear it (GETs are prefetched and
+/// retried): the next sign-in that starts or succeeds does, and the DELETE.
+#[utoipa::path(
+    get,
+    path = "/email/account/error",
+    responses((status = 200, body = SignInError))
+)]
+pub async fn sign_in_error(_user: CurrentUser, session: Session) -> axum::Json<SignInError> {
+    axum::Json(SignInError {
+        error: session.get::<String>(ERROR_KEY).await.ok().flatten(),
+    })
+}
+
+/// Clears the error of the last failed sign-in at a mail server (the mail page's alert dismissed).
+#[utoipa::path(
+    delete,
+    path = "/email/account/error",
+    responses((status = 200, body = crate::api::StatusOk))
+)]
+pub async fn clear_sign_in_error(
+    _user: CurrentUser,
+    session: Session,
+) -> axum::Json<crate::api::StatusOk> {
+    let _ = session.remove::<String>(ERROR_KEY).await;
+    axum::Json(crate::api::StatusOk::OK)
+}
+
+/// This module's routes, relative to `/api` (api.rs).
+pub fn routes() -> utoipa_axum::router::OpenApiRouter<AppState> {
+    utoipa_axum::router::OpenApiRouter::new()
+        .routes(utoipa_axum::routes!(sign_in_error, clear_sign_in_error))
 }
 
 /// Exchanges the code, fetches the JMAP session with the token, saves the account and its tokens.

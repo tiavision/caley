@@ -50,6 +50,16 @@ const M_CAL: &str = "mallory-cal";
 /// The routes that take no id of anything a user owns: what they read or change is the caller's own by their user
 /// id alone. (Each with why; a route that takes an id belongs in [`cases`].)
 const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
+    (
+        "GET",
+        "/email/account/error",
+        "the caller's own session (its last failed sign-in at a mail server)",
+    ),
+    (
+        "DELETE",
+        "/email/account/error",
+        "the caller's own session (its last failed sign-in at a mail server)",
+    ),
     ("GET", "/auth/config", "public, no user data"),
     (
         "GET",

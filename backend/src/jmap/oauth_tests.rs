@@ -352,22 +352,16 @@ async fn what_fails_comes_back_to_the_mail_page_as_an_error() {
     let fake = FakeJmap::start().await;
     let state = app_state().await;
     let s = session(&state).await;
-    let error = |r: &Response| {
-        let to = location(r);
-        let url = url::Url::parse(&format!("http://x{to}")).unwrap();
-        assert_eq!(url.path(), "/mail/");
-        url.query_pairs()
-            .find(|(k, _)| k == "account_error")
-            .map(|(_, v)| v.into_owned())
-            .unwrap()
-    };
 
     // an unknown or used state
-    assert!(error(&callback(&state, &s, "code=c&state=nope").await).contains("expired"));
-    assert!(error(&callback(&state, &s, "start=nope").await).contains("expired"));
+    let r = callback(&state, &s, "code=c&state=nope").await;
+    assert!(error(&s, &r).await.contains("expired"));
+    let r = callback(&state, &s, "start=nope").await;
+    assert!(error(&s, &r).await.contains("expired"));
 
-    // the user said no at the server
+    // the user said no at the server; the next sign-in that starts clears the error before
     let (_, saved) = json(save_in(&state, &s, body(&fake)).await).await;
+    assert_eq!(kept_error(&s).await, None);
     let link = saved["authorize"].as_str().unwrap();
     let state_param = link.rsplit('=').next().unwrap();
     let r = callback(
@@ -376,7 +370,7 @@ async fn what_fails_comes_back_to_the_mail_page_as_an_error() {
         &format!("error=access_denied&error_description=No&state={state_param}"),
     )
     .await;
-    assert!(error(&r).contains("refused the sign-in: No"));
+    assert!(error(&s, &r).await.contains("refused the sign-in: No"));
 
     // a code the server does not take (a wrong client secret)
     let (_, saved) = json(
@@ -407,13 +401,65 @@ async fn what_fails_comes_back_to_the_mail_page_as_an_error() {
         .unwrap()
         .to_owned();
     let r = callback(&state, &s, url::Url::parse(&back).unwrap().query().unwrap()).await;
-    assert!(error(&r).contains("refused the code"), "{}", error(&r));
+    let message = error(&s, &r).await;
+    assert!(message.contains("refused the code"), "{message}");
     assert!(
         email_db::list_accounts(&state.db, USER, &state.encryption_key)
             .await
             .unwrap()
             .is_empty()
     );
+
+    // dismissed on the mail page
+    let _ = oauth::clear_sign_in_error(super::api_tests::user(), s.clone()).await;
+    assert_eq!(kept_error(&s).await, None);
+}
+
+/// The error the mail page reads (`GET /api/email/account/error`).
+async fn kept_error(s: &tower_sessions::Session) -> Option<String> {
+    oauth::sign_in_error(super::api_tests::user(), s.clone())
+        .await
+        .0
+        .error
+}
+
+/// A failed sign-in's way back: the mail page with only a flag in its URL, the error kept in the session (read
+/// as often as the page likes); its text.
+async fn error(s: &tower_sessions::Session, r: &Response) -> String {
+    assert_eq!(location(r), "/mail/?account_error=1");
+    let message = kept_error(s).await.expect("an error kept");
+    assert_eq!(
+        kept_error(s).await.as_deref(),
+        Some(message.as_str()),
+        "reading keeps it"
+    );
+    message
+}
+
+#[tokio::test]
+async fn a_sign_in_that_succeeds_clears_the_error_of_one_before() {
+    let fake = FakeJmap::start().await;
+    let state = app_state().await;
+    let s = session(&state).await;
+    let (_, saved) = json(save_in(&state, &s, body(&fake)).await).await;
+    let link = saved["authorize"].as_str().unwrap().to_owned();
+    // an error after the sign-in started (another tab's), then this one comes back
+    callback(&state, &s, "code=c&state=nope").await;
+    assert!(kept_error(&s).await.is_some());
+    let start = link.strip_prefix("/auth/jmap?").unwrap();
+    let to_server = location(&callback(&state, &s, start).await);
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let back = http.get(&to_server).send().await.unwrap().headers()["location"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let r = callback(&state, &s, url::Url::parse(&back).unwrap().query().unwrap()).await;
+    assert!(location(&r).starts_with("/mail/?account_id="));
+    assert_eq!(kept_error(&s).await, None);
+    stop(&state, &only_account(&state).await.account_id);
 }
 
 #[tokio::test]
