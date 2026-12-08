@@ -36,6 +36,8 @@ mod session_store;
 mod settings;
 mod sse;
 mod static_files;
+#[cfg(test)]
+mod stored_secret_tests;
 mod sync;
 mod tasks;
 mod version;

@@ -320,9 +320,9 @@ async fn another_jmap_server_drops_the_cache_of_the_old_one() {
         5
     );
 
-    let mut b = body(&other, AccountAuth::Password, "user", "");
+    // another server: the password is given again (an empty one is refused there, stored_secret_tests.rs)
+    let mut b = body(&other, AccountAuth::Password, "user", "secret");
     b.account_id = Some(id.clone());
-    b.password = None;
     let (status, _) = save(&state, b).await;
     assert_eq!(status, StatusCode::OK);
     state.email_sync_manager.stop_task_for(&id);
@@ -343,10 +343,7 @@ async fn another_jmap_server_drops_the_cache_of_the_old_one() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        account.password, "secret",
-        "an empty password keeps the stored one"
-    );
+    assert_eq!(account.password, "secret");
 }
 
 /// A saved, synced JMAP account over the fake: (state, account id).

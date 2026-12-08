@@ -289,6 +289,65 @@ async fn editing_signs_in_again_only_when_asked_or_needed() {
 }
 
 #[tokio::test]
+async fn the_client_secret_is_kept_only_for_the_same_client_on_the_same_server() {
+    let fake = FakeJmap::start().await;
+    let other = FakeJmap::start().await;
+    let state = app_state().await;
+    let s = session(&state).await;
+    sign_in(&state, &s, body(&fake)).await;
+    let id = only_account(&state).await.account_id;
+    stop(&state, &id);
+    let edit = |url: &str, secret: Option<&str>| AccountBody {
+        account_id: Some(id.clone()),
+        jmap_url: Some(url.into()),
+        oauth_client_secret: secret.map(str::to_owned),
+        ..body(&fake)
+    };
+
+    // another path on the same server: signs in again (another URL), with the stored secret
+    let (status, saved) = json(
+        save_in(
+            &state,
+            &s,
+            edit(&format!("{}/.well-known/jmap", fake.url), None),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    // the same client on another server without its secret: refused before that server is asked anything
+    let elsewhere = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let elsewhere_url = format!("http://{}", elsewhere.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = elsewhere.accept().await {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    let r = save_in(&state, &s, edit(&elsewhere_url, None)).await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(&bytes[..], b"client_secret_required");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(
+        only_account(&state)
+            .await
+            .jmap_url
+            .unwrap()
+            .starts_with(&fake.url)
+    );
+
+    // given again, it goes to the other server's sign-in
+    let (status, saved) =
+        json(save_in(&state, &s, edit(&other.url, Some("other-secret"))).await).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(saved["authorize"].is_string());
+}
+
+#[tokio::test]
 async fn what_fails_comes_back_to_the_mail_page_as_an_error() {
     let fake = FakeJmap::start().await;
     let state = app_state().await;

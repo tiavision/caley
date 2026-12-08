@@ -1280,6 +1280,45 @@ test('an account\'s authserv-ids: the ids seen on its recent mail offered when i
   expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
 });
 
+test('editing an account: a changed server asks for the password again, and the server\'s refusal says so', async () => {
+  const { root, settle, requests } = await show({
+    'POST /api/email/account': { status: 400, body: 'password_required' },
+    'GET /api/email/account/authserv': { ids: [], messages: 0 },
+    'GET /api/email/accounts': { accounts: [{ account_id: 'work', display_name: 'Work', protocol: 'imap', auth: 'password', host: 'imap', port: 993,
+      username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null }] },
+  });
+  root.querySelector<HTMLButtonElement>('.section-header button[data-tm-icon="ellipsis"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#account-menu button[data-tm-icon="pencil"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-account')!;
+  const password = () => dialog.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+  // as it was opened: the password may stay empty
+  expect([password().required, password().placeholder]).toEqual([false, m.mail_passwordPlaceholderKeep()]);
+  expect(dialog.querySelector('#email-password-again')).toBeNull();
+
+  const smtp = dialog.querySelector<HTMLInputElement>(`input[placeholder="${m.mail_smtpHostPlaceholder()}"]`)!;
+  smtp.value = 'smtp.elsewhere.example';
+  smtp.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(dialog.querySelector('#email-password-again')!.textContent).toBe(m.mail_passwordAgain());
+  expect([password().required, password().getAttribute('aria-describedby')]).toEqual([true, 'email-password-again']);
+
+  // back to the server it had (the IMAP host, as an empty field means): no longer asked
+  smtp.value = 'imap';
+  smtp.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(dialog.querySelector('#email-password-again')).toBeNull();
+  expect(password().required).toBe(false);
+
+  // the server refuses anyway (the account changed elsewhere): its refusal is the same sentence, not its code
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+  await settle();
+  expect(requests.calls.filter((c) => c.method === 'POST' && c.path === '/api/email/account')).toHaveLength(1);
+  expect(dialog.querySelector('[role="alert"]')!.textContent).toBe(m.mail_passwordAgain());
+  expect(dialog.open).toBe(true);
+});
+
 test('a link to a mail by its Message-ID (?mid=, a task\'s URL) shows the message where it is, in place of the link', async () => {
   const { root, url, history, requests, opened } = await show({ 'GET /api/email/locate': { account_id: 'work', mailbox: 'Archive', uid: 2 } },
     null, memoryStorage(), 'http://localhost/de/mail/?mid=2%40x');

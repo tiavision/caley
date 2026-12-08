@@ -123,7 +123,7 @@
               data-sn-on-submit="acctUi.busy = true; acctUi.error = ''"
               data-sn-then="$result.authorize ? navigate($result.authorize) : closeDialog('email-account');
                             $result.authorize || refresh(accounts, identities, mailboxes)"
-              data-sn-catch="acctUi.busy = false; acctUi.error = $error.detail ?? m.mail_saveAccountError()">
+              data-sn-catch="acctUi.busy = false; acctUi.error = accountSaveError($error)">
           <template data-sn-if="acctUi.discovery?.provider_name">
             <p data-tm-muted data-sn-text="m.mail_settingsDetected({provider: acctUi.discovery.provider_name})"></p>
           </template>
@@ -162,8 +162,14 @@
             <label>
               <span data-sn-text="m.mail_oauthClientSecret()"></span>
               <input type="password" autocomplete="off" data-sn-model="acct.oauth_client_secret"
-                     data-sn-attr="{placeholder: acct.account_id ? m.mail_passwordPlaceholderKeep() : m.mail_oauthClientSecretPlaceholder()}">
+                     data-sn-attr="{placeholder: acct.account_id && !secretAgain(acct) ? m.mail_passwordPlaceholderKeep() : m.mail_oauthClientSecretPlaceholder(),
+                                    'aria-describedby': secretAgain(acct) ? 'email-secret-again' : null}">
             </label>
+            <!-- the same client on another server: its stored secret is not sent there (a public client has none, so
+                 the field is not required) -->
+            <template data-sn-if="secretAgain(acct)">
+              <small id="email-secret-again" data-tm-tone="warning" data-sn-text="m.mail_clientSecretAgain()"></small>
+            </template>
             <template data-sn-if="acct.account_id">
               <label><input type="checkbox" data-sn-model="acct.authorize"> <span data-sn-text="m.mail_oauthSignInAgain()"></span></label>
             </template>
@@ -173,8 +179,14 @@
             <label>
               <span data-sn-text="acct.protocol === 'jmap' && acct.auth === 'bearer' ? m.mail_authBearer() : m.mail_password()"></span>
               <input type="password" autocomplete="current-password" data-sn-model="acct.password"
-                     data-sn-attr="{placeholder: acct.account_id ? m.mail_passwordPlaceholderKeep() : ''}">
+                     data-sn-attr="{placeholder: acct.account_id && !passwordAgain(acct) ? m.mail_passwordPlaceholderKeep() : '',
+                                    required: passwordAgain(acct), 'aria-describedby': passwordAgain(acct) ? 'email-password-again' : null}">
             </label>
+            <!-- an existing account's password is kept when left empty only while where and as whom it is sent are
+                 unchanged: the servers (IMAP and SMTP, or the JMAP URL's origin), the username, the sign-in -->
+            <template data-sn-if="passwordAgain(acct)">
+              <small id="email-password-again" data-tm-tone="warning" data-sn-text="m.mail_passwordAgain()"></small>
+            </template>
           </template>
           <template data-sn-else>
             <template data-sn-if="acct.auth === 'oidc'">
