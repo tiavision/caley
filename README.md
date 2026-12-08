@@ -52,6 +52,9 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `MAP_URL` | Fallback map URL template. Use `{q}` for the URL-encoded query. Default: `https://www.openstreetmap.org/search?query={q}`. | No |
 | `WEBAUTHN_EXTRA_ORIGINS` | Additional allowed WebAuthn origins. | No |
 | `TRUSTED_PROXIES` | Reverse proxies (IPs or CIDRs, comma-separated, e.g. `10.0.0.1,172.16.0.0/12`) whose `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are trusted. Default: none. | No |
+| `ALLOW_PRIVATE_SERVERS` | Mail and calendar servers on non-public addresses that users' accounts may use (IPs, CIDRs or exact host names, comma-separated, e.g. `192.168.1.0/24,radicale`). Default: none. | No |
+
+Caley connects to the mail and calendar servers of its users' accounts (CalDAV/CardDAV, IMAP/SMTP, JMAP) only on public internet addresses, so that a signed-in user cannot point it at the instance's own network. To use servers on your own network (a LAN mail server, a CalDAV server in the same Docker network), list them in `ALLOW_PRIVATE_SERVERS`, e.g. `-e ALLOW_PRIVATE_SERVERS=192.168.1.0/24,radicale`. When upgrading: accounts on private addresses stop syncing until their servers are listed there.
 
 OIDC is the only way to sign in: the backend refuses to start without all three OIDC variables, unless `DEMO_MODE=true`. The OIDC redirect and post-logout URLs are built from the URL the app was opened at, so one instance can be used both through a reverse proxy and directly. A request from a `TRUSTED_PROXIES` peer takes its scheme and host from the forwarding headers; any other request is `http://` plus its `Host` header (the app does not terminate TLS); `APP_BASE_URL` is the fallback. Register the redirect URI of every URL you use with the provider:
 
