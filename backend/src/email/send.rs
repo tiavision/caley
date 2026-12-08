@@ -168,6 +168,7 @@ pub async fn send_raw_email(
     let smtp_host = account.smtp_host.as_deref().unwrap_or(&account.host);
     let smtp_port = account.smtp_port.unwrap_or(587) as u16;
     if let Err(e) = imap_client::send_raw_email(
+        &state.email_sync_manager.servers,
         smtp_host,
         smtp_port,
         &account.username,
@@ -183,6 +184,7 @@ pub async fn send_raw_email(
     }
 
     match imap_client::append_to_sent(
+        &state.email_sync_manager.servers,
         &account.host,
         account.port as u16,
         &account.username,
@@ -412,6 +414,7 @@ pub async fn save_draft(
         }
     } else {
         match imap_client::save_draft(
+            &state.email_sync_manager.servers,
             &account.host,
             account.port as u16,
             &account.username,
@@ -491,6 +494,7 @@ async fn delete_sent_draft(
         return;
     }
     match imap_client::delete_draft(
+        &state.email_sync_manager.servers,
         &account.host,
         account.port as u16,
         &account.username,
@@ -1012,7 +1016,11 @@ pub async fn autodiscover_handler(
         .into_response();
     }
 
-    let client = match reqwest::Client::builder()
+    // the domain's own hosts: only where the policy allows (`ALLOW_PRIVATE_SERVERS`)
+    let client = match state
+        .email_sync_manager
+        .servers
+        .client_builder()
         .timeout(Duration::from_secs(10))
         .user_agent(crate::version::USER_AGENT)
         .use_preconfigured_tls(crate::imap_client::tls_config())
@@ -1023,8 +1031,12 @@ pub async fn autodiscover_handler(
     };
 
     let (imap, jmap_url) = tokio::join!(
-        email_autodiscover::autodiscover(&params.email, &client),
-        email_autodiscover::discover_jmap(&params.email, &client),
+        email_autodiscover::autodiscover(&params.email, &client, &state.email_sync_manager.servers),
+        email_autodiscover::discover_jmap(
+            &params.email,
+            &client,
+            &state.email_sync_manager.servers
+        ),
     );
     let mut found = match imap {
         Some(r) => Autodiscovery::found(r),

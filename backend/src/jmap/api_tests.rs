@@ -16,8 +16,14 @@ use crate::oidc::{AppState, CurrentUser};
 
 pub(crate) const USER: &str = "api-user@example.com";
 
-/// An app state over a fresh database, as `main` builds it (no OIDC provider, not demo mode).
+/// An app state over a fresh database, as `main` builds it (no OIDC provider, not demo mode), its users' servers
+/// allowed on loopback (the tests' servers are on 127.0.0.1).
 pub(crate) async fn app_state() -> AppState {
+    app_state_with(crate::public_net::ServerPolicy::allowing_loopback()).await
+}
+
+/// `app_state` with the policy `servers` for the users' servers.
+pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> AppState {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let dir = std::env::temp_dir().join(format!("caley-api-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -41,6 +47,7 @@ pub(crate) async fn app_state() -> AppState {
             60,
             crate::search::SearchMode::Default,
             false,
+            servers.clone(),
         ),
         email_sync_manager: crate::email_sync::EmailSyncManager::new(
             db.clone(),
@@ -51,6 +58,7 @@ pub(crate) async fn app_state() -> AppState {
             dir.clone(),
             false,
             Arc::clone(&tokens),
+            servers,
         ),
         db,
         do_oidc_logout: false,
@@ -198,6 +206,31 @@ async fn a_jmap_account_is_saved_once_its_session_answers() {
     );
     state.email_sync_manager.stop_idle_for(&id);
     state.email_sync_manager.stop_task_for(&id);
+}
+
+/// A server on an address that is not public (the fake's 127.0.0.1) is refused before anything is sent to it, with
+/// the answer saying so (and how the operator allows it); also an OAuth account's metadata is not asked for there.
+#[tokio::test]
+async fn a_jmap_account_on_a_private_address_is_refused() {
+    let fake = FakeJmap::start().await;
+    let state = app_state_with(crate::public_net::ServerPolicy::default()).await;
+    let (status, message) =
+        save(&state, body(&fake, AccountAuth::Password, "user", "secret")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(message.contains("not on a public address"), "{message}");
+    assert!(message.contains("ALLOW_PRIVATE_SERVERS"), "{message}");
+
+    let mut oauth = body(&fake, AccountAuth::Oauth, "user", "");
+    oauth.oauth_client_id = Some("caley".into());
+    let (status, message) = save(&state, oauth).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(message.contains("ALLOW_PRIVATE_SERVERS"), "{message}");
+    assert!(
+        email_db::list_accounts(&state.db, USER, &state.encryption_key)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

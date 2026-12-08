@@ -49,7 +49,9 @@ pub struct Endpoints {
 /// than the server: a domain's `/.well-known/jmap` handed on to the mail server, whose API is on its own host), then
 /// on the session URL's origins (after its redirects, and as given). An answer that is not metadata (a web server
 /// answering every path with an empty 200) is passed over.
-pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<Endpoints> {
+pub async fn discover(http: &super::Http, session_url: &url::Url) -> Result<Endpoints> {
+    // the session URL's own address first: a refusal is the answer, not "no OAuth metadata"
+    http.checked(session_url.clone()).await?;
     let mut origins: Vec<String> = Vec::new();
     if let Ok((api, final_url)) = anonymous_session(http, session_url).await {
         origins.extend(api);
@@ -68,8 +70,16 @@ pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<
             "/.well-known/openid-configuration",
         ] {
             let url = super::rewrite(format!("{origin}{path}"));
+            let Ok(url) = url::Url::parse(&url) else {
+                continue;
+            };
+            // an origin the session names, which may be any host: only where the policy allows
+            let Ok(url) = http.checked(url).await else {
+                continue;
+            };
             let Ok(r) = http
-                .get(&url)
+                .client
+                .get(url)
                 .header("accept", "application/json")
                 .timeout(Duration::from_secs(10))
                 .send()
@@ -93,11 +103,15 @@ pub async fn discover(http: &reqwest::Client, session_url: &url::Url) -> Result<
 /// The session as the server answers it without credentials (Stalwart: its URLs, no account): the origin of its
 /// `apiUrl` if it says one, and the URL it was answered from.
 async fn anonymous_session(
-    http: &reqwest::Client,
+    http: &super::Http,
     session_url: &url::Url,
 ) -> Result<(Option<String>, url::Url)> {
+    let url = http
+        .checked(url::Url::parse(&super::rewrite(session_url.to_string()))?)
+        .await?;
     let r = http
-        .get(super::rewrite(session_url.to_string()))
+        .client
+        .get(url)
         .header("accept", "application/json")
         .timeout(Duration::from_secs(10))
         .send()
@@ -279,9 +293,10 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
         .as_deref()
         .map(|s| crypto::decrypt(s, &app.encryption_key))
         .transpose()?;
+    let token_url = checked_token_url(&mgr.http, &p.endpoints.token_endpoint).await?;
     let tokens = token_request(
-        &mgr.http,
-        &super::rewrite(p.endpoints.token_endpoint.clone()),
+        &mgr.http.client,
+        &token_url,
         &p.client_id,
         secret.as_deref(),
         &[
@@ -384,6 +399,14 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
     Ok(p.account_id.clone())
 }
 
+/// The token endpoint the server's metadata named, as requested (`rewrite`), if the policy allows its address: it
+/// may name any host.
+async fn checked_token_url(http: &super::Http, token_endpoint: &str) -> Result<String> {
+    let url = url::Url::parse(&super::rewrite(token_endpoint.to_owned()))
+        .map_err(|e| anyhow!("invalid token endpoint: {e}"))?;
+    Ok(http.checked(url).await?.to_string())
+}
+
 /// Keeps an account's tokens (a renewal without a new refresh token keeps the old one, `keep_refresh`).
 pub async fn store_tokens(
     db: &SqlitePool,
@@ -481,7 +504,7 @@ impl Locks {
 
 /// A valid access token of an account, renewed first when it has expired (or is about to).
 pub async fn access_token(
-    http: &reqwest::Client,
+    http: &super::Http,
     db: &SqlitePool,
     key: &[u8; 32],
     locks: &Locks,
@@ -508,13 +531,14 @@ pub async fn access_token(
     // The renewal and the storing of its tokens run on their own: the server takes each refresh token once, so a
     // caller cancelled in between (a sync task stopped as its account is edited) would otherwise leave the spent
     // token stored, and every later renewal refused. The account's lock goes with it until the tokens are stored.
-    let (http, db, key) = (http.clone(), db.clone(), *key);
+    let token_url = checked_token_url(http, &s.token_url).await?;
+    let (http, db, key) = (http.client.clone(), db.clone(), *key);
     let (id, secret) = (id.to_owned(), account.oauth_client_secret.clone());
     tokio::spawn(async move {
         let _one = one;
         match token_request(
             &http,
-            &super::rewrite(s.token_url.clone()),
+            &token_url,
             &client_id,
             secret.as_deref(),
             &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],

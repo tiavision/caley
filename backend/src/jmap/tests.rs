@@ -105,6 +105,7 @@ async fn env_with(fake: FakeJmap, auth: &str) -> Env {
         dir.clone(),
         false,
         Arc::clone(&tokens),
+        ServerPolicy::allowing_loopback(),
     );
     Env {
         fake,
@@ -391,7 +392,7 @@ fn identities_by_address_then_wildcard() {
 #[tokio::test]
 async fn connects_through_the_well_known_redirect_and_resolves_relative_urls() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -412,7 +413,7 @@ async fn connects_through_the_well_known_redirect_and_resolves_relative_urls() {
 #[tokio::test]
 async fn a_wrong_password_is_unauthorized() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let wrong = Auth::Basic {
         username: "user".into(),
         password: "nope".into(),
@@ -432,7 +433,7 @@ async fn queries_and_gets_page_by_max_objects() {
     for i in 0..7 {
         fake.deliver(&[&inbox], &mail(&format!("m{i}"), "a@example.org"), &[]);
     }
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -448,7 +449,7 @@ async fn changes_come_page_by_page() {
     let fake = FakeJmap::start().await;
     fake.set_max_objects(2);
     let inbox = fake.mailbox_id("inbox");
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -476,7 +477,7 @@ async fn changes_come_page_by_page() {
 #[tokio::test]
 async fn a_forgotten_state_is_cannot_calculate_changes() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -494,7 +495,7 @@ async fn a_forgotten_state_is_cannot_calculate_changes() {
 #[tokio::test]
 async fn push_reports_state_changes() {
     let fake = FakeJmap::start().await;
-    let http = http_client().unwrap();
+    let http = http_client(&ServerPolicy::allowing_loopback()).unwrap();
     let client = Client::connect(&http, &fake.url, fake.auth())
         .await
         .unwrap();
@@ -1315,4 +1316,90 @@ async fn an_email_that_cannot_be_stored_does_not_stop_the_sync() {
         .await,
         2
     );
+}
+
+/// A local server counting the requests it gets (a service on the instance's network); its port.
+async fn victim() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    let app = axum::Router::new().fallback(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async { r#"{"methodResponses":[]}"# }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, hits)
+}
+
+/// A JMAP session at `http://localhost:<port>/session` whose API, download and upload URLs are at `urls_at`.
+async fn session_naming(urls_at: &str) -> String {
+    let session = json!({
+        "capabilities": { CORE: {}, MAIL: {} },
+        "primaryAccounts": { MAIL: "a1" },
+        "apiUrl": format!("{urls_at}/api"),
+        "downloadUrl": format!("{urls_at}/latest/meta-data/{{blobId}}"),
+        "uploadUrl": format!("{urls_at}/upload/{{accountId}}"),
+    });
+    let app = axum::Router::new().route(
+        "/session",
+        axum::routing::get(move || {
+            let session = session.clone();
+            async move { axum::Json(session) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://localhost:{port}/session")
+}
+
+/// A session may name URLs on any host: those at an address the policy does not allow get no request (the server
+/// the operator allowed by name, `localhost`, is reached; 127.0.0.1 itself is not), and do when the policy allows
+/// them.
+#[tokio::test]
+async fn urls_the_session_names_are_held_to_the_policy() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (port, hits) = victim().await;
+    let session = session_naming(&format!("http://127.0.0.1:{port}")).await;
+    let auth = Auth::Bearer("t".into());
+    let count = || hits.load(std::sync::atomic::Ordering::SeqCst);
+
+    let only_the_server = ServerPolicy::parse(&["localhost".into()]).unwrap();
+    let client = Client::connect(
+        &http_client(&only_the_server).unwrap(),
+        &session,
+        auth.clone(),
+    )
+    .await
+    .unwrap();
+    let e = client.download("b1").await.unwrap_err();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+    let e = client.state("Email").await.unwrap_err();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+    assert!(client.upload(b"x".to_vec(), "text/plain").await.is_err());
+    assert_eq!(count(), 0);
+
+    let client = Client::connect(
+        &http_client(&ServerPolicy::allowing_loopback()).unwrap(),
+        &session,
+        auth,
+    )
+    .await
+    .unwrap();
+    client.download("b1").await.unwrap();
+    assert_eq!(count(), 1);
+    let _ = client.state("Email").await;
+    assert_eq!(count(), 2);
+
+    // the session itself at a refused address
+    let e = Client::connect(
+        &http_client(&ServerPolicy::default()).unwrap(),
+        &session,
+        Auth::Bearer("t".into()),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
 }

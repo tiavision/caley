@@ -23,6 +23,16 @@ pub struct Refresher {
     pub client_secret: String,
 }
 
+/// The HTTP client for the app's own identity provider (`OIDC_ISSUER`'s token endpoint): the operator configured
+/// it, so it is not held to public addresses as the users' servers are (`public_net::ServerPolicy`).
+pub fn provider_http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(crate::version::USER_AGENT)
+        .use_preconfigured_tls(crate::imap_client::tls_config())
+        .connect_timeout(Duration::from_secs(10))
+        .build()?)
+}
+
 pub struct OidcTokens {
     db: SqlitePool,
     key: [u8; 32],
@@ -228,7 +238,7 @@ pub(crate) async fn token_request(
         .timeout(Duration::from_secs(30))
         .send()
         .await
-        .map_err(|e| RenewError::Failed(anyhow!("token endpoint: {e}")))?;
+        .map_err(|e| RenewError::Failed(crate::public_net::request_error("token endpoint", e)))?;
     let status = resp.status();
     let bytes = resp
         .bytes()
@@ -326,7 +336,7 @@ mod tests {
     fn refresher(token_url: String) -> Refresher {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Refresher {
-            http: crate::jmap::http_client().unwrap(),
+            http: provider_http_client().unwrap(),
             token_url,
             client_id: "caley".into(),
             client_secret: "s3cret".into(),

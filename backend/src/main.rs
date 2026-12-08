@@ -110,6 +110,11 @@ struct Cli {
     /// for a push service such as ntfy on the server's own network.
     #[arg(long, env = "NOTIFICATIONS_ALLOW_PRIVATE", default_value_t = false)]
     notifications_allow_private: bool,
+    /// The users' mail and calendar servers (IMAP, SMTP, JMAP, CalDAV/CardDAV) are reached only on public
+    /// addresses, besides these (comma-separated): IP addresses, networks (CIDR) and exact host names
+    /// (public_net.rs), for servers on the instance's own network.
+    #[arg(long, env = "ALLOW_PRIVATE_SERVERS", value_delimiter = ',')]
+    allow_private_servers: Vec<String>,
 }
 
 #[tokio::main]
@@ -147,6 +152,9 @@ async fn main() -> anyhow::Result<()> {
     } else {
         args.database_path.clone()
     };
+
+    // checked before anything is set up: an invalid entry stops the server
+    let servers = public_net::ServerPolicy::parse(&args.allow_private_servers)?;
 
     let db = db::init_db(&database_path).await?;
 
@@ -186,6 +194,7 @@ async fn main() -> anyhow::Result<()> {
         args.sync_interval_mins,
         search_mode.clone(),
         args.demo_mode,
+        servers.clone(),
     );
 
     let session_store = SqliteStore::new(db.clone());
@@ -256,8 +265,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let refresher = match (use_oidc, token_url) {
+        // the app's own identity provider, which the operator configured: not restricted to public addresses
         (true, Some(token_url)) => Some(oidc_tokens::Refresher {
-            http: jmap::http_client()?,
+            http: oidc_tokens::provider_http_client()?,
             token_url,
             client_id: args.oidc_client_id.clone().unwrap_or_default(),
             client_secret: args.oidc_client_secret.clone().unwrap_or_default(),
@@ -279,6 +289,7 @@ async fn main() -> anyhow::Result<()> {
         data_dir.clone(),
         args.demo_mode,
         Arc::clone(&oidc_tokens),
+        servers,
     );
 
     let state = AppState {

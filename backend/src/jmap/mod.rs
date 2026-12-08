@@ -16,6 +16,8 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::public_net::{ServerPolicy, request_error};
+
 pub(crate) mod oauth;
 pub(crate) mod ops;
 pub(crate) mod sync;
@@ -263,10 +265,29 @@ pub fn pointer_escape(segment: &str) -> String {
     segment.replace('~', "~0").replace('/', "~1")
 }
 
+/// The HTTP client of JMAP accounts and the policy it follows: requests go only to the addresses the policy allows
+/// (`public_net::ServerPolicy`), every URL the server names included.
+#[derive(Clone)]
+pub struct Http {
+    pub(crate) client: reqwest::Client,
+    pub(crate) servers: ServerPolicy,
+}
+
+impl Http {
+    /// `url` if it may be requested now (http(s), an allowed address: `ServerPolicy::check_before_request`).
+    pub(crate) async fn checked(&self, url: url::Url) -> Result<url::Url> {
+        self.servers
+            .check_before_request(&url)
+            .await
+            .map_err(|e| anyhow!(e))?;
+        Ok(url)
+    }
+}
+
 /// A connected JMAP account: its session and the mail account the requests act on.
 #[derive(Clone)]
 pub struct Client {
-    http: reqwest::Client,
+    http: Http,
     auth: Auth,
     /// the URL the session was answered from (after redirects): relative URLs in it resolve against this
     base: url::Url,
@@ -275,13 +296,18 @@ pub struct Client {
     pub account_id: String,
 }
 
-/// The reqwest client for JMAP: the app's TLS roots, timeouts, the user agent.
-pub fn http_client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .user_agent(crate::version::USER_AGENT)
-        .use_preconfigured_tls(crate::imap_client::tls_config())
-        .connect_timeout(Duration::from_secs(10))
-        .build()?)
+/// The HTTP client for JMAP: the app's TLS roots, timeouts, the user agent; names resolved and redirects followed
+/// as `servers` allows.
+pub fn http_client(servers: &ServerPolicy) -> Result<Http> {
+    Ok(Http {
+        client: servers
+            .client_builder()
+            .user_agent(crate::version::USER_AGENT)
+            .use_preconfigured_tls(crate::imap_client::tls_config())
+            .connect_timeout(Duration::from_secs(10))
+            .build()?,
+        servers: servers.clone(),
+    })
 }
 
 /// The session URL to use for what a user typed: a URL as it is; a host (or `host:port`) gets
@@ -308,15 +334,15 @@ pub fn session_url(input: &str) -> Result<url::Url> {
 
 impl Client {
     /// Fetches the session resource and picks the primary mail account.
-    pub async fn connect(http: &reqwest::Client, url: &str, auth: Auth) -> Result<Client> {
-        let url = session_url(url)?;
+    pub async fn connect(http: &Http, url: &str, auth: Auth) -> Result<Client> {
+        let url = http.checked(session_url(url)?).await?;
         let resp = auth
-            .apply(http.get(url.clone()))
+            .apply(http.client.get(url.clone()))
             .header("accept", "application/json")
             .timeout(Duration::from_secs(30))
             .send()
             .await
-            .map_err(|e| anyhow!("JMAP session request failed: {e}"))?;
+            .map_err(|e| request_error("JMAP session request failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
@@ -347,6 +373,8 @@ impl Client {
         })
     }
 
+    /// A URL of the session, resolved against the session URL: http(s) only, and its address one the policy
+    /// allows (the server names it, and may name any host).
     fn resolve(&self, url: &str) -> Result<url::Url> {
         let resolved = self
             .base
@@ -354,7 +382,13 @@ impl Client {
             .map_err(|e| anyhow!("invalid URL {url} in the JMAP session: {e}"))?;
         #[cfg(test)]
         let resolved = test_rewrite(resolved);
+        self.http.servers.check_url(&resolved)?;
         Ok(resolved)
+    }
+
+    /// `resolve`, and checked as it is about to be requested (`Http::checked`).
+    async fn target(&self, url: &str) -> Result<url::Url> {
+        self.http.checked(self.resolve(url)?).await
     }
 
     /// Runs method calls in one request; each response in order (`[name, arguments, call id]`). A method that
@@ -368,14 +402,18 @@ impl Client {
         let body = json!({ "using": [CORE, MAIL, SUBMISSION], "methodCalls": method_calls });
         let resp = self
             .auth
-            .apply(self.http.post(self.resolve(&self.session.api_url)?))
+            .apply(
+                self.http
+                    .client
+                    .post(self.target(&self.session.api_url).await?),
+            )
             .header("content-type", "application/json")
             .header("accept", "application/json")
             .body(serde_json::to_vec(&body)?)
             .timeout(Duration::from_secs(120))
             .send()
             .await
-            .map_err(|e| anyhow!("JMAP request failed: {e}"))?;
+            .map_err(|e| request_error("JMAP request failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
@@ -600,11 +638,11 @@ impl Client {
             .replace("{type}", "message%2Frfc822");
         let resp = self
             .auth
-            .apply(self.http.get(self.resolve(&url)?))
+            .apply(self.http.client.get(self.target(&url).await?))
             .timeout(Duration::from_secs(300))
             .send()
             .await
-            .map_err(|e| anyhow!("JMAP download failed: {e}"))?;
+            .map_err(|e| request_error("JMAP download failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
@@ -623,13 +661,13 @@ impl Client {
             .replace("{accountId}", &urlencode(&self.account_id));
         let resp = self
             .auth
-            .apply(self.http.post(self.resolve(&url)?))
+            .apply(self.http.client.post(self.target(&url).await?))
             .header("content-type", content_type)
             .body(bytes)
             .timeout(Duration::from_secs(300))
             .send()
             .await
-            .map_err(|e| anyhow!("JMAP upload failed: {e}"))?;
+            .map_err(|e| request_error("JMAP upload failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());
@@ -665,12 +703,14 @@ impl Client {
         let url = self
             .event_source_url(types, ping_secs)
             .ok_or_else(|| anyhow!("the JMAP server offers no push"))??;
+        let url = self.http.checked(url).await?;
         let resp = self
             .auth
-            .apply(self.http.get(url))
+            .apply(self.http.client.get(url))
             .header("accept", "text/event-stream")
             .send()
-            .await?;
+            .await
+            .map_err(|e| request_error("JMAP event source failed", e))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(JmapError::Unauthorized.into());

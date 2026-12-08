@@ -752,6 +752,7 @@ async fn apply(
         apply_on_jmap(state, user_id, account, &changes).await;
     } else {
         match imap_client::connect(
+            &state.email_sync_manager.servers,
             &account.host,
             account.port as u16,
             &account.username,
@@ -1429,6 +1430,7 @@ pub async fn empty_trash(
         }
     } else {
         let mut session = match imap_client::connect(
+            &state.email_sync_manager.servers,
             &account.host,
             account.port as u16,
             &account.username,

@@ -8,6 +8,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, rustls};
 
 use crate::email_db::MessageHeader;
+use crate::public_net::ServerPolicy;
 
 pub type ImapSession = async_imap::Session<tokio_rustls::client::TlsStream<TcpStream>>;
 
@@ -24,9 +25,18 @@ fn tls_connector() -> Result<TlsConnector> {
     Ok(TlsConnector::from(Arc::new(tls_config())))
 }
 
-pub async fn connect(host: &str, port: u16, username: &str, password: &str) -> Result<ImapSession> {
+/// Connects and signs in to an IMAP server over TLS: to an address `servers` allows (the one checked, not the name
+/// resolved again), the certificate verified against the host name.
+pub async fn connect(
+    servers: &ServerPolicy,
+    host: &str,
+    port: u16,
+    username: &str,
+    password: &str,
+) -> Result<ImapSession> {
     let connector = tls_connector()?;
-    let tcp = TcpStream::connect((host, port)).await?;
+    let addrs = servers.connect_addrs(host, port).await?;
+    let tcp = TcpStream::connect(&addrs[..]).await?;
     let server_name: ServerName<'static> = ServerName::try_from(host.to_owned())
         .map_err(|_| anyhow!("invalid IMAP hostname: {host}"))?;
     let tls_stream = connector.connect(server_name, tcp).await?;
@@ -405,13 +415,14 @@ pub async fn set_flags(
 /// Appends a transmitted RFC 5322 message to the account's existing sent mailbox.
 /// Returns the mailbox name when a suitable destination was found.
 pub async fn append_to_sent(
+    servers: &ServerPolicy,
     host: &str,
     port: u16,
     username: &str,
     password: &str,
     raw_message: &[u8],
 ) -> Result<Option<String>> {
-    let mut session = connect(host, port, username, password).await?;
+    let mut session = connect(servers, host, port, username, password).await?;
     let sent_mailbox = find_sent_mailbox(&mut session).await?;
     if let Some(mailbox) = &sent_mailbox {
         append_message(&mut session, mailbox, "\\Seen", raw_message).await?;
@@ -430,6 +441,7 @@ pub struct DraftsChange {
 /// messages with the same Message-ID but the newest (the one just appended has the highest UID). `None` when the
 /// account has no drafts mailbox.
 pub async fn save_draft(
+    servers: &ServerPolicy,
     host: &str,
     port: u16,
     username: &str,
@@ -437,7 +449,7 @@ pub async fn save_draft(
     raw_message: &[u8],
     message_id: &str,
 ) -> Result<Option<DraftsChange>> {
-    let mut session = connect(host, port, username, password).await?;
+    let mut session = connect(servers, host, port, username, password).await?;
     let result = async {
         let Some(mailbox) = find_drafts_mailbox(&mut session).await? else {
             return Ok(None);
@@ -468,13 +480,14 @@ pub async fn save_draft(
 /// Deletes every copy of a draft (its Message-ID) from the account's drafts mailbox, once it was sent. `None` when
 /// the account has no drafts mailbox.
 pub async fn delete_draft(
+    servers: &ServerPolicy,
     host: &str,
     port: u16,
     username: &str,
     password: &str,
     message_id: &str,
 ) -> Result<Option<DraftsChange>> {
-    let mut session = connect(host, port, username, password).await?;
+    let mut session = connect(servers, host, port, username, password).await?;
     let result = async {
         let Some(mailbox) = find_drafts_mailbox(&mut session).await? else {
             return Ok(None);
@@ -1110,6 +1123,7 @@ fn uids_to_set(uids: &[u32]) -> String {
 
 /// Relay an already-built RFC 5322 message without reconstructing its MIME headers.
 pub async fn send_raw_email(
+    servers: &ServerPolicy,
     smtp_host: &str,
     smtp_port: u16,
     username: &str,
@@ -1122,6 +1136,7 @@ pub async fn send_raw_email(
         AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
         address::{Address, Envelope},
         transport::smtp::authentication::Credentials,
+        transport::smtp::client::{Tls, TlsParameters},
     };
 
     let sender: Address = from
@@ -1139,24 +1154,110 @@ pub async fn send_raw_email(
         .map_err(|e| anyhow!("invalid SMTP envelope: {e}"))?;
 
     let creds = Credentials::new(username.to_owned(), password.to_owned());
-    let builder = if smtp_port == 465 {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(smtp_host)
+    // Connected to an address `servers` allows, the one checked (lettre would resolve the name again): the
+    // transport's server is that address, its TLS parameters the host name, which the certificate is verified
+    // against (as `relay`/`starttls_relay` set them up).
+    let addrs = servers.connect_addrs(smtp_host, smtp_port).await?;
+    let tls =
+        TlsParameters::new(smtp_host.to_owned()).map_err(|e| anyhow!("SMTP TLS error: {e}"))?;
+    let tls = if smtp_port == 465 {
+        Tls::Wrapper(tls)
     } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(smtp_host)
+        Tls::Required(tls)
+    };
+    let mut last = None;
+    for addr in &addrs {
+        let mailer = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(addr.ip().to_string())
+            .port(smtp_port)
+            .tls(tls.clone())
+            .credentials(creds.clone())
+            .build();
+        match mailer.send_raw(&envelope, raw_mime).await {
+            Ok(_) => return Ok(()),
+            // the next address only when this one took no connection (nothing was sent)
+            Err(e) if not_connected(&e) => last = Some(e),
+            Err(e) => return Err(anyhow!("SMTP send failed: {e}")),
+        }
     }
-    .map_err(|e| anyhow!("SMTP relay error: {e}"))?;
-    let mailer = builder.port(smtp_port).credentials(creds).build();
+    match last {
+        Some(e) => Err(anyhow!("SMTP send failed: {e}")),
+        None => Err(anyhow!("SMTP send failed: {smtp_host} has no address")),
+    }
+}
 
-    mailer
-        .send_raw(&envelope, raw_mime)
-        .await
-        .map_err(|e| anyhow!("SMTP send failed: {e}"))?;
-    Ok(())
+/// Whether an SMTP error is a connection that was never made (refused, unreachable, timed out connecting).
+fn not_connected(e: &lettre::transport::smtp::Error) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = cur {
+        if let Some(io) = err.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::HostUnreachable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::AddrNotAvailable
+            );
+        }
+        cur = err.source();
+    }
+    false
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A local TCP server counting the connections it takes (and closing them); its port.
+    async fn listener() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = l.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(socket);
+            }
+        });
+        (port, hits)
+    }
+
+    /// IMAP and SMTP connect only to addresses the policy allows: a refused one (an address, or a name resolving to
+    /// one) gets no connection, and the error says why.
+    #[tokio::test]
+    async fn imap_and_smtp_connect_only_where_allowed() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (port, hits) = listener().await;
+        let count = || hits.load(std::sync::atomic::Ordering::SeqCst);
+        let none = ServerPolicy::default();
+        for host in ["127.0.0.1", "localhost"] {
+            let e = connect(&none, host, port, "u", "p").await.err().unwrap();
+            assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+            let e = send_raw_email(
+                &none,
+                host,
+                port,
+                "u",
+                "p",
+                "a@example.org",
+                &["b@example.org".to_owned()],
+                b"Subject: x\r\n\r\nx",
+            )
+            .await
+            .unwrap_err();
+            assert!(e.to_string().contains("ALLOW_PRIVATE_SERVERS"), "{e}");
+        }
+        assert_eq!(count(), 0);
+
+        // allowed: connected (the test server closes at once, so the sign-in fails)
+        let loopback = ServerPolicy::allowing_loopback();
+        assert!(
+            connect(&loopback, "127.0.0.1", port, "u", "p")
+                .await
+                .is_err()
+        );
+        assert_eq!(count(), 1);
+    }
 
     #[test]
     fn message_ids_match_exactly() {

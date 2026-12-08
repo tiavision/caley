@@ -65,6 +65,8 @@ pub struct SyncManager {
     search_mode: SearchMode,
     tasks: TaskMap<SyncTrigger>,
     demo_mode: bool,
+    /// where the accounts' CalDAV/CardDAV servers may be (`ALLOW_PRIVATE_SERVERS`)
+    pub(crate) servers: crate::public_net::ServerPolicy,
 }
 
 impl SyncManager {
@@ -76,8 +78,10 @@ impl SyncManager {
         sync_interval_mins: u64,
         search_mode: SearchMode,
         demo_mode: bool,
+        servers: crate::public_net::ServerPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
+            servers,
             db,
             encryption_key,
             broadcaster,
@@ -185,6 +189,7 @@ impl SyncManager {
             account.caldav_base_url,
             account.caldav_username,
             account.caldav_password,
+            &self.servers,
         )?;
         self.sync_calendar(&client, user_id, account_id, calendar_href)
             .await
@@ -205,6 +210,7 @@ impl SyncManager {
                 account.caldav_base_url,
                 account.caldav_username,
                 account.caldav_password,
+                &self.servers,
             )?;
 
             // Rediscover the calendar list from CalDAV on every sync — a single PROPFIND,
@@ -409,6 +415,7 @@ impl SyncManager {
             account.caldav_base_url,
             account.caldav_username,
             account.caldav_password,
+            &self.servers,
         )?;
         self.sync_addressbook(&client, user_id, account_id, addressbook_href)
             .await

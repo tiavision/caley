@@ -323,6 +323,7 @@ pub(crate) async fn require_account_client(
         account.caldav_base_url.clone(),
         account.caldav_username.clone(),
         account.caldav_password.clone(),
+        &state.sync_manager.servers,
     )
     .map_err(|e| {
         eprintln!("CalDAV client error: {e}");

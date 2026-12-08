@@ -44,7 +44,13 @@ async fn server(
 
 fn client(base: &str) -> CalDavClient {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    CalDavClient::new(base.to_owned(), "alice".into(), "secret".into()).unwrap()
+    CalDavClient::new(
+        base.to_owned(),
+        "alice".into(),
+        "secret".into(),
+        &crate::public_net::ServerPolicy::allowing_loopback(),
+    )
+    .unwrap()
 }
 
 fn multistatus(responses: &str) -> String {
@@ -351,4 +357,37 @@ async fn conditional_writes_send_their_precondition() {
             h("PUT", None, None),
         ]
     );
+}
+
+/// Saving an account on a server at an address that is not public (an address or a name resolving to one) is
+/// refused before anything is sent there, and the answer says why (and how the operator allows it).
+#[tokio::test]
+async fn an_account_on_a_private_address_is_refused() {
+    let (base, seen) = other().await;
+    let state =
+        crate::jmap::api_tests::app_state_with(crate::public_net::ServerPolicy::default()).await;
+    let port = url::Url::parse(&base).unwrap().port().unwrap();
+    for url in [
+        format!("{base}/dav/"),
+        format!("http://localhost:{port}/dav/"),
+    ] {
+        let form = serde_json::from_value(serde_json::json!({
+            "caldav_base_url": url,
+            "caldav_username": "alice",
+            "caldav_password": "secret",
+        }))
+        .unwrap();
+        let r = crate::settings::save_caldav_account(
+            axum::extract::State(state.clone()),
+            crate::jmap::api_tests::user(),
+            axum::extract::Form(form),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
+        let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("not on a public address"), "{url}: {body}");
+        assert!(body.contains("ALLOW_PRIVATE_SERVERS"), "{url}: {body}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }

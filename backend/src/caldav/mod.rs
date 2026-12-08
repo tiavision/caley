@@ -8,6 +8,7 @@ use tokio::sync::OnceCell;
 use url::Url;
 use uuid::Uuid;
 
+use crate::public_net::{ServerPolicy, refusal};
 use crate::version;
 
 pub(crate) mod generation;
@@ -187,6 +188,8 @@ pub struct CalDavClient {
     /// Where the `.well-known/caldav` and `.well-known/carddav` discovery led (`pin::well_known_target`),
     /// asked once per client: the servers besides the account URL's that credentials may go to.
     well_known: Arc<[OnceCell<Option<Url>>; 2]>,
+    /// where the account's server may be (`ALLOW_PRIVATE_SERVERS`): checked for every request, beneath the pin
+    servers: ServerPolicy,
     pub demo_mode: bool,
 }
 
@@ -207,8 +210,15 @@ impl Service {
 }
 
 impl CalDavClient {
-    pub fn new(base_url: String, username: String, password: String) -> anyhow::Result<Self> {
+    pub fn new(
+        base_url: String,
+        username: String,
+        password: String,
+        servers: &ServerPolicy,
+    ) -> anyhow::Result<Self> {
+        // redirects are followed by `send` (the pin), names resolved to the addresses `servers` allows
         let client = Client::builder()
+            .dns_resolver(servers.resolver())
             .user_agent(version::USER_AGENT)
             .use_preconfigured_tls(crate::imap_client::tls_config())
             .redirect(reqwest::redirect::Policy::none())
@@ -219,6 +229,7 @@ impl CalDavClient {
             username,
             password,
             well_known: Arc::default(),
+            servers: servers.clone(),
             demo_mode: false,
         })
     }
@@ -230,6 +241,7 @@ impl CalDavClient {
             username: String::new(),
             password: String::new(),
             well_known: Arc::default(),
+            servers: ServerPolicy::default(),
             demo_mode: true,
         }
     }
@@ -242,6 +254,7 @@ impl CalDavClient {
                 let well_known =
                     Url::parse(&format!("{}/.well-known/{}", self.base_url, service.name()))
                         .ok()?;
+                self.servers.check_before_request(&well_known).await.ok()?;
                 let resp = self
                     .client
                     .get(well_known.clone())
@@ -299,6 +312,9 @@ impl CalDavClient {
             );
         }
         for _ in 0..5 {
+            // the address beneath the name: each URL before it is requested (the resolver checks it again when
+            // connecting)
+            self.servers.check_before_request(&url).await?;
             let mut request = self
                 .client
                 .request(method.clone(), url.clone())
@@ -307,10 +323,14 @@ impl CalDavClient {
             if let Some(body) = body {
                 request = request.body(body.to_owned());
             }
-            let resp = request
-                .send()
-                .await
-                .with_context(|| format!("{what} request failed"))?;
+            let resp = match request.send().await {
+                Ok(resp) => resp,
+                // the policy's refusal as it is, so that the account dialog shows it
+                Err(e) => match refusal(&e) {
+                    Some(refused) => return Err(refused.into()),
+                    None => return Err(e).with_context(|| format!("{what} request failed")),
+                },
+            };
             if !resp.status().is_redirection() {
                 return Ok(resp);
             }

@@ -237,6 +237,7 @@ pub async fn save_caldav_account(
             settings.caldav_base_url.clone(),
             settings.caldav_username.clone(),
             settings.caldav_password.clone(),
+            &state.sync_manager.servers,
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -404,6 +405,7 @@ pub async fn save_settings(
             settings.caldav_base_url.clone(),
             settings.caldav_username.clone(),
             settings.caldav_password.clone(),
+            &state.sync_manager.servers,
         ) {
             Ok(c) => c,
             Err(e) => {

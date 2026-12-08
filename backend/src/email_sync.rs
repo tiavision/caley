@@ -64,8 +64,10 @@ pub struct EmailSyncManager {
     /// persistent IDLE connections (JMAP: push streams), one per account — keyed by account_id
     idle_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     demo_mode: bool,
-    /// the HTTP client of JMAP accounts
-    pub(crate) http: reqwest::Client,
+    /// where the accounts' servers may be (`ALLOW_PRIVATE_SERVERS`): IMAP and SMTP connect, autodiscovery asks
+    pub(crate) servers: crate::public_net::ServerPolicy,
+    /// the HTTP client of JMAP accounts (following `servers`)
+    pub(crate) http: crate::jmap::Http,
     /// the users' OIDC tokens, for JMAP accounts that sign in with them
     pub(crate) oidc_tokens: Arc<OidcTokens>,
     /// one JMAP sync of an account at a time (a task restarted while its last sync runs would otherwise give an
@@ -85,9 +87,11 @@ impl EmailSyncManager {
         data_dir: PathBuf,
         demo_mode: bool,
         oidc_tokens: Arc<OidcTokens>,
+        servers: crate::public_net::ServerPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
-            http: crate::jmap::http_client().expect("the JMAP HTTP client"),
+            http: crate::jmap::http_client(&servers).expect("the JMAP HTTP client"),
+            servers,
             oidc_tokens,
             jmap_locks: Mutex::new(HashMap::new()),
             oauth_locks: Default::default(),
@@ -268,6 +272,7 @@ impl EmailSyncManager {
     ) -> anyhow::Result<(imap_client::ImapSession, String)> {
         let (account, user_id) = self.load_account(account_id).await?;
         let session = imap_client::connect(
+            &self.servers,
             &account.host,
             account.port as u16,
             &account.username,
