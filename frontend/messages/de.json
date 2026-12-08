@@ -617,6 +617,8 @@
   "pgp_composeMissingKeys": "Fehlende Verschlüsselungsschlüssel für: {emails}",
   "pgp_composeEncryptBlocked": "Die Verschlüsselung ist an, aber es gibt keinen vertrauten Schlüssel für: {emails}. Importiere ihre Schlüssel oder nimm sie an, oder schalte die Verschlüsselung aus, um die Nachricht unverschlüsselt zu senden.",
   "pgp_composeDecryptedInClear": "Die Verschlüsselung ist aus: Der entschlüsselte Text, den diese Nachricht zitiert oder weiterleitet, wird unverschlüsselt gesendet.",
+  "pgp_composeUnlockToEncrypt": "Um zu verschlüsseln, entsperre deinen Schlüsseltresor einmal in diesem Browser: Bis dahin kann er nicht erkennen, welche der gespeicherten Schlüssel deine eigenen sind.",
+  "pgp_composePairToEncrypt": "Um zu verschlüsseln, füge diesen Browser in Einstellungen → Verschlüsselung deinem Schlüsseltresor hinzu und entsperre ihn hier: Bis dahin kann er nicht erkennen, welche der gespeicherten Schlüssel deine eigenen sind.",
   "pgp_sourceAutocrypt": "In einem Autocrypt-Header gefunden",
   "pgp_sourceSignedAttachment": "In einem Anhang gefunden",
   "pgp_keyUserIds": "Benutzer-IDs",

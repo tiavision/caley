@@ -902,13 +902,14 @@ export function forwardDraft(msg: Message, b: DraftBody | null, identities: Iden
 
 /**
  * The recipients (and the sender's identity) an encrypted draft has no trusted key for: while encryption is on and
- * this is not empty, the draft is not sent (mail.send refuses it); turning encryption off is the user's choice.
+ * this is not empty, the draft is not sent (mail.send refuses it); turning encryption off is the user's choice. While
+ * the own keys are `unvouched` the identity is not listed: compose asks to unlock the vault instead (vaultUnlockNeeded).
  */
 export function missingKeys(draft: ComposeDraft, identities: Identity[], keys: ComposeKeys | null): string[] {
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!keys) return [];
   const missing = draftRecipients(draft).filter((r) => !keys.keys.some((k) => hasEmail(k, r)));
-  if (identity && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
+  if (identity && !keys.unvouched && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
   return [...new Set(missing)];
 }
 
@@ -976,19 +977,44 @@ export function senderLabel(addr: string, contacts: AddressSuggestion[]): string
 
 /**
  * Public keys the compose dialog may encrypt to (mail.composeKeys): per trusted key the address it was stored for (an
- * own key: the addresses its user IDs name); `pending`: keys found in mail that wait to be accepted.
+ * own key: the addresses its user IDs name); `pending`: keys found in mail that wait to be accepted; `vault`: the
+ * server's vault's key fingerprints when this browser is one of its devices; `unlocked`: the unlocked keys' emails;
+ * `unvouched`: the server lists own trusted keys, but nothing is unlocked and this browser kept no manifest's keys,
+ * so none of them counts (mail.ownKeyFilter) until the vault is unlocked here.
  */
 export interface ComposeKey { fingerprint: string; emails: string[]; is_own: boolean }
-export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[] }
+export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[]; unvouched: boolean }
 
 const hasEmail = (k: ComposeKey, email: string) => k.emails.includes(email.trim().toLowerCase());
 
-/** Can the draft be signed: an unlocked key for the identity, or an own key stored in the vault. */
+/**
+ * Can the draft be signed: an unlocked key for the identity, or an own key stored in the vault (while the own keys
+ * are `unvouched`: a vault this browser is a device of, which sending unlocks).
+ */
 export function canSign(draft: ComposeDraft, identities: Identity[], keys: ComposeKeys | null): boolean {
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!identity || !keys) return false;
   return keys.unlocked.includes(identity.email.toLowerCase()) ||
-    keys.keys.some((k) => k.is_own && keys.vault.includes(k.fingerprint.toUpperCase()));
+    keys.keys.some((k) => k.is_own && keys.vault.includes(k.fingerprint.toUpperCase())) ||
+    (keys.unvouched && keys.vault.length > 0);
+}
+
+/**
+ * Does compose say that the vault must be unlocked in this browser before it encrypts: the own keys are `unvouched`,
+ * and encryption is on or would be possible but for the own key (a recipient, each with a trusted key).
+ */
+export function vaultUnlockNeeded(draft: ComposeDraft, keys: ComposeKeys | null): boolean {
+  if (!keys?.unvouched) return false;
+  const recipients = draftRecipients(draft);
+  return draft.encrypt || (recipients.length > 0 && recipients.every((r) => keys.keys.some((k) => hasEmail(k, r))));
+}
+
+/**
+ * Why an `unvouched` browser does not encrypt yet: it unlocks the vault once (a device of the vault: `vault` lists its
+ * keys), or it is added to the vault in Settings first.
+ */
+export function unvouchedNote(keys: ComposeKeys): string {
+  return keys.vault.length > 0 ? m.pgp_composeUnlockToEncrypt() : m.pgp_composePairToEncrypt();
 }
 
 /** Can the draft be encrypted: a trusted key for every recipient and an own key for the identity. */

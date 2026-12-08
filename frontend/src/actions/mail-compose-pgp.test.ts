@@ -2,7 +2,8 @@
 // Real openpgp needs node (see src/lib/pgp/sign-verify.test.ts).
 // Which keys compose encrypts to (mail.composeKeys, mail.send): for each recipient only the trusted keys stored for
 // exactly that address, never a key that merely carries the address in a user ID, never a key found in mail that the
-// user has not accepted; the sender's own key by its user IDs, as before.
+// user has not accepted; the sender's own key by its user IDs, only as the vault vouches for it (unlocked, or kept by
+// this browser from its last unlock: else nothing is encrypted until the vault is unlocked here).
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as openpgp from 'openpgp';
 import type { CallContext } from '@tiaforge-ui/sinter';
@@ -11,6 +12,19 @@ import { composeKeys, ownKeyFilter, send } from './mail.ts';
 import { lock, openVault } from '../lib/pgp/session.ts';
 import { canEncrypt, composeDraft, waitingKeys, type ComposeDraft, type Identity } from '../lib/mail.ts';
 import type { StoredPublicKey } from '../lib/pgp/public-keys.ts';
+
+// The passkey ceremony of mail.unlock(): `passkey.keys` are what the vault decrypts to, `passkey.fails` a refused prompt.
+const passkey = vi.hoisted(() => ({ keys: new Map<string, unknown>(), fails: false, prompts: 0 }));
+vi.mock('../lib/pgp/webauthn.ts', async (original) => ({
+  ...await original<typeof import('../lib/pgp/webauthn.ts')>(),
+  unlock: async () => { passkey.prompts++; if (passkey.fails) throw new Error('NotAllowedError'); return { prfOutput: new Uint8Array(32) }; },
+}));
+vi.mock('../lib/pgp/vault.ts', async (original) => ({
+  ...await original<typeof import('../lib/pgp/vault.ts')>(),
+  unwrapVaultKey: async () => ({ raw: new Uint8Array(32), key: {} as CryptoKey }),
+  validateVault: async () => ({}),
+  decryptPrivateKeys: async () => passkey.keys,
+}));
 
 const keys = (...emails: string[]) => openpgp.generateKey({ userIDs: emails.map((email) => ({ name: email.split('@')[0], email })), format: 'object' });
 const record = (key: openpgp.PublicKey, email: string, extra: Partial<StoredPublicKey> = {}): StoredPublicKey => ({
@@ -25,6 +39,9 @@ beforeEach(() => {
   stored = [];
   vault = null;
   storage = new Map();
+  passkey.keys = new Map();
+  passkey.fails = false;
+  passkey.prompts = 0;
   vi.stubGlobal('fetch', async (url: string) => (
     url === '/api/pgp/keys' ? Response.json(stored)
       : url === '/api/pgp/vault' ? (vault ? Response.json(vault) : new Response(null, { status: 204 }))
@@ -62,6 +79,7 @@ test('a recipient\'s keys are the trusted keys stored for that address, not a ke
     record(bob.publicKey, 'bob@example.com'),
     record(mallory.publicKey, 'mallory@evil.example'),
   ];
+  checkpoint(fp(me.publicKey));
   const ck = await composeKeys();
   expect(ck.keys.find((k) => !k.is_own && k.fingerprint === record(mallory.publicKey, '').fingerprint)!.emails).toEqual(['mallory@evil.example']);
   expect(await sentTo(draft('Bob <bob@example.com>'))).toEqual([await encryptionKeyId(bob.publicKey), await encryptionKeyId(me.publicKey)].sort());
@@ -74,6 +92,7 @@ test('a key found in mail that is not accepted is never encrypted to: compose li
     record(me.publicKey, 'me@example.com', { is_own: true }),
     record(carol.publicKey, 'carol@example.com', { source: 'harvested_autocrypt', trust: 'unverified' }),
   ];
+  checkpoint(fp(me.publicKey));
   const ck = await composeKeys();
   const d = draft('carol@example.com');
   expect(canEncrypt(d, identities, ck)).toBe(false);
@@ -90,6 +109,7 @@ test('a key found in mail that differs from the trusted one is a key change: the
     record(bob.publicKey, 'bob@example.com'),
     record(other.publicKey, 'bob@example.com', { source: 'harvested_autocrypt', trust: 'unverified' }),
   ];
+  checkpoint(fp(me.publicKey));
   const ck = await composeKeys();
   const d = draft('bob@example.com');
   expect(waitingKeys(d, ck).map((k) => k.change)).toEqual([true]);
@@ -154,16 +174,60 @@ test('an own record whose armor is another key than its fingerprint says is not 
   await expect(sentTo(draft('bob@example.com'))).rejects.toThrow(m.pgp_composeMissingKeys({ emails: 'me@example.com' }));
 });
 
-test('ownKeyFilter: with nothing kept in this browser, the own records the server\'s vault holds count, as before', () => {
+test('ownKeyFilter: only the unlocked keys and those kept in this browser count; with neither, no record is the user\'s own', () => {
   const own = (fingerprint: string) => ({ fingerprint, email: '', armored: '', is_own: true, source: 'imported', trust: 'trusted' });
   const records = [own('AA'), own('BB'), { ...own('CC'), is_own: false }];
   const vaultOf = (...fps: string[]) => ({ keys: fps.map((fingerprint) => ({ fingerprint, iv: '', ciphertext: '' })) });
   const pick = (f: (r: StoredPublicKey) => boolean) => records.filter(f).map((r) => r.fingerprint);
-  expect(pick(ownKeyFilter(records, vaultOf('AA'), [], null))).toEqual(['AA']);
-  expect(pick(ownKeyFilter(records, null, [], null))).toEqual(['AA', 'BB']);
+  // nothing unlocked, nothing kept: neither the server's vault nor its own records
+  expect(pick(ownKeyFilter(vaultOf('AA'), [], null))).toEqual([]);
+  expect(pick(ownKeyFilter(null, [], null))).toEqual([]);
   // kept in this browser: those of them the server's vault still holds, and the unlocked keys
-  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), [], ['BB']))).toEqual(['BB']);
-  expect(pick(ownKeyFilter(records, vaultOf('BB'), [], ['AA']))).toEqual([]);
-  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), ['AA'], null))).toEqual(['AA']);
-  expect(pick(ownKeyFilter(records, vaultOf('AA', 'BB'), [], []))).toEqual([]);
+  expect(pick(ownKeyFilter(vaultOf('AA', 'BB'), [], ['BB']))).toEqual(['BB']);
+  expect(pick(ownKeyFilter(vaultOf('BB'), [], ['AA']))).toEqual([]);
+  expect(pick(ownKeyFilter(vaultOf('AA', 'BB'), ['AA'], null))).toEqual(['AA']);
+  expect(pick(ownKeyFilter(vaultOf('AA', 'BB'), [], []))).toEqual([]);
+  expect(pick(ownKeyFilter(null, [], ['AA', 'CC']))).toEqual(['AA']);
+});
+
+// ── A browser that never unlocked the vault ─────────────────────────────────────────────────────────────────────
+
+test('nothing unlocked or kept: no own key counts, the keys say so (unvouched), and a kept checkpoint vouches again', async () => {
+  const { me, planted } = await withPlantedOwnKey();
+  vault = serverVault(fp(me.publicKey), fp(planted.publicKey));
+  const ck = await composeKeys();
+  expect(ck.unvouched).toBe(true);
+  expect(ck.keys.filter((k) => k.is_own)).toEqual([]);
+  expect(canEncrypt(draft('bob@example.com'), identities, ck)).toBe(false);
+  checkpoint(fp(me.publicKey));
+  const kept = await composeKeys();
+  expect(kept.unvouched).toBe(false);
+  expect(kept.keys.filter((k) => k.is_own).map((k) => k.fingerprint)).toEqual([fp(me.publicKey)]);
+});
+
+test('no own key stored at all: nothing is unvouched (compose behaves as without a key)', async () => {
+  const bob = await keys('bob@example.com');
+  stored = [record(bob.publicKey, 'bob@example.com')];
+  expect((await composeKeys()).unvouched).toBe(false);
+});
+
+test('sending encrypted from a browser that never unlocked the vault unlocks it first, then encrypts to the vault\'s own key', async () => {
+  const { me, bob } = await withPlantedOwnKey();
+  vault = serverVault(fp(me.publicKey));
+  storage.set('caley-pgp-local-device-credential-ids', JSON.stringify(['c1']));
+  passkey.keys = new Map([[fp(me.publicKey), me.privateKey]]);
+  expect(await sentTo(draft('bob@example.com'))).toEqual([await encryptionKeyId(bob.publicKey), await encryptionKeyId(me.publicKey)].sort());
+  expect(passkey.prompts).toBe(1);
+});
+
+test('sending encrypted is refused, with the note\'s sentence, when the unlock fails: never to the recipients alone', async () => {
+  const { me, planted } = await withPlantedOwnKey();
+  vault = serverVault(fp(me.publicKey), fp(planted.publicKey));
+  storage.set('caley-pgp-local-device-credential-ids', JSON.stringify(['c1']));
+  passkey.fails = true;
+  await expect(sentTo(draft('bob@example.com'))).rejects.toThrow(m.pgp_composeUnlockToEncrypt());
+  expect(passkey.prompts).toBe(1);
+  // a browser that is no device of the vault: added to it in Settings first
+  vault = { ...serverVault(fp(me.publicKey)), devices: [] };
+  await expect(sentTo(draft('bob@example.com'))).rejects.toThrow(m.pgp_composePairToEncrypt());
 });

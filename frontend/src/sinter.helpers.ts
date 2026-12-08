@@ -123,7 +123,7 @@ export {
   junkMailbox, inJunk, isDraft, spamBody,
   isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
-  recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, jmapRedirectUri,
+  recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, vaultUnlockNeeded, unvouchedNote, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, jmapRedirectUri,
   identityBody, folderDraft, folderBody, subscribed, canPreviewAttachment, folderKind, htmlAddsValue,
   isIcsAttachment, formatDate, humanSize, textSegments, messageKey, senderName, bareMailbox,
   // page state (src/lib/mail.ts "Page state") and the keys without a control of their own

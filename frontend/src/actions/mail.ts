@@ -5,7 +5,7 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
 import { cidReferencesFromHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
@@ -501,11 +501,14 @@ export function popout(msg: MessageRef | null): void {
 /**
  * The keys compose may encrypt to: each trusted key with the address it was stored for (an own key with the
  * addresses its user IDs name, matched to the identity), the keys found in mail that wait to be accepted (`pending`,
- * with their user IDs, for compose to offer accepting them), the vault's key fingerprints and the unlocked keys' emails.
+ * with their user IDs, for compose to offer accepting them), the vault's key fingerprints and the unlocked keys' emails;
+ * `unvouched`: the server lists own trusted keys that this browser cannot vouch for until it unlocks the vault.
  */
 export async function composeKeys(): Promise<ComposeKeys> {
   const [records, vault] = await Promise.all([listPublicKeys().catch(() => []), readVault().catch(() => null)]);
-  const own = ownKeyFilter(records, vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
+  const unlockedFps = unlockedFingerprints();
+  const vouched = vouchedOwnFingerprints(vault);
+  const own = ownKeyFilter(vault, unlockedFps, vouched);
   const keys = [];
   const pending: PendingKey[] = [];
   for (const record of records) {
@@ -531,24 +534,23 @@ export async function composeKeys(): Promise<ComposeKeys> {
     pending,
     vault: vault && localActiveDevice(vault) ? vault.keys.map((r) => r.fingerprint.toUpperCase()) : [],
     unlocked: unlockedEmails,
+    unvouched: unlockedFps.length === 0 && vouched === null && records.some((r) => r.is_own && r.trust === 'trusted'),
   };
 }
 
 const unlockedFingerprints = () => getKeys().map((k) => k.getFingerprint().toUpperCase());
 
 /**
- * Which stored keys marked `is_own` are the user's own, for encrypting to them: `is_own` is what a POST /pgp/key in
- * the session said, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a passkey), and the
- * keys of the last manifest this browser validated or wrote (`vouched`, vouchedOwnFingerprints: kept in this
- * browser), of those the server's vault still holds. Without either (this browser never unlocked the vault since the
- * checkpoints kept its keys, or it is no device of the vault) the own records the server's vault holds count, as
- * before (`vault` null: every own record).
+ * Which stored keys marked `is_own` are the user's own, for encrypting to them: `is_own` and the server's vault are
+ * what requests in the session wrote, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a
+ * passkey), and the keys of the last manifest this browser validated or wrote (`vouched`, vouchedOwnFingerprints: kept
+ * in this browser), of those the server's vault still holds. Without either (this browser never unlocked the vault
+ * since the checkpoints kept its keys, or it is no device of the vault) no record is the user's own: nothing is
+ * encrypted to keys the server alone names, and compose asks to unlock the vault first (ComposeKeys.unvouched).
  */
-export function ownKeyFilter(records: StoredPublicKey[], vault: Pick<VaultData, 'keys'> | null, unlocked: string[], vouched: string[] | null): (r: StoredPublicKey) => boolean {
+export function ownKeyFilter(vault: Pick<VaultData, 'keys'> | null, unlocked: string[], vouched: string[] | null): (r: StoredPublicKey) => boolean {
   const inVault = vault ? new Set(vault.keys.map((k) => k.fingerprint.toUpperCase())) : null;
-  const own = unlocked.length || vouched
-    ? new Set([...unlocked, ...(vouched ?? []).filter((fp) => !inVault || inVault.has(fp))].map((fp) => fp.toUpperCase()))
-    : inVault ?? new Set(records.filter((r) => r.is_own).map((r) => r.fingerprint.toUpperCase()));
+  const own = new Set([...unlocked, ...(vouched ?? []).filter((fp) => !inVault || inVault.has(fp.toUpperCase()))].map((fp) => fp.toUpperCase()));
   return (r) => r.is_own && own.has(r.fingerprint.toUpperCase());
 }
 
@@ -579,8 +581,9 @@ export async function forwardFiles(msg: Message, html: string, cids: Record<stri
   return { files, html: forwardHtml };
 }
 
-async function unlockForSigning() {
-  try { await unlock(); } catch { /* the caller reports the missing key */ }
+/** Unlocks the vault for sending (signing, telling the own keys); a failure is the caller's to report. */
+async function tryUnlock() {
+  try { await unlock(); } catch (e) { if (e instanceof SinterError) throw e; /* the caller reports the missing key */ }
 }
 
 /** Builds the (signed, encrypted) MIME message of the draft and sends it with POST /api/email/send-raw. */
@@ -593,7 +596,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   const signingKeyFor = () => getKeys().find((k) => keyHasEmail(k, identity.email)) ?? null;
   let signingKey = sign ? signingKeyFor() : null;
   if (sign && !signingKey) {
-    await unlockForSigning();
+    await tryUnlock();
     signingKey = signingKeyFor();
   }
   if (sign && !signingKey) throw new Error(isUnlocked() ? m.pgp_composeNoSigningKey() : m.pgp_composeUnlockSigningKey());
@@ -601,10 +604,16 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   let encryptionKeys: openpgp.PublicKey[] = [];
   if (draft.encrypt) {
     if (to.length + cc.length + bcc.length === 0) throw new Error(m.pgp_composeNoRecipients());
-    const keys = await composeKeys();
+    let keys = await composeKeys();
+    // the own keys are known only once the vault was unlocked in this browser: never encrypt to recipients only
+    if (keys.unvouched) {
+      await tryUnlock();
+      keys = await composeKeys();
+    }
+    if (keys.unvouched) throw new Error(unvouchedNote(keys));
     if (!canEncrypt(draft, identities, keys)) throw new Error(m.pgp_composeMissingKeys({ emails: missingKeys(draft, identities, keys).join(', ') }));
     const [records, vault] = await Promise.all([listPublicKeys(), readVault().catch(() => null)]);
-    const own = ownKeyFilter(records, vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
+    const own = ownKeyFilter(vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
     const parsed = new Map<string, openpgp.PublicKey>();
     for (const r of trustedKeys(records)) {
       const key = await parsePublicKey(r.armored).catch((e) => { if (e instanceof SinterError) throw e; return null; });

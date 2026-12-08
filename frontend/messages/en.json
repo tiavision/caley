@@ -617,6 +617,8 @@
   "pgp_composeMissingKeys": "Missing encryption keys for: {emails}",
   "pgp_composeEncryptBlocked": "Encryption is on, but there is no trusted key for: {emails}. Import or accept their keys, or turn encryption off to send this message unencrypted.",
   "pgp_composeDecryptedInClear": "Encryption is off: the decrypted text this message quotes or forwards will be sent unencrypted.",
+  "pgp_composeUnlockToEncrypt": "To encrypt, unlock your key vault in this browser once: until then it cannot tell which of the stored keys are your own.",
+  "pgp_composePairToEncrypt": "To encrypt, add this browser to your key vault in Settings → Encryption and unlock it here: until then it cannot tell which of the stored keys are your own.",
   "pgp_sourceAutocrypt": "Found in an Autocrypt header",
   "pgp_sourceSignedAttachment": "Found in an attachment",
   "pgp_keyUserIds": "User IDs",

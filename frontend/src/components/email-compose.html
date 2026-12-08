@@ -166,6 +166,21 @@
               <template data-sn-if="missing.length > 0">
                 <p class="compose-error" data-tm-callout data-tm-tone="danger" data-sn-text="m.pgp_composeEncryptBlocked({ emails: missing.join(', ') })"></p>
               </template>
+              <!-- The server lists own keys this browser cannot vouch for (composeKeys.unvouched): none counts until the
+                   vault is unlocked here once (a browser that is no device of the vault is added in Settings first);
+                   sending encrypted unlocks too, and refuses while they stay unvouched. -->
+              <template data-sn-if="composeKeys && vaultUnlockNeeded(compose, composeKeys)">
+                <div class="compose-error" data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
+                  <p data-sn-text="unvouchedNote(composeKeys)"></p>
+                  <template data-sn-if="composeKeys.vault.length > 0">
+                    <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-self="start" data-tm-icon="lock-open"
+                            data-sn-call="mail.unlock()"
+                            data-sn-then="composeError = ''; refresh(composeKeys)"
+                            data-sn-catch="composeError = loadErrorOr($error, $error.detail ?? m.pgp_unlockError())"
+                            data-sn-text="m.pgp_unlockVaultButton()"></button>
+                  </template>
+                </div>
+              </template>
               <template data-sn-if="compose.decrypted && !compose.encrypt">
                 <p class="compose-error" data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_composeDecryptedInClear()"></p>
               </template>
