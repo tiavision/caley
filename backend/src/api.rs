@@ -76,17 +76,12 @@ where
 pub struct JsonField<T>(pub T);
 
 #[axum_typed_multipart::async_trait]
-impl<T: serde::de::DeserializeOwned> axum_typed_multipart::TryFromChunks for JsonField<T> {
-    async fn try_from_chunks(
-        chunks: impl futures_util::Stream<
-            Item = Result<bytes::Bytes, axum_typed_multipart::TypedMultipartError>,
-        > + Send
-        + Sync
-        + Unpin,
-        metadata: axum_typed_multipart::FieldMetadata,
+impl<T: serde::de::DeserializeOwned> axum_typed_multipart::TryFromField for JsonField<T> {
+    async fn try_from_field(
+        field: axum_typed_multipart::MultipartField<'_>,
     ) -> Result<Self, axum_typed_multipart::TypedMultipartError> {
-        let field_name = metadata.name.clone().unwrap_or_default();
-        let bytes = bytes::Bytes::try_from_chunks(chunks, metadata).await?;
+        let field_name = field.name().unwrap_or_default().to_owned();
+        let bytes = bytes::Bytes::try_from_field(field).await?;
         serde_json::from_slice(&bytes).map(JsonField).map_err(|e| {
             axum_typed_multipart::TypedMultipartError::WrongFieldType {
                 field_name,

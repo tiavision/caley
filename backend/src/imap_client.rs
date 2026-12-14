@@ -120,7 +120,13 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Deadline<S> {
 pub fn tls_config() -> rustls::ClientConfig {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder()
+    // The provider installed at startup (ring; tests install it too).
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .expect("a rustls crypto provider is installed at startup");
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("the provider supports TLS 1.2 and 1.3")
         .with_root_certificates(root_store)
         .with_no_client_auth()
 }
