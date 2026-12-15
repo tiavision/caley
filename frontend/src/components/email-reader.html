@@ -404,8 +404,10 @@
                 </div>
               </template>
               <!-- The body's blocks in reading order (sinter-mail's mail.mime never joins them): an HTML part parsed by
-                   sinter-mail (email.parse in the let above, options from partOptions) and built by its script builder, a text part with its links, a forwarded
-                   message's line, an encrypted part. A part decrypted from inside the message (opened) is shown apart. -->
+                   sinter-mail (email.parse in the let above, options from partOptions) and built by its script builder, with
+                   `fit` (a mail still wider than the reader, such as a phone layout held wide by a fixed-width logo, drawn
+                   smaller to fit), a text part with its links, a forwarded message's line, an encrypted part. A part
+                   decrypted from inside the message (opened) is shown apart. -->
               <mail-width></mail-width>
               <template data-sn-for="v in views" data-sn-key="v.part.id">
                 <div class="mail-part" data-tm-layout="stack" data-tm-gap="xs"
@@ -419,7 +421,7 @@
                           data-sn-text="pgpBadgeLabel(v.part.mark)"></span>
                   </template>
                   <template data-sn-if="v.part.kind === 'html'">
-                    <div class="mail-html mail-scroll"><mail-body data-sn-with="{ body: v.tree }"></mail-body></div>
+                    <div class="mail-html mail-scroll"><mail-body data-sn-with="{ body: v.tree, fit: true }"></mail-body></div>
                   </template>
                   <template data-sn-else data-sn-if="v.part.kind === 'text'">
                     <pre class="body-text"><template data-sn-for="seg in textSegments(v.part.text)"><template data-sn-if="seg.href"><a target="_blank" rel="noopener noreferrer" data-sn-attr="{href: seg.href}" data-sn-let="{ check: b.linkChecks[linkKey(seg.href, seg.text)] ?? null }" data-sn-on-click="check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-on-auxclick="$event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); $event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-text="seg.text"></a></template><template data-sn-else><template data-sn-text="seg.text"></template></template></template></pre>
