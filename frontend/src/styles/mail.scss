@@ -671,10 +671,11 @@ button.mail-attachment-chip {
   --tm-border-strong: color-mix(in oklab, CanvasText 30%, Canvas);
 }
 
-// The reader's HTML body, in mail.css's .mail-scroll: a mail wider than the reader (a 600px newsletter) scrolls
-// sideways in its box, the reader vertically. The padding is the mail root's own, inside the background sinter-mail
-// paints there (the mail's <body> background, a newsletter's grey): on the box around it, it was a frame in the
-// canvas's white.
+// The reader's HTML body, in mail.css's .mail-scroll: <mail-body>'s `fit` draws a mail wider than the reader (a 600px
+// newsletter, a phone layout held wide by a fixed-width logo) smaller to fit, inside this padding; the scroll box is
+// the fallback (a mail it cannot fit), sideways in its box, the reader vertically. The padding is the mail root's own,
+// inside the background sinter-mail paints there (the mail's <body> background, a newsletter's grey): on the box
+// around it, it was a frame in the canvas's white.
 .mail-html > .mail {
   padding: var(--tm-space-sm) var(--tm-space-md);
 }

@@ -64,14 +64,14 @@ declare module '*/mail-live.html' {
   type LinkInfo = import('../node_modules/@tiavision/sinter-mail/sinter/sinter.types').LinkInfo;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-mail/sinter/components/internal/mail-live.ts`: props, events, refs and state as `mail-live.html` declares them */
-  export class MailLiveComponent extends Base<{ body?: Body | null }, { 'mail-link': LinkInfo }, {  }, {}> {}
+  export class MailLiveComponent extends Base<{ body?: Body | null; fit?: boolean }, { 'mail-link': LinkInfo }, {  }, {}> {}
 }
 declare module '*/mail-view.html' {
   type Body = import('../node_modules/@tiavision/sinter-mail/sinter/sinter.types').Body;
   type LinkInfo = import('../node_modules/@tiavision/sinter-mail/sinter/sinter.types').LinkInfo;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-mail/sinter/components/internal/mail-view.ts`: props, events, refs and state as `mail-view.html` declares them */
-  export class MailViewComponent extends Base<{ body?: Body | null }, { 'mail-link': LinkInfo }, {  }, {}> {}
+  export class MailViewComponent extends Base<{ body?: Body | null; fit?: boolean }, { 'mail-link': LinkInfo }, {  }, {}> {}
 }
 declare module '*/alloy-board.html' {
   type BoardError = import('../node_modules/@tiavision/sinter-alloy/sinter/sinter.types').BoardError;
