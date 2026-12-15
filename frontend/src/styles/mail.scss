@@ -675,9 +675,11 @@ button.mail-attachment-chip {
 // newsletter, a phone layout held wide by a fixed-width logo) smaller to fit, inside this padding; the scroll box is
 // the fallback (a mail it cannot fit), sideways in its box, the reader vertically. The padding is the mail root's own,
 // inside the background sinter-mail paints there (the mail's <body> background, a newsletter's grey): on the box
-// around it, it was a frame in the canvas's white.
+// around it, it was a frame in the canvas's white. It shrinks with the fit's zoom (sinter-mail's --mail-zoom, unset
+// at the mail's own size; `fit` solves the two together): a fitted mail at half its size kept the full padding, a
+// frame in its page colour twice its own margins, a tenth of a phone's width.
 .mail-html > .mail {
-  padding: var(--tm-space-sm) var(--tm-space-md);
+  padding: calc(var(--tm-space-sm) * var(--mail-zoom, 1)) calc(var(--tm-space-md) * var(--mail-zoom, 1));
 }
 
 .detail-status {
