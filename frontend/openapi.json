@@ -2142,7 +2142,7 @@
     },
     "/email/proxy-image": {
       "get": {
-        "summary": "An image of a message: an inline part by Content-ID, or a remote image of a whitelisted origin.\nOnly PNG, JPEG, GIF, WebP and AVIF (sniffed from the bytes) are served; anything else, an\norigin not whitelisted, a non-public address, a redirect, more than 10 MiB or a failed fetch is a\n1×1 transparent GIF.",
+        "summary": "An image of a message: an inline part by Content-ID, or a remote image of a whitelisted origin.\nOnly PNG, JPEG, GIF, WebP, AVIF and SVG (sniffed from the bytes) are served, SVG in the attachments'\nsandbox (`Content-Security-Policy: sandbox …`); anything else, an origin not whitelisted, a non-public\naddress, a redirect, more than 10 MiB or a failed fetch is a 1×1 transparent GIF.",
         "operationId": "proxy_image",
         "parameters": [
           {
@@ -2192,7 +2192,7 @@
         ],
         "responses": {
           "200": {
-            "description": "the image (PNG, JPEG, GIF, WebP or AVIF), or a 1×1 transparent GIF",
+            "description": "the image (PNG, JPEG, GIF, WebP, AVIF, or SVG sandboxed), or a 1×1 transparent GIF",
             "content": {
               "image/*": {
                 "schema": {
