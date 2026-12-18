@@ -18,7 +18,7 @@ use crate::email_db;
 use crate::email_sync::eml_path;
 use crate::oidc::{AppState, CurrentUser};
 use crate::public_net::{PublicOnly, literal_host_is_public};
-use crate::raster_image::{AllowedImage, detect_allowed_image};
+use crate::raster_image::{AllowedImage, detect_allowed_image, is_svg};
 use crate::version;
 
 fn extract_part_bytes(eml_bytes: &[u8], part_index: usize) -> Option<Vec<u8>> {
@@ -76,15 +76,15 @@ pub struct ProxyImageQuery {
 }
 
 /// An image of a message: an inline part by Content-ID, or a remote image of a whitelisted origin.
-/// Only PNG, JPEG, GIF, WebP and AVIF (sniffed from the bytes) are served; anything else, an
-/// origin not whitelisted, a non-public address, a redirect, more than 10 MiB or a failed fetch is a
-/// 1×1 transparent GIF.
+/// Only PNG, JPEG, GIF, WebP, AVIF and SVG (sniffed from the bytes) are served, SVG in the attachments'
+/// sandbox (`Content-Security-Policy: sandbox …`); anything else, an origin not whitelisted, a non-public
+/// address, a redirect, more than 10 MiB or a failed fetch is a 1×1 transparent GIF.
 #[utoipa::path(
     get,
     path = "/email/proxy-image",
     params(ProxyImageQuery),
     responses(
-        (status = 200, description = "the image (PNG, JPEG, GIF, WebP or AVIF), or a 1×1 transparent GIF", body = crate::api::Binary, content_type = "image/*"),
+        (status = 200, description = "the image (PNG, JPEG, GIF, WebP, AVIF, or SVG sandboxed), or a 1×1 transparent GIF", body = crate::api::Binary, content_type = "image/*"),
         (status = 400, description = "`url` missing or not http(s) (plain text)", body = String, content_type = "text/plain")
     )
 )]
@@ -130,22 +130,10 @@ pub async fn proxy_image(
 
         // Sniff bytes before serving inline attachments. Declared MIME type is
         // untrusted and could otherwise make active content same-origin.
-        let Some(kind) = detect_allowed_image(&bytes) else {
+        let Some(kind) = ProxiedImage::of(&bytes) else {
             return transparent_pixel();
         };
-        return (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, kind.content_type().to_string()),
-                (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
-                (
-                    header::HeaderName::from_static("x-content-type-options"),
-                    "nosniff".to_string(),
-                ),
-            ],
-            bytes,
-        )
-            .into_response();
+        return image_response(kind, bytes);
     }
 
     // External URL proxy (original behaviour)
@@ -178,20 +166,56 @@ pub async fn proxy_image(
     let Some((kind, bytes)) = fetch_image(client, parsed).await else {
         return transparent_pixel();
     };
+    image_response(kind, bytes)
+}
 
-    (
+/// What the image proxy serves, by the bytes: a raster image, or an SVG document (signatures and logos
+/// often are one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxiedImage {
+    Raster(AllowedImage),
+    Svg,
+}
+
+impl ProxiedImage {
+    fn of(bytes: &[u8]) -> Option<Self> {
+        match detect_allowed_image(bytes) {
+            Some(kind) => Some(Self::Raster(kind)),
+            None => is_svg(bytes).then_some(Self::Svg),
+        }
+    }
+}
+
+/// An image the proxy serves. SVG gets the attachments' `SANDBOX_CSP`: in an `<img>` nothing in it runs
+/// or loads anyway, but opened as a document of the app's origin, under the app's policy, it could load
+/// the app's scripts (`script-src 'self'`) and post forms to the API (`form-action 'self'`, with the
+/// session cookie and `Sec-Fetch-Site: same-origin`). In the sandbox it has an opaque origin, no script
+/// and no form.
+fn image_response(kind: ProxiedImage, bytes: Vec<u8>) -> Response {
+    let content_type = match kind {
+        ProxiedImage::Raster(kind) => kind.content_type(),
+        ProxiedImage::Svg => "image/svg+xml",
+    };
+    let mut response = (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, kind.content_type().to_string()),
-            (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
             (
                 header::HeaderName::from_static("x-content-type-options"),
-                "nosniff".to_string(),
+                "nosniff",
             ),
         ],
         bytes,
     )
-        .into_response()
+        .into_response();
+    if kind == ProxiedImage::Svg {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            header::HeaderValue::from_static(SANDBOX_CSP),
+        );
+    }
+    response
 }
 
 /// The most a remote image may be (10 MiB): a larger one is the transparent pixel.
@@ -223,13 +247,13 @@ fn image_client_builder() -> reqwest::ClientBuilder {
 }
 
 /// A remote image: a success, at most `MAX_REMOTE_IMAGE` bytes, that sniffs as an allowed image.
-async fn fetch_image(client: &reqwest::Client, url: url::Url) -> Option<(AllowedImage, Vec<u8>)> {
+async fn fetch_image(client: &reqwest::Client, url: url::Url) -> Option<(ProxiedImage, Vec<u8>)> {
     let resp = client.get(url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
     let bytes = read_capped(resp, MAX_REMOTE_IMAGE).await?;
-    Some((detect_allowed_image(&bytes)?, bytes))
+    Some((ProxiedImage::of(&bytes)?, bytes))
 }
 
 /// The body, unless it is (or says it is) more than `cap` bytes: reading stops there.
@@ -883,10 +907,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_REMOTE_IMAGE, Served, attachment_disposition, extract_part_bytes, fetch_image,
-        image_client_builder, read_capped, serve_as,
+        MAX_REMOTE_IMAGE, ProxiedImage, SANDBOX_CSP, Served, attachment_disposition,
+        extract_part_bytes, fetch_image, image_client_builder, image_response, read_capped,
+        serve_as,
     };
     use crate::raster_image::tests::PNG;
+    use axum::http::header;
     use axum::{Router, response::Redirect, routing::get};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1147,6 +1173,60 @@ mod tests {
         let url = url::Url::parse(&format!("http://localhost:{}/a.png", addr.port())).unwrap();
         assert!(fetch_image(client, url).await.is_none());
         assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// A remote SVG (a signature, a logo) is served, whatever type the server declared, and only in the
+    /// sandbox; a raster image keeps the app's policy; HTML is the pixel.
+    #[tokio::test]
+    async fn remote_svg_is_served_sandboxed() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        const SVG: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+            <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 2 1\"><path d=\"M0 0h2v1z\"/></svg>";
+        let addr = serve(
+            Router::new()
+                .route(
+                    "/sig.svg",
+                    get(|| async { ([("content-type", "image/svg+xml")], SVG) }),
+                )
+                .route(
+                    "/declared-png",
+                    get(|| async { ([("content-type", "image/png")], SVG) }),
+                )
+                .route("/a.png", get(|| async { PNG }))
+                .route(
+                    "/page",
+                    get(|| async { ([("content-type", "image/svg+xml")], "<html><svg></svg>") }),
+                ),
+        )
+        .await;
+        let client = image_client_builder().build().unwrap();
+        let url = |path: &str| url::Url::parse(&format!("http://{addr}{path}")).unwrap();
+
+        for path in ["/sig.svg", "/declared-png"] {
+            let (kind, bytes) = fetch_image(&client, url(path)).await.unwrap();
+            assert_eq!(kind, ProxiedImage::Svg, "{path}");
+            let response = image_response(kind, bytes);
+            let h = response.headers();
+            assert_eq!(h[header::CONTENT_TYPE], "image/svg+xml");
+            assert_eq!(h[header::CONTENT_SECURITY_POLICY], SANDBOX_CSP);
+            assert_eq!(h["x-content-type-options"], "nosniff");
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            assert_eq!(&body[..], SVG.as_bytes());
+        }
+
+        let (kind, bytes) = fetch_image(&client, url("/a.png")).await.unwrap();
+        let response = image_response(kind, bytes);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        // the app's own policy, added by `security_headers`
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY)
+        );
+
+        assert!(fetch_image(&client, url("/page")).await.is_none());
     }
 
     /// Larger than the cap, by Content-Length or streamed without one: nothing; at the cap, the image.
