@@ -13,11 +13,16 @@
 // form): that one takes the entry over (a URL dialog's parameter is cleared, in place).
 // A form with unsaved edits refuses Back with its `sn-navigate` handler (sinter asks it before the traversal), as it
 // refuses leaving the page.
+// Layers that are no dialog are handled as the first kind: an element that has `data-layer-open` while it is open (the
+// mail page's folder drawer on a phone, its selection mode) gets an entry when it opens; Back to the entry before sends
+// it a `layer-close` event (not bubbling), whose handler closes it; closing it otherwise goes Back. The system's Back
+// (a phone's, the Android app's) cannot be counted on to be cancellable by an `sn-navigate` handler, so a layer that
+// Back should close needs an entry of its own.
 // Needs the Navigation API (its entry keys); without it the dialogs are left alone, and a URL dialog closed by the user
 // clears its parameter in place.
 
 /** The Navigation API's part used here. */
-interface Entry { key: string; index: number; url: string | null }
+interface Entry { key: string; id: string; index: number; url: string | null }
 interface Nav extends EventTarget {
   currentEntry: Entry | null;
   entries(): Entry[];
@@ -32,15 +37,18 @@ interface Tracked {
   back: boolean;
   /** a URL dialog: clears its parameter (a replace) */
   dismiss?: () => void;
+  /** a layer: its entry's id when it opened; replaced since (a navigation in place, such as a folder picked in the
+   *  mail drawer, which closes it), closing it does not go Back */
+  id?: string;
 }
 
 /** What a closed dialog leaves to do once the task ends: go Back, unless a dialog opened meanwhile takes the entry. */
 interface Pending extends Tracked { timer: ReturnType<typeof setTimeout> }
 
-const urlDialogs = new Map<HTMLDialogElement, () => void>();
-const tracked = new Map<HTMLDialogElement, Tracked>();
+const urlDialogs = new Map<Element, () => void>();
+const tracked = new Map<Element, Tracked>();
 /** URL dialogs <dialog-shown> closed because their parameter went: their close does nothing more */
-const byHistory = new WeakSet<HTMLDialogElement>();
+const byHistory = new WeakSet<Element>();
 let pending: Pending | null = null;
 
 const nav = (): Nav | undefined => (globalThis as { navigation?: Nav }).navigation;
@@ -69,7 +77,7 @@ function openedFrom(n: Nav, cur: Entry): boolean {
   return [...a.searchParams.keys()].some((k) => !b.searchParams.has(k));
 }
 
-function opened(d: HTMLDialogElement): void {
+function opened(d: Element): void {
   const n = nav(), dismiss = urlDialogs.get(d);
   const cur = n?.currentEntry;
   if (!n || !cur || tracked.has(d)) return;
@@ -86,11 +94,12 @@ function opened(d: HTMLDialogElement): void {
   else if (dismiss) tracked.set(d, { key: cur.key, back: openedFrom(n, cur), dismiss });
   else {
     history.pushState(history.state, '', location.href);
-    tracked.set(d, { key: n.currentEntry!.key, back: true });
+    const e = n.currentEntry!;
+    tracked.set(d, { key: e.key, back: true, id: d instanceof HTMLDialogElement ? undefined : e.id });
   }
 }
 
-function closed(d: HTMLDialogElement): void {
+function closed(d: Element): void {
   const t = tracked.get(d), n = nav();
   tracked.delete(d);
   if (byHistory.delete(d)) return;
@@ -105,7 +114,7 @@ function closed(d: HTMLDialogElement): void {
   pending = { ...t, timer: setTimeout(() => {
     const p = pending;
     pending = null;
-    if (!p || n.currentEntry?.key !== p.key) return;
+    if (!p || n.currentEntry?.key !== p.key || (p.id && n.currentEntry.id !== p.id)) return;
     if (p.back && n.canGoBack) n.back();
     else p.dismiss?.();
   }) };
@@ -123,22 +132,31 @@ function moved(): void {
     if (at === undefined || at > cur.index) {
       // untracked first: its close is not the user's
       tracked.delete(d);
-      d.close();
+      if (d instanceof HTMLDialogElement) d.close();
+      else d.dispatchEvent(new CustomEvent('layer-close'));
     }
   }
 }
 
-/** Watches the document's modal dialogs (their `open` attribute: every browser, whatever opened them). */
+/** Watches the document's modal dialogs (their `open` attribute: every browser, whatever opened them) and layers
+ *  (`data-layer-open`). */
 export function installDialogHistory(): void {
   const n = nav();
   new MutationObserver((records) => {
     // in order: a dialog closed and another opened in one task (an edit button) is a close, then an open
     for (const r of records) {
       const d = r.target, was = r.oldValue !== null;
+      if (!(d instanceof Element)) continue;
+      if (r.attributeName === 'data-layer-open') {
+        const open = d.hasAttribute('data-layer-open');
+        if (!was && open) opened(d);
+        else if (was && !open && tracked.has(d)) closed(d);
+        continue;
+      }
       if (!(d instanceof HTMLDialogElement)) continue;
       if (!was && d.open && d.matches(':modal')) opened(d);
       else if (was && !d.open && (tracked.has(d) || urlDialogs.has(d))) closed(d);
     }
-  }).observe(document.documentElement, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['open'] });
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'data-layer-open'] });
   n?.addEventListener('currententrychange', moved);
 }

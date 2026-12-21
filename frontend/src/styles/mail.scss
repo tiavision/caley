@@ -412,6 +412,11 @@ $phone: 639px;
   display: none;
 }
 
+// the overlay's own header while it shows no message (loading, or it could not be loaded): its back button
+.overlay-header {
+  display: none;
+}
+
 .detail-header {
   flex-shrink: 0;
   border-block-end: 1px solid var(--tm-border);
@@ -851,6 +856,10 @@ button.mail-attachment-chip {
 
   .overlay-only {
     display: inline-flex;
+  }
+
+  .overlay-header {
+    display: flex;
   }
 
   .message-detail {

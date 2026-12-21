@@ -98,6 +98,8 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       openPart: (_ref: unknown, step: string) => { openedParts.push(step); },
       verify: () => {},
       wipe: () => {},
+      // a message opened from the list: Back to it (src/lib/history-back.ts; the tests have no history to go back in)
+      closeMessage: () => '?account_id=work&mailbox=INBOX',
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
       send: async (draft: { encrypt: boolean }) => { sent.push(draft); return null; },

@@ -484,6 +484,10 @@
       <template data-sn-if="open && $meta.message.loading">
         <p class="detail-status" data-tm-muted aria-busy="true" data-sn-text="m.mail_loading()"></p>
       </template>
+      <!-- moved or deleted since (or a link naming one that is not there): said so, not "Select a message" -->
+      <template data-sn-else data-sn-if="open && $meta.message.error">
+        <p class="detail-status" data-tm-muted role="alert" data-sn-text="m.mail_messageGone()"></p>
+      </template>
       <template data-sn-else>
         <slot name="idle">
           <div class="reader-empty" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="center" data-tm-justify="center" data-tm-grow>
