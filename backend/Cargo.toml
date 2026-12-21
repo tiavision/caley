@@ -7,7 +7,7 @@ edition = "2024"
 aes-gcm = "0.11"
 anyhow = "1.0.102"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
-openidconnect = { version = "4", default-features = false }
+openidconnect = { git = "https://github.com/ramosbugs/openidconnect-rs", rev = "9edc936b331641cf3e4841bd192c9268ad70e004", default-features = false }
 base64 = "0.23"
 chrono = "0.4.44"
 chrono-tz = "0.10.4"
