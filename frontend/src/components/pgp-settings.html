@@ -44,10 +44,10 @@
           <div data-tm-layout="row" data-tm-gap="sm">
             <h3 data-sn-text="m.pgp_vaultHeading()"></h3>
             <template data-sn-if="vault.unlocked">
-              <span data-tm-badge data-tm-tone="success" data-tm-icon="lock-open" data-sn-text="m.pgp_vaultUnlocked()"></span>
+              <span data-tm-badge data-tm-tone="success"><span data-tm-icon="lock-open" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultUnlocked()"></span></span>
             </template>
             <template data-sn-else>
-              <span data-tm-badge data-tm-tone="neutral" data-tm-icon="lock" data-sn-text="m.pgp_vaultLocked()"></span>
+              <span data-tm-badge data-tm-tone="neutral"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultLocked()"></span></span>
             </template>
           </div>
           <template data-sn-if="unlockError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="unlockError"></div></template>
