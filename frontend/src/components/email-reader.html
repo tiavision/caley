@@ -413,7 +413,7 @@
                 <div class="mail-part" data-tm-layout="stack" data-tm-gap="xs"
                      data-sn-class="{ 'mail-part-opened': v.part.opened }" data-sn-style="{ '--depth': v.part.depth }">
                   <template data-sn-if="v.part.opened">
-                    <span data-tm-caption data-tm-icon="lock-open" data-sn-text="m.pgp_openedPart()"></span>
+                    <span data-tm-caption><span data-tm-icon="lock-open" aria-hidden="true"></span> <span data-sn-text="m.pgp_openedPart()"></span></span>
                   </template>
                   <template data-sn-if="v.part.mark">
                     <span data-tm-badge data-tm-self="start"
@@ -427,7 +427,7 @@
                     <pre class="body-text"><template data-sn-for="seg in textSegments(v.part.text)"><template data-sn-if="seg.href"><a target="_blank" rel="noopener noreferrer" data-sn-attr="{href: seg.href}" data-sn-let="{ check: b.linkChecks[linkKey(seg.href, seg.text)] ?? null }" data-sn-on-click="check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-on-auxclick="$event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; $event.preventDefault(); $event.button === 1 &amp;&amp; check &amp;&amp; linkPrompts(check) &amp;&amp; emit('mail-link', check)" data-sn-text="seg.text"></a></template><template data-sn-else><template data-sn-text="seg.text"></template></template></template></pre>
                   </template>
                   <template data-sn-else data-sn-if="v.part.kind === 'forwarded'">
-                    <p class="mail-forwarded" data-tm-muted data-tm-icon="forward" data-sn-text="m.mail_forwardedMessage({from: v.part.text})"></p>
+                    <p class="mail-forwarded" data-tm-muted><span data-tm-icon="forward" aria-hidden="true"></span> <span data-sn-text="m.mail_forwardedMessage({from: v.part.text})"></span></p>
                   </template>
                   <template data-sn-else data-sn-if="v.part.reason === 'not-root' || v.part.reason === 'incomplete'">
                     <!-- Encrypted inside the message (a forward, a footer around it): opened only when the reader asks; one

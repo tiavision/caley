@@ -150,7 +150,8 @@
             <template data-sn-if="compose.files.length > 0">
               <ul class="compose-attachments" role="list" data-tm-layout="row" data-tm-gap="xs" data-tm-pad="sm">
                 <template data-sn-for="(file, i) in compose.files">
-                  <li class="mail-attachment-chip" data-tm-icon="paperclip">
+                  <li class="mail-attachment-chip">
+                    <span data-tm-icon="paperclip" aria-hidden="true"></span>
                     <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{title: file.name}" data-sn-text="file.name"></span>
                     <span data-tm-muted data-sn-text="humanSize(file.size)"></span>
                     <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="x"

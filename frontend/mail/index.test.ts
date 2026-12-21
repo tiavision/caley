@@ -690,6 +690,10 @@ test('files dropped on the compose dialog are attached', async () => {
   await settle();
   expect(drop.defaultPrevented).toBe(true);
   expect([...root.querySelectorAll('#email-compose .compose-attachments li')].map((li) => li.textContent!.trim())).toEqual([expect.stringContaining('notes.txt')]);
+  // the chip is no icon itself (temper would draw the whole <li> as a paperclip): the icon is a child of its own
+  const chip = root.querySelector('#email-compose .mail-attachment-chip')!;
+  expect(chip.hasAttribute('data-tm-icon')).toBe(false);
+  expect(chip.querySelector('[data-tm-icon="paperclip"]')!.getAttribute('aria-hidden')).toBe('true');
 });
 
 test('the forward preview loads no remote image of a decrypted message (the consent given in the reader is not carried over); those of a plain message go through the proxy', async () => {
