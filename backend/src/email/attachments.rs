@@ -340,9 +340,39 @@ fn serve_as(declared: Option<&str>, bytes: &[u8]) -> Served {
     }
 }
 
+/// The `Content-Disposition` of a file the app serves (RFC 6266). A header value holds ASCII only, so
+/// `filename` is an ASCII stand-in (anything else `_`) and a name with other characters (`Bonität.pdf`) is
+/// given whole as `filename*` (RFC 8187, UTF-8 percent-encoded), which browsers prefer. Control characters,
+/// quotes and backslashes never reach the header: the name is a sender's (or the user's) text.
 fn attachment_disposition(inline: bool, filename: &str) -> String {
     let kind = if inline { "inline" } else { "attachment" };
-    format!("{kind}; filename=\"{filename}\"")
+    let clean: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_control() || c == '"' || c == '\\' {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let ascii: String = clean
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '_' })
+        .collect();
+    if ascii == clean {
+        return format!("{kind}; filename=\"{ascii}\"");
+    }
+    let mut encoded = String::with_capacity(clean.len() * 3);
+    for b in clean.bytes() {
+        // RFC 8187's attr-char, the rest percent-encoded
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -409,19 +439,6 @@ pub async fn download_attachment(
         }
     };
 
-    // Strip control chars / quotes so the (user-supplied) filename can't break out
-    // of the header value or inject additional headers.
-    let safe_name: String = q
-        .filename
-        .chars()
-        .map(|c| {
-            if c.is_control() || c == '"' || c == '\\' {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
     let (content_type, csp) = match serve_as(att.content_type.as_deref(), &bytes) {
         Served::Sandboxed(t) => (Some(t), Some(SANDBOX_CSP)),
         Served::Media(t) => (Some(t), Some(MEDIA_CSP)),
@@ -445,7 +462,7 @@ pub async fn download_attachment(
         ],
         [(
             header::CONTENT_DISPOSITION,
-            attachment_disposition(content_type.is_some(), &safe_name),
+            attachment_disposition(content_type.is_some(), &q.filename),
         )],
         bytes,
     )
@@ -533,11 +550,10 @@ pub async fn export_account(
     });
 
     let stream = tokio_util::io::ReaderStream::new(reader);
-    let disposition =
-        header::HeaderValue::from_bytes(format!("attachment; filename=\"{filename}\"").as_bytes())
-            .unwrap_or_else(|_| {
-                header::HeaderValue::from_static("attachment; filename=\"mail.tar.gz\"")
-            });
+    let disposition = header::HeaderValue::from_str(&attachment_disposition(false, &filename))
+        .unwrap_or_else(|_| {
+            header::HeaderValue::from_static("attachment; filename=\"mail.tar.gz\"")
+        });
     (
         StatusCode::OK,
         [
@@ -1471,6 +1487,35 @@ mod tests {
             attachment_disposition(false, "file.html"),
             "attachment; filename=\"file.html\""
         );
+        // a header value is ASCII: the name whole in `filename*` (RFC 8187), an ASCII stand-in beside it
+        assert_eq!(
+            attachment_disposition(true, "BonitätsCheck_gültig_bis_19.02.2027.pdf"),
+            "inline; filename=\"Bonit_tsCheck_g_ltig_bis_19.02.2027.pdf\"; \
+             filename*=UTF-8''Bonit%C3%A4tsCheck_g%C3%BCltig_bis_19.02.2027.pdf"
+        );
+        assert_eq!(
+            attachment_disposition(false, "a b;c'd.txt"),
+            "attachment; filename=\"a b;c'd.txt\""
+        );
+        assert_eq!(
+            attachment_disposition(false, "ü b'c\"d\r\n.txt"),
+            "attachment; filename=\"_ b'c_d__.txt\"; filename*=UTF-8''%C3%BC%20b%27c_d__.txt"
+        );
+        for name in [
+            "Bonität.pdf",
+            "日本語.pdf",
+            "a\r\nSet-Cookie: x",
+            "\u{202e}gpj.exe",
+            "x\u{7f}ü",
+        ] {
+            for inline in [true, false] {
+                assert!(
+                    axum::http::HeaderValue::from_str(&attachment_disposition(inline, name))
+                        .is_ok(),
+                    "{name}"
+                );
+            }
+        }
     }
 
     /// The handler: what a mail declares is not what is served.
@@ -1509,7 +1554,7 @@ mod tests {
         .unwrap();
         let png = base64::engine::general_purpose::STANDARD.encode(PNG);
         // part 1 the body, the attachments from 2 on
-        let parts: [(&str, &str, &str, &str); 7] = [
+        let parts: [(&str, &str, &str, &str); 8] = [
             (
                 "trick.mp3",
                 "audio/mpeg,text/html",
@@ -1532,6 +1577,12 @@ mod tests {
             ),
             ("app.js", "application/javascript", "7bit", "alert(1)"),
             ("song.mp3", "audio/mpeg", "base64", "SUQz"),
+            (
+                "BonitätsCheck_gültig_bis_19.02.2027.pdf",
+                "application/pdf",
+                "7bit",
+                "%PDF-1.4\r\n%%EOF",
+            ),
         ];
         let mut raw = String::from(
             "From: a@example.com\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
@@ -1609,6 +1660,13 @@ mod tests {
                 Some(super::MEDIA_CSP),
                 Some(&b"ID3"[..]),
             ),
+            (
+                "BonitätsCheck_gültig_bis_19.02.2027.pdf",
+                "application/pdf",
+                "inline",
+                None,
+                None,
+            ),
         ] {
             let response = super::download_attachment(
                 State(state.clone()),
@@ -1626,7 +1684,14 @@ mod tests {
             assert_eq!(h[header::CONTENT_TYPE], content_type, "{name}");
             assert_eq!(
                 h[header::CONTENT_DISPOSITION],
-                format!("{disposition}; filename=\"{name}\""),
+                super::attachment_disposition(disposition == "inline", name),
+                "{name}"
+            );
+            assert!(
+                h[header::CONTENT_DISPOSITION]
+                    .to_str()
+                    .unwrap()
+                    .starts_with(&format!("{disposition}; filename=\"")),
                 "{name}"
             );
             assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{name}");
@@ -1772,11 +1837,9 @@ mod tests {
         assert_eq!(export_file_stem(""), "mail");
         assert_eq!(export_file_stem(".."), "mail");
         for name in ["a\r\nb", "\0", "ü\u{7f}"] {
-            let value = format!("attachment; filename=\"{}.tar.gz\"", export_file_stem(name));
-            assert!(
-                axum::http::HeaderValue::from_bytes(value.as_bytes()).is_ok(),
-                "{name}"
-            );
+            let value =
+                super::attachment_disposition(false, &format!("{}.tar.gz", export_file_stem(name)));
+            assert!(axum::http::HeaderValue::from_str(&value).is_ok(), "{name}");
         }
     }
 
