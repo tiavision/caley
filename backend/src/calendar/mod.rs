@@ -925,7 +925,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(toggle_calendar))
         .routes(routes!(set_calendar_read_only))
         .routes(routes!(list_events))
-        .routes(routes!(list_calendar, events::create_calendar_handler))
+        .routes(routes!(
+            list_calendar,
+            events::create_calendar_handler,
+            events::update_calendar_handler,
+            events::delete_calendar_handler
+        ))
         .routes(import)
         .routes(preview)
         .routes(routes!(events::save_event, events::delete_event))

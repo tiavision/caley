@@ -499,3 +499,83 @@ async fn task_writes_are_refused() {
         .await,
     );
 }
+
+/// Renaming and deleting a collection (`PATCH`/`DELETE /calendar`): refused for a read-only one and for an href the
+/// account does not have; an open one is renamed in place and deleted with its events and tasks.
+#[tokio::test]
+async fn read_only_collections_are_neither_renamed_nor_deleted() {
+    let (state, account) = state().await;
+    set_read_only(&state, &account, MINE, true).await;
+    for href in [MINE, SERVER] {
+        refused(
+            send(
+                &state,
+                "PATCH",
+                "/api/calendar",
+                form(&[("account_id", &account), ("href", href), ("name", "New")]),
+            )
+            .await,
+        );
+        refused(
+            send(
+                &state,
+                "DELETE",
+                &format!("/api/calendar?account_id={account}&href={href}"),
+                Payload::None,
+            )
+            .await,
+        );
+    }
+    let (status, _) = send(
+        &state,
+        "DELETE",
+        &format!("/api/calendar?account_id={account}&href=/"),
+        Payload::None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    done(
+        send(
+            &state,
+            "PATCH",
+            "/api/calendar",
+            form(&[
+                ("account_id", &account),
+                ("href", OPEN),
+                ("name", " Errands "),
+                ("color", "#ff0000"),
+            ]),
+        )
+        .await,
+    );
+    let cals = db::get_cached_calendars(&state.db, USER).await.unwrap();
+    let open = cals.iter().find(|c| c.href == OPEN).unwrap();
+    assert_eq!(open.name, "Errands");
+    assert_eq!(open.color.as_deref(), Some("#ff0000"));
+
+    done(
+        send(
+            &state,
+            "DELETE",
+            &format!("/api/calendar?account_id={account}&href={OPEN}"),
+            Payload::None,
+        )
+        .await,
+    );
+    assert_eq!(
+        calendars(&state).await,
+        [(MINE.into(), true, false), (SERVER.into(), true, true)]
+    );
+    let (_, body) = send(&state, "GET", "/api/tasks", Payload::None).await;
+    assert!(!body.contains("t-open"), "{body}");
+    let (_, body) = send(
+        &state,
+        "GET",
+        "/api/events?start=2026-01-01&end=2026-01-31",
+        Payload::None,
+    )
+    .await;
+    assert!(!body.contains("ev-open"), "{body}");
+    assert!(body.contains("ev-mine"), "{body}");
+}

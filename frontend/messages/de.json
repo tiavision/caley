@@ -767,5 +767,16 @@
   "settings_readOnlyServer": "Auf dem Server schreibgeschützt",
   "event_readOnly": "Dieser Kalender ist schreibgeschützt.",
   "tasks_readOnly": "Diese Liste ist schreibgeschützt.",
-  "tasks_task": "Aufgabe"
+  "tasks_task": "Aufgabe",
+  "tasks_editList": "Liste bearbeiten",
+  "tasks_editListItem": "Liste umbenennen…",
+  "tasks_deleteListItem": "Liste löschen…",
+  "tasks_deleteList": "Liste löschen",
+  "tasks_deleteListButton": "Liste und Aufgaben löschen",
+  "tasks_deleteListConfirm": "„{name}“ löschen? Ihre Aufgaben, auch die erledigten, werden auf deinem Kalenderserver gelöscht. Das lässt sich nicht rückgängig machen.",
+  "tasks_deleteListEvents": "Diese Liste ist auch ein Kalender: Seine Termine werden mitgelöscht.",
+  "tasks_deleteListError": "Die Liste konnte nicht gelöscht werden.",
+  "tasks_editListError": "Die Liste konnte nicht umbenannt werden.",
+  "tasks_listMenu": "Listenaktionen",
+  "tasks_smartLists": "Intelligente Listen"
 }

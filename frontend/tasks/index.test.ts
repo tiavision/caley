@@ -95,7 +95,8 @@ test('Today groups its tasks by date, with the list, the due chip and the priori
   expect(titles(root)).toEqual(['!! Medium priority Renew the badge', '!!! High priority Send the report']);
   const row = root.querySelectorAll('.task-row')[1]!;
   expect(row.querySelector('.task-due')!.getAttribute('data-state')).toBe('today');
-  expect(row.querySelector('.task-due')!.textContent).toMatch(/^Today 5:00/);
+  // the group says the day: a task of today shows only its time
+  expect(row.querySelector('.task-due')!.textContent).toBe('5:00 PM');
   expect(row.querySelector('.task-list')!.textContent!.trim()).toBe('Work');
   expect(root.querySelector('.task-row .task-due')!.getAttribute('data-state')).toBe('late');
 });
@@ -235,4 +236,88 @@ test('New task in a read-only list drafts into the first writable list; the form
   expect([...select.options].map((o) => o.textContent)).toEqual(['Work', 'Home']);
   expect(select.value).toBe('acc|/cal/work/');
   expect(dialog.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(false);
+});
+
+test('the list menu renames the list shown', async () => {
+  const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', {
+    'PATCH /api/calendar': { ok: true },
+  });
+  const menu = root.querySelector('#tasks-list-menu')!;
+  const items = [...menu.querySelectorAll('button')].map((b) => b.textContent);
+  expect(items).toEqual(['Rename list…', 'Delete list…', 'New list']);
+  menu.querySelector<HTMLButtonElement>('button')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-list-dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('h2')!.textContent).toBe('Edit list');
+  const name = dialog.querySelector<HTMLInputElement>('input[type=text]')!;
+  expect(name.value).toBe('Work');
+  type(name, ' Office ');
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+  await settle();
+  const patch = requests.calls.find((c) => c.method === 'PATCH' && c.url.startsWith('/api/calendar'))!;
+  expect(new URLSearchParams(patch.body as string).toString()).toBe('account_id=acc&href=%2Fcal%2Fwork%2F&name=Office&color=%233b82f6');
+  expect(dialog.open).toBe(false);
+});
+
+test('deleting a list asks first, says what goes with it, then shows Today', async () => {
+  const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', {
+    'DELETE /api/calendar': { ok: true },
+  });
+  root.querySelectorAll<HTMLButtonElement>('#tasks-list-menu button')[1]!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#task-list-dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain('Delete “Work”?');
+  expect(requests.calls.some((c) => c.method === 'DELETE')).toBe(false);
+  const del = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Delete list and its tasks')!;
+  del.click();
+  await settle();
+  const call = requests.calls.find((c) => c.method === 'DELETE')!;
+  expect(call.url).toBe('/api/calendar?account_id=acc&href=%2Fcal%2Fwork%2F');
+  expect(dialog.open).toBe(false);
+  expect(root.querySelector('h1')!.textContent).toBe('Today');
+});
+
+test('a calendar with events warns that its events go too; smart and read-only lists offer only New list', async () => {
+  const mixed = [cal('/cal/work/', 'Work', { has_events: true }), cal('/cal/shared/', 'Shared', { read_only: true })];
+  const { root, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', { 'GET /api/calendars': mixed });
+  root.querySelectorAll<HTMLButtonElement>('#tasks-list-menu button')[1]!.click();
+  await settle();
+  expect(root.querySelector('#task-list-dialog [role=note]')!.textContent).toBe('This list is also a calendar: its events are deleted with it.');
+  for (const url of ['/tasks/?list=today', '/tasks/?list=acc%7C%2Fcal%2Fshared%2F']) {
+    const r = await show(url, { 'GET /api/calendars': mixed });
+    expect([...r.root.querySelectorAll('#tasks-list-menu button')].map((b) => b.textContent)).toEqual(['New list']);
+  }
+});
+
+test('phones pick the list from the heading, with the open counts; the page opens on the list shown last', async () => {
+  const { root } = await show();
+  const picker = root.querySelector<HTMLSelectElement>('select.tasks-picker')!;
+  expect([...picker.options].map((o) => o.textContent)).toEqual(['Today (2)', 'Scheduled (4)', 'Important (1)', 'From mail (1)', 'Completed', 'Work (5)', 'Home (1)']);
+  expect(picker.value).toBe('today');
+
+  const storage = memoryStorage();
+  storage.setItem('sn:tasks', JSON.stringify({ views: {}, showDone: false, last: 'acc|/cal/home/', into: 'acc|/cal/home/' }));
+  const r = await render(page, { ...app,
+    messages, requests: mockRequests({ 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [groceries] }),
+    actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
+    helpers, now: NOW, locale: 'en', url: '/tasks/', storage, streams: { '/api/events/stream': mockStream() },
+  });
+  await r.settle();
+  expect(r.root.querySelector('h1')!.textContent).toBe('Home');
+  expect(r.root.querySelector<HTMLSelectElement>('select.tasks-picker')!.value).toBe('acc|/cal/home/');
+});
+
+test('from a smart list, new tasks go to the task list shown last', async () => {
+  const storage = memoryStorage();
+  storage.setItem('sn:tasks', JSON.stringify({ views: {}, showDone: false, last: 'today', into: 'acc|/cal/home/' }));
+  const requests = mockRequests({ 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [badge, report] });
+  const r = await render(page, { ...app,
+    messages, requests,
+    actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
+    helpers, now: NOW, locale: 'en', url: '/tasks/', storage, streams: { '/api/events/stream': mockStream() },
+  });
+  await r.settle();
+  expect(r.root.querySelector<HTMLInputElement>('.tasks-quick input')!.placeholder).toBe('Add a task to Home…');
 });

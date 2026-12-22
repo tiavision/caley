@@ -52,7 +52,15 @@
   font-size: var(--tm-text-xl);
 }
 
-.tasks-picker { inline-size: 100%; }
+.tasks-heading { min-inline-size: 0; }
+
+// phones: the list picker stands where the heading is, and reads as one
+.tasks-picker {
+  min-inline-size: 0;
+  inline-size: 100%;
+  font-size: var(--tm-text-lg);
+  font-weight: 600;
+}
 
 .tasks-group-heading { padding: var(--tm-space-md) var(--tm-space-xs) var(--tm-space-xs); }
 .tasks-empty { padding: var(--tm-space-md) var(--tm-space-xs); }

@@ -767,5 +767,16 @@
   "settings_readOnlyServer": "Read-only on the server",
   "event_readOnly": "This calendar is read-only.",
   "tasks_readOnly": "This list is read-only.",
-  "tasks_task": "Task"
+  "tasks_task": "Task",
+  "tasks_editList": "Edit list",
+  "tasks_editListItem": "Rename list…",
+  "tasks_deleteListItem": "Delete list…",
+  "tasks_deleteList": "Delete list",
+  "tasks_deleteListButton": "Delete list and its tasks",
+  "tasks_deleteListConfirm": "Delete “{name}”? Its tasks, the completed ones too, are deleted on your calendar server. This cannot be undone.",
+  "tasks_deleteListEvents": "This list is also a calendar: its events are deleted with it.",
+  "tasks_deleteListError": "The list could not be deleted.",
+  "tasks_editListError": "The list could not be renamed.",
+  "tasks_listMenu": "List actions",
+  "tasks_smartLists": "Smart lists"
 }

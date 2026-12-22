@@ -497,6 +497,20 @@ fn cases() -> Vec<Case> {
             form(&[("account_id", A_CAL), ("name", "Mallory")]),
         ),
         case(
+            "PATCH",
+            "/api/calendar",
+            form(&[
+                ("account_id", A_CAL),
+                ("href", "/cal/"),
+                ("name", "Mallory"),
+            ]),
+        ),
+        case(
+            "DELETE",
+            format!("/api/calendar?account_id={A_CAL}&href=%2Fcal%2F"),
+            Payload::None,
+        ),
+        case(
             "POST",
             "/api/calendar/toggle",
             form(&[

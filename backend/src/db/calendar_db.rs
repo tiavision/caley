@@ -191,6 +191,42 @@ pub async fn is_calendar_read_only(
     Ok(row.is_some_and(|(r,)| r))
 }
 
+/// Whether the account has the collection `href` cached.
+pub async fn has_cached_calendar(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    href: &str,
+) -> anyhow::Result<bool> {
+    let (found,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM cached_calendars WHERE account_id = ? AND href = ?)",
+    )
+    .bind(account.as_str())
+    .bind(href)
+    .fetch_one(pool)
+    .await?;
+    Ok(found)
+}
+
+/// The cached collection's new name and colour (after the server took them; `None`: the colour kept).
+pub async fn rename_cached_calendar(
+    pool: &SqlitePool,
+    account: CalDavAccountId<'_>,
+    href: &str,
+    name: &str,
+    color: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE cached_calendars SET name = ?, color = COALESCE(?, color) WHERE account_id = ? AND href = ?",
+    )
+    .bind(name)
+    .bind(color)
+    .bind(account.as_str())
+    .bind(href)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Stores what discovery found of the collection's privileges; true when that changed.
 pub async fn set_server_read_only(
     pool: &SqlitePool,
