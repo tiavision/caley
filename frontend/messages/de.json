@@ -292,6 +292,7 @@
   "mail_pageRange": "{start}–{end}",
   "mail_unknownSender": "(unbekannt)",
   "mail_selectMessage": "Nachricht auswählen.",
+  "mail_messageGone": "Diese Nachricht konnte nicht geladen werden. Vielleicht wurde sie verschoben oder gelöscht.",
   "mail_loadingBody": "Inhalt wird geladen…",
   "pgp_verifyPrompt": "Diese Nachricht ist signiert. Für die Prüfung der Signatur wird die ganze Nachricht geladen ({size}).",
   "pgp_verifyButton": "Signatur prüfen",

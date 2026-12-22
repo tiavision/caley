@@ -130,7 +130,7 @@
            eventThreads: true,
          }"
          
-         data-sn-on-mail-removed="$url.uid = null; sel = unmarked(sel)"
+         data-sn-on-mail-removed="run('reader-close'); sel = unmarked(sel)"
          data-sn-on-mail-open="$url.account_id = $event.detail.account_id; $url.mailbox = $event.detail.mailbox; $url.uid = $event.detail.uid;
                                sel = openedAt(sel, messageKey($event.detail))"
          data-sn-on-thread-open="threadRef = $event.detail; openDialog('thread-dialog')"
@@ -142,9 +142,7 @@
                                hit && emit('mail-open', hit);
                                hit && elementIn($el, '.message-detail')?.focus();
                                !hit && !bulk.messages.length && page(list, $event.detail > 0 ? 'next' : 'prev')"
-         data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; $url.uid = null"
-         data-sn-on-sn-navigate="sel.selecting && $event.kind === 'traverse' && $event.preventDefault();
-                              sel = sel.selecting && $event.kind === 'traverse' ? cleared(sel) : sel">
+         data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; run('reader-close')">
       <sn-resource name="messages"
                    src="/email/messages?account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}"
                    when="(cur.mailbox || cur.folder_id) && !searching" cache
@@ -171,7 +169,7 @@
         <sn-event name="email_removed" resource="messages" op="remove" type="EmailRemovedEvent"></sn-event>
         <sn-event name="email_removed" resource="results" op="remove" type="EmailRemovedEvent"></sn-event>
         <sn-event name="email_removed" resource="message" op="remove" type="EmailRemovedEvent" when="isRef(open, $event)"
-                  then="$url.uid = null"></sn-event>
+                  then="run('reader-close')"></sn-event>
         <sn-event name="email_removed" resource="unread" op="refresh"></sn-event>
         <sn-event name="accounts_changed" resource="accounts" op="refresh"></sn-event>
         <sn-event name="folders_changed" resource="folders" op="refresh"></sn-event>
@@ -188,6 +186,10 @@
       <template data-sn-if="$meta.unread.loadedAt"><email-notifier></email-notifier></template>
       <!-- Hidden or left: an encrypted message's body is dropped (wiped), and what was decrypted with it (#wipe). -->
       <span hidden id="wipe" data-sn-call="mail.wipe()"></span>
+      <!-- Closing the message (the reader's back button, Escape, moved or deleted here or elsewhere) as Back would: back to the list it
+           was opened from, else (a link or a notification opened it) the URL without it in place, so the system's Back
+           (a phone's, the Android app's) and the back button agree (src/lib/history-back.ts). -->
+      <span hidden id="reader-close" data-sn-call="mail.closeMessage()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>
 
       <!-- sidebarW, listW: the widths of the folder and message columns, set with the two <alloy-split>s (persisted). The
@@ -208,13 +210,14 @@
                     data-sn-on-cancel="drag = noDrag()"
                     data-sn-post="/email/messages/move" data-sn-trigger="move"
                     data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target), mailboxes)"
-                    data-sn-then="drag.msgs.some(x => isRef(open, x)) && ($url.uid = null); sel = afterBulk(sel, $result.failed); drag = noDrag(); refresh(unread)"
+                    data-sn-then="drag.msgs.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag(); refresh(unread)"
                     data-sn-catch="drag = noDrag()">
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
         <aside slot="start" class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
                data-sn-state="{ menuAcc: /** @type {Account|null} */ (null), countsAcc: /** @type {Account|null} */ (null), countsError: '' }"
-               data-sn-class="{open: sidebarOpen}" data-sn-attr="{'aria-label': m.mail_aria_folders()}">
+               data-sn-class="{open: sidebarOpen}" data-sn-attr="{'aria-label': m.mail_aria_folders(), 'data-layer-open': sidebarOpen ? '' : null}"
+               data-sn-on-layer-close="sidebarOpen = false">
           <!-- Wide screens: writing a message starts here, a labelled button at the top of the folders (phones: the
                floating button). -->
           <button type="button" class="sidebar-compose" data-tm-show="wide" data-tm-icon="square-pen" data-shortcut="c"
@@ -233,7 +236,7 @@
                      data-sn-let="{ f: $slot.item, n: unread?.folders?.[$slot.item.folder_id] ?? 0 }">
                   <button type="button" class="sidebar-item" data-tm-variant="item" data-tm-size="sm" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-grow
                           data-sn-attr="{'aria-current': cur.folder_id === f.folder_id ? 'true' : null}"
-                          data-sn-on-click="navigate(viewHref(folderView(f.folder_id))); sidebarOpen = false; emit('mail-view')">
+                          data-sn-on-click="navigate(viewHref(folderView(f.folder_id)), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
                     <span class="vfolder-icon" data-tm-icon="layers" aria-hidden="true"></span>
                     <span data-tm-truncate data-tm-grow data-sn-text="f.display_name"></span>
                     <template data-sn-if="n > 0"><span class="unread-count" data-sn-text="badgeCount(n)"></span></template>
@@ -289,7 +292,7 @@
                           data-sn-class="{'drag-target': canDrop}"
                           data-sn-attr="{'data-al-drop': item.key, 'aria-disabled': drag.msgs.length && !canDrop ? 'true' : null, 'aria-busy': busy ? 'true' : null, 'aria-current': cur.account_id === mb.account_id && cur.mailbox === mb.name ? 'true' : null}"
                           data-sn-post="/email/sync?account_id={mb.account_id}&mailbox={mb.name}" data-sn-catch="sel.error = sel.error"
-                          data-sn-on-click="navigate(viewHref(mailboxView(mb.account_id, mb.name))); sidebarOpen = false; emit('mail-view')">
+                          data-sn-on-click="navigate(viewHref(mailboxView(mb.account_id, mb.name)), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
                     <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                     <span data-tm-truncate data-tm-grow data-sn-text="folderName(mb.name)"></span>
                     <template data-sn-if="!busy && item.unread > 0"><span class="unread-count" data-sn-text="badgeCount(item.unread)"></span></template>
@@ -368,7 +371,10 @@
         <!-- ── Message list ───────────────────────────────────────────────────── -->
         <alloy-split slot="end" class="mail-panes" data-sn-on-change="$event.target === $el && (listW = $event.detail)"
                      data-sn-with="{ value: listW, initial: 320, min: 180, max: 600, label: m.mail_resizeMessages() }">
-        <section slot="start" class="message-list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{'aria-label': m.nav_mail()}">
+        <!-- Selection mode and the folder drawer are layers (data-layer-open): Back closes them (src/lib/dialog-history.ts). -->
+        <section slot="start" class="message-list" data-tm-layout="stack" data-tm-gap="none"
+                 data-sn-attr="{'aria-label': m.nav_mail(), 'data-layer-open': sel.selecting ? '' : null}"
+                 data-sn-on-layer-close="sel = cleared(sel)">
           <div class="message-list-header" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="sm">
             <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
               <nav-toggle></nav-toggle>
@@ -689,10 +695,17 @@
           <!-- Not in the early script (data-sn-early="off"): what the reader shows needs message and body, `call`
                resources that only the page bundle loads, so before it nothing of it would render. -->
           <template data-sn-else>
+            <!-- The overlay open while no message is shown (loading, or it could not be loaded): its back button still. -->
+            <template data-sn-if="open && !shownMessages(message, body, open).length">
+              <div class="detail-header overlay-header" data-tm-pad="sm">
+                <button type="button" class="detail-close-btn" data-tm-variant="ghost" data-tm-icon="arrow-left"
+                        data-sn-on-click="emit('reader-back')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
+              </div>
+            </template>
             <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
               <button slot="back" type="button" class="detail-close-btn overlay-only" data-tm-variant="ghost" data-tm-icon="arrow-left"
                       data-sn-on-click="emit('reader-back')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
-              <button slot="popout" type="button" data-tm-variant="ghost" data-tm-icon="external-link" data-tm-tooltip data-sn-call="mail.popout(open)"
+              <button slot="popout" type="button" class="wide-only" data-tm-variant="ghost" data-tm-icon="external-link" data-tm-tooltip data-sn-call="mail.popout(open)"
                       data-sn-attr="{'aria-label': m.mail_popout()}"></button>
             </email-reader>
           </template>
@@ -708,7 +721,7 @@
         <form data-sn-post="/email/trash/empty"
               data-sn-body="{account_id: trash.account_id, mailbox: trash.mailbox, days}"
               data-sn-on-submit="trash.busy = true; trash.error = ''"
-              data-sn-then="inMailbox(open, trash) && ($url.uid = null); sel = unmarked(sel); refresh(messages, results, unread); closeDialog()"
+              data-sn-then="inMailbox(open, trash) && run('reader-close'); sel = unmarked(sel); refresh(messages, results, unread); closeDialog()"
               data-sn-catch="trash.busy = false; trash.error = $error.body?.error === 'savedate_unsupported' ? m.mail_emptyTrashUnsupported() : m.mail_emptyTrashError()">
           <header>
             <h2 data-sn-text="m.mail_emptyTrash()"></h2>

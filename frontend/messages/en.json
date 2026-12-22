@@ -292,6 +292,7 @@
   "mail_pageRange": "{start}–{end}",
   "mail_unknownSender": "(unknown)",
   "mail_selectMessage": "Select a message.",
+  "mail_messageGone": "This message could not be loaded. It may have been moved or deleted.",
   "mail_loadingBody": "Loading body…",
   "pgp_verifyPrompt": "This message is signed. Checking the signature downloads the whole message ({size}).",
   "pgp_verifyButton": "Verify signature",

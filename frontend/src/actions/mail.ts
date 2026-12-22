@@ -34,6 +34,7 @@ import { SinterError } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { pagePath } from '../lib/locale-path.ts';
 import { parseMailto } from '../lib/launch.ts';
+import { backTo } from '../lib/history-back.ts';
 
 // Locking the vault drops what its keys decrypted: the plaintexts mail.mime keeps in its cache.
 onLock(() => void mail.forget());
@@ -432,6 +433,15 @@ export function verify(ref: MessageRef): void {
 export function wipe(): void {
   forget();
   void mail.forget();
+}
+
+/**
+ * Closes the open message as Back would (src/lib/history-back.ts): back to the list it was opened from (null), or,
+ * when it was not opened from one (a link, a notification), the query without it, for the page to replace its entry
+ * with.
+ */
+export function closeMessage(): string | null {
+  return backTo('uid');
 }
 
 /**
