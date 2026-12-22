@@ -83,6 +83,13 @@ fn calendar_slug(name: &str) -> String {
     }
 }
 
+/// `s` as XML character data: `&`, `<` and `>` escaped (`&` first).
+fn xml_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// The components a new calendar collection takes (its `supported-calendar-component-set`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Components {
@@ -806,13 +813,15 @@ impl CalDavClient {
         let calendar_url = format!("{}/{}/", home.trim_end_matches('/'), slug);
 
         let color_prop = color
-            .map(|c| format!("      <APPLE:calendar-color>{c}</APPLE:calendar-color>\n"))
+            .map(|c| {
+                format!(
+                    "      <APPLE:calendar-color>{}</APPLE:calendar-color>\n",
+                    xml_text(c)
+                )
+            })
             .unwrap_or_default();
 
-        let escaped_name = name
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('&', "&amp;");
+        let escaped_name = xml_text(name);
         let comps = mkcalendar_comps(components);
         let body = format!(
             r#"<?xml version="1.0" encoding="utf-8"?>
@@ -849,6 +858,78 @@ impl CalDavClient {
                 bail!("MKCALENDAR returned {s}: {text}")
             }
         }
+    }
+
+    /// Renames the collection at `href` (its `displayname`) and, when given, sets its colour (Apple's
+    /// `calendar-color`) with one PROPPATCH. RFC 4918 applies a PROPPATCH whole or not at all: any propstat that is not
+    /// 2xx is an error.
+    pub async fn update_calendar(
+        &self,
+        href: &str,
+        name: &str,
+        color: Option<&str>,
+    ) -> anyhow::Result<()> {
+        if self.demo_mode {
+            return Ok(());
+        }
+        let color_prop = color
+            .map(|c| {
+                format!(
+                    "      <APPLE:calendar-color>{}</APPLE:calendar-color>\n",
+                    xml_text(c)
+                )
+            })
+            .unwrap_or_default();
+        let body = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<D:propertyupdate xmlns:D="DAV:" xmlns:APPLE="http://apple.com/ns/ical/">
+  <D:set>
+    <D:prop>
+      <D:displayname>{}</D:displayname>
+{color_prop}    </D:prop>
+  </D:set>
+</D:propertyupdate>"#,
+            xml_text(name)
+        );
+        let method = Method::from_bytes(b"PROPPATCH").context("invalid method PROPPATCH")?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/xml; charset=utf-8"),
+        );
+        let resp = self
+            .send(method, href, headers, Some(&body), "PROPPATCH")
+            .await?;
+        let status = resp.status();
+        let text = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+            .await
+            .unwrap_or_default();
+        if !status.is_success() {
+            bail!("PROPPATCH returned {status}: {text}");
+        }
+        if let Some(refused) = parsing::failed_propstat(&text) {
+            bail!("PROPPATCH refused: {refused}");
+        }
+        Ok(())
+    }
+
+    /// DELETEs the collection at `href` with everything in it.
+    pub async fn delete_calendar(&self, href: &str) -> anyhow::Result<()> {
+        if self.demo_mode {
+            return Ok(());
+        }
+        let resp = self
+            .send(Method::DELETE, href, HeaderMap::new(), None, "DELETE")
+            .await?;
+        let status = resp.status();
+        // 404: gone already, which is what was asked for
+        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        let text = read_text_limited(resp, MAX_DAV_ERROR_BYTES)
+            .await
+            .unwrap_or_default();
+        bail!("DELETE returned {status}: {text}")
     }
 }
 

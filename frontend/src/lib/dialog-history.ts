@@ -10,7 +10,9 @@
 //    the dialog; a reload opens it again.
 // Closing a dialog (Esc, its close button, a handler's closeDialog()) goes Back to the entry before it, so the next Back
 // does not land on a dead entry, unless another dialog opens at once (an edit button closing a detail to open its
-// form): that one takes the entry over (a URL dialog's parameter is cleared, in place).
+// form): that one takes the entry over (a URL dialog's parameter is cleared, in place), or the page has replaced the
+// entry with another URL meanwhile (a list deleted from its dialog, the page then showing another one): Back would
+// undo that.
 // A form with unsaved edits refuses Back with its `sn-navigate` handler (sinter asks it before the traversal), as it
 // refuses leaving the page.
 // Layers that are no dialog are handled as the first kind: an element that has `data-layer-open` while it is open (the
@@ -33,6 +35,8 @@ interface Nav extends EventTarget {
 interface Tracked {
   /** the history entry that is this dialog's */
   key: string;
+  /** its URL when the dialog opened */
+  url: string | null;
   /** closing it may go Back: the entry before is the page without it */
   back: boolean;
   /** a URL dialog: clears its parameter (a replace) */
@@ -89,13 +93,13 @@ function opened(d: Element): void {
     if (took && !dismiss) took.dismiss?.();
     pending = null;
   }
-  if (took) tracked.set(d, { key: cur.key, back: took.back, dismiss });
+  if (took) tracked.set(d, { key: cur.key, url: cur.url, back: took.back, dismiss });
   // a URL dialog: the page pushed its entry (or a reload opened it: then going Back would leave this page state)
-  else if (dismiss) tracked.set(d, { key: cur.key, back: openedFrom(n, cur), dismiss });
+  else if (dismiss) tracked.set(d, { key: cur.key, url: cur.url, back: openedFrom(n, cur), dismiss });
   else {
     history.pushState(history.state, '', location.href);
     const e = n.currentEntry!;
-    tracked.set(d, { key: e.key, back: true, id: d instanceof HTMLDialogElement ? undefined : e.id });
+    tracked.set(d, { key: e.key, url: e.url, back: true, id: d instanceof HTMLDialogElement ? undefined : e.id });
   }
 }
 
@@ -114,7 +118,7 @@ function closed(d: Element): void {
   pending = { ...t, timer: setTimeout(() => {
     const p = pending;
     pending = null;
-    if (!p || n.currentEntry?.key !== p.key || (p.id && n.currentEntry.id !== p.id)) return;
+    if (!p || n.currentEntry?.key !== p.key || (p.id && n.currentEntry.id !== p.id) || n.currentEntry.url !== p.url) return;
     if (p.back && n.canGoBack) n.back();
     else p.dismiss?.();
   }) };

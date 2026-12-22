@@ -673,6 +673,32 @@ pub(crate) fn extract_text_prop(xml: &str, prop_local_name: &str) -> Option<Stri
     None
 }
 
+/// The first `status` of a multistatus that is not `HTTP/1.x 2xx` (a PROPPATCH's refused property), if any.
+pub(crate) fn failed_propstat(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut in_status = false;
+    let mut text = String::new();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf).ok()? {
+            XmlEvent::Start(e) if e.local_name().into_inner() == "status" => {
+                in_status = true;
+                text.clear();
+            }
+            XmlEvent::Text(e) if in_status => text.push_str(&e.xml10_content()),
+            XmlEvent::End(e) if e.local_name().into_inner() == "status" => {
+                in_status = false;
+                let code = text.split_whitespace().nth(1).unwrap_or("");
+                if !code.starts_with('2') {
+                    return Some(text.trim().to_string());
+                }
+            }
+            XmlEvent::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 const CALDAV_NS: &str = "urn:ietf:params:xml:ns:caldav";
 const DAV_NS: &str = "DAV:";
 
@@ -3286,5 +3312,26 @@ mod collection_tests {
                 cal("https://dav.example.com/cal/tasks/", false, true),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod propstat_tests {
+    use super::failed_propstat;
+
+    #[test]
+    fn a_refused_property_is_reported() {
+        let ok = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/c/</d:href><d:propstat><d:prop><d:displayname/></d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+        assert_eq!(failed_propstat(ok), None);
+        let refused = r#"<multistatus xmlns="DAV:"><response><href>/c/</href>
+            <propstat><prop><displayname/></prop><status>HTTP/1.1 424 Failed Dependency</status></propstat>
+            <propstat><prop><calendar-color xmlns="http://apple.com/ns/ical/"/></prop><status>HTTP/1.1 403 Forbidden</status></propstat>
+            </response></multistatus>"#;
+        assert_eq!(
+            failed_propstat(refused).as_deref(),
+            Some("HTTP/1.1 424 Failed Dependency")
+        );
+        assert_eq!(failed_propstat(""), None);
     }
 }

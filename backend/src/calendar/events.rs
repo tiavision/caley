@@ -238,6 +238,25 @@ pub(crate) struct CreateCalendarForm {
     components: Option<CollectionKind>,
 }
 
+/// A collection's new name (and colour): `PATCH /calendar`.
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct UpdateCalendarForm {
+    account_id: String,
+    href: String,
+    name: String,
+    /// CSS color; empty or missing keeps the collection's
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    color: Option<String>,
+}
+
+/// The collection `DELETE /calendar` removes.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct DeleteCalendarQuery {
+    account_id: String,
+    href: String,
+}
+
 #[utoipa::path(
     post,
     path = "/event",
@@ -1055,6 +1074,127 @@ pub async fn create_calendar_handler(
         .into_response(),
         Err(r) => r,
     }
+}
+
+/// The user's collection `href` of `account_id` with a client for its server, when Caley may change it: 404 when the
+/// account or the collection is not the user's, 403 `read_only` when it is read-only (the server's or the user's).
+async fn writable_collection(
+    state: &AppState,
+    user: &CurrentUser,
+    account_id: &str,
+    href: &str,
+) -> Result<(db::CalDavAccount, CalDavClient), Response> {
+    if account_id.is_empty() || href.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Missing account_id or href").into_response());
+    }
+    let (account, client) = require_account_client(state, user, account_id).await?;
+    match db::has_cached_calendar(&state.db, account.id(), href).await {
+        Ok(true) => {}
+        Ok(false) => return Err((StatusCode::NOT_FOUND, "Calendar not found").into_response()),
+        Err(e) => {
+            eprintln!("Database error: {e}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response());
+        }
+    }
+    super::require_writable(state, account.id(), href).await?;
+    Ok((account, client))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/calendar",
+    request_body(content = UpdateCalendarForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, body = crate::api::StatusOk, description = "renamed; also sent as a `calendars_changed` SSE event"),
+        (status = 400, description = "missing `name`, `href` or `account_id` (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the collection is read-only"),
+        (status = 404, description = "no such CalDAV account or collection (plain text)"),
+        (status = 502, description = "the CalDAV server refused the PROPPATCH (plain text)")
+    )
+)]
+pub async fn update_calendar_handler(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Form(UpdateCalendarForm {
+        account_id,
+        href,
+        name,
+        color,
+    }): Form<UpdateCalendarForm>,
+) -> Response {
+    let name = name.trim();
+    if name.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Missing calendar name").into_response();
+    }
+    let (account, client) = match writable_collection(&state, &user, &account_id, &href).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    if let Err(e) = client.update_calendar(&href, name, color.as_deref()).await {
+        eprintln!("PROPPATCH failed: {e}");
+        return (StatusCode::BAD_GATEWAY, format!("{e}")).into_response();
+    }
+    if let Err(e) =
+        db::rename_cached_calendar(&state.db, account.id(), &href, name, color.as_deref()).await
+    {
+        eprintln!("Failed to cache the calendar's new name: {e}");
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, crate::sse::SseMessage::CalendarsChanged);
+    // the tasks carry their list's name and colour
+    state
+        .sse_broadcaster
+        .send(&user.user_id, crate::sse::SseMessage::TasksRefetch);
+    Json(crate::api::StatusOk::OK).into_response()
+}
+
+#[utoipa::path(
+    delete,
+    path = "/calendar",
+    params(DeleteCalendarQuery),
+    responses(
+        (status = 200, body = crate::api::StatusOk, description = "deleted on the server with its events and tasks; also sent as `calendars_changed` and `tasks_refetch` SSE events"),
+        (status = 400, description = "missing `href` or `account_id` (plain text)"),
+        (status = 403, body = crate::api::ApiError, description = "`read_only`: the collection is read-only"),
+        (status = 404, description = "no such CalDAV account or collection (plain text)"),
+        (status = 502, description = "the CalDAV server refused the DELETE (plain text)")
+    )
+)]
+pub async fn delete_calendar_handler(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(DeleteCalendarQuery { account_id, href }): Query<DeleteCalendarQuery>,
+) -> Response {
+    let (account, client) = match writable_collection(&state, &user, &account_id, &href).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    if let Err(e) = client.delete_calendar(&href).await {
+        eprintln!("DELETE of a collection failed: {e}");
+        return (StatusCode::BAD_GATEWAY, format!("{e}")).into_response();
+    }
+    if let Err(e) = db::delete_calendar_cache(
+        &state.db,
+        account.id().as_str(),
+        &href,
+        &state.encryption_key,
+    )
+    .await
+    {
+        eprintln!("Failed to remove a deleted calendar from the cache: {e}");
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response();
+    }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, crate::sse::SseMessage::CalendarsChanged);
+    state
+        .sse_broadcaster
+        .send(&user.user_id, crate::sse::SseMessage::TasksRefetch);
+    state
+        .sse_broadcaster
+        .send(&user.user_id, crate::sse::SseMessage::EventsRefetch);
+    Json(crate::api::StatusOk::OK).into_response()
 }
 
 /// Creates a collection for `components` on the account's CalDAV server (MKCALENDAR) and caches it: its href, or a

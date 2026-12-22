@@ -300,6 +300,102 @@
             "description": "the CalDAV server refused MKCALENDAR (plain text)"
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_calendar_handler",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "href",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "deleted on the server with its events and tasks; also sent as `calendars_changed` and `tasks_refetch` SSE events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing `href` or `account_id` (plain text)"
+          },
+          "403": {
+            "description": "`read_only`: the collection is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such CalDAV account or collection (plain text)"
+          },
+          "502": {
+            "description": "the CalDAV server refused the DELETE (plain text)"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_calendar_handler",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCalendarForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "renamed; also sent as a `calendars_changed` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing `name`, `href` or `account_id` (plain text)"
+          },
+          "403": {
+            "description": "`read_only`: the collection is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such CalDAV account or collection (plain text)"
+          },
+          "502": {
+            "description": "the CalDAV server refused the PROPPATCH (plain text)"
+          }
+        }
       }
     },
     "/calendar/event-emails": {
@@ -7830,6 +7926,33 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "UpdateCalendarForm": {
+        "type": "object",
+        "description": "A collection's new name (and colour): `PATCH /calendar`.",
+        "required": [
+          "account_id",
+          "href",
+          "name"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CSS color; empty or missing keeps the collection's"
           }
         }
       },

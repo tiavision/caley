@@ -1,52 +1,112 @@
-<!-- "New list" dialog (#task-list-dialog) of the Tasks page: a CalDAV collection for tasks only (POST /calendar with
-     `components: 'tasks'`), in the account chosen when there are several. Open it with commandfor="task-list-dialog"
-     command="show-modal"; it starts empty each time. Emits `list-created` (the new collection) once the server made
-     it: the page refreshes its lists and shows the new one. -->
-<template data-sn-props="" data-sn-emits="{ 'list-created': CalendarJson }">
-  <dialog id="task-list-dialog" closedby="any" aria-labelledby="task-list-title"
-          data-sn-state="{ list: newListDraft([]), listError: '' }"
-          data-sn-on-toggle="$el.open && (list = newListDraft(listAccounts))"
-          data-sn-on-close="listError = ''">
+<!-- The list dialog (#task-list-dialog) of the Tasks page: a new list, or a list's name and colour changed, or the list
+     deleted. It wraps the part of the page that opens it and takes its draft from the events its content emits:
+       - `list-new`: a CalDAV collection for tasks only (POST /calendar with `components: 'tasks'`), in the account
+         chosen when there are several;
+       - `list-edit` (CalendarJson), or `list-delete` (straight to the second step): the list renamed (PATCH /calendar: its name and colour), or deleted (DELETE
+         /calendar, after a second step in the dialog that says what goes with it: its tasks, and its events when it is
+         a calendar too).
+     Emits `list-created` (the new collection), `list-saved` and `list-deleted` (the draft) once the server took it. -->
+<template data-sn-props=""
+          data-sn-emits="{ 'list-new': null; 'list-edit': CalendarJson; 'list-delete': CalendarJson; 'list-created': CalendarJson; 'list-saved': ListDraft; 'list-deleted': ListDraft }">
+  <div class="task-list-root" data-sn-state="{ list: newListDraft([]), listError: '', confirming: false, busy: false }"
+       data-sn-on-list-new="list = newListDraft(listAccounts); openDialog('task-list-dialog')"
+       data-sn-on-list-edit="list = editListDraft($event.detail); openDialog('task-list-dialog')"
+       data-sn-on-list-delete="list = editListDraft($event.detail); confirming = true; openDialog('task-list-dialog')">
     <sn-resource name="listAccounts" src="/caldav/accounts"></sn-resource>
-    <header>
-      <h2 id="task-list-title" data-sn-text="m.tasks_newList()"></h2>
-      <button type="button" commandfor="task-list-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
-    </header>
+    <slot></slot>
+    <dialog id="task-list-dialog" closedby="any" aria-labelledby="task-list-title"
+            data-sn-on-close="listError = ''; confirming = false; busy = false">
+      <header>
+        <h2 id="task-list-title" data-sn-text="confirming ? m.tasks_deleteList() : list.href ? m.tasks_editList() : m.tasks_newList()"></h2>
+        <button type="button" commandfor="task-list-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
 
-    <template data-sn-if="listError">
-      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="listError"></div>
-    </template>
-
-    <form data-tm-layout="stack" data-tm-gap="md"
-          data-sn-post="/calendar" data-sn-encoding="form" data-sn-body="newListBody(list)"
-          data-sn-on-submit="listError = ''"
-          data-sn-then="closeDialog(); emit('list-created', $result)"
-          data-sn-catch="listError = $error.detail ?? m.tasks_listError()">
-      <label>
-        <span data-sn-text="m.tasks_listName()"></span>
-        <input type="text" required data-sn-model="list.name">
-      </label>
-
-      <template data-sn-if="listAccounts.length > 1">
-        <label>
-          <span data-sn-text="m.tasks_account()"></span>
-          <select required data-sn-model="list.account_id">
-            <template data-sn-for="account in listAccounts">
-              <option data-sn-attr="{value: account.account_id}" data-sn-text="account.display_name"></option>
-            </template>
-          </select>
-        </label>
+      <template data-sn-if="listError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="listError"></div>
       </template>
 
-      <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-        <input type="color" data-sn-model="list.color">
-        <span data-sn-text="m.tasks_listColor()"></span>
-      </label>
+      <template data-sn-if="confirming">
+        <!-- the second step of Delete: what goes with the list, then the button that deletes it -->
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <p data-sn-text="m.tasks_deleteListConfirm({ name: list.name })"></p>
+          <template data-sn-if="list.hasEvents">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.tasks_deleteListEvents()"></div>
+          </template>
+          <footer>
+            <button type="button" data-tm-variant="ghost" data-sn-on-click="confirming = false" data-sn-text="m.tasks_cancel()"></button>
+            <button type="button" data-tm-tone="danger" data-sn-attr="{ disabled: busy }"
+                    data-sn-delete="/calendar?account_id={list.account_id}&href={list.href}"
+                    data-sn-on-click="busy = true; listError = ''"
+                    data-sn-then="busy = false; emit('list-deleted', list); closeDialog()"
+                    data-sn-catch="busy = false; confirming = false; listError = $error.detail ?? m.tasks_deleteListError()"
+                    data-sn-text="m.tasks_deleteListButton()"></button>
+          </footer>
+        </div>
+      </template>
 
-      <footer>
-        <button type="button" data-tm-variant="ghost" commandfor="task-list-dialog" command="close" data-sn-text="m.tasks_cancel()"></button>
-        <button type="submit" data-sn-text="m.tasks_listCreate()"></button>
-      </footer>
-    </form>
-  </dialog>
+      <template data-sn-else data-sn-if="list.href">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-patch="/calendar" data-sn-encoding="form" data-sn-body="editListBody(list)"
+              data-sn-on-submit="listError = ''"
+              data-sn-then="closeDialog(); emit('list-saved', list)"
+              data-sn-catch="listError = $error.detail ?? m.tasks_editListError()">
+          <label>
+            <span data-sn-text="m.tasks_listName()"></span>
+            <input type="text" required pattern=".*\S.*" data-sn-model="list.name">
+          </label>
+          <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+            <input type="color" data-sn-model="list.color">
+            <span data-sn-text="m.tasks_listColor()"></span>
+          </label>
+          <footer>
+            <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2" class="task-list-delete"
+                    data-sn-on-click="confirming = true; listError = ''" data-sn-text="m.tasks_deleteList()"></button>
+            <button type="button" data-tm-variant="ghost" commandfor="task-list-dialog" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-text="m.tasks_save()"></button>
+          </footer>
+        </form>
+      </template>
+
+      <template data-sn-else>
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-post="/calendar" data-sn-encoding="form" data-sn-body="newListBody(list)"
+              data-sn-on-submit="listError = ''"
+              data-sn-then="closeDialog(); emit('list-created', $result)"
+              data-sn-catch="listError = $error.detail ?? m.tasks_listError()">
+          <label>
+            <span data-sn-text="m.tasks_listName()"></span>
+            <input type="text" required pattern=".*\S.*" data-sn-model="list.name">
+          </label>
+
+          <template data-sn-if="listAccounts.length > 1">
+            <label>
+              <span data-sn-text="m.tasks_account()"></span>
+              <select required data-sn-model="list.account_id">
+                <template data-sn-for="account in listAccounts">
+                  <option data-sn-attr="{value: account.account_id}" data-sn-text="account.display_name"></option>
+                </template>
+              </select>
+            </label>
+          </template>
+
+          <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+            <input type="color" data-sn-model="list.color">
+            <span data-sn-text="m.tasks_listColor()"></span>
+          </label>
+
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="task-list-dialog" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-text="m.tasks_listCreate()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+  </div>
 </template>
+
+<!-- The root only holds the dialog's state and handlers: it takes no part in the layout. Delete stands apart, at the
+     start of the footer. -->
+<style>
+  :scope.task-list-root { display: contents; }
+  .task-list-delete { margin-inline-end: auto; }
+</style>

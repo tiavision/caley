@@ -94,10 +94,11 @@ export function writableLists(calendars: readonly CalendarJson[]): CalendarJson[
   return taskLists(calendars).filter((c) => !c.read_only);
 }
 
-/** The URL's list: a smart list's name or a list's key; none is Today. */
-export function shownList(param: string | null | undefined): string {
-  return param || 'today';
+/** The URL's list: a smart list's name or a list's key; none is the list shown last (`last`), else Today. */
+export function shownList(param: string | null | undefined, last?: string | null): string {
+  return param || last || 'today';
 }
+
 
 /** The smart list the URL names, or null for a task list. */
 export function smartOf(param: string | null | undefined): SmartList | null {
@@ -335,6 +336,21 @@ export function dueText(t: Pick<Task, 'due' | 'dtstart'>, today: string, locale:
   return t.due ? text : m.tasks_starts({ date: text });
 }
 
+/** The due chip's text in a list (`dueText`); in Today a task of today shows only its time (the group says the day). */
+export function dueLabel(t: Pick<Task, 'due' | 'dtstart'>, today: string, locale: string, inToday = false): string {
+  const v = t.due ?? t.dtstart;
+  if (inToday && v?.date === today) {
+    const time = v.time ? timeText(v.time, locale) : '';
+    return t.due ? time : time && m.tasks_starts({ date: time });
+  }
+  return dueText(t, today, locale);
+}
+
+/** A list's name in the phones' list picker, with its open count. */
+export function pickerName(name: string, count: number | undefined): string {
+  return count ? `${name} (${count})` : name;
+}
+
 /** The chip's tone: late (an open task past its date), today, or none. */
 export function dueState(t: Task, today: string): 'late' | 'today' | null {
   if (!isOpen(t)) return null;
@@ -521,8 +537,8 @@ export function parentChoices(tasks: readonly Task[], d: Pick<TaskDraft, 'uid' |
  * Quick add: a new task with a title, into the list shown (a smart list: the first list); due today in Today, high
  * priority in Important. (The field is `required` and shown only with a list, so title and list are there.)
  */
-export function quickBody(title: string, param: string | null | undefined, lists: readonly CalendarJson[], today: string): TaskBody {
-  const d = newTaskDraft(param, lists, today);
+export function quickBody(title: string, param: string | null | undefined, lists: readonly CalendarJson[], today: string, fallback = ''): TaskBody {
+  const d = newTaskDraft(param, lists, today, fallback);
   const cal = listByKey(lists, d.list);
   const body: TaskBody = { account_id: cal?.account_id ?? '', calendar_href: cal?.href ?? null, summary: title.trim() };
   if (d.dueDate) body.due = { date: d.dueDate, time: null, tz: null };
@@ -536,10 +552,25 @@ export interface ListDraft {
   name: string;
   account_id: string;
   color: string;
+  /** the list changed (renamed or deleted); none: a new list */
+  href?: string;
+  /** the list is a calendar with events too (deleting it deletes them) */
+  hasEvents?: boolean;
 }
 
 export function newListDraft(accounts: readonly Pick<CalDavAccountJson, 'account_id'>[]): ListDraft {
   return { name: '', account_id: accounts[0]?.account_id ?? '', color: '#3b82f6' };
+}
+
+/** The draft of an existing list: its name and colour (`<input type="color">` takes only `#rrggbb`). */
+export function editListDraft(cal: CalendarJson): ListDraft {
+  const color = /^#[0-9a-f]{6}/i.exec(cal.color ?? '')?.[0] ?? '#3b82f6';
+  return { name: cal.name, account_id: cal.account_id, color, href: cal.href, hasEvents: cal.has_events };
+}
+
+/** PATCH /api/calendar (form encoded): the list's new name and colour. */
+export function editListBody(d: ListDraft): { account_id: string; href: string; name: string; color: string } {
+  return { account_id: d.account_id, href: d.href ?? '', name: d.name.trim(), color: d.color };
 }
 
 /** <alloy-board>'s words in the page's language. */

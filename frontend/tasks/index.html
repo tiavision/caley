@@ -2,7 +2,8 @@
 <!-- Tasks (VTODO): a sidebar of smart lists (Today, Scheduled, Important, From mail, Completed) and the user's task lists
      (collections with `has_tasks`, switched on in Settings), each with its open count (`openTasks`: every open task);
      the tasks of the list shown as a list or a board.
-     The URL holds what is shown: `list` (a smart list's name or a list's key `account_id|href`; none: Today) and
+     The URL holds what is shown: `list` (a smart list's name or a list's key `account_id|href`; none: the list shown
+     last, `last`, else Today) and
      `view` (list | board; none: the view last used for that list, `views`, persisted with `showDone` as `tasks`).
      List view: rows (<task-row>) with subtasks under their parents; smart lists grouped by date (Overdue, Today,
      Coming up, No date), a task list in its manual order (<alloy-sortable>, PUT /tasks/order), its done tasks after
@@ -10,18 +11,20 @@
      in Today). A read-only list (CalendarJson.read_only: a lock in the sidebar) has no quick add, no handles and no
      board drags; its rows' checkboxes are disabled and the form shows its tasks without saving (`writable`: the lists
      a task may be made in or moved to). Board view: <alloy-board>, a column per status (PUT /tasks/board: the column's status, `completed`
-     completes). The form (<task-form>) opens from a row's title, a card or New task (shortcut c). Changes come back
+     completes). The form (<task-form>) opens from a row's title, a card or New task (shortcut c). New tasks from a smart
+     list go to the task list shown last (`into`). The list menu (⋯ in the toolbar; phones pick the list from the
+     select in its place of the heading) makes a list, renames one or deletes it (<task-list-dialog>). Changes come back
      through the server's events (task_updated, task_removed, tasks_refetch carry no task: the lists reload). -->
 <app-layout data-sn-with="{ here: '/tasks/', title: 'Caley - ' + m.nav_tasks() }">
   <sn-resource name="calendars" src="/calendars"></sn-resource>
   <!-- every open task of the lists shown: the sidebar's counts -->
   <sn-resource name="openTasks" src="/tasks?tz={userTz()}"></sn-resource>
   <main class="tasks-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
-        data-sn-state="{ views: /** @type {Record<string, string>} */ ({}), showDone: false }"
+        data-sn-state="{ views: /** @type {Record<string, string>} */ ({}), showDone: false, last: '', into: '' }"
         data-sn-persist="tasks">
     <!-- the tasks shown: a smart list, or a task list (its done ones too on its board and with "Show completed") -->
     <sn-resource name="tasks"
-                 src="/tasks?list={realListOf($url.list)}&smart={smartOf($url.list)}&completed={withCompleted($url.list, taskView($url.view, views, shownList($url.list)), showDone)}&tz={userTz()}"></sn-resource>
+                 src="/tasks?list={realListOf(shownList($url.list, last))}&smart={smartOf(shownList($url.list, last))}&completed={withCompleted(shownList($url.list, last), taskView($url.view, views, shownList($url.list, last)), showDone)}&tz={userTz()}"></sn-resource>
     <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="task_updated" resource="tasks" op="refresh"></sn-event>
       <sn-event name="task_updated" resource="openTasks" op="refresh"></sn-event>
@@ -37,46 +40,48 @@
          data-sn-state="{ quick: '', added: false, taskError: '' }"
          data-sn-let="{
            today: todayIso($now),
-           sel: shownList($url.list),
-           smart: smartOf($url.list),
+           sel: shownList($url.list, last),
+           smart: smartOf(shownList($url.list, last)),
            lists: taskLists(calendars),
            writable: writableLists(calendars),
-           view: taskView($url.view, views, shownList($url.list)),
+           view: taskView($url.view, views, shownList($url.list, last)),
            counts: listCounts(openTasks, todayIso($now)),
          }"
          data-sn-on-task-error="taskError = $event.detail"
-         data-sn-on-list-created="refresh(calendars); navigate(tasksHref(listKey($event.detail)))">
-      <task-list-dialog></task-list-dialog>
+         data-sn-on-list-created="refresh(calendars); last = listKey($event.detail); into = last; navigate(tasksHref(last))"
+         data-sn-on-list-saved="refresh(calendars, tasks, openTasks)"
+         data-sn-on-list-deleted="into = into === listKey($event.detail) ? '' : into; last = 'today'; navigate(tasksHref('today'), { replace: true })">
+      <task-list-dialog>
       <task-form data-sn-with="{ lists: writable }"
                  data-sn-on-task-saved="taskError = ''; refresh(tasks, openTasks)"
                  data-sn-on-task-deleted="refresh(tasks, openTasks)">
         <!-- The lists (wide screens; phones pick one from the select in the toolbar). -->
         <nav class="tasks-side" data-tm-show="wide" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'aria-label': m.tasks_lists() }">
-          <a href="/tasks/?list=today" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="sun" data-sn-attr="{ 'aria-current': sel === 'today' ? 'page' : null }">
+          <a href="/tasks/?list=today" data-sn-on-click="last = 'today'" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="sun" data-sn-attr="{ 'aria-current': sel === 'today' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_today()"></span><span class="tasks-count" data-sn-text="counts.today || ''"></span>
           </a>
-          <a href="/tasks/?list=scheduled" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="calendar-days" data-sn-attr="{ 'aria-current': sel === 'scheduled' ? 'page' : null }">
+          <a href="/tasks/?list=scheduled" data-sn-on-click="last = 'scheduled'" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="calendar-days" data-sn-attr="{ 'aria-current': sel === 'scheduled' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_scheduled()"></span><span class="tasks-count" data-sn-text="counts.scheduled || ''"></span>
           </a>
-          <a href="/tasks/?list=important" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="flag" data-sn-attr="{ 'aria-current': sel === 'important' ? 'page' : null }">
+          <a href="/tasks/?list=important" data-sn-on-click="last = 'important'" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="flag" data-sn-attr="{ 'aria-current': sel === 'important' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_important()"></span><span class="tasks-count" data-sn-text="counts.important || ''"></span>
           </a>
-          <a href="/tasks/?list=mail" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="mail" data-sn-attr="{ 'aria-current': sel === 'mail' ? 'page' : null }">
+          <a href="/tasks/?list=mail" data-sn-on-click="last = 'mail'" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="mail" data-sn-attr="{ 'aria-current': sel === 'mail' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_fromMail()"></span><span class="tasks-count" data-sn-text="counts.mail || ''"></span>
           </a>
-          <a href="/tasks/?list=completed" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="circle-check" data-sn-attr="{ 'aria-current': sel === 'completed' ? 'page' : null }">
+          <a href="/tasks/?list=completed" data-sn-on-click="last = 'completed'" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="circle-check" data-sn-attr="{ 'aria-current': sel === 'completed' ? 'page' : null }">
             <span data-tm-grow data-sn-text="m.tasks_completed()"></span>
           </a>
           <h2 class="tasks-side-heading" data-tm-caption data-sn-text="m.tasks_lists()"></h2>
           <template data-sn-for="cal in lists" data-sn-key="listKey(cal)">
-            <a class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-sn-href="/tasks/?list={listKey(cal)}" data-sn-attr="{ 'aria-current': sel === listKey(cal) ? 'page' : null }">
+            <a class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-sn-href="/tasks/?list={listKey(cal)}" data-sn-on-click="last = listKey(cal); into = last" data-sn-attr="{ 'aria-current': sel === listKey(cal) ? 'page' : null }">
               <span class="task-dot" aria-hidden="true" data-sn-style="{ '--task-list': cal.color }"></span>
               <span data-tm-grow data-tm-truncate data-sn-text="cal.name"></span><template data-sn-if="cal.read_only"
                 ><span class="read-only-mark" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.cal_readOnly(), title: m.cal_readOnly() }"></span
               ></template><span class="tasks-count" data-sn-text="counts[listKey(cal)] || ''"></span>
             </a>
           </template>
-          <button type="button" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="plus" commandfor="task-list-dialog" command="show-modal"
+          <button type="button" class="tasks-item" data-tm-variant="item" data-tm-size="sm" data-tm-icon="plus" data-sn-on-click="emit('list-new', null)"
                   data-sn-text="m.tasks_newList()"></button>
         </nav>
 
@@ -84,7 +89,23 @@
           <div class="tasks-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
             <nav-toggle></nav-toggle>
             <div class="tasks-heading" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-grow>
-              <h1 data-sn-text="listTitle($url.list, lists)"></h1>
+              <h1 data-tm-show="wide" data-sn-text="listTitle(sel, lists)"></h1>
+              <!-- phones: the heading is the list picker (the lists with their open counts) -->
+              <select class="tasks-picker" data-tm-show="narrow" data-tm-grow data-sn-attr="{ 'aria-label': m.tasks_lists() }"
+                      data-sn-on-change="last = $el.value; into = smartOf($el.value) ? into : $el.value; navigate(tasksHref($el.value))">
+                <optgroup data-sn-attr="{ label: m.tasks_smartLists() }">
+                  <option value="today" data-sn-attr="{ selected: sel === 'today' }" data-sn-text="pickerName(m.tasks_today(), counts.today)"></option>
+                  <option value="scheduled" data-sn-attr="{ selected: sel === 'scheduled' }" data-sn-text="pickerName(m.tasks_scheduled(), counts.scheduled)"></option>
+                  <option value="important" data-sn-attr="{ selected: sel === 'important' }" data-sn-text="pickerName(m.tasks_important(), counts.important)"></option>
+                  <option value="mail" data-sn-attr="{ selected: sel === 'mail' }" data-sn-text="pickerName(m.tasks_fromMail(), counts.mail)"></option>
+                  <option value="completed" data-sn-attr="{ selected: sel === 'completed' }" data-sn-text="m.tasks_completed()"></option>
+                </optgroup>
+                <optgroup data-sn-attr="{ label: m.tasks_lists() }">
+                  <template data-sn-for="cal in lists" data-sn-key="listKey(cal)">
+                    <option data-sn-attr="{ value: listKey(cal), selected: sel === listKey(cal) }" data-sn-text="pickerName(cal.name, counts[listKey(cal)])"></option>
+                  </template>
+                </optgroup>
+              </select>
               <template data-sn-if="smart === 'today'">
                 <span data-tm-muted data-tm-show="wide" data-sn-text="dayLabel(today, $locale, { weekday: 'long', day: 'numeric', month: 'long' })"></span>
               </template>
@@ -97,36 +118,37 @@
             </div>
             <button type="button" data-tm-show="wide" data-tm-size="sm" data-tm-icon="plus" data-shortcut="c"
                     data-sn-attr="{ disabled: !writable.length }"
-                    data-sn-on-click="emit('task-new', newTaskDraft($url.list, writable, today))"
+                    data-sn-on-click="emit('task-new', newTaskDraft(sel, writable, today, into))"
                     data-sn-text="m.tasks_new()"></button>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="ellipsis" data-tm-tooltip popovertarget="tasks-list-menu"
+                    data-sn-attr="{ 'aria-label': m.tasks_listMenu() }"></button>
+            <div popover id="tasks-list-menu" data-tm-menu data-sn-let="{ shown: listByKey(lists, sel) }">
+              <template data-sn-if="!!shown && !shown.read_only">
+                <button type="button" data-tm-icon="pencil" data-sn-on-click="closePopover(); emit('list-edit', shown)"
+                        data-sn-text="m.tasks_editListItem()"></button>
+                <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="closePopover(); emit('list-delete', shown)"
+                        data-sn-text="m.tasks_deleteListItem()"></button>
+                <hr>
+              </template>
+              <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('list-new', null)"
+                      data-sn-text="m.tasks_newList()"></button>
+            </div>
           </div>
-
-          <!-- phones: the lists as a select -->
-          <select class="tasks-picker" data-tm-show="narrow" data-sn-attr="{ 'aria-label': m.tasks_lists() }"
-                  data-sn-on-change="navigate(tasksHref($el.value))">
-            <option value="today" data-sn-attr="{ selected: sel === 'today' }" data-sn-text="m.tasks_today()"></option>
-            <option value="scheduled" data-sn-attr="{ selected: sel === 'scheduled' }" data-sn-text="m.tasks_scheduled()"></option>
-            <option value="important" data-sn-attr="{ selected: sel === 'important' }" data-sn-text="m.tasks_important()"></option>
-            <option value="mail" data-sn-attr="{ selected: sel === 'mail' }" data-sn-text="m.tasks_fromMail()"></option>
-            <option value="completed" data-sn-attr="{ selected: sel === 'completed' }" data-sn-text="m.tasks_completed()"></option>
-            <template data-sn-for="cal in lists" data-sn-key="listKey(cal)">
-              <option data-sn-attr="{ value: listKey(cal), selected: sel === listKey(cal) }" data-sn-text="cal.name"></option>
-            </template>
-          </select>
 
           <template data-sn-if="taskError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="taskError"></div>
           </template>
-          <template data-sn-if="$meta.tasks.error">
+          <template data-sn-if="$meta.tasks.error && (!!smart || !!listByKey(lists, sel))">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.tasks_loadError()"></div>
           </template>
           <template data-sn-if="!!$meta.calendars.loadedAt && !lists.length">
             <div data-tm-callout role="note" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
               <span data-tm-grow data-sn-text="m.tasks_noLists()"></span>
-              <button type="button" data-tm-size="sm" data-tm-variant="outline" data-tm-icon="plus" commandfor="task-list-dialog" command="show-modal"
+              <button type="button" data-tm-size="sm" data-tm-variant="outline" data-tm-icon="plus" data-sn-on-click="emit('list-new', null)"
                       data-sn-text="m.tasks_newList()"></button>
             </div>
           </template>
+          <!-- (a list deleted elsewhere: its tasks answer 404, which this note explains; no quick add into it) -->
           <template data-sn-if="!smart && !!$meta.calendars.loadedAt && lists.length > 0 && !listByKey(lists, sel)">
             <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.tasks_listMissing()"></div>
           </template>
@@ -192,7 +214,7 @@
                   </template>
                   <template data-sn-for="r in groupRoots(tasks, g.id, today)" data-sn-key="r.key">
                     <template data-sn-for="t in treeOf(tasks, r)" data-sn-key="t.key">
-                      <task-row data-sn-with="{ task: t, all: tasks, today, showList: true }"></task-row>
+                      <task-row data-sn-with="{ task: t, all: tasks, today, showList: true, inToday: smart === 'today' }"></task-row>
                     </template>
                   </template>
                 </section>
@@ -206,7 +228,7 @@
           <template data-sn-else>
             <!-- a task list: its open tasks in their manual order (drag a row's handle, or Space and the arrows) -->
             <div class="tasks-list" data-tm-layout="stack" data-tm-gap="none">
-              <alloy-sortable data-sn-with="{ items: openRoots(tasks), keyOf: (t) => t.key, nameOf: (t) => t.summary, label: listTitle($url.list, lists),
+              <alloy-sortable data-sn-with="{ items: openRoots(tasks), keyOf: (t) => t.key, nameOf: (t) => t.summary, label: listTitle(sel, lists),
                                               resource: 'tasks', save: '/api/tasks/order', disabled: !!listByKey(lists, sel)?.read_only,
                                               text: sortableText() }">
                 <div slot="item" data-tm-layout="stack" data-tm-gap="none" data-tm-grow data-sn-let="{ root: /** @type {Task} */ ($slot.item) }">
@@ -228,9 +250,9 @@
             </div>
           </template>
 
-          <template data-sn-if="view === 'list' && smart !== 'completed' && lists.length > 0">
+          <template data-sn-if="view === 'list' && smart !== 'completed' && lists.length > 0 && (!!smart || !!listByKey(lists, sel))">
             <div class="tasks-footer" data-tm-layout="row" data-tm-gap="md" data-tm-align="center"
-                 data-sn-let="{ target: listByKey(writable, newTaskDraft($url.list, writable, today).list), locked: !!listByKey(lists, sel)?.read_only }">
+                 data-sn-let="{ target: listByKey(writable, newTaskDraft(sel, writable, today, into).list), locked: !!listByKey(lists, sel)?.read_only }">
               <!-- quick add into the list shown (a smart list: the first writable list); a read-only list: a note instead -->
               <template data-sn-if="locked">
                 <p class="read-only-note" data-tm-muted data-tm-grow data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.tasks_readOnly()"></span></p>
@@ -239,7 +261,7 @@
                 <!-- (no data-sn-when here: in the built page one kept this form's request from going out; the field is
                      required instead) -->
                 <form class="tasks-quick" data-tm-grow
-                      data-sn-post="/task?tz={userTz()}" data-sn-body="quickBody(quick, $url.list, writable, today)"
+                      data-sn-post="/task?tz={userTz()}" data-sn-body="quickBody(quick, sel, writable, today, into)"
                       data-sn-then="quick = ''; added = true; refresh(tasks, openTasks)"
                       data-sn-catch="taskError = $error.detail ?? m.tasks_saveError()">
                   <div data-tm-field>
@@ -266,8 +288,9 @@
 
         <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c"
                 data-sn-attr="{ 'aria-label': m.tasks_new(), disabled: !writable.length }"
-                data-sn-on-click="emit('task-new', newTaskDraft($url.list, writable, today))"></button>
+                data-sn-on-click="emit('task-new', newTaskDraft(sel, writable, today, into))"></button>
       </task-form>
+      </task-list-dialog>
     </div>
   </main>
   <script type="module" src="/src/main/tasks.ts"></script>
