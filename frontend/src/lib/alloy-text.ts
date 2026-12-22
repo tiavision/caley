@@ -1,6 +1,6 @@
 // The words of sinter-alloy's components in the page's language (their `text` prop; English is their default).
 import { m } from '@tiaforge-ui/sinter/messages';
-import type { DayText, RangeText, SortableText } from '@tiavision/sinter-alloy';
+import type { ComboboxText, DayText, RangeText, SortableText } from '@tiavision/sinter-alloy';
 
 /** <alloy-range>'s words: its button with no range, the presets, the month buttons, the hint while picking. */
 export function rangeText(): RangeText {
@@ -19,7 +19,8 @@ export function rangeText(): RangeText {
   };
 }
 
-/** <alloy-sortable>'s words: the handle's label and instructions, the live region's announcements, a refused save. */
+/** <alloy-sortable>'s words: the handle's label and instructions, the live region's announcements. (A refused save is
+ * the page's to say, in the action's `data-sn-catch`: `m.sort_failed()`.) */
 export function sortableText(): SortableText {
   return {
     handle: (name) => m.sort_handle({ name }),
@@ -28,11 +29,15 @@ export function sortableText(): SortableText {
     moved: (name, position, total) => m.sort_moved({ name, position, total }),
     dropped: (name, position, total) => m.sort_dropped({ name, position, total }),
     cancelled: (name, position) => m.sort_cancelled({ name, position }),
-    failed: m.sort_failed(),
   };
 }
 
 /** <alloy-day>'s words: its default button with no day, the month buttons. */
 export function dayText(): DayText {
   return { placeholder: m.cal_pickDay(), prev: m.cal_aria_prevMonth(), next: m.cal_aria_nextMonth() };
+}
+
+/** <alloy-combobox>'s words: the suggestion list's name, the number of suggestions announced. */
+export function comboboxText(): ComboboxText {
+  return { list: m.combo_suggestions(), count: (n) => (n === 1 ? m.combo_countOne() : m.combo_count({ n })) };
 }

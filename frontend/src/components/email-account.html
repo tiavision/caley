@@ -30,10 +30,16 @@
         <button type="button" commandfor="email-identities" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
       </header>
       <template data-sn-if="identities.some(i => i.account_id === idAccount)">
-        <!-- this account's identities, reordered by their handles (the order compose offers them in): <alloy-sortable>
-             saves the order of all the user's identities (PUT /email/identities/order), this account's moved among them -->
+        <!-- this account's identities, reordered by their handles (the order compose offers them in): the action saves
+             the order of all the user's identities (PUT /email/identities/order), this account's moved among them
+             (alloy.keysAfter places the row by its neighbours' keys); the sort value is between the rows shown -->
         <alloy-sortable data-sn-with="{ items: identities.filter(i => i.account_id === idAccount), keyOf: (i) => i.identity_id, nameOf: (i) => i.name || i.email,
-                                        label: m.mail_identities(), resource: 'identities', save: '/api/email/identities/order', disabled: !!idForm, text: sortableText() }">
+                                        label: m.mail_identities(), disabled: !!idForm, text: sortableText() }"
+                        data-sn-put="/email/identities/order" data-sn-trigger="move"
+                        data-sn-body="{ order: alloy.keysAfter(identities, $event.detail, (i) => i.identity_id) }"
+                        data-sn-optimistic="merge(identities.find((i) => i.identity_id === $event.detail.key), { sort_order: alloy.between(identities.filter(i => i.account_id === idAccount), $event.detail, 'sort_order') })"
+                        data-sn-then="idError = ''"
+                        data-sn-catch="idError = m.sort_failed()">
             <div slot="item" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-pad="xs" data-tm-grow data-sn-let="{ id: $slot.item }">
               <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-grow>
                 <strong data-tm-truncate data-sn-text="id.name"></strong>
@@ -57,6 +63,8 @@
               </template>
             </div>
         </alloy-sortable>
+        <!-- a refused reorder: the identity went back -->
+        <template data-sn-if="idError && !idForm"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="idError"></p></template>
       </template>
       <template data-sn-if="!idForm">
         <div data-tm-layout="row">

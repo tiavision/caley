@@ -39,19 +39,13 @@
               data-sn-catch="eventError = $error.body?.error === 'uid_exists' ? m.event_uidExists() : ($error.detail ?? m.event_error())">
           <label>
             <span data-sn-text="m.event_summary()"></span>
-            <div data-tm-combo data-sn-let="{ hints: summaryHints ? summarySuggestions(draft.summary, $locale, $now) : [] }">
-              <input type="text" required autofocus data-sn-model="draft.summary" data-sn-options="event-summary-suggestions"
-                     data-sn-attr="{'aria-expanded': hints.length > 0 ? 'true' : 'false'}"
-                     data-sn-on-input="edited = true; summaryHints = true"
-                     data-sn-on-sn-dismiss="summaryHints = false"
-                     data-sn-on-blur="summaryHints = false">
-              <div data-tm-menu role="listbox" id="event-summary-suggestions" data-sn-show="hints.length > 0">
-                <template data-sn-for="(s, i) in hints" data-sn-key="i">
-                  <div role="option" tabindex="-1" data-sn-text="s.label"
-                       data-sn-on-click="draft = structuredClone(applySummarySuggestion(draft, s)); summaryHints = false"></div>
-                </template>
-              </div>
-            </div>
+            <!-- suggestions for a time or a day the title typed begins with ("12:30 Lunch"); a pick takes it out of the
+                 title and sets the event's -->
+            <alloy-combobox data-sn-with="{ items: summaryHints ? summarySuggestions(draft.summary, $locale, $now) : [], nameOf: (s) => s.label, text: comboboxText() }"
+                            data-sn-on-query="summaryHints = !!$event.detail"
+                            data-sn-on-pick="$event.preventDefault(); draft = structuredClone(applySummarySuggestion(draft, $event.detail)); edited = true">
+              <input slot="field" type="text" required autofocus data-sn-model="draft.summary" data-sn-options data-sn-on-input="edited = true">
+            </alloy-combobox>
           </label>
 
           <!-- The first and the last day (an all-day event's last day, the day a timed one ends). A new start date
@@ -137,30 +131,20 @@
             <template data-sn-for="(att, i) in draft.attendees">
               <div data-tm-layout="row" data-tm-gap="sm" style="--tm-grow-basis: 6rem"
                    data-sn-let="{ hits: attendeeRow === i ? attendeeSuggestions(attendeeContacts, attendeeQuery) : [] }">
-                <div data-tm-combo data-tm-grow>
-                  <input type="text" data-sn-options data-sn-model="draft.attendees[i].cn"
-                         data-sn-attr="{placeholder: m.event_attendeeName(), 'aria-label': m.event_attendeeName(), 'aria-expanded': hits.length > 0 ? 'true' : 'false'}"
-                         data-sn-on-input="edited = true; attendeeRow = i; attendeeQuery = $el.value"
-                         data-sn-on-sn-dismiss="attendeeRow = -1" data-sn-on-blur="attendeeRow = -1">
-                  <div data-tm-menu role="listbox" data-sn-show="hits.length > 0">
-                    <template data-sn-for="(s, j) in hits" data-sn-key="j">
-                      <div role="option" tabindex="-1" data-sn-text="attendeeLabel(s)"
-                           data-sn-on-click="draft.attendees[i].cn = s.cn; draft.attendees[i].email = s.email; attendeeRow = -1"></div>
-                    </template>
-                  </div>
-                </div>
-                <div data-tm-combo data-tm-grow class="event-attendee-email">
-                  <input type="email" data-sn-options data-sn-model="draft.attendees[i].email"
-                         data-sn-attr="{placeholder: m.event_attendeeEmail(), 'aria-label': m.event_attendeeEmail(), 'aria-expanded': hits.length > 0 ? 'true' : 'false'}"
-                         data-sn-on-input="edited = true; attendeeRow = i; attendeeQuery = $el.value"
-                         data-sn-on-sn-dismiss="attendeeRow = -1" data-sn-on-blur="attendeeRow = -1">
-                  <div data-tm-menu role="listbox" data-sn-show="hits.length > 0">
-                    <template data-sn-for="(s, j) in hits" data-sn-key="j">
-                      <div role="option" tabindex="-1" data-sn-text="attendeeLabel(s)"
-                           data-sn-on-click="draft.attendees[i].cn = s.cn; draft.attendees[i].email = s.email; attendeeRow = -1"></div>
-                    </template>
-                  </div>
-                </div>
+                <alloy-combobox data-tm-grow
+                                data-sn-with="{ items: hits, nameOf: (s) => attendeeLabel(s), text: comboboxText() }"
+                                data-sn-on-query="attendeeRow = $event.detail ? i : -1; attendeeQuery = $event.detail"
+                                data-sn-on-pick="$event.preventDefault(); draft.attendees[i].cn = $event.detail.cn; draft.attendees[i].email = $event.detail.email; edited = true">
+                  <input slot="field" type="text" data-sn-options data-sn-model="draft.attendees[i].cn" data-sn-on-input="edited = true"
+                         data-sn-attr="{placeholder: m.event_attendeeName(), 'aria-label': m.event_attendeeName()}">
+                </alloy-combobox>
+                <alloy-combobox data-tm-grow class="event-attendee-email"
+                                data-sn-with="{ items: hits, nameOf: (s) => attendeeLabel(s), text: comboboxText() }"
+                                data-sn-on-query="attendeeRow = $event.detail ? i : -1; attendeeQuery = $event.detail"
+                                data-sn-on-pick="$event.preventDefault(); draft.attendees[i].cn = $event.detail.cn; draft.attendees[i].email = $event.detail.email; edited = true">
+                  <input slot="field" type="email" data-sn-options data-sn-model="draft.attendees[i].email" data-sn-on-input="edited = true"
+                         data-sn-attr="{placeholder: m.event_attendeeEmail(), 'aria-label': m.event_attendeeEmail()}">
+                </alloy-combobox>
                 <select class="event-partstat" data-sn-attr="{'aria-label': m.event_attendees()}" data-sn-model="draft.attendees[i].partstat">
                   <option value="NEEDS-ACTION" data-sn-text="m.event_attendeeStatusNeedsAction()"></option>
                   <option value="ACCEPTED" data-sn-text="m.event_attendeeStatusAccepted()"></option>

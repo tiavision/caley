@@ -189,6 +189,43 @@ test('a smart board: a read-only card dragged without effect goes back where the
   expect(todo()).toEqual(['A', 'B', 'C', 'L']);
 });
 
+/** Moves the row `name` one place up with its handle's keys. */
+function moveUp(root: HTMLElement, name: string) {
+  const handle = () => root.querySelector<HTMLButtonElement>(`button.al-handle[aria-label="Move ${name}"]`)!;
+  handle().click();
+  handle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  handle().click();
+}
+
+test('a moved task saves the list order, in the viewer\'s zone; the answer updates the tasks shown and adds none', async () => {
+  const a = task('/cal/work/a.ics', 'A', { sort_order: 10 });
+  const b = task('/cal/work/b.ics', 'B', { sort_order: 20 });
+  const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F&view=list', {
+    'GET /api/tasks': [a, b],
+    'PUT /api/tasks/order': [{ ...b, sort_order: 5 }, a, task('/cal/work/x.ics', 'Elsewhere', { sort_order: 1 })],
+  });
+  expect(titles(root)).toEqual(['A', 'B']);
+  moveUp(root, 'B');
+  await settle();
+  const put = requests.calls.find((x) => x.path === '/api/tasks/order')!;
+  expect(put.body).toEqual({ order: [b.key, a.key] });
+  expect(new URL(put.url, 'http://x').searchParams.get('tz')).toBeTruthy();   // the answer's times are written too
+  expect(titles(root)).toEqual(['B', 'A']);
+});
+
+test('a refused move puts the task back and says so', async () => {
+  const a = task('/cal/work/a.ics', 'A', { sort_order: 10 });
+  const b = task('/cal/work/b.ics', 'B', { sort_order: 20 });
+  const { root, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F&view=list', {
+    'GET /api/tasks': [a, b],
+    'PUT /api/tasks/order': { status: 403, body: { error: 'read_only' } },
+  });
+  moveUp(root, 'B');
+  await settle();
+  expect(titles(root)).toEqual(['A', 'B']);
+  expect(root.querySelector('main [role=alert]')!.textContent).toBe('The new order could not be saved.');
+});
+
 test('From mail lists the open tasks made from a mail, each with a link to its mail', async () => {
   const { root, requests } = await show('/tasks/?list=mail');
   expect(requests.calls.find((c) => c.path === '/api/tasks' && c.url.includes('smart'))!.url).toMatch(/^\/api\/tasks\?smart=mail&tz=/);

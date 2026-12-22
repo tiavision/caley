@@ -157,10 +157,18 @@
           </template>
 
           <template data-sn-if="view === 'board'">
+            <!-- a card moved: the action saves its column (PUT /tasks/board: the column's status, its tasks in order) and
+                 moves the card at once (its status and a sort_order between its new neighbours'); the answer, every
+                 task of the column as the server has it now, sinter writes over the page's tasks. A refused move (a read-only card) puts it back. -->
             <alloy-board class="tasks-board"
                          data-sn-with="{ lists: boardColumns(), listKey: (c) => c.id, listName: (c) => c.name, items: byOrder(tasks), keyOf: (t) => t.key,
-                                         nameOf: (t) => t.summary, group: 'status', label: m.tasks_board(), resource: 'tasks', save: '/api/tasks/board',
-                                         disabled: !!listByKey(lists, sel)?.read_only, text: boardText() }">
+                                         nameOf: (t) => t.summary, group: 'status', label: m.tasks_board(),
+                                         disabled: !!listByKey(lists, sel)?.read_only, text: boardText() }"
+                         data-sn-put="/tasks/board?tz={userTz()}" data-sn-trigger="move"
+                         data-sn-body="{ group: boardStatus($event.detail.toGroup), order: alloy.columnAfter(byOrder(tasks), $event.detail, (t) => t.key, 'status') }"
+                         data-sn-optimistic="merge(tasks.find((t) => t.key === $event.detail.key), { status: boardStatus($event.detail.toGroup), sort_order: alloy.rankIn(byOrder(tasks), $event.detail, (t) => t.key, 'status', 'sort_order') })"
+                         data-sn-then="taskError = ''"
+                         data-sn-catch="taskError = m.tasks_board_failed()">
               <div slot="item" class="task-card" data-tm-layout="stack" data-tm-gap="xs" data-tm-grow
                    data-sn-let="{ c: /** @type {Task} */ ($slot.item) }"
                    data-sn-class="{ done: !isOpen(c) }">
@@ -228,9 +236,16 @@
           <template data-sn-else>
             <!-- a task list: its open tasks in their manual order (drag a row's handle, or Space and the arrows) -->
             <div class="tasks-list" data-tm-layout="stack" data-tm-gap="none">
+              <!-- a row moved: the action saves the list's order (PUT /tasks/order) and moves the row at once (a sort_order
+                   between its new neighbours'); the answer, the tasks as the server has
+                   them now, sinter writes over the page's -->
               <alloy-sortable data-sn-with="{ items: openRoots(tasks), keyOf: (t) => t.key, nameOf: (t) => t.summary, label: listTitle(sel, lists),
-                                              resource: 'tasks', save: '/api/tasks/order', disabled: !!listByKey(lists, sel)?.read_only,
-                                              text: sortableText() }">
+                                              disabled: !!listByKey(lists, sel)?.read_only, text: sortableText() }"
+                              data-sn-put="/tasks/order?tz={userTz()}" data-sn-trigger="move"
+                              data-sn-body="{ order: alloy.keysAfter(openRoots(tasks), $event.detail, (t) => t.key) }"
+                              data-sn-optimistic="merge(tasks.find((t) => t.key === $event.detail.key), { sort_order: alloy.between(openRoots(tasks), $event.detail, 'sort_order') })"
+                              data-sn-then="taskError = ''"
+                              data-sn-catch="taskError = m.sort_failed()">
                 <div slot="item" data-tm-layout="stack" data-tm-gap="none" data-tm-grow data-sn-let="{ root: /** @type {Task} */ ($slot.item) }">
                   <template data-sn-for="t in treeOf(tasks, root)" data-sn-key="t.key">
                     <task-row data-sn-with="{ task: t, all: tasks, today, counts: showDone }"></task-row>

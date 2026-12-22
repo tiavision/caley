@@ -215,7 +215,7 @@
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
         <aside slot="start" class="mail-sidebar" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-scroll="y"
-               data-sn-state="{ menuAcc: /** @type {Account|null} */ (null), countsAcc: /** @type {Account|null} */ (null), countsError: '' }"
+               data-sn-state="{ menuAcc: /** @type {Account|null} */ (null), countsAcc: /** @type {Account|null} */ (null), countsError: '', orderError: '' }"
                data-sn-class="{open: sidebarOpen}" data-sn-attr="{'aria-label': m.mail_aria_folders(), 'data-layer-open': sidebarOpen ? '' : null}"
                data-sn-on-layer-close="sidebarOpen = false">
           <!-- Wide screens: writing a message starts here, a labelled button at the top of the folders (phones: the
@@ -228,10 +228,17 @@
               <div class="section-header" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                 <span data-tm-caption data-tm-truncate data-tm-grow data-sn-text="m.mail_virtualFolders()"></span>
               </div>
-              <!-- reordered by dragging a row's handle (or Space and the arrows on it): <alloy-sortable> saves the order
-                   itself (PUT /email/folders/order) and the resource's sort_order sorts the row into place -->
+              <!-- reordered by dragging a row's handle (or Space and the arrows on it): <alloy-sortable> emits `move`, the
+                   action on it saves the order (PUT /email/folders/order) and its optimistic sort_order sorts the row into
+                   place (the resource's `order`); sinter writes the answer, the list as
+                   the server numbered it, over the page's -->
               <alloy-sortable data-sn-with="{ items: folders, keyOf: (f) => f.folder_id, nameOf: (f) => f.display_name, label: m.mail_virtualFolders(),
-                                              resource: 'folders', save: '/api/email/folders/order', quiet: true, text: sortableText() }">
+                                              quiet: true, text: sortableText() }"
+                              data-sn-put="/email/folders/order" data-sn-trigger="move"
+                              data-sn-body="{ order: alloy.keysAfter(folders, $event.detail, (f) => f.folder_id) }"
+                              data-sn-optimistic="merge(folders.find((f) => f.folder_id === $event.detail.key), { sort_order: alloy.between(folders, $event.detail, 'sort_order') })"
+                              data-sn-then="orderError = ''"
+                              data-sn-catch="orderError = m.sort_failed()">
                 <div slot="item" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-grow
                      data-sn-let="{ f: $slot.item, n: unread?.folders?.[$slot.item.folder_id] ?? 0 }">
                   <button type="button" class="sidebar-item" data-tm-variant="item" data-tm-size="sm" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-grow
@@ -260,9 +267,15 @@
               <template data-sn-for="w in [40, 70, 55, 62, 48]" data-sn-key="w"><span class="placeholder-bar" data-sn-style="{'--w': w + '%'}"></span></template>
             </div>
           </template>
-          <!-- the accounts, reordered by their handles as the virtual folders are (PUT /email/accounts/order) -->
+          <!-- the accounts, reordered by their handles as the virtual folders are (PUT /email/accounts/order); the rows are
+               the accounts' sections, one per account in the accounts' order, so the move's places are the accounts' -->
           <alloy-sortable data-sn-with="{ items: sidebarSections(accounts, mailboxes, unread, collapsed), keyOf: (s) => s.account.account_id, nameOf: (s) => s.account.display_name,
-                                          label: m.mail_accounts(), resource: 'accounts', save: '/api/email/accounts/order', quiet: true, text: sortableText() }">
+                                          label: m.mail_accounts(), quiet: true, text: sortableText() }"
+                          data-sn-put="/email/accounts/order" data-sn-trigger="move"
+                          data-sn-body="{ order: alloy.keysAfter(accounts, $event.detail, (a) => a.account_id) }"
+                          data-sn-optimistic="merge(accounts.find((a) => a.account_id === $event.detail.key), { sort_order: alloy.between(accounts, $event.detail, 'sort_order') })"
+                          data-sn-then="orderError = ''"
+                          data-sn-catch="orderError = m.sort_failed()">
             <div slot="item" data-tm-layout="stack" data-tm-gap="none" data-tm-grow data-sn-let="{ section: $slot.item, acc: $slot.item.account }">
               <!-- The account's mark (its reorder handle covers it on hover: the handle takes no room of its own), then its
                    name, which collapses and expands the account's mailboxes. -->
@@ -301,6 +314,8 @@
               </template>
             </div>
           </alloy-sortable>
+          <!-- a refused reorder (of the accounts or the virtual folders): the row went back -->
+          <template data-sn-if="orderError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="orderError"></p></template>
 
           <!-- The actions of the account in menuAcc, under the "…" button that opened it. -->
           <div popover id="account-menu" data-tm-menu role="menu">
