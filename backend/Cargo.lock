@@ -3702,12 +3702,14 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sinter-axum"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "172b07b85733842b87bdf10ffd0a536abf5e8780640fc4f5c4280d6116db0b2e"
+checksum = "e89a0887fcfc8ab5492e20dd1d2a130dec069f918aec5778b65a61ecd11fa1e0"
 dependencies = [
  "axum",
  "bytes",
+ "crc32fast",
+ "flate2",
  "form_urlencoded",
  "futures-util",
  "http",
