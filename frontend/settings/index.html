@@ -6,6 +6,7 @@
               encOpened: false,
               draft: /** @type {AccountDraft|null} */ (null),
               draftError: '',
+              orderError: '',
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
@@ -70,10 +71,15 @@
             </div>
           </div>
 
-          <!-- reordered by their handles: <alloy-sortable> saves the order (PUT /caldav/accounts/order), which is also
-               the order of their calendars and address books on the other pages -->
+          <!-- reordered by their handles: the action on <alloy-sortable> saves the order of its `move` (PUT
+               /caldav/accounts/order), which is also the order of their calendars and address books on the other pages -->
           <alloy-sortable data-sn-with="{ items: caldavAccounts, keyOf: (a) => a.account_id, nameOf: (a) => a.display_name, label: m.settings_accountsHeading(),
-                                          resource: 'caldavAccounts', save: '/api/caldav/accounts/order', text: sortableText() }">
+                                          text: sortableText() }"
+                          data-sn-put="/caldav/accounts/order" data-sn-trigger="move"
+                          data-sn-body="{ order: alloy.keysAfter(caldavAccounts, $event.detail, (a) => a.account_id) }"
+                          data-sn-optimistic="merge(caldavAccounts.find((a) => a.account_id === $event.detail.key), { sort_order: alloy.between(caldavAccounts, $event.detail, 'sort_order') })"
+                          data-sn-then="orderError = ''"
+                          data-sn-catch="orderError = m.sort_failed()">
             <article slot="item" class="settings-account" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
               <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
                 <div data-tm-layout="stack" data-tm-gap="none">
@@ -133,6 +139,8 @@
               </template>
             </article>
           </alloy-sortable>
+          <!-- a refused reorder: the account went back -->
+          <template data-sn-if="orderError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="orderError"></p></template>
           <!-- the list's empty state: no account yet, once the accounts have loaded -->
           <template data-sn-if="!caldavAccounts.length && !!$meta.caldavAccounts.loadedAt">
             <p data-tm-muted data-sn-text="m.settings_subtitle()"></p>

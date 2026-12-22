@@ -393,6 +393,11 @@ export function boardColumns(): Array<{ id: TaskStatus; name: string }> {
   ];
 }
 
+/** The status a board column gives its cards: a `move`'s `toGroup` (a string there) as the column's id. */
+export function boardStatus(group: string): TaskStatus {
+  return boardColumns().find((c) => c.id === group)?.id ?? 'needs-action';
+}
+
 // ── The form's draft (src/components/task-form.html) ───────────────────────────────────────────────────────
 
 export type RepeatChoice = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
@@ -573,7 +578,7 @@ export function editListBody(d: ListDraft): { account_id: string; href: string; 
   return { account_id: d.account_id, href: d.href ?? '', name: d.name.trim(), color: d.color };
 }
 
-/** <alloy-board>'s words in the page's language. */
+/** <alloy-board>'s words in the page's language (a refused move is the page's `data-sn-catch`: `m.tasks_board_failed()`). */
 export function boardText(): BoardText {
   return {
     handle: (name) => m.tasks_board_handle({ name }),
@@ -582,7 +587,6 @@ export function boardText(): BoardText {
     moved: (name, list, position, total) => m.tasks_board_moved({ name, list, position, total }),
     dropped: (name, list, position, total) => m.tasks_board_dropped({ name, list, position, total }),
     cancelled: (name, list, position) => m.tasks_board_cancelled({ name, list, position }),
-    failed: m.tasks_board_failed(),
   };
 }
 

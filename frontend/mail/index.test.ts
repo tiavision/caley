@@ -972,6 +972,25 @@ test('leaving the page is refused while the open draft has been edited, with a n
   expect(await leave()).toBe(true);
 });
 
+test('recipients: the address being typed is looked up; a pick replaces it and keeps the others', async () => {
+  const { root, settle, advance, requests } = await show({ 'GET /api/email/suggest-addrs': { addrs: ['bob@example.com'] } });
+  root.querySelector<HTMLButtonElement>('.sidebar-compose')!.click();
+  await settle();
+  const to = root.querySelector<HTMLInputElement>('#compose-to')!;
+  const options = () => [...to.closest('.alloy-combobox')!.querySelectorAll<HTMLElement>('[role=option]')];
+  to.focus();
+  to.value = 'Ada <ada@x>, bo';
+  to.dispatchEvent(new Event('input', { bubbles: true }));
+  await advance(200);
+  await settle();
+  expect(requests.calls.filter((c) => c.path === '/api/email/suggest-addrs').map((c) => c.url)).toEqual(['/api/email/suggest-addrs?q=bo']);
+  expect(options().map((o) => o.textContent!.trim())).toEqual(['bob@example.com']);
+  options()[0]!.click();
+  await settle();
+  expect(to.value).toBe('Ada <ada@x>, bob@example.com, ');
+  expect(options()).toEqual([]);
+});
+
 test('a draft shared from another page opens compose once, from the default identity, with its attachment', async () => {
   const card = new File(['BEGIN:VCARD'], 'followup-ada.vcf', { type: 'text/vcard' });
   const { root, settle, requests, pendingCalls } = await show({ 'GET /api/email/identities': { identities: [

@@ -17,11 +17,12 @@ import { app, scripts } from '../src/test-components.ts';
 import type { VaultView } from '../src/actions/pgp-vault.ts';
 import type { StoredPublicKey } from '../src/lib/pgp/public-keys.ts';
 import { sortableText } from '../src/lib/alloy-text.ts';
+import * as alloy from '@tiavision/sinter-alloy';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
 const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
-  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText };
+  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });

@@ -67,17 +67,15 @@
             </template>
             <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
               <label class="compose-label" for="compose-to" data-sn-text="m.mail_composeTo()"></label>
-              <div class="compose-input-wrap" data-tm-combo data-tm-grow>
-                <input id="compose-to" class="compose-input" autocomplete="off" data-sn-model="compose.to" data-sn-options="compose-to-list"
-                       data-sn-on-input="edited = true; rcpt = {field: 'to', token: recipientToken(compose.to)}" data-sn-debounce-input="200"
-                       data-sn-on-focusout="rcpt = {field: '', token: ''}" data-sn-on-sn-dismiss="rcpt = {field: '', token: ''}"
+              <!-- the address being typed (the text after the last comma) looked up in the contacts and the addresses mail
+                   was exchanged with; a pick replaces it, the addresses before it kept -->
+              <alloy-combobox class="compose-input-wrap" data-tm-grow
+                              data-sn-with="{ items: rcpt.field === 'to' ? hits : [], label: m.mail_composeTo(), text: comboboxText() }"
+                              data-sn-on-query="rcpt = {field: $event.detail ? 'to' : '', token: recipientToken($event.detail)}" data-sn-debounce-query="200"
+                              data-sn-on-pick="$event.preventDefault(); compose.to = withRecipient(compose.to, $event.detail); rcpt = {field: '', token: ''}">
+                <input slot="field" id="compose-to" class="compose-input" autocomplete="off" data-sn-model="compose.to" data-sn-options
                        data-sn-attr="{placeholder: m.mail_composeToPlaceholder()}">
-                <div data-tm-menu role="listbox" id="compose-to-list" data-sn-show="rcpt.field === 'to' && hits.length > 0">
-                  <template data-sn-for="addr in hits" data-sn-key="addr">
-                    <div role="option" tabindex="-1" data-sn-on-click="compose.to = withRecipient(compose.to, addr); rcpt = {field: '', token: ''}" data-sn-text="addr"></div>
-                  </template>
-                </div>
-              </div>
+              </alloy-combobox>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="lock" data-tm-tooltip
                       data-sn-attr="{disabled: (!canEnc && !compose.encrypt) || sending, 'aria-pressed': compose.encrypt ? 'true' : 'false', 'aria-label': m.pgp_composeEncrypt()}"
                       data-sn-on-click="compose.encrypt = !compose.encrypt"></button>
@@ -91,31 +89,27 @@
             <template data-sn-if="compose.ccOpen">
               <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                 <label class="compose-label" for="compose-cc" data-sn-text="m.mail_composeCc()"></label>
-                <div class="compose-input-wrap" data-tm-combo data-tm-grow>
-                  <input id="compose-cc" class="compose-input" autocomplete="off" data-sn-model="compose.cc" data-sn-options="compose-cc-list"
-                         data-sn-on-input="edited = true; rcpt = {field: 'cc', token: recipientToken(compose.cc)}" data-sn-debounce-input="200"
-                         data-sn-on-focusout="rcpt = {field: '', token: ''}" data-sn-on-sn-dismiss="rcpt = {field: '', token: ''}"
+                <!-- the address being typed (the text after the last comma) looked up in the contacts and the addresses mail
+                     was exchanged with; a pick replaces it, the addresses before it kept -->
+                <alloy-combobox class="compose-input-wrap" data-tm-grow
+                                data-sn-with="{ items: rcpt.field === 'cc' ? hits : [], label: m.mail_composeCc(), text: comboboxText() }"
+                                data-sn-on-query="rcpt = {field: $event.detail ? 'cc' : '', token: recipientToken($event.detail)}" data-sn-debounce-query="200"
+                                data-sn-on-pick="$event.preventDefault(); compose.cc = withRecipient(compose.cc, $event.detail); rcpt = {field: '', token: ''}">
+                  <input slot="field" id="compose-cc" class="compose-input" autocomplete="off" data-sn-model="compose.cc" data-sn-options
                          data-sn-attr="{placeholder: m.mail_composeCcPlaceholder()}">
-                  <div data-tm-menu role="listbox" id="compose-cc-list" data-sn-show="rcpt.field === 'cc' && hits.length > 0">
-                    <template data-sn-for="addr in hits" data-sn-key="addr">
-                      <div role="option" tabindex="-1" data-sn-on-click="compose.cc = withRecipient(compose.cc, addr); rcpt = {field: '', token: ''}" data-sn-text="addr"></div>
-                    </template>
-                  </div>
-                </div>
+                </alloy-combobox>
               </div>
               <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                 <label class="compose-label" for="compose-bcc" data-sn-text="m.mail_composeBcc()"></label>
-                <div class="compose-input-wrap" data-tm-combo data-tm-grow>
-                  <input id="compose-bcc" class="compose-input" autocomplete="off" data-sn-model="compose.bcc" data-sn-options="compose-bcc-list"
-                         data-sn-on-input="edited = true; rcpt = {field: 'bcc', token: recipientToken(compose.bcc)}" data-sn-debounce-input="200"
-                         data-sn-on-focusout="rcpt = {field: '', token: ''}" data-sn-on-sn-dismiss="rcpt = {field: '', token: ''}"
+                <!-- the address being typed (the text after the last comma) looked up in the contacts and the addresses mail
+                     was exchanged with; a pick replaces it, the addresses before it kept -->
+                <alloy-combobox class="compose-input-wrap" data-tm-grow
+                                data-sn-with="{ items: rcpt.field === 'bcc' ? hits : [], label: m.mail_composeBcc(), text: comboboxText() }"
+                                data-sn-on-query="rcpt = {field: $event.detail ? 'bcc' : '', token: recipientToken($event.detail)}" data-sn-debounce-query="200"
+                                data-sn-on-pick="$event.preventDefault(); compose.bcc = withRecipient(compose.bcc, $event.detail); rcpt = {field: '', token: ''}">
+                  <input slot="field" id="compose-bcc" class="compose-input" autocomplete="off" data-sn-model="compose.bcc" data-sn-options
                          data-sn-attr="{placeholder: m.mail_composeBccPlaceholder()}">
-                  <div data-tm-menu role="listbox" id="compose-bcc-list" data-sn-show="rcpt.field === 'bcc' && hits.length > 0">
-                    <template data-sn-for="addr in hits" data-sn-key="addr">
-                      <div role="option" tabindex="-1" data-sn-on-click="compose.bcc = withRecipient(compose.bcc, addr); rcpt = {field: '', token: ''}" data-sn-text="addr"></div>
-                    </template>
-                  </div>
-                </div>
+                </alloy-combobox>
               </div>
             </template>
             <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">

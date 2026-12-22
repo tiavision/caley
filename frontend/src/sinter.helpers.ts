@@ -24,7 +24,9 @@ export { hasFiles, droppedFiles, droppedIcs } from './lib/dropped-files.ts';
 export { launchedIcs, launchedVcard } from './lib/launch.ts';
 
 // the words of sinter-alloy's components (their `text` prop)
-export { rangeText, sortableText, dayText } from './lib/alloy-text.ts';
+export { rangeText, sortableText, dayText, comboboxText } from './lib/alloy-text.ts';
+// sinter-alloy's helpers over a sortable's or a board's `move` (the order a save sends, the optimistic sort value)
+export * as alloy from '@tiavision/sinter-alloy';
 
 export {
   addressbookKey,
@@ -161,7 +163,7 @@ export { elementIn } from './lib/dom.ts';
 export {
   listKey, taskLists, writableLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
   isOpen, isDone, dateOf, priorityMark, priorityLevel, hasRing, byOrder, openRoots, doneRoots, subtasksOf, treeOf, depthOf,
-  subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardText,
+  subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardStatus, boardText,
   repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
   editListDraft, editListBody, dueLabel, pickerName,
 } from './lib/tasks.ts';
