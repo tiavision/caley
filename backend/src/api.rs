@@ -99,6 +99,7 @@ pub fn private() -> OpenApiRouter<AppState> {
         .merge(crate::tasks::routes())
         .merge(crate::sse::routes())
         .merge(crate::oidc::routes())
+        .merge(crate::landing::routes())
         .merge(crate::settings::routes())
         .merge(crate::contacts::routes())
         .merge(crate::local_auth::routes())

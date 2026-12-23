@@ -62,6 +62,11 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/auth/config", "public, no user data"),
     (
+        "PUT",
+        "/last-page",
+        "the caller's own session (the app page shown last)",
+    ),
+    (
         "GET",
         "/events/stream",
         "the caller's channel (SseBroadcaster is keyed by user id); a stream, never ends",

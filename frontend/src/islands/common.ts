@@ -2,6 +2,7 @@
 // Components with a script (src/components/*.ts) hold the per-element work: <email-notifier>, <close-after>, …
 import { shortcutMatches, typingTarget } from '../lib/shortcuts.ts';
 import { installDialogHistory } from '../lib/dialog-history.ts';
+import { installLastPage } from '../lib/last-page.ts';
 
 /**
  * Keyboard shortcuts of visible controls: a keydown that matches a `data-shortcut` (src/lib/shortcuts.ts) clicks
@@ -36,6 +37,9 @@ document.addEventListener('keydown', clickShortcut);
 
 // Back closes an open dialog (src/lib/dialog-history.ts).
 installDialogHistory();
+
+// The server opens the app where the user was last (src/lib/last-page.ts).
+installLastPage();
 
 /**
  * Page transitions (src/styles/app.scss): on narrow screens the nav rail is a popover drawer, and a tap on one of

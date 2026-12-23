@@ -1,6 +1,6 @@
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
@@ -39,7 +39,7 @@ const grid = (month: string) => ({
 beforeEach(() => configure({ confirm: () => true, urlSchemes: ['geo:'] }));
 afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
-async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), url?: string) {
+async function show(routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), url?: string, settled = true) {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
@@ -65,7 +65,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, now: NOW, storage, locale: 'en', streams: { '/api/events/stream': stream }, url,
   });
-  await r.settle();
+  if (settled) await r.settle();
   return { ...r, requests, stream, storage };
 }
 
@@ -716,4 +716,32 @@ test('the detail deletes an event; a recurring one asks: this occurrence or the 
   await settle();
   expect(deletes()[2]).toBe('/api/event?account_id=acc&uid=l1&calendar_href=%2Fcal%2Fwork%2F');
   expect(detail.open).toBe(false);
+});
+
+test('the week is marked ready (its rows shown on phones) once its events and tasks are in, not before', async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  const { root, settle, flush, requests } = await show({ 'GET /api/tasks/days': async () => { await held; return []; } }, memoryStorage(), undefined, false);
+  const week = () => root.querySelector('.week')!;
+  void requests.deliver();   // not settle(): it would wait for the tasks
+  await vi.waitFor(async () => {
+    await flush();
+    expect(week().textContent).toContain('Lunch');
+  });
+  expect(week().hasAttribute('data-ready')).toBe(false);
+  answer();
+  await settle();
+  expect(week().hasAttribute('data-ready')).toBe(true);
+
+  // the next week keeps the rows while its tasks load
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }));
+  await settle();
+  expect(week().hasAttribute('data-ready')).toBe(true);
+});
+
+test('the week is ready without tasks: switched off, or failed', async () => {
+  const off = await show({}, memoryStorage({ 'sn:calendar-tasks': '{"showTasks":false}' }));
+  expect(off.root.querySelector('.week')!.hasAttribute('data-ready')).toBe(true);
+  const failed = await show({ 'GET /api/tasks/days': { status: 500, body: 'no' } });
+  expect(failed.root.querySelector('.week')!.hasAttribute('data-ready')).toBe(true);
 });
