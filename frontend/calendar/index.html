@@ -33,6 +33,7 @@
               dropDay: '',
               taskMoveError: false,
               taskSaveError: false,
+              tasksToggled: false,
               step: 0,
             }"
             data-sn-on-keydown-shift-n="farStep($event, view) && (step = farStep($event, view) > 0 ? 1 : -1); farStep($event, view) && view === 'week' && (weekStart = addDays(weekStart, farStep($event, view))); farStep($event, view) && (gridMonth = view === 'week' ? weekMonth(weekStart, todayIso($now)) : addMonths(gridMonth, farStep($event, view))); farStep($event, view) && view === 'week' && $el.querySelector('.pane')?.scrollTo(0, 0)"
@@ -131,7 +132,7 @@
               <!-- Tasks on the calendar, on or off (remembered: showTasks) -->
               <button type="button" class="cal-tasks-toggle" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-checks"
                       data-sn-attr="{'aria-pressed': showTasks ? 'true' : 'false', 'aria-label': m.cal_tasks(), title: m.cal_tasksShow()}"
-                      data-sn-on-click="showTasks = !showTasks"><span data-sn-text="m.cal_tasks()"></span></button>
+                      data-sn-on-click="tasksToggled = true; showTasks = !showTasks"><span data-sn-text="m.cal_tasks()"></span></button>
               <div class="cal-view-switch" role="radiogroup" data-tm-segmented data-tm-size="sm" data-sn-attr="{'aria-label': m.cal_aria_view()}">
                 <label><input type="radio" name="cal-view" value="week" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_week()"></span></label>
                 <label><input type="radio" name="cal-view" value="month" data-sn-model="view" data-sn-persist="calendar-mode"><span data-sn-text="m.cal_view_month()"></span></label>
@@ -212,11 +213,19 @@
                    uses, so other keys (Shift+N/P) go on to <body>. -->
               <div class="week" data-tm-layout="grid" data-tm-cols="7" data-tm-gap="sm" role="group"
                    data-sn-let="{ pos: weekPositions(weekShown), tabPos: Object.values(weekPositions(weekShown)).includes(focusPos) ? focusPos : '0:0' }"
-                   data-sn-attr="{'aria-label': m.weekly_heading(), 'data-step': String(step)}"
+                   data-sn-attr="{'aria-label': m.weekly_heading(), 'data-step': String(step),
+                                  'data-ready': (hasDay(weekShown, weekStart) || $meta.weekDays.error) && (!showTasks || taskDays.length > 0 || $meta.taskDays.loadedAt || tasksToggled || $meta.taskDays.error) ? '' : null}"
                    data-sn-on-keydown="weekMove($event, weekShown) && $event.preventDefault();
                                        focusPos = weekMove($event, weekShown) ?? focusPos;
                                        focusDate = $event.defaultPrevented ? weekColumnDate(weekShown, focusPos) : focusDate;
                                        $event.defaultPrevented && elementIn($el, `[data-pos='${focusPos}']`)?.focus()">
+                <!-- One day per row (phones): a day's height, and whether an empty past day is there at all, comes with its
+                     events and tasks, so the days show once the first ones are in (data-ready, calendar.scss) and this
+                     stands in until then; drawn earlier, they jumped. Tasks switched on later (tasksToggled) join the
+                     days shown. -->
+                <div class="week-placeholder" data-tm-layout="stack" data-tm-gap="sm" aria-hidden="true">
+                  <span class="placeholder-chip"></span><span class="placeholder-chip"></span><span class="placeholder-chip"></span><span class="placeholder-chip"></span>
+                </div>
                 <template data-sn-for="iso in weekDates(weekStart)" data-sn-key="iso">
                   <div class="day" data-tm-layout="stack" data-tm-gap="xs"
                        data-sn-let="{ events: eventsOn(weekShown, iso), dayTasks: tasksOn(shownTasks, iso), past: iso < today, collapsed: dayCollapsed(iso, today, flippedDays) }"

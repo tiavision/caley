@@ -3,16 +3,24 @@
 //!
 //! - `next`: the page a signed-out visitor wanted (`/?next=/mail/?uid=3`, or the page request that
 //!   `RequireAuthLayer` sent to the IdP). Kept in the session until the sign-in, used once.
-//! - `last_page`: the app page the signed-in user loaded last (its path, without the query). Recorded
-//!   by `RequireAuthLayer` for every page load except prefetches.
+//! - `last_page`: the app page the signed-in user was on last (its path, without the query). Recorded by
+//!   `RequireAuthLayer` when the browser loads a page, and by `PUT /api/last-page` when one is swapped in:
+//!   sinter fetches a page's HTML when its link is only hovered, with the same request a swap uses, so the
+//!   page itself says that it is shown (frontend `src/islands/common.ts`).
 //! - otherwise the calendar.
 //!
 //! The pages are built once per language under its prefix (`/de/mail/`, sinter's `localePrefix`), so every
 //! path here may start with one; an unprefixed one is sent on to the visitor's language by the embed layer
 //! (sinter-axum), and the calendar fallback is unprefixed for that.
 
+use axum::Json;
 use axum::http::{HeaderMap, Method};
 use tower_sessions::Session;
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use crate::api::StatusOk;
+use crate::oidc::{AppState, CurrentUser};
 
 const NEXT_KEY: &str = "login_next";
 const LAST_PAGE_KEY: &str = "last_page";
@@ -71,7 +79,9 @@ fn is_landing_page(path: &str) -> bool {
     PAGES.contains(&without_locale(path))
 }
 
-/// A real page load (not a speculation-rules or link prefetch, which only maybe becomes one).
+/// The browser loading a page: not a speculation-rules or link prefetch, which only maybe becomes one, and not
+/// a script's `fetch()` (sinter's, for a link hovered or followed: `Sec-Fetch-Dest: empty`). Without that header
+/// (plain http other than localhost) a `fetch()` cannot be told apart and counts.
 fn is_page_load(method: &Method, headers: &HeaderMap) -> bool {
     method == Method::GET
         && !headers
@@ -79,12 +89,21 @@ fn is_page_load(method: &Method, headers: &HeaderMap) -> bool {
             .or_else(|| headers.get("purpose"))
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.contains("prefetch"))
+        && headers
+            .get("sec-fetch-dest")
+            .is_none_or(|v| v == "document")
 }
 
 /// Signed in: remember `path` if it is an app page being loaded.
 pub async fn record(session: &Session, method: &Method, headers: &HeaderMap, path: &str) {
+    if is_page_load(method, headers) {
+        remember_last(session, path).await;
+    }
+}
+
+/// Remember `path` as the last page (ignored unless it is one of the app's).
+async fn remember_last(session: &Session, path: &str) {
     if is_landing_page(path)
-        && is_page_load(method, headers)
         && session
             .get::<String>(LAST_PAGE_KEY)
             .await
@@ -95,6 +114,34 @@ pub async fn record(session: &Session, method: &Method, headers: &HeaderMap, pat
     {
         session.insert(LAST_PAGE_KEY, path).await.ok();
     }
+}
+
+#[derive(serde::Deserialize, ToSchema)]
+pub struct LastPageBody {
+    /// the page's path, with its language prefix (`/de/mail/`)
+    path: String,
+}
+
+/// The page now shown, sent by a page that was swapped in: where `/` goes from now on. A path that is no
+/// app page is ignored.
+#[utoipa::path(
+    put,
+    path = "/last-page",
+    request_body = LastPageBody,
+    responses((status = 200, body = StatusOk), (status = 401, body = crate::api::ApiError))
+)]
+pub async fn put_last_page(
+    _user: CurrentUser,
+    session: Session,
+    Json(body): Json<LastPageBody>,
+) -> Json<StatusOk> {
+    remember_last(&session, &body.path).await;
+    Json(StatusOk::OK)
+}
+
+/// This module's routes, relative to `/api` (api.rs).
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(put_last_page))
 }
 
 /// Signed out: keep the page wanted until the sign-in (ignored unless it is one of the app's).
@@ -180,6 +227,35 @@ mod tests {
         h.insert("sec-purpose", "prefetch;prerender".parse().unwrap());
         assert!(!is_page_load(&Method::GET, &h));
         assert!(!is_page_load(&Method::HEAD, &HeaderMap::new()));
+    }
+
+    /// sinter fetches a hovered link's page: only the browser's own load counts by itself.
+    #[test]
+    fn fetched_pages_are_not_page_loads() {
+        let mut h = HeaderMap::new();
+        h.insert("sec-fetch-dest", "document".parse().unwrap());
+        assert!(is_page_load(&Method::GET, &h));
+        h.insert("sec-fetch-dest", "empty".parse().unwrap());
+        assert!(!is_page_load(&Method::GET, &h));
+    }
+
+    #[tokio::test]
+    async fn a_hovered_page_is_not_where_the_app_opens_a_shown_one_is() {
+        let store = std::sync::Arc::new(tower_sessions::MemoryStore::default());
+        let session = Session::new(None, store, None);
+        let (mut load, mut fetch) = (HeaderMap::new(), HeaderMap::new());
+        load.insert("sec-fetch-dest", "document".parse().unwrap());
+        fetch.insert("sec-fetch-dest", "empty".parse().unwrap());
+
+        record(&session, &Method::GET, &load, "/en/calendar/").await;
+        record(&session, &Method::GET, &fetch, "/en/contacts/").await;
+        assert_eq!(take(&session, "/en").await, "/en/calendar/");
+
+        remember_last(&session, "/en/contacts/").await;
+        assert_eq!(take(&session, "/en").await, "/en/contacts/");
+        remember_last(&session, "https://evil.example/mail/").await;
+        remember_last(&session, "/en/mail/view/").await;
+        assert_eq!(take(&session, "/en").await, "/en/contacts/");
     }
 
     #[test]

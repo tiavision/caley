@@ -3108,6 +3108,42 @@
         }
       }
     },
+    "/last-page": {
+      "put": {
+        "summary": "The page now shown, sent by a page that was swapped in: where `/` goes from now on. A path that is no\napp page is ignored.",
+        "operationId": "put_last_page",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LastPageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/notifications/subscription": {
       "put": {
         "summary": "Stores a device's subscription (again, for an endpoint the user had: its keys may be new).",
@@ -6260,6 +6296,18 @@
           "received",
           "new"
         ]
+      },
+      "LastPageBody": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the page's path, with its language prefix (`/de/mail/`)"
+          }
+        }
       },
       "Mailbox": {
         "type": "object",
