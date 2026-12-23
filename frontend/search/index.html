@@ -49,8 +49,8 @@
           </div>
 
           <!-- the period: <alloy-range> writes a range into the URL's start and end with navigate() (a history entry,
-               as the date inputs before it), which reloads the results; Clear removes them -->
-          <alloy-range data-sn-with="{ params: ['start', 'end'], start: $url.start, end: $url.end, label: m.search_period(), text: rangeText() }"></alloy-range>
+               as the date inputs before it), which reloads the results; Clear removes them. Small, as the calendars' button beside it. -->
+          <alloy-range data-sn-with="{ params: ['start', 'end'], start: $url.start, end: $url.end, label: m.search_period(), text: rangeText(), size: 'sm' }"></alloy-range>
         </div>
 
         <!-- A new search keeps the last results, dimmed, with a bar above them; the text only while there are none. -->
