@@ -687,6 +687,13 @@ button.mail-attachment-chip {
   padding: calc(var(--tm-space-sm) * var(--mail-zoom, 1)) calc(var(--tm-space-md) * var(--mail-zoom, 1));
 }
 
+// A mail that brings its own page layout (a newsletter's coloured outer table, a coloured block across the width;
+// ownLayout, src/lib/mail-html.ts) is shown edge to edge: the padding was a second frame, in the reader's colour,
+// around the mail's own. Replies and plain mail keep it, so their text does not touch the reader's edge.
+.mail-html.mail-edge > .mail {
+  padding: 0;
+}
+
 .detail-status {
   padding: var(--tm-space-xl) var(--tm-space-md);
   text-align: center;

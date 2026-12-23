@@ -116,6 +116,8 @@ export { fingerprintText, keyState, keyStateLabel, keyChanges } from './lib/pgp-
 // Mail bodies (src/components/email-reader.html, email-compose.html): sinter-mail's email.parse turns an HTML body into
 // the tree <mail-body> renders (no iframe, nothing to sanitize; built by its script builder).
 export * as email from '@tiavision/sinter-mail';
+// whether a parsed body brings its own page layout (the reader shows it edge to edge)
+export { ownLayout } from './lib/mail-html.ts';
 
 // Mail pages (mail/index.html, mail/view/index.html, src/components/mail-*.html).
 export {
