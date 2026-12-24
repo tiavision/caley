@@ -41,7 +41,10 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // Cookie for the session; Accept-Language as the browser would send it (no Authorization: Caley
         // has no token auth).
         .forward([header::COOKIE, header::ACCEPT_LANGUAGE])
-        .max_bytes(MAX_BYTES);
+        .max_bytes(MAX_BYTES)
+        // The pages' HTML is compressed once, here; a request compresses only its data. CompressionLayer
+        // (main.rs) leaves those pages alone and compresses the rest.
+        .gzip(true);
     for dir in &dirs {
         let user_api = api.clone();
         embed = embed
