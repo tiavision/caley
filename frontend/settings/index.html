@@ -1,9 +1,7 @@
 <!doctype html>
-<!-- tab: the open tab; encOpened: the Encryption tab has been opened (its data loads then and stays); draft: the CalDAV account dialog's fields (account_id '' for a new account). -->
+<!-- draft: the CalDAV account dialog's fields (account_id '' for a new account). -->
 <app-layout data-sn-with="{ here: '/settings/', title: 'Caley - Settings' }"
             data-sn-state="{
-              tab: 'settings',
-              encOpened: false,
               draft: /** @type {AccountDraft|null} */ (null),
               draftError: '',
               orderError: '',
@@ -19,147 +17,135 @@
         data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
     <import-dialog data-tm-density="compact">
     <div class="settings" data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="sm" style="--tm-measure: 40rem">
-      <!-- The tabs take the heading's place (it stays for screen readers). -->
-      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-        <nav-toggle></nav-toggle>
-        <h2 data-tm-sr-only data-sn-text="m.settings_heading()"></h2>
-        <div role="tablist" data-tm-grow data-sn-attr="{'aria-label': m.settings_heading()}">
-          <button type="button" role="tab" id="settings-tab-general" aria-controls="settings-panel-general"
-                  data-sn-attr="{'aria-selected': tab === 'settings' ? 'true' : 'false'}"
-                  data-sn-on-click="tab = 'settings'" data-sn-text="m.settings_tabGeneral()"></button>
-          <button type="button" role="tab" id="settings-tab-encryption" aria-controls="settings-panel-encryption"
-                  data-sn-attr="{'aria-selected': tab === 'encryption' ? 'true' : 'false'}"
-                  data-sn-on-click="tab = 'encryption'; encOpened = true" data-sn-text="m.pgp_tabEncryption()"></button>
+      <!-- The tabs take the heading's place (it stays for screen readers), beside the nav toggle (settings.scss).
+           <pgp-settings> has them, and the Encryption tab; the General tab is its slot `general`. -->
+      <nav-toggle></nav-toggle>
+      <h2 data-tm-sr-only data-sn-text="m.settings_heading()"></h2>
+      <pgp-settings>
+        <div slot="general" class="settings-general" data-tm-layout="stack" data-tm-gap="lg">
+        <!-- The language: the Settings tab's first setting, a row of its own (label left, select right), outside the
+             template so it shows with the first paint. -->
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+            <span data-tm-icon="globe" data-tm-muted></span>
+            <span data-tm-grow data-sn-text="m.settings_language()"></span>
+            <!-- each language is its own page: choosing one goes there (src/islands/common.ts) -->
+            <select data-tm-size="sm" data-locale-switch>
+              <option data-sn-attr="{ value: localeUrl('en'), selected: $locale === 'en' }">English</option>
+              <option data-sn-attr="{ value: localeUrl('de'), selected: $locale === 'de' }">Deutsch</option>
+            </select>
+          </label>
+          <hr />
         </div>
-      </div>
 
-      <!-- The language: the Settings tab's first setting, a row of its own (label left, select right), outside the
-           template so it shows with the first paint. -->
-      <div data-tm-layout="stack" data-tm-gap="md" data-sn-show="tab === 'settings'">
-        <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-          <span data-tm-icon="globe" data-tm-muted></span>
-          <span data-tm-grow data-sn-text="m.settings_language()"></span>
-          <!-- each language is its own page: choosing one goes there (src/islands/common.ts) -->
-          <select data-tm-size="sm" data-locale-switch>
-            <option data-sn-attr="{ value: localeUrl('en'), selected: $locale === 'en' }">English</option>
-            <option data-sn-attr="{ value: localeUrl('de'), selected: $locale === 'de' }">Deutsch</option>
-          </select>
-        </label>
-        <hr />
-      </div>
-
-      <template data-sn-if="tab === 'settings' && !$meta.caldavAccounts.loadedAt && !$meta.caldavAccounts.error">
-        <p aria-busy="true" data-sn-text="m.nav_loading()"></p>
-      </template>
-      <template data-sn-else>
-        <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general"
-             data-tm-layout="stack" data-tm-gap="lg" data-sn-show="tab === 'settings'">
-          <!-- The accounts' actions sit on their heading row, like the Encryption tab's sections. -->
-          <div data-tm-layout="row" data-tm-gap="sm">
-            <h3 data-tm-grow data-sn-text="m.settings_accountsHeading()"></h3>
-            <div data-tm-layout="row" data-tm-gap="xs">
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus"
-                      commandfor="caldav-account-dialog" command="show-modal"
-                      data-sn-on-click="draft = caldavDraft(null); draftError = ''"
-                      data-sn-text="m.mail_addAccount()"></button>
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="calendar-plus"
-                      commandfor="create-calendar-dialog" command="show-modal"
-                      data-sn-text="m.cal_createCalendar()"></button>
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="upload"
-                      data-sn-on-click="emit('ics-import', importDraft(caldavAccounts, defaultCal, null, null))"
-                      data-sn-text="m.cal_import()"></button>
+        <template data-sn-if="!$meta.caldavAccounts.loadedAt && !$meta.caldavAccounts.error">
+          <p aria-busy="true" data-sn-text="m.nav_loading()"></p>
+        </template>
+        <template data-sn-else>
+          <div data-tm-layout="stack" data-tm-gap="lg">
+            <!-- The accounts' actions sit on their heading row, like the Encryption tab's sections. -->
+            <div data-tm-layout="row" data-tm-gap="sm">
+              <h3 data-tm-grow data-sn-text="m.settings_accountsHeading()"></h3>
+              <div data-tm-layout="row" data-tm-gap="xs">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus"
+                        commandfor="caldav-account-dialog" command="show-modal"
+                        data-sn-on-click="draft = caldavDraft(null); draftError = ''"
+                        data-sn-text="m.mail_addAccount()"></button>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="calendar-plus"
+                        commandfor="create-calendar-dialog" command="show-modal"
+                        data-sn-text="m.cal_createCalendar()"></button>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="upload"
+                        data-sn-on-click="emit('ics-import', importDraft(caldavAccounts, defaultCal, null, null))"
+                        data-sn-text="m.cal_import()"></button>
+              </div>
             </div>
+
+            <!-- reordered by their handles: the action on <alloy-sortable> saves the order of its `move` (PUT
+                 /caldav/accounts/order), which is also the order of their calendars and address books on the other pages -->
+            <alloy-sortable data-sn-with="{ items: caldavAccounts, keyOf: (a) => a.account_id, nameOf: (a) => a.display_name, label: m.settings_accountsHeading(),
+                                            text: sortableText() }"
+                            data-sn-put="/caldav/accounts/order" data-sn-trigger="move"
+                            data-sn-body="{ order: alloy.keysAfter(caldavAccounts, $event.detail, (a) => a.account_id) }"
+                            data-sn-optimistic="merge(caldavAccounts.find((a) => a.account_id === $event.detail.key), { sort_order: alloy.between(caldavAccounts, $event.detail, 'sort_order') })"
+                            data-sn-then="orderError = ''"
+                            data-sn-catch="orderError = m.sort_failed()">
+              <article slot="item" class="settings-account" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
+                <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                  <div data-tm-layout="stack" data-tm-gap="none">
+                    <h4 data-sn-text="account.display_name"></h4>
+                    <small data-tm-muted data-sn-text="account.caldav_username"></small>
+                  </div>
+                  <div data-tm-layout="row" data-tm-gap="xs">
+                    <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                            commandfor="caldav-account-dialog" command="show-modal"
+                            data-sn-on-click="draft = caldavDraft(account); draftError = ''"
+                            data-sn-text="m.contacts_edit()"></button>
+                    <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                            data-sn-delete="/caldav/account?account_id={account.account_id}"
+                            data-sn-confirm="m.settings_removeCaldavAccountConfirm({name: account.display_name})"
+                            data-sn-optimistic="remove(account)"
+                            data-sn-text="m.contacts_delete()"></button>
+                  </div>
+                </header>
+                <h4 data-tm-caption data-sn-text="m.cal_calendars()"></h4>
+                <div data-tm-layout="stack" data-tm-gap="xs">
+                  <!-- each collection: shown or not (is_active), and read-only in Caley (the user's switch; a collection
+                       the server makes read-only has it on and disabled, with a note) -->
+                  <template data-sn-for="cal in account.calendars" data-sn-key="cal.account_id + cal.href">
+                    <div class="settings-calendar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+                      <label data-tm-grow>
+                        <input type="checkbox" data-sn-attr="{checked: cal.is_active}"
+                               data-sn-post="/calendar/toggle" data-sn-encoding="form"
+                               data-sn-body="{ account_id: cal.account_id, href: cal.href, active: $el.checked }"
+                               data-sn-optimistic="merge(account, withCalendarActive(account, cal.href, $el.checked))">
+                        <span class="event-color-dot" data-sn-show="cal.color" data-sn-style="{'--tm-tone': cal.color}"></span>
+                        <span data-sn-text="cal.name"></span>
+                        <template data-sn-if="cal.read_only">
+                          <span class="read-only-mark" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.cal_readOnly(), title: m.cal_readOnly() }"></span>
+                        </template>
+                      </label>
+                      <template data-sn-if="cal.server_read_only">
+                        <small data-tm-muted data-sn-text="m.settings_readOnlyServer()"></small>
+                      </template>
+                      <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                        <input type="checkbox" role="switch"
+                               data-sn-attr="{ checked: cal.read_only, disabled: cal.server_read_only, 'aria-label': m.settings_readOnlyFor({ name: cal.name }) }"
+                               data-sn-post="/calendar/read-only" data-sn-encoding="form"
+                               data-sn-body="{ account_id: cal.account_id, href: cal.href, read_only: $el.checked }"
+                               data-sn-optimistic="merge(account, withCalendarReadOnly(account, cal.href, $el.checked))">
+                        <span aria-hidden="true" data-sn-text="m.settings_readOnly()"></span>
+                      </label>
+                    </div>
+                  </template>
+                </div>
+                <template data-sn-if="account.addressbooks.length > 0">
+                  <h4 data-tm-caption data-sn-text="m.contacts_addressbooks()"></h4>
+                  <ul role="list" class="settings-addressbooks" data-tm-layout="stack" data-tm-gap="xs">
+                    <template data-sn-for="ab in account.addressbooks" data-sn-key="ab.account_id + ab.href">
+                      <li data-sn-text="ab.name"></li>
+                    </template>
+                  </ul>
+                </template>
+              </article>
+            </alloy-sortable>
+            <!-- a refused reorder: the account went back -->
+            <template data-sn-if="orderError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="orderError"></p></template>
+            <!-- the list's empty state: no account yet, once the accounts have loaded -->
+            <template data-sn-if="!caldavAccounts.length && !!$meta.caldavAccounts.loadedAt">
+              <p data-tm-muted data-sn-text="m.settings_subtitle()"></p>
+            </template>
+
+            <hr />
+            <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-self="start" data-tm-icon="trash-2"
+                    data-sn-delete="/account" data-sn-confirm="m.settings_deleteAccountConfirm()"
+                    data-sn-then="navigate(pagePath($result.redirect || '/'))"
+                    data-sn-text="m.settings_deleteAccount()"></button>
           </div>
 
-          <!-- reordered by their handles: the action on <alloy-sortable> saves the order of its `move` (PUT
-               /caldav/accounts/order), which is also the order of their calendars and address books on the other pages -->
-          <alloy-sortable data-sn-with="{ items: caldavAccounts, keyOf: (a) => a.account_id, nameOf: (a) => a.display_name, label: m.settings_accountsHeading(),
-                                          text: sortableText() }"
-                          data-sn-put="/caldav/accounts/order" data-sn-trigger="move"
-                          data-sn-body="{ order: alloy.keysAfter(caldavAccounts, $event.detail, (a) => a.account_id) }"
-                          data-sn-optimistic="merge(caldavAccounts.find((a) => a.account_id === $event.detail.key), { sort_order: alloy.between(caldavAccounts, $event.detail, 'sort_order') })"
-                          data-sn-then="orderError = ''"
-                          data-sn-catch="orderError = m.sort_failed()">
-            <article slot="item" class="settings-account" data-tm-layout="stack" data-tm-gap="sm" data-tm-grow data-sn-let="{ account: $slot.item }">
-              <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
-                <div data-tm-layout="stack" data-tm-gap="none">
-                  <h4 data-sn-text="account.display_name"></h4>
-                  <small data-tm-muted data-sn-text="account.caldav_username"></small>
-                </div>
-                <div data-tm-layout="row" data-tm-gap="xs">
-                  <button type="button" data-tm-variant="secondary" data-tm-size="sm"
-                          commandfor="caldav-account-dialog" command="show-modal"
-                          data-sn-on-click="draft = caldavDraft(account); draftError = ''"
-                          data-sn-text="m.contacts_edit()"></button>
-                  <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
-                          data-sn-delete="/caldav/account?account_id={account.account_id}"
-                          data-sn-confirm="m.settings_removeCaldavAccountConfirm({name: account.display_name})"
-                          data-sn-optimistic="remove(account)"
-                          data-sn-text="m.contacts_delete()"></button>
-                </div>
-              </header>
-              <h4 data-tm-caption data-sn-text="m.cal_calendars()"></h4>
-              <div data-tm-layout="stack" data-tm-gap="xs">
-                <!-- each collection: shown or not (is_active), and read-only in Caley (the user's switch; a collection
-                     the server makes read-only has it on and disabled, with a note) -->
-                <template data-sn-for="cal in account.calendars" data-sn-key="cal.account_id + cal.href">
-                  <div class="settings-calendar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
-                    <label data-tm-grow>
-                      <input type="checkbox" data-sn-attr="{checked: cal.is_active}"
-                             data-sn-post="/calendar/toggle" data-sn-encoding="form"
-                             data-sn-body="{ account_id: cal.account_id, href: cal.href, active: $el.checked }"
-                             data-sn-optimistic="merge(account, withCalendarActive(account, cal.href, $el.checked))">
-                      <span class="event-color-dot" data-sn-show="cal.color" data-sn-style="{'--tm-tone': cal.color}"></span>
-                      <span data-sn-text="cal.name"></span>
-                      <template data-sn-if="cal.read_only">
-                        <span class="read-only-mark" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.cal_readOnly(), title: m.cal_readOnly() }"></span>
-                      </template>
-                    </label>
-                    <template data-sn-if="cal.server_read_only">
-                      <small data-tm-muted data-sn-text="m.settings_readOnlyServer()"></small>
-                    </template>
-                    <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                      <input type="checkbox" role="switch"
-                             data-sn-attr="{ checked: cal.read_only, disabled: cal.server_read_only, 'aria-label': m.settings_readOnlyFor({ name: cal.name }) }"
-                             data-sn-post="/calendar/read-only" data-sn-encoding="form"
-                             data-sn-body="{ account_id: cal.account_id, href: cal.href, read_only: $el.checked }"
-                             data-sn-optimistic="merge(account, withCalendarReadOnly(account, cal.href, $el.checked))">
-                      <span aria-hidden="true" data-sn-text="m.settings_readOnly()"></span>
-                    </label>
-                  </div>
-                </template>
-              </div>
-              <template data-sn-if="account.addressbooks.length > 0">
-                <h4 data-tm-caption data-sn-text="m.contacts_addressbooks()"></h4>
-                <ul role="list" class="settings-addressbooks" data-tm-layout="stack" data-tm-gap="xs">
-                  <template data-sn-for="ab in account.addressbooks" data-sn-key="ab.account_id + ab.href">
-                    <li data-sn-text="ab.name"></li>
-                  </template>
-                </ul>
-              </template>
-            </article>
-          </alloy-sortable>
-          <!-- a refused reorder: the account went back -->
-          <template data-sn-if="orderError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="orderError"></p></template>
-          <!-- the list's empty state: no account yet, once the accounts have loaded -->
-          <template data-sn-if="!caldavAccounts.length && !!$meta.caldavAccounts.loadedAt">
-            <p data-tm-muted data-sn-text="m.settings_subtitle()"></p>
-          </template>
+        </template>
 
-          <hr />
-          <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-self="start" data-tm-icon="trash-2"
-                  data-sn-delete="/account" data-sn-confirm="m.settings_deleteAccountConfirm()"
-                  data-sn-then="navigate(pagePath($result.redirect || '/'))"
-                  data-sn-text="m.settings_deleteAccount()"></button>
         </div>
-
-      </template>
-
-      <!-- Outside the template above: it does not wait for the CalDAV accounts, and declares its own resources. -->
-      <div role="tabpanel" id="settings-panel-encryption" aria-labelledby="settings-tab-encryption"
-           data-sn-show="tab === 'encryption'">
-        <pgp-settings data-sn-with="{ opened: encOpened }"></pgp-settings>
-      </div>
+      </pgp-settings>
     </div>
 
     <dialog id="caldav-account-dialog" closedby="any" aria-labelledby="caldav-account-title">
