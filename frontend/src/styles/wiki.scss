@@ -131,6 +131,24 @@
   ul { list-style: none; padding: 0; }
 }
 
+// a checklist's box stands where a list's dot would (the page, an old version, the Markdown preview); it only shows the
+// state, so it is not greyed out as a disabled field
+.task-list-item {
+  position: relative;
+  padding-inline-start: 0.4em;
+  list-style: none;
+
+  > input[type='checkbox'], > p:first-child > input[type='checkbox']:first-child {
+    position: absolute;
+    inset-block-start: calc((1lh - 1.125em) / 2);
+    inset-inline-start: -1.25em;
+    inline-size: 1.125em;
+    block-size: 1.125em;
+    margin: 0;
+    opacity: 1;
+  }
+}
+
 // ── Editing ────────────────────────────────────────────────────────────────────────────────────────────────
 
 .wiki-editor {
