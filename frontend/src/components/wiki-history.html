@@ -1,0 +1,55 @@
+<!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision) from
+     its content: every save, newest first, one of them shown as it was, and "Restore", which makes it the page again
+     (a new revision: nothing is lost). Emits `wiki-restored`. -->
+<template data-sn-props="" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, busy: false, historyError: '' }"
+       data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.rev; openDialog('wiki-history')">
+    <sn-resource name="versions" when="of" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100"></sn-resource>
+    <sn-resource name="version" when="of && shown" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}"></sn-resource>
+    <slot></slot>
+    <dialog id="wiki-history" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
+            data-sn-on-close="historyError = ''; busy = false; of = null">
+      <header>
+        <h2 id="wiki-history-title" data-sn-text="m.wiki_history()"></h2>
+        <button type="button" commandfor="wiki-history" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="historyError || $meta.versions.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="historyError || m.wiki_loadError()"></div>
+      </template>
+      <div class="wiki-versions">
+        <ol role="list" class="wiki-version-list" data-sn-attr="{ 'aria-label': m.wiki_versions() }">
+          <template data-sn-for="v in versions" data-sn-key="v.rev">
+            <li>
+              <button type="button" data-tm-variant="item" data-tm-size="sm" data-sn-attr="{ 'aria-current': v.rev === shown ? 'true' : null }"
+                      data-sn-on-click="shown = v.rev">
+                <span data-tm-grow data-sn-text="date(v.created_at, 'medium', 'short')"></span>
+                <template data-sn-if="v.current"><span data-tm-badge data-sn-text="m.wiki_now()"></span></template>
+              </button>
+            </li>
+          </template>
+        </ol>
+        <template data-sn-if="version && version.rev === shown">
+          <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <h3 data-tm-grow data-sn-text="version.data.title"></h3>
+              <template data-sn-if="!version.current">
+                <button type="button" data-tm-size="sm" data-tm-icon="undo-2" data-sn-attr="{ disabled: busy }"
+                        data-sn-on-click="busy = true; historyError = ''"
+                        data-sn-call="wiki.restore(of?.id ?? '', shown, of?.rev ?? 0)"
+                        data-sn-then="busy = false; closeDialog(); emit('wiki-restored', $result)"
+                        data-sn-catch="busy = false; historyError = $error.status === 409 ? m.wiki_restoreConflict() : m.wiki_restoreError()"
+                        data-sn-text="m.wiki_restore()"></button>
+              </template>
+            </div>
+            <template data-sn-if="version.data.body?.trim()">
+              <md-doc data-tm-prose data-sn-with="{ doc: md.parse(version.data.body ?? '') }">
+                <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
+              </md-doc>
+            </template>
+            <template data-sn-else><p data-tm-muted data-sn-text="m.wiki_emptyPage()"></p></template>
+          </div>
+        </template>
+      </div>
+    </dialog>
+  </div>
+</template>

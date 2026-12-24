@@ -71,6 +71,8 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
         // helper), which only the browser knows.
         embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));
+        // A wiki page by its path: its 404 (moved, deleted) is the page's note, not a failed page.
+        embed = embed.skip(format!("{dir}wiki/index.html:current"));
     }
     Ok(Some(embed.build()?))
 }

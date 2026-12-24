@@ -1,0 +1,28 @@
+# The model of the personal wikis (wiki.rs): one tree of pages per person, compiled into the binary.
+label: Wiki
+kind: tree
+# every signed-in user has a tree of their own, which nobody else can read
+personal: true
+title_field: title
+slug_field: slug
+# What `entry:` links between pages become when a page is read (`by-path?md=tree`). Without a language prefix: the
+# page adds its own (frontend/src/lib/wiki.ts).
+x-cms-url: /wiki/?path={path}
+x-cms-missing-url: "#missing"
+# a wiki keeps its whole history
+x-cms-revisions: all
+fields:
+  title:
+    type: string
+    minLength: 1
+    maxLength: 200
+    required: true
+    x-cms-label: Title
+  slug:
+    type: string
+    x-cms-label: Slug
+  body:
+    type: string
+    x-cms-widget: markdown
+    x-cms-label: Body
+    x-cms-search: true

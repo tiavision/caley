@@ -107,6 +107,8 @@ pub struct AppState {
     pub oidc_tokens: Arc<crate::oidc_tokens::OidcTokens>,
     /// scopes asked for besides `openid profile` (`OIDC_SCOPES`)
     pub oidc_scopes: Vec<String>,
+    /// the personal wikis (wiki.rs)
+    pub wiki: hazel_cms::Cms,
 }
 
 pub struct CurrentUser {
@@ -619,7 +621,7 @@ where
                 }
                 return inner.call(request).await;
             }
-            if path.starts_with("/api/") {
+            if path.starts_with("/api/") || path.starts_with("/wiki-api/") {
                 return Ok((
                     StatusCode::UNAUTHORIZED,
                     Json(json!({"error": "Unauthorized"})),

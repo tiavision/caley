@@ -171,3 +171,32 @@ export {
 } from './lib/tasks.ts';
 // Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).
 export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';
+
+// Wiki page (wiki/, src/components/wiki-*.html); sinter-markdown's md.parse for the editor's preview and old versions.
+export {
+  wikiHref,
+  wikiTitle,
+  wikiChildren,
+  wikiNode,
+  wikiSubtree,
+  wikiFlipped,
+  wikiOpen,
+  wikiParents,
+  wikiPlaces,
+  wikiMovePlan,
+  wikiLastIn,
+  wikiReorder,
+  wikiDropRefused,
+  wikiPathAfter,
+  wikiLeaves,
+  newWikiDraft,
+  renameWikiDraft,
+  wikiLinkHref,
+  wikiLinkOut,
+  wikiPageLink,
+  wikiFileInsert,
+  wikiUploadError,
+  wikiMatches,
+  wikiConflict,
+} from './lib/wiki.ts';
+export * as md from '@tiaforge-ui/sinter-markdown';

@@ -30,6 +30,7 @@ const FALLBACK: &str = "/calendar/";
 const PAGES: &[&str] = &[
     "/calendar/",
     "/tasks/",
+    "/wiki/",
     "/mail/",
     "/contacts/",
     "/search/",
@@ -214,6 +215,9 @@ mod tests {
     fn only_pages_are_remembered() {
         assert!(is_landing_page("/contacts/"));
         assert!(is_landing_page("/tasks/"));
+        assert!(is_landing_page("/de/wiki/"));
+        // a file of the wiki opened as a page of its own
+        assert!(!is_landing_page("/wiki-api/media/1/a.png"));
         assert!(is_landing_page("/de/contacts/"));
         assert!(!is_landing_page("/de/mail/view/"));
         assert!(!is_landing_page("/mail/view/"));

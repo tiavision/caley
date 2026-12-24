@@ -2,12 +2,14 @@
 // tests (src/test-components.ts): the backend's JSON API under /api, described by openapi.json, which the backend
 // generates from its routes (`UPDATE_OPENAPI=1 cargo test openapi` in backend/; the test fails while the file is
 // stale). Pages write paths relative to it (`src="/calendars"`), checked against the spec with their query
-// parameters, bodies and types; the page's own routes outside /api are `site:` (`site:/auth/login`).
+// parameters, bodies and types; the page's own routes outside /api are `site:` (`site:/auth/login`), the wiki's API
+// (hazel-cms embedded in the backend, src/wiki.rs, its spec generated the same way) is `wiki:`.
 
-/** `openapi`: the spec's file (the build) or the parsed document (tests). */
-export function apis<T>(openapi: T) {
+/** `openapi`, `wiki`: the specs' files (the build) or the parsed documents (tests). */
+export function apis<T, W>(openapi: T, wiki: W) {
   return {
     main: {
+      default: true,
       base: '/api',
       openapi,
       // How the lists page (the mail list by offset, the mail search by keyset): the page size is `limit`, a keyset
@@ -33,6 +35,18 @@ export function apis<T>(openapi: T) {
         'GET /calendars': { key: 'account_id,href' },
         'GET /pgp/keys': { key: 'fingerprint' },
         'GET /tasks': { key: 'key' },
+      },
+    },
+    wiki: {
+      base: '/wiki-api',
+      openapi: wiki,
+      defaults: {
+        'GET /admin/api/collections/pages/tree': { select: 'items', key: 'id' },
+        'GET /admin/api/collections/pages/entries': { select: 'items', key: 'id' },
+        'GET /admin/api/collections/{collection}/entries/{id}/backlinks': { select: 'items', key: 'id' },
+        'GET /admin/api/collections/pages/entries/{id}/revisions': { select: 'items', key: 'rev' },
+        'GET /admin/api/search': { select: 'items', key: 'id' },
+        'GET /admin/api/media': { select: 'items', key: 'id' },
       },
     },
     // the demo's sign-in (DEMO_MODE only), outside /api (backend/src/local_auth.rs)

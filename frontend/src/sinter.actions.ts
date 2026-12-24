@@ -9,5 +9,7 @@ export * as maps from './actions/maps.ts';
 export * as ics from './actions/ics.ts';
 export * as pgpVault from './actions/pgp-vault.ts';
 export * as pgpKeys from './actions/pgp-keys.ts';
+// The wiki page: its writes, and what goes in at the editor's cursor.
+export * as wiki from './actions/wiki.ts';
 // Mail pages: reading (MIME, OpenPGP), compose and send, bulk actions.
 export * as mail from './actions/mail.ts';

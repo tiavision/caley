@@ -1,0 +1,75 @@
+<!-- What <wiki-editor> puts in at its cursor: a link to another page (#wiki-link, `wiki-pick-page`: the pages by title,
+     kept by the page's id, so it goes on working when the page moves) or a file (#wiki-file, `wiki-pick-file`: one from the
+     device, or one uploaded before; an image is shown, a PDF linked). The editor holds the cursor while a dialog is open, and the dialog's
+     closing gives it back. -->
+<template data-sn-props="{ pages: WikiNode[] }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
+  <div class="wiki-root" data-sn-state="{ find: '', picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
+       data-sn-on-wiki-pick-page="find = ''; openDialog('wiki-link')"
+       data-sn-on-wiki-pick-file="picking = true; openDialog('wiki-file')">
+    <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60"></sn-resource>
+    <slot></slot>
+    <span hidden id="wiki-put" data-sn-call="wiki.insert(put.text, put.block)"></span>
+
+    <dialog id="wiki-link" closedby="any" aria-labelledby="wiki-link-title">
+      <header>
+        <h2 id="wiki-link-title" data-sn-text="m.wiki_linkPage()"></h2>
+        <button type="button" commandfor="wiki-link" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <div data-tm-layout="stack" data-tm-gap="sm">
+        <input type="search" autofocus data-sn-model="find" data-sn-attr="{ placeholder: m.wiki_findPage(), 'aria-label': m.wiki_findPage() }">
+        <ul data-tm-list class="wiki-pick" data-sn-attr="{ 'aria-label': m.wiki_pages() }">
+          <template data-sn-for="n in wikiMatches(pages, find)" data-sn-key="n.id">
+            <li>
+              <button type="button" data-tm-variant="item" class="wiki-hit" data-sn-on-click="put = { text: wikiPageLink(n), block: false }; closeDialog(); run('wiki-put')">
+                <span data-sn-text="wikiTitle(n)"></span>
+                <small data-tm-muted data-sn-text="n.path"></small>
+              </button>
+            </li>
+          </template>
+        </ul>
+        <template data-sn-if="!wikiMatches(pages, find).length"><p data-tm-muted data-sn-text="m.wiki_noResults()"></p></template>
+      </div>
+    </dialog>
+
+    <dialog id="wiki-file" closedby="any" aria-labelledby="wiki-file-title" data-sn-on-close="picking = false; fileError = ''; uploading = false">
+      <header>
+        <h2 id="wiki-file-title" data-sn-text="m.wiki_insertFile()"></h2>
+        <button type="button" commandfor="wiki-file" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <div data-tm-layout="stack" data-tm-gap="md">
+        <template data-sn-if="fileError">
+          <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="fileError"></div>
+        </template>
+        <!-- (rendered anew after each upload, so the same file can be chosen again) -->
+        <template data-sn-if="!uploading">
+        <label>
+          <span data-sn-text="m.wiki_upload()"></span>
+          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf"
+                 data-sn-on-change="chosen = $el.files?.[0] ?? null; fileError = ''; uploading = !!chosen; run('wiki-upload')">
+          <small data-tm-muted data-sn-text="m.wiki_uploadHint()"></small>
+        </label>
+        </template>
+        <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen)"
+              data-sn-then="uploading = false; put = wikiFileInsert($result); closeDialog('wiki-file'); run('wiki-put')"
+              data-sn-catch="uploading = false; fileError = wikiUploadError($error.status)"></span>
+        <div class="live-region" role="status">
+          <template data-sn-if="uploading"><span data-sn-text="m.wiki_uploading()"></span></template>
+        </div>
+        <template data-sn-if="files.length">
+          <ul class="wiki-files" role="list" data-sn-attr="{ 'aria-label': m.wiki_files() }">
+            <template data-sn-for="f in files" data-sn-key="f.id">
+              <li>
+                <button type="button" data-tm-variant="ghost" data-sn-attr="{ title: f.filename }"
+                        data-sn-on-click="put = wikiFileInsert(f); closeDialog(); run('wiki-put')">
+                  <template data-sn-if="f.mime_type.startsWith('image/')"><img loading="lazy" alt="" data-sn-attr="{ src: f.url }"></template>
+                  <template data-sn-else><span class="wiki-file-icon" data-tm-icon="file-text" aria-hidden="true"></span></template>
+                  <small data-tm-truncate data-sn-text="f.filename"></small>
+                </button>
+              </li>
+            </template>
+          </ul>
+        </template>
+      </div>
+    </dialog>
+  </div>
+</template>

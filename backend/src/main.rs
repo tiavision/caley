@@ -41,6 +41,7 @@ mod stored_secret_tests;
 mod sync;
 mod tasks;
 mod version;
+mod wiki;
 mod xml_util;
 
 use axum::Router;
@@ -57,8 +58,10 @@ use openidconnect::core::CoreClient;
 use openidconnect::{ClientId, ClientSecret, IssuerUrl, ProviderMetadataWithLogout, RedirectUrl};
 use search::SearchMode;
 use session_store::SqliteStore;
+use std::future::IntoFuture;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 use tower_http::compression::CompressionLayer;
 use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite};
 use webauthn_rs::prelude::*;
@@ -127,7 +130,13 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", api::spec().to_pretty_json()?);
         return Ok(());
     }
+    // `caley --wiki-openapi`: the same for the wiki's API (wiki.rs)
+    if std::env::args().skip(1).eq(["--wiki-openapi"]) {
+        println!("{:#}", wiki::spec()?);
+        return Ok(());
+    }
     dotenv().ok();
+    log_wiki_warnings();
     rustls::crypto::ring::default_provider()
         .install_default()
         .unwrap();
@@ -176,6 +185,13 @@ async fn main() -> anyhow::Result<()> {
     if args.demo_mode {
         println!("Demo mode: seeding demo database");
         demo::seed(&db, &encryption_key, &data_dir, &args.app_base_url).await?;
+    }
+
+    // the personal wikis: a database and a folder of files of their own, beside Caley's (wiki.rs)
+    let wiki_name = if args.demo_mode { "demo-wiki" } else { "wiki" };
+    let wiki = wiki::open(&data_dir, wiki_name, &search_mode).await?;
+    if args.demo_mode {
+        wiki::seed_demo(&wiki, demo::DEMO_USER_ID).await?;
     }
 
     let sse_broadcaster = Arc::new(sse::SseBroadcaster::new());
@@ -320,6 +336,7 @@ async fn main() -> anyhow::Result<()> {
             &args.app_base_url,
             &args.trusted_proxies,
         )?),
+        wiki: wiki.clone(),
     };
 
     if args.demo_mode {
@@ -345,14 +362,74 @@ async fn main() -> anyhow::Result<()> {
         .tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
         });
+    // The wiki's background work, which ends its open event streams when the server stops.
+    let shutdown = CancellationToken::new();
+    let wiki_tasks = tokio::spawn(wiki.run(shutdown.clone()));
     // the peer address tells a trusted proxy from a direct request (public_origin.rs)
-    axum::serve(
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .await?;
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned());
+    let stopped = async {
+        stop_signal().await;
+        shutdown.cancel();
+        // requests under way get a moment; Caley's own event streams never end by themselves
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    tokio::select! {
+        served = server.into_future() => served?,
+        () = stopped => {}
+    }
+    shutdown.cancel();
+    let _ = tokio::time::timeout(SHUTDOWN_GRACE, wiki_tasks).await;
 
     Ok(())
+}
+
+/// How long requests under way may take to finish once the server is asked to stop.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Resolves when the process is asked to stop: SIGTERM (`docker stop`) or Ctrl+C.
+async fn stop_signal() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
+}
+
+/// hazel-cms reports what goes wrong through `tracing`, which Caley itself does not use: its warnings and errors
+/// on stderr, nobody else's.
+fn log_wiki_warnings() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_ansi(false),
+        )
+        .with(
+            tracing_subscriber::filter::Targets::new()
+                .with_target("hazel_cms", tracing_subscriber::filter::LevelFilter::WARN),
+        )
+        .init();
 }
 
 /// The whole app as it is served: the routes, the static files and every layer over them.
@@ -381,8 +458,10 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     // The pages come with their API data (embed.rs): the layer calls these API routes in-process, with
     // the page request's session cookie, and sits inside RequireAuthLayer, so a signed-out request for an
     // app page is redirected before anything is fetched.
+    let wiki = Router::new().nest(wiki::BASE, wiki::router(&state.wiki));
     let embed_api = Router::new()
         .merge(public.clone())
+        .merge(wiki.clone())
         .merge(shared_private.clone().with_state(state.clone()))
         .layer(sessions.clone())
         .layer(session_layer.clone());
@@ -396,6 +475,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     }
     let mut private = private
         .with_state(state.clone())
+        // the personal wikis' API, behind the same sign-in (wiki.rs)
+        .merge(wiki)
         .fallback_service(static_files::service(static_dir));
     if let Some(embed) = embed::layer(static_dir, embed_api)? {
         private = private.layer(embed);

@@ -1,0 +1,236 @@
+import { expect, test } from 'vitest';
+import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
+import * as helpers from '../src/sinter.helpers.ts';
+import * as wiki from '../src/actions/wiki.ts';
+import '../src/islands/common.ts';                 // data-shortcut keys
+import { messages } from '../src/test-messages.ts';
+import page from './index.html?raw';
+import { app } from '../src/test-components.ts';
+import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
+
+const API = '/wiki-api/admin/api';
+const PAGES = `${API}/collections/pages`;
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+
+const node = (id: string, title: string, path: string, parent: string | null, children = 0) =>
+  ({ id, title, path, slug: path.split('/').pop()!, parent_id: parent, depth: path.split('/').length, children, position: id, status: 'draft', published: false });
+const tree = [node('t', 'Travel', 'travel', null, 2), node('p', 'Packing', 'travel/packing', 't'), node('l', 'Lisbon', 'travel/lisbon', 't'), node('h', 'Home', 'home', null)];
+
+const text = (value: string) => ({ type: 'text', value });
+const link = (url: string, label: string) => ({ type: 'link', url, children: [text(label)] });
+const entry = (id: string, extra: object = {}) => {
+  const n = tree.find((x) => x.id === id)!;
+  return {
+    id, collection: 'pages', slug: n.slug, path: n.path, parent_id: n.parent_id, rev: 3, status: 'draft', changed: true, position: id,
+    data: { title: n.title, slug: n.slug, body: 'Take the [list](entry:p~packing).' }, created_by: 'u', updated_by: 'u', created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-02T10:00:00Z',
+    published_at: null, publish_at: null, unpublish_at: null, ...extra,
+  };
+};
+const lisbon = entry('l', {
+  // (read by its path: the address in place of the link)
+  data: { title: 'Lisbon', slug: 'lisbon', body: 'Take the [list](/wiki/?path=travel/packing).' },
+  links: {}, breadcrumbs: [{ id: 't', title: 'Travel', path: 'travel' }],
+  md: { body: { type: 'root', children: [{ type: 'paragraph', children: [text('Take the '), link('/wiki/?path=travel/packing', 'list'), link('#missing', 'gone'), link('https://example.com/', 'site')] }] } },
+});
+const conflict = { status: 409, body: { code: 'conflict', message: 'stale', current: { rev: 9 } } };
+
+async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}) {
+  const requests = mockRequests({
+    'GET /api/user': user,
+    [`GET ${PAGES}/tree`]: { items: tree },
+    [`GET ${PAGES}/by-path`]: (call) => (new URL(call.url, 'http://x').searchParams.get('path') === 'travel/lisbon' ? lisbon : { status: 404, body: { code: 'not_found', message: 'no' } }),
+    [`GET ${PAGES}/entries`]: { items: [{ ...entry('h'), cursor: 'c' }], next: null },
+    [`GET ${PAGES}/entries/l/backlinks`]: { items: [{ id: 'h', collection: 'pages', title: 'Home', path: 'home', fields: ['body'], status: 'draft' }] },
+    [`GET ${API}/search`]: { items: [{ id: 'l', collection: 'pages', title: 'Lisbon', path: 'travel/lisbon', status: 'draft', snippet: { text: 'the tram', highlights: [[4, 8]], parts: [{ text: 'the ', hit: false }, { text: 'tram', hit: true }] } }], next: null },
+    [`GET ${API}/media`]: { items: [], next: null },
+    [`GET ${PAGES}/entries/l`]: entry('l'),
+    ...routes,
+  });
+  const stream = mockStream();
+  const actions = { wiki, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
+  const r = await render(page, { ...app,
+    messages, requests, actions, helpers, locale: 'en', url, storage: memoryStorage(),
+    streams: { '/api/events/stream': mockStream(), [`${API}/events`]: stream },
+  });
+  await r.settle();
+  return { ...r, requests, stream };
+}
+
+type Shown = Awaited<ReturnType<typeof show>>;
+const sent = (r: Shown, method: string) => r.requests.calls.filter((c) => c.method === method);
+const words = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim();
+const click = async (r: Shown, selector: string, label?: string) => {
+  const el = [...r.root.querySelectorAll<HTMLElement>(selector)].find((e) => !label || words(e) === label);
+  expect(el, `${selector} ${label ?? ''}`).toBeTruthy();
+  el!.click();
+  await r.settle();
+};
+function type(input: Element | null, value: string) {
+  (input as HTMLInputElement).value = value;
+  input!.dispatchEvent(new Event(input instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+/** the page asked for last: a new page or a move shows another path of this page */
+const shownPath = (r: Shown) => sent(r, 'GET').filter((c) => c.url.includes('/by-path')).map((c) => new URL(c.url, 'http://x').searchParams.get('path')).at(-1);
+const menu = (r: Shown, item: string) => click(r, '#wiki-page-menu button', item);
+
+test('the start shows the tree and the pages changed last', async () => {
+  const r = await show();
+  expect([...r.root.querySelectorAll('.wiki-tree-link')].map((a) => [words(a), a.getAttribute('href')])).toEqual([
+    ['Travel', '/wiki/?path=travel'], ['Packing', '/wiki/?path=travel/packing'], ['Lisbon', '/wiki/?path=travel/lisbon'], ['Home', '/wiki/?path=home'],
+  ]);
+  expect(words(r.root.querySelector('.wiki-recent strong'))).toBe('Home');
+  // a page's children fold away
+  await click(r, '.wiki-fold');
+  expect([...r.root.querySelectorAll('.wiki-tree-link')].map(words)).toEqual(['Travel', 'Home']);
+});
+
+test('a page shows its text, its links, the pages above and those that link to it', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+  expect(words(r.root.querySelector('.wiki-crumbs'))).toBe('Travel');
+  const links = [...r.root.querySelectorAll('.wiki-text a')];
+  expect(links.map((a) => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([['/wiki/?path=travel/packing', null], ['#missing', null], ['https://example.com/', '_blank']]);
+  expect(words(r.root.querySelector('.wiki-related'))).toContain('Home');
+  expect(words(r.root.querySelector('.wiki-tree-link[aria-current=page]'))).toBe('Lisbon');
+});
+
+test('a path without a page says so', async () => {
+  const r = await show('/wiki/?path=nowhere');
+  expect(words(r.root.querySelector('.wiki-content [role=alert]'))).toBe(messages.en.wiki_noPage);
+});
+
+test('a search takes the tree\'s place and marks the words', async () => {
+  const r = await show('/wiki/?q=tram');
+  expect(words(r.root.querySelector('.wiki-hits mark'))).toBe('tram');
+  expect(r.root.querySelector('.wiki-hits a')!.getAttribute('href')).toBe('/wiki/?path=travel/lisbon&q=tram');
+  expect(r.root.querySelector('.wiki-tree')).toBeNull();
+});
+
+test('a new page is made below the one shown and opened', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', { [`POST ${PAGES}/entries`]: { ...entry('l'), id: 'n', path: 'travel/lisbon/food' } });
+  await menu(r, 'New page below');
+  type(r.root.querySelector('#wiki-form input'), 'Food');
+  await r.settle();
+  await click(r, '#wiki-form button[type=submit]');
+  const [post] = sent(r, 'POST');
+  expect(post!.body).toEqual({ parent_id: 'l', data: { title: 'Food' } });
+  expect(new Headers(post!.headers).get('x-cms-request')).toBe('1');
+  expect(shownPath(r)).toBe('travel/lisbon/food');
+});
+
+const edit = async (r: Shown, value: string) => {
+  await click(r, '.wiki-toolbar button', 'Edit');
+  r.root.querySelector('.rv')!.dispatchEvent(new CustomEvent('change', { detail: value, bubbles: true }));
+  await r.settle();
+};
+
+test('an edit is saved over the revision it started from', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 4 }) });
+  await edit(r, 'Tram 28');
+  await click(r, '.wiki-editor button[type=submit]');
+  const [patch] = sent(r, 'PATCH');
+  expect(patch!.body).toEqual({ data: { title: 'Lisbon', body: 'Tram 28' } });
+  expect(new Headers(patch!.headers).get('if-match')).toBe('"3"');
+  expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+test('the text edited is the stored one, whose links follow a moved page', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 4 }) });
+  await click(r, '.wiki-toolbar button', 'Edit');
+  type(r.root.querySelector('.wiki-editor input'), 'Lisbon!');
+  await click(r, '.wiki-editor button[type=submit]');
+  expect(sent(r, 'PATCH')[0]!.body).toEqual({ data: { title: 'Lisbon!', body: 'Take the [list](entry:p~packing).' } });
+});
+
+test('a page changed meanwhile keeps the draft and asks', async () => {
+  let first = true;
+  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: () => (first ? ((first = false), conflict) : entry('l', { rev: 10 })) });
+  await edit(r, 'Mine');
+  await click(r, '.wiki-editor button[type=submit]');
+  expect(words(r.root.querySelector('.wiki-editor [role=alert] span'))).toBe(messages.en.wiki_conflict);
+  await click(r, '.wiki-editor [role=alert] button');
+  const again = sent(r, 'PATCH').at(-1)!;
+  expect(again.body).toEqual({ data: { title: 'Lisbon', body: 'Mine' } });
+  expect(new Headers(again.headers).get('if-match')).toBe('"9"');
+  expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+test('cancel asks before it drops changes', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  await edit(r, 'Mine');
+  await click(r, '.wiki-editor-actions button', 'Cancel');
+  expect(r.root.querySelector('.wiki-editor')).not.toBeNull();
+  await click(r, '.wiki-editor-actions button', 'Discard');
+  expect(r.root.querySelector('.wiki-editor')).toBeNull();
+  expect(sent(r, 'PATCH')).toEqual([]);
+});
+
+test('a move from the dialog changes the address shown', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', { [`POST ${PAGES}/entries/l/move`]: entry('l', { path: 'home/lisbon' }) });
+  await menu(r, 'Move…');
+  const [parent] = r.root.querySelectorAll('#wiki-move select');
+  // neither the page itself nor, for a page with pages below it, those
+  expect([...parent!.querySelectorAll('option')].map((o) => o.value)).toEqual(['', 't', 'p', 'h']);
+  type(parent!, 'h');
+  await r.settle();
+  await click(r, '#wiki-move button[type=submit]');
+  expect(sent(r, 'POST')[0]!.body).toEqual({ parent_id: 'h', after: null });
+  expect(shownPath(r)).toBe('home/lisbon');
+});
+
+test('deleting takes the pages below, the deepest first', async () => {
+  const gone: string[] = [];
+  const del = (call: { url: string }) => (gone.push(call.url.match(/entries\/(\w+)/)![1]!), { status: 204, body: null });
+  const travel = entry('t', { links: {}, breadcrumbs: [], md: { body: { type: 'root', children: [] } } });
+  const r = await show('/wiki/?path=travel', {
+    [`GET ${PAGES}/by-path`]: travel, [`GET ${PAGES}/entries/t/backlinks`]: { items: [] },
+    [`DELETE ${PAGES}/entries/t`]: del, [`DELETE ${PAGES}/entries/p`]: del, [`DELETE ${PAGES}/entries/l`]: del,
+  });
+  await menu(r, 'Delete…');
+  expect(words(r.root.querySelector('#wiki-delete [role=note]'))).toBe('The 2 pages below it are deleted too.');
+  await click(r, '#wiki-delete button', 'Delete');
+  expect(gone).toEqual(['l', 'p', 't']);
+  expect(words(r.root.querySelector('.wiki-recent strong'))).toBe('Home');
+});
+
+test('an old version is shown and restored over the current one', async () => {
+  const rev = (n: number, extra: object = {}) => ({ rev: n, created_by: 'u', by_name: null, created_at: `2026-12-0${n}T10:00:00Z`, published: false, current: n === 3, live: false, message: null, ...extra });
+  const full = (n: number, body: string) => rev(n, { slug: 'lisbon', parent_id: 't', data: { title: 'Lisbon', body } });
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/entries/l/revisions`]: { items: [rev(3), rev(2)], next: null },
+    [`GET ${PAGES}/entries/l/revisions/3`]: full(3, 'new'), [`GET ${PAGES}/entries/l/revisions/2`]: full(2, 'old text'),
+    [`POST ${PAGES}/entries/l/revisions/2/restore`]: entry('l', { rev: 4 }),
+  });
+  await menu(r, 'History');
+  await click(r, '.wiki-version-list li:nth-of-type(2) button');
+  expect(words(r.root.querySelector('.wiki-version'))).toContain('old text');
+  await click(r, '.wiki-version button', 'Restore');
+  expect(new Headers(sent(r, 'POST')[0]!.headers).get('if-match')).toBe('"3"');
+});
+
+test('a change elsewhere reloads the tree and the page', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  const before = sent(r, 'GET').length;
+  r.stream.emit('content', { seq: 1, at: '', op: 'update', collection: 'pages', id: 'l' });
+  await r.settle();
+  const again = sent(r, 'GET').slice(before).map((c) => c.url);
+  expect(again.some((u) => u.includes('/tree'))).toBe(true);
+  expect(again.some((u) => u.includes('/by-path'))).toBe(true);
+});
+
+test('a page moved while it is edited keeps the draft, and the save goes to its new address', async () => {
+  let moved = false;
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/by-path`]: (call) => ((new URL(call.url, 'http://x').searchParams.get('path') === 'travel/lisbon') !== moved ? { ...lisbon, path: moved ? 'home/lisbon' : 'travel/lisbon' } : { status: 404, body: { code: 'not_found', message: 'no' } }),
+    [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 5, path: 'home/lisbon' }),
+  });
+  await edit(r, 'Mine');
+  moved = true;
+  r.stream.emit('content', { seq: 1, at: '', op: 'move', collection: 'pages', id: 'l' });
+  await r.settle();
+  expect(r.root.querySelector('.wiki-editor')).not.toBeNull();
+  await click(r, '.wiki-editor button[type=submit]');
+  expect(sent(r, 'PATCH')[0]!.body).toEqual({ data: { title: 'Lisbon', body: 'Mine' } });
+  expect(shownPath(r)).toBe('home/lisbon');
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+});

@@ -1,0 +1,30 @@
+<!-- The pages directly under `parent` ('' for the top level) of <wiki-tree>, one <alloy-sortable>, each with its own group
+     below it while it is open. The handle reorders (`wiki-reorder`), the title is what is dragged onto other pages
+     (`data-al-drag`, the row a target: `data-al-drop`), so the two never start from the same press; `dragged` is the
+     page being dragged. A sortable's `move` is handled here and stopped, so the groups around leave it alone. -->
+<template data-sn-props="{ items: WikiNode[]; parent: string; path: string; closed: string[]; dragged: string }"
+          data-sn-emits="{ 'wiki-fold': string; 'wiki-reorder': WikiMove }">
+  <div class="wiki-tree-group">
+    <alloy-sortable data-sn-with="{ items: wikiChildren(items, parent), keyOf: (n) => n.id, nameOf: (n) => wikiTitle(n), quiet: true, text: sortableText(),
+                                    label: parent ? m.wiki_pagesUnder({ title: wikiTitle(wikiNode(items, parent)) }) : m.wiki_pages() }"
+                    data-sn-on-move="$event.preventDefault(); emit('wiki-reorder', wikiReorder(items, parent, $event.detail))">
+      <div slot="item" class="wiki-tree-item" data-tm-grow
+           data-sn-let="{ n: /** @type {WikiNode} */ ($slot.item), open: wikiOpen($slot.item, closed, path) }">
+        <div class="wiki-tree-row" data-sn-attr="{ 'data-al-drop': n.id, 'aria-disabled': dragged && wikiDropRefused(items, dragged, n.id) ? 'true' : null }">
+          <template data-sn-if="n.children > 0">
+            <button type="button" class="wiki-fold" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-down"
+                    data-sn-class="{ folded: !open }"
+                    data-sn-attr="{ 'aria-expanded': open ? 'true' : 'false', 'aria-label': m.wiki_pagesUnder({ title: wikiTitle(n) }) }"
+                    data-sn-on-click="emit('wiki-fold', n.id)"></button>
+          </template>
+          <template data-sn-else><span class="wiki-leaf" aria-hidden="true"></span></template>
+          <a class="wiki-tree-link" data-tm-variant="item" data-tm-size="sm" draggable="false"
+             data-sn-attr="{ href: wikiHref(n.path), 'data-al-drag': n.id, 'aria-current': n.path === path ? 'page' : null }"><span data-tm-truncate data-sn-text="wikiTitle(n)"></span></a>
+        </div>
+        <template data-sn-if="open && n.children > 0">
+          <wiki-tree-group data-sn-with="{ items, parent: n.id, path, closed, dragged }"></wiki-tree-group>
+        </template>
+      </div>
+    </alloy-sortable>
+  </div>
+</template>

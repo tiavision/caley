@@ -1,6 +1,6 @@
 # Caley
 
-Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email, and OpenPGP-assisted mail workflows.
+Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email, a personal wiki, and OpenPGP-assisted mail workflows.
 
 It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend. An Android and desktop app shell (Tauri) opens a Caley server's pages in an app window.
 
@@ -8,6 +8,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 
 - Calendar: CalDAV calendar sync, active-calendar filtering, event creation/editing/deletion, events spanning several days, recurring event overrides, events dragged to another day, ICS import/preview (also a file dropped on the calendar), read-only calendars (the server's, or switched read-only in Settings), reminders, full-text calendar search, live updates through SSE.
 - Tasks: CalDAV tasks (VTODO), interoperable with other clients (Thunderbird, jtx Board, Apple Reminders, …). Smart lists (Today, Scheduled, Important, From mail, Completed) and your task lists, as a list in manual order or as a board by status. Due and start dates with optional times, priority, progress, tags, repeating tasks, subtasks, moving between lists, quick add. Tasks also appear in the calendar on their due day (overdue ones on today), where they can be ticked off or dragged to another day. New task lists can be created from the app.
+- Wiki: your own tree of Markdown pages, written as text or as Markdown with a preview. Links between pages that follow a page when it is moved, images and PDFs, search, and every earlier version to look at and restore. Kept on the Caley server, visible only to you.
 - Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses.
 - Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it.
 - Notifications: new mail and calendar reminders as Web Push to the Android app (through a UnifiedPush distributor such as ntfy) while no page is open; in the browser while a page is open.
@@ -81,6 +82,7 @@ Demo mode lets you explore the full Caley UI without connecting to any external 
 | Events | ~18 seeds (recurring standups, appointments, vacation block, school events) expanding to 30+ occurrences |
 | Task lists | Work (events and tasks), Home, and Caley (tasks only) |
 | Tasks | 18 tasks dated relative to the first start: due today with a reminder, overdue, repeating (one in another time zone), with progress and subtasks, completed, and two made from mails |
+| Wiki | 8 pages in a small tree (recipes, travel, work notes) with links, a table and checklists |
 | Contacts | 31 contacts with emails, phone numbers, and organisations |
 | Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
 | Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
@@ -257,7 +259,7 @@ volumes:
   caley-data:
 ```
 
-Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cached mail files, sessions, credentials, and OpenPGP vault metadata survive restarts.
+Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cached mail files, the wiki and its files, sessions, credentials, and OpenPGP vault metadata survive restarts.
 
 Podman works with the same build/run flags.
 

@@ -44,7 +44,7 @@ pub struct AccountDeleted {
     pub redirect: &'static str,
 }
 
-/// Deletes the user with all their data (accounts, caches, mail files) and ends the session.
+/// Deletes the user with all their data (accounts, caches, mail files, wiki) and ends the session.
 #[utoipa::path(
     delete,
     path = "/account",
@@ -76,6 +76,11 @@ pub async fn delete_account(
             }
         };
     state.email_sync_manager.stop_all_for(&user.user_id).await;
+
+    if let Err(e) = crate::wiki::delete_user(&state.wiki, &user.user_id).await {
+        eprintln!("Error deleting the wiki of user {}: {e}", user.user_id);
+        return failed();
+    }
 
     if let Err(e) = crate::db::delete_user(&state.db, &user.user_id).await {
         eprintln!("Error deleting user {}: {e}", user.user_id);
