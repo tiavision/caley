@@ -5,6 +5,19 @@
 .settings {
   max-inline-size: calc(var(--tm-measure) + 2 * var(--tm-space-sm));
   padding-inline: var(--tm-space-sm);
+  position: relative;
+}
+
+// Phones: the nav toggle lies at the start of the tabs' row, which leaves it room (the tabs are <pgp-settings>'s, a
+// sibling of the toggle).
+@media (width < 48rem) {
+  .settings > [popovertarget="nav"] {
+    position: absolute;
+  }
+
+  .settings .alloy-tabs > [role="tablist"] {
+    margin-inline-start: calc(var(--tm-control-h) + var(--tm-space-sm));
+  }
 }
 
 // The calendar accounts: rows on rules inside the page's card, not cards of their own. Wide screens hang each row's
