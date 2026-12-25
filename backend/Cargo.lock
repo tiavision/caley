@@ -197,6 +197,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arg_enum_proc_macro"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -331,6 +340,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-lock"
+version = "3.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0876700b0d007ad25d5508865a4259c3af9af6d296bf663a0d586d0bc3369f6f"
+dependencies = [
+ "event-listener 5.4.2",
+ "event-listener-strategy",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -422,6 +442,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "axum-macros",
+ "base64 0.22.1",
  "bytes",
  "form_urlencoded",
  "futures-util",
@@ -441,8 +462,10 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
+ "sha1 0.10.7",
  "sync_wrapper",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tower-layer",
  "tower-service",
@@ -670,6 +693,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -731,6 +764,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hazel-cms",
+ "hazel-cms-store",
  "hkdf",
  "hmac 0.13.0",
  "http-body-util",
@@ -769,7 +803,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
- "utoipa 6.0.0",
+ "utoipa",
  "utoipa-axum",
  "uuid",
  "webauthn-rs",
@@ -1200,7 +1234,7 @@ dependencies = [
  "rsa 0.10.0",
  "sec1",
  "serde",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "signature 3.0.0",
  "spki 0.8.1",
@@ -1309,6 +1343,20 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dashmap"
+version = "6.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
+dependencies = [
+ "cfg-if",
+ "crossbeam-utils",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
 ]
 
 [[package]]
@@ -1647,6 +1695,9 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+dependencies = [
+ "getrandom 0.4.4",
+]
 
 [[package]]
 name = "fdeflate"
@@ -1948,6 +1999,12 @@ checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
 
 [[package]]
 name = "hashbrown"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+
+[[package]]
+name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
@@ -1990,9 +2047,8 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20c21172bbee7d7599fbf62018f039c0a1593382cb5ad04f24f13e1f9177bfaf"
+version = "0.2.0"
+source = "git+https://github.com/tiavision/hazel-cms?rev=46ba206#46ba2062e35f917253acd78f8a37d50a147e82a5"
 dependencies = [
  "axum",
  "figment",
@@ -2012,9 +2068,8 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25c243759a1deba68f1672ebd983e22aebad71f91c6f3de5961fc0adbfaffa79"
+version = "0.2.0"
+source = "git+https://github.com/tiavision/hazel-cms?rev=46ba206#46ba2062e35f917253acd78f8a37d50a147e82a5"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",
@@ -2030,9 +2085,8 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87cb1e07e2a69c2aa3880e58c283d726e0872e7156e9412502ea1fa4c545b2a9"
+version = "0.2.0"
+source = "git+https://github.com/tiavision/hazel-cms?rev=46ba206#46ba2062e35f917253acd78f8a37d50a147e82a5"
 dependencies = [
  "async-trait",
  "axum",
@@ -2046,6 +2100,7 @@ dependencies = [
  "hazel-cms-store",
  "hmac 0.12.1",
  "http",
+ "hyper",
  "imagesize",
  "infer",
  "jiff 0.2.46",
@@ -2055,19 +2110,20 @@ dependencies = [
  "serde_norway",
  "serde_urlencoded",
  "sha2 0.10.9",
+ "similar",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tower",
  "tracing",
- "utoipa 5.5.0",
+ "utoipa",
+ "yrs",
 ]
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10488b05c219938a34a1df1d5f08bda21f0660f2af0299233b0986ebc2177f52"
+version = "0.2.0"
+source = "git+https://github.com/tiavision/hazel-cms?rev=46ba206#46ba2062e35f917253acd78f8a37d50a147e82a5"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -2078,13 +2134,13 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37705bd6410a14da14059d4d743ebdb015389868b24b304999411223a6422c8e"
+version = "0.2.0"
+source = "git+https://github.com/tiavision/hazel-cms?rev=46ba206#46ba2062e35f917253acd78f8a37d50a147e82a5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
+ "futures-util",
  "hazel-cms-core",
  "serde",
  "serde_json",
@@ -4680,6 +4736,17 @@ dependencies = [
 
 [[package]]
 name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
@@ -4784,6 +4851,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "similar"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e"
+dependencies = [
+ "bstr",
+]
+
+[[package]]
 name = "sinter-axum"
 version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4815,6 +4891,15 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "smallstr"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
+dependencies = [
+ "smallvec",
+]
 
 [[package]]
 name = "smallvec"
@@ -4972,7 +5057,7 @@ dependencies = [
  "log",
  "percent-encoding",
  "serde",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "sqlx-core",
  "thiserror 2.0.21",
@@ -5333,6 +5418,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5573,6 +5670,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5710,18 +5823,6 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "utoipa"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bde15df68e80b16c7d16b9616e80770ad158988daa56a27dccd1e55558b0160"
-dependencies = [
- "indexmap 2.15.0",
- "serde",
- "serde_json",
- "utoipa-gen 5.5.0",
-]
-
-[[package]]
-name = "utoipa"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8765fe27aeff71012a3f90fa474cf1df863a7d0dd81ed25de4e63fff2544994f"
@@ -5729,7 +5830,7 @@ dependencies = [
  "indexmap 2.15.0",
  "serde",
  "serde_json",
- "utoipa-gen 6.0.1",
+ "utoipa-gen",
 ]
 
 [[package]]
@@ -5742,18 +5843,7 @@ dependencies = [
  "pastey 0.2.3",
  "tower-layer",
  "tower-service",
- "utoipa 6.0.0",
-]
-
-[[package]]
-name = "utoipa-gen"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ba0b99ee52df3028635d93840c797102da61f8a7bb3cf751032455895b52ef8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "utoipa",
 ]
 
 [[package]]
@@ -6241,7 +6331,7 @@ checksum = "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417"
 dependencies = [
  "const-oid 0.10.3",
  "der 0.8.3",
- "sha1",
+ "sha1 0.11.0",
  "signature 3.0.0",
  "spki 0.8.1",
  "tls_codec",
@@ -6290,6 +6380,24 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure 0.14.0",
+]
+
+[[package]]
+name = "yrs"
+version = "0.28.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
+dependencies = [
+ "arc-swap",
+ "async-lock",
+ "async-trait",
+ "dashmap",
+ "fastrand",
+ "serde",
+ "serde_json",
+ "smallstr",
+ "smallvec",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -48,7 +48,11 @@ pub struct AccountDeleted {
 #[utoipa::path(
     delete,
     path = "/account",
-    responses((status = 200, body = AccountDeleted), (status = 500, body = ApiError))
+    responses(
+        (status = 200, body = AccountDeleted),
+        (status = 409, body = ApiError, description = "`owns_spaces`: others are in a wiki space that only this user owns; nothing was deleted"),
+        (status = 500, body = ApiError),
+    )
 )]
 pub async fn delete_account(
     State(state): State<AppState>,
@@ -75,12 +79,18 @@ pub async fn delete_account(
                 return failed();
             }
         };
-    state.email_sync_manager.stop_all_for(&user.user_id).await;
-
-    if let Err(e) = crate::wiki::delete_user(&state.wiki, &user.user_id).await {
-        eprintln!("Error deleting the wiki of user {}: {e}", user.user_id);
-        return failed();
+    // first, since it can be refused
+    match crate::wiki::delete_user(&state.wiki, &user.user_id).await {
+        Ok(()) => {}
+        Err(crate::wiki::NotDeleted::OwnsSpaces) => {
+            return (StatusCode::CONFLICT, Json(ApiError::new("owns_spaces"))).into_response();
+        }
+        Err(crate::wiki::NotDeleted::Failed(e)) => {
+            eprintln!("Error deleting the wiki of user {}: {e}", user.user_id);
+            return failed();
+        }
     }
+    state.email_sync_manager.stop_all_for(&user.user_id).await;
 
     if let Err(e) = crate::db::delete_user(&state.db, &user.user_id).await {
         eprintln!("Error deleting user {}: {e}", user.user_id);

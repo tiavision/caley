@@ -38,9 +38,14 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
     let notifier = Arc::new(
         crate::notifications::Notifier::new(db.clone(), key, origin.as_str(), false).unwrap(),
     );
-    let wiki = crate::wiki::open(&dir, "wiki", &crate::search::SearchMode::Default)
-        .await
-        .unwrap();
+    let wiki = crate::wiki::open(
+        &dir,
+        "wiki",
+        &crate::search::SearchMode::Default,
+        db.clone(),
+    )
+    .await
+    .unwrap();
     AppState {
         wiki,
         sync_manager: crate::sync::SyncManager::new(

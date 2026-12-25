@@ -1,34 +1,43 @@
-//! The personal wikis, on hazel-cms embedded in this process: its database (`wiki.db`) and its files (`wiki-media/`)
-//! lie beside Caley's database, its API is mounted at `/wiki-api` behind Caley's sign-in (`RequireAuthLayer`), and
-//! who is asking comes from Caley's session (`SessionIdentity`). Everybody has one tree of pages (`wiki/pages.yaml`, a
-//! personal collection): hazel-cms keeps each person's pages and files under their user ID and answers 404 for
-//! anybody else's.
+//! The wikis, on hazel-cms embedded in this process: its database (`wiki.db`) and its files (`wiki-media/`) lie
+//! beside Caley's database, its API is mounted at `/wiki-api` behind Caley's sign-in (`RequireAuthLayer`), and who is
+//! asking comes from Caley's session (`SessionIdentity`). Everybody has one tree of pages of their own, and one with
+//! others in each space they share (`wiki/pages.yaml`, a collection kept in spaces; a request names the space with
+//! `?space=`, none or `home` is the user's own). hazel-cms keeps the spaces and who is in them, and answers 404 for
+//! any other. Single pages can be made public (`open_to_visitors`).
 //!
 //! What must not change later, since it is stored or linked to: `BASE` (it is part of the image links in the pages'
-//! Markdown), the owner (Caley's user ID), and that a file uploaded is its uploader's alone (`only_personal_uploads`).
+//! Markdown), the owner (Caley's user ID), that a file belongs to a space, never to everybody
+//! (`no_shared_uploads`), and a public page's address, `/s/{id}`.
 
 use std::path::Path;
 
 use axum::Router;
-use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Request};
-use axum::http::{Method, StatusCode, header};
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderName, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use hazel_cms::{Cms, Config, Database, Identity, Media, Model, Models, Principal, Role};
+use hazel_cms::{
+    Cms, Config, Database, Identity, Media, Model, Models, Principal, Role, SpaceRole,
+};
+use hazel_cms_store::StoreError;
+use sqlx::SqlitePool;
 use tower::ServiceExt;
 use tower_sessions::Session;
 
-use crate::api::ApiError;
 use crate::search::SearchMode;
 
 /// Where the CMS is mounted.
 pub const BASE: &str = "/wiki-api";
 /// The header hazel-cms wants on every write (its guard against another site's forms).
-const WRITE_HEADER: &str = "x-cms-request";
+const WRITE_HEADER: HeaderName = HeaderName::from_static("x-cms-request");
 /// The largest file, in MB.
 const MAX_FILE_MB: u64 = 20;
 const UPLOAD_PATH: &str = "/admin/api/media";
+/// The space that is the user's own wiki.
+const HOME: &str = "home";
+/// The largest answer to a save: a page's text, with what JSON makes of it.
+const MAX_PAGE_BYTES: usize = 32 << 20;
 
 fn pages_model() -> anyhow::Result<Model> {
     Ok(Model::from_yaml("pages", include_str!("wiki/pages.yaml"))?)
@@ -56,14 +65,22 @@ pub fn spec() -> anyhow::Result<serde_json::Value> {
 }
 
 /// Opens the wikis kept in `dir` as `<name>.db` and `<name>-media/`. A changed `SEARCH_MODE` rebuilds their index.
-pub async fn open(dir: &Path, name: &str, search: &SearchMode) -> anyhow::Result<Cms> {
+/// `users` is Caley's own database: whom a space's owner adds is found there.
+pub async fn open(
+    dir: &Path,
+    name: &str,
+    search: &SearchMode,
+    users: SqlitePool,
+) -> anyhow::Result<Cms> {
     Ok(Cms::builder()
         .config(&config(search))
         .models(vec![pages_model()?])
         .database(Database::path(dir.join(format!("{name}.db"))))
         .media(Media::fs(dir.join(format!("{name}-media"))))
         .secret_key_file(dir.join(format!("{name}.key")))
-        .identity(SessionIdentity)
+        // Caley has no admins or editors: everybody may make a space, and owns it
+        .space_creators(Role::Author)
+        .identity(SessionIdentity { users })
         .build()
         .await?)
 }
@@ -71,14 +88,15 @@ pub async fn open(dir: &Path, name: &str, search: &SearchMode) -> anyhow::Result
 /// The CMS's router, to nest at `BASE` behind the session layers and `RequireAuthLayer`.
 pub fn router(cms: &Cms) -> Router {
     cms.router()
-        .layer(middleware::from_fn(only_personal_uploads))
-        // for the form `only_personal_uploads` reads: a file and the form's own lines
-        .layer(DefaultBodyLimit::max((MAX_FILE_MB as usize + 1) << 20))
+        .layer(middleware::from_fn_with_state(cms.router(), publish_saves))
+        .layer(middleware::from_fn(no_shared_uploads))
 }
 
 /// The signed-in user of Caley's session: an author of their own pages, never more (no shared collections, users,
 /// keys or webhooks).
-struct SessionIdentity;
+struct SessionIdentity {
+    users: SqlitePool,
+}
 
 /// The user a request made in this process acts for (the demo's pages); no request from outside can carry it.
 #[derive(Clone)]
@@ -103,87 +121,169 @@ impl Identity for SessionIdentity {
         let name = session.get::<String>("display_name").await.ok().flatten();
         Some(author(id, name))
     }
-}
 
-/// A file uploaded to hazel-cms is everybody's unless the form says `personal=true`. Here it is always the
-/// uploader's own, whatever the form says: the form is read and written anew.
-async fn only_personal_uploads(request: Request, next: Next) -> Response {
-    if request.method() != Method::POST || request.uri().path() != UPLOAD_PATH {
-        return next.run(request).await;
-    }
-    match personal_upload(request).await {
-        Ok(request) => next.run(request).await,
-        Err(refusal) => *refusal,
-    }
-}
-
-/// The same request with its form's `file` and `alt`, and `personal=true`; any other field is left out.
-async fn personal_upload(request: Request) -> Result<Request, Box<Response>> {
-    fn refuse(e: impl IntoResponse) -> Box<Response> {
-        Box::new(e.into_response())
-    }
-    let (mut parts, body) = request.into_parts();
-    let mut form = Multipart::from_request(Request::from_parts(parts.clone(), body), &())
-        .await
-        .map_err(refuse)?;
-    let mut file: Option<(String, Bytes)> = None;
-    let mut alt = String::new();
-    while let Some(field) = form.next_field().await.map_err(refuse)? {
-        match field.name() {
-            Some("file") => {
-                let name = field.file_name().unwrap_or("file").to_owned();
-                file = Some((name, field.bytes().await.map_err(refuse)?));
+    /// By the address the identity provider has verified, and nothing else (`db::user_by_verified_email`): the mail
+    /// accounts and identities a user sets up in Caley are whatever they type.
+    async fn find_person(&self, email: &str) -> Option<Principal> {
+        match crate::db::user_by_verified_email(&self.users, email).await {
+            Ok(found) => found.map(|(id, name)| author(id, name)),
+            Err(e) => {
+                eprintln!("[wiki] could not look up a user by email: {e}");
+                None
             }
-            Some("alt") => alt = field.text().await.map_err(refuse)?,
-            _ => {}
         }
     }
-    let Some((name, bytes)) = file else {
-        let error = ApiError::new("send a multipart form with a `file`");
-        return Err(refuse((StatusCode::BAD_REQUEST, axum::Json(error))));
-    };
-    // 122 random bits: no file holds them
-    let boundary = format!("caley-{}", uuid::Uuid::new_v4().simple());
-    // as browsers write a file's name in a form
-    let name = name
-        .replace('"', "%22")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A");
-    let mut body = Vec::with_capacity(bytes.len() + alt.len() + 512);
-    for (field, value) in [("personal", "true"), ("alt", &alt)] {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
-             Content-Type: application/octet-stream\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(&bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-
-    parts.headers.insert(
-        header::CONTENT_TYPE,
-        format!("multipart/form-data; boundary={boundary}")
-            .parse()
-            .expect("a boundary of letters and digits"),
-    );
-    parts
-        .headers
-        .insert(header::CONTENT_LENGTH, body.len().into());
-    Ok(Request::from_parts(parts, Body::from(body)))
 }
 
-/// Deletes the user's pages, their history and their files (the account is deleted).
-pub async fn delete_user(cms: &Cms, user_id: &str) -> anyhow::Result<()> {
-    cms.delete_personal(user_id).await?;
-    Ok(())
+/// A file uploaded to hazel-cms without a space is everybody's: here it is then the uploader's own. With `space` it
+/// belongs to that space, whose members alone see it.
+async fn no_shared_uploads(mut request: Request, next: Next) -> Response {
+    if request.method() == Method::POST && request.uri().path() == UPLOAD_PATH {
+        let query = request.uri().query().unwrap_or_default();
+        if !query
+            .split('&')
+            .any(|p| p.split('=').next() == Some("space"))
+        {
+            let and = if query.is_empty() { "" } else { "&" };
+            let uri = format!("{UPLOAD_PATH}?{query}{and}space={HOME}");
+            match uri.parse() {
+                Ok(uri) => *request.uri_mut() = uri,
+                Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+            }
+        }
+    }
+    next.run(request).await
+}
+
+/// Whether a request changes what a page says or where it is: `{collections}/pages/entries` (POST: a new page),
+/// `…/{id}` (PATCH), `…/{id}/move`, `…/{id}/live` and `…/{id}/revisions/{rev}/restore` (POST). It gives the address of
+/// the entries, those of the request's space.
+fn saves(method: &Method, path: &str) -> Option<String> {
+    const PAGES: &str = "/collections/pages/entries";
+    let (before, rest) = path.split_once(PAGES)?;
+    let rest: Vec<&str> = rest.split('/').skip(1).collect();
+    let saves = match (method, rest.as_slice()) {
+        (&Method::POST, [] | [_, "move" | "live"] | [_, "revisions", _, "restore"]) => true,
+        (&Method::PATCH, [_]) => true,
+        _ => false,
+    };
+    saves.then(|| format!("{before}{PAGES}"))
+}
+
+/// Caley has no drafts: whatever is saved is published in the same request, public pages included. hazel-cms keeps
+/// a draft and a published copy of each page and shows readers the published one.
+///
+/// The answer is the published page. Is it saved but cannot be published, that is the answer; has somebody saved it
+/// again in between, theirs is what is published, with this save under it.
+async fn publish_saves(State(cms): State<Router>, request: Request, next: Next) -> Response {
+    let Some(entries) = saves(request.method(), request.uri().path()) else {
+        return next.run(request).await;
+    };
+    let mut publish = Request::new(Body::empty());
+    *publish.method_mut() = Method::POST;
+    let space = request
+        .uri()
+        .query()
+        .and_then(|q| q.split('&').find(|p| p.starts_with("space=")))
+        .map(|p| format!("?{p}"))
+        .unwrap_or_default();
+    // who is asking; the rest of the request is about the save
+    let headers = request.headers();
+    for name in [&header::COOKIE, &WRITE_HEADER] {
+        if let Some(value) = headers.get(name) {
+            publish.headers_mut().insert(name, value.clone());
+        }
+    }
+    if let Some(session) = request.extensions().get::<Session>() {
+        publish.extensions_mut().insert(session.clone());
+    }
+    if let Some(user) = request.extensions().get::<ActingFor>() {
+        publish.extensions_mut().insert(user.clone());
+    }
+
+    let saved = next.run(request).await;
+    if !saved.status().is_success() {
+        return saved;
+    }
+    let (parts, body) = saved.into_parts();
+    let failed = |e: String| {
+        eprintln!("[wiki] a saved page could not be published: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    };
+    let bytes = match axum::body::to_bytes(body, MAX_PAGE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(e) => return failed(e.to_string()),
+    };
+    let page: SavedPage = match serde_json::from_slice(&bytes) {
+        Ok(page) => page,
+        Err(e) => return failed(e.to_string()),
+    };
+    if page.published_at.is_some() && !page.changed {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    let (Ok(uri), Ok(rev)) = (
+        format!("{entries}/{}/publish{space}", page.id).parse(),
+        format!("\"{}\"", page.rev).parse(),
+    ) else {
+        return failed(format!("page {:?}", page.id));
+    };
+    *publish.uri_mut() = uri;
+    publish.headers_mut().insert(header::IF_MATCH, rev);
+    let mut published = match cms.oneshot(publish).await {
+        Ok(response) => response,
+        Err(e) => match e {},
+    };
+    if published.status() == StatusCode::CONFLICT {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    if published.status().is_success() {
+        *published.status_mut() = parts.status;
+        if let Some(location) = parts.headers.get(header::LOCATION) {
+            published
+                .headers_mut()
+                .insert(header::LOCATION, location.clone());
+        }
+    }
+    published
+}
+
+/// What `publish_saves` reads of a saved page.
+#[derive(serde::Deserialize)]
+struct SavedPage {
+    id: String,
+    rev: i64,
+    changed: bool,
+    published_at: Option<String>,
+}
+
+/// Whether a visitor who is not signed in may ask for `path`: a page by its id, files and resized images. hazel-cms
+/// decides which of them are public (a page someone made public, and the files it uses) and answers 404 for any other.
+pub fn open_to_visitors(method: &Method, path: &str) -> bool {
+    let Some(path) = path.strip_prefix(BASE) else {
+        return false;
+    };
+    let one = |rest: &str| !rest.is_empty() && !rest.contains('/');
+    matches!(*method, Method::GET | Method::HEAD)
+        && (path == "/img"
+            || path.starts_with("/media/")
+            || path.strip_prefix("/api/v1/pages/").is_some_and(one))
+}
+
+/// Why a user's wiki was not deleted.
+pub enum NotDeleted {
+    /// Others are in a space that only this user owns: it goes to one of them, or is deleted, first.
+    OwnsSpaces,
+    Failed(anyhow::Error),
+}
+
+/// Deletes the user's pages, their history and files, the spaces nobody else is in, and their place in the others.
+/// Refused, with nothing deleted, while others are in a space that only this user owns.
+pub async fn delete_user(cms: &Cms, user_id: &str) -> Result<(), NotDeleted> {
+    match cms.delete_user(user_id).await {
+        Ok(_) => Ok(()),
+        Err(hazel_cms::Error::Store(StoreError::LastOwner)) => Err(NotDeleted::OwnsSpaces),
+        Err(e) => Err(NotDeleted::Failed(e.into())),
+    }
 }
 
 /// A request to the wiki's API in this process, as `user`: the answer's JSON.
@@ -201,7 +301,7 @@ async fn call_as(
         .header(header::CONTENT_TYPE, "application/json")
         .extension(ActingFor(user.to_owned()))
         .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
-    let response = cms.router().oneshot(request).await?;
+    let response = router(cms).oneshot(request).await?;
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 16 << 20).await?;
     anyhow::ensure!(
@@ -276,6 +376,34 @@ pub async fn seed_demo(cms: &Cms, user: &str) -> anyhow::Result<()> {
         let saved = call_as(cms, user, Method::POST, ENTRIES, Some(page)).await?;
         let id = saved["id"].as_str().unwrap_or_default().to_owned();
         ids.push((key, id));
+    }
+    Ok(())
+}
+
+/// The demo's shared wiki, "Family", with two pages and `other` in it; nothing while the demo user is in one.
+pub async fn seed_demo_space(cms: &Cms, user: &str, other: &str) -> anyhow::Result<()> {
+    if !cms.spaces_of(user).await?.is_empty() {
+        return Ok(());
+    }
+    let space = cms.create_space("Family", user, Some("Demo User")).await?;
+    cms.add_space_member(
+        &space.id,
+        other,
+        Some("Alice Brennan"),
+        SpaceRole::Editor,
+        user,
+    )
+    .await?;
+    let uri = format!(
+        "/admin/api/collections/pages/entries?space={space}",
+        space = space.id
+    );
+    for (title, body) in [
+        ("Summer holiday", include_str!("wiki/demo/holiday.md")),
+        ("House rules", include_str!("wiki/demo/rules.md")),
+    ] {
+        let page = serde_json::json!({ "data": { "title": title, "body": body } });
+        call_as(cms, user, Method::POST, &uri, Some(page)).await?;
     }
     Ok(())
 }

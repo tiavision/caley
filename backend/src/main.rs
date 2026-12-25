@@ -84,7 +84,7 @@ struct Cli {
     static_dir: Option<String>,
     #[arg(long, env = "DATABASE_PATH", default_value = "./data/caley.db")]
     database_path: String,
-    /// Scopes asked for at the OIDC sign-in besides `openid profile`, space-separated: `offline_access` gives a
+    /// Scopes asked for at the OIDC sign-in besides `openid profile email`, space-separated: `offline_access` gives a
     /// refresh token (JMAP accounts that sign in with OIDC use the access token between requests), and an identity
     /// provider may want a scope (or audience) of its own before Stalwart takes the token.
     #[arg(long, env = "OIDC_SCOPES", default_value = "")]
@@ -189,9 +189,10 @@ async fn main() -> anyhow::Result<()> {
 
     // the personal wikis: a database and a folder of files of their own, beside Caley's (wiki.rs)
     let wiki_name = if args.demo_mode { "demo-wiki" } else { "wiki" };
-    let wiki = wiki::open(&data_dir, wiki_name, &search_mode).await?;
+    let wiki = wiki::open(&data_dir, wiki_name, &search_mode, db.clone()).await?;
     if args.demo_mode {
         wiki::seed_demo(&wiki, demo::DEMO_USER_ID).await?;
+        wiki::seed_demo_space(&wiki, demo::DEMO_USER_ID, demo::DEMO_ALICE_ID).await?;
     }
 
     let sse_broadcaster = Arc::new(sse::SseBroadcaster::new());
@@ -468,7 +469,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let mut private = shared_private
         .route("/auth/oidc", get(oidc::oidc_handler))
         .route("/auth/jmap", get(jmap::oauth::callback))
-        .route("/logout", get(oidc::logout_handler));
+        .route("/logout", get(oidc::logout_handler))
+        .route("/s/{id}", get(landing::public_page));
     // the demo's sign-in, without credentials (local_auth.rs); a real instance signs in only with OIDC
     if state.demo_mode {
         private = private.route("/auth/login", post(local_auth::demo_login));

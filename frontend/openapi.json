@@ -28,6 +28,16 @@
               }
             }
           },
+          "409": {
+            "description": "`owns_spaces`: others are in a wiki space that only this user owns; nothing was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
