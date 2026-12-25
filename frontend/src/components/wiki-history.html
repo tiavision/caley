@@ -32,7 +32,7 @@
           </template>
         </ol>
         <template data-sn-if="version && version.rev === shown">
-          <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md">
+          <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: md.parse(version.data.body ?? ''), inColor: wikiHasCode(text) ? code.colored(text) : null }">
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
               <h3 data-tm-grow data-sn-text="version.data.title"></h3>
               <template data-sn-if="!version.current && writable">
@@ -45,7 +45,7 @@
               </template>
             </div>
             <template data-sn-if="version.data.body?.trim()">
-              <md-doc data-tm-prose data-sn-with="{ doc: md.parse(version.data.body ?? '') }">
+              <md-doc data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                 <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
               </md-doc>
             </template>

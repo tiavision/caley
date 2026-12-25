@@ -140,7 +140,8 @@
           </template>
 
           <template data-sn-else data-sn-if="current && current.path === $url.path">
-            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md">
+            <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
+            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: wikiSteady(current.md?.body), inColor: wikiHasCode(text) ? code.colored(text) : null }">
               <div class="wiki-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
                 <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
                 <nav class="wiki-crumbs" data-tm-grow data-sn-attr="{ 'aria-label': m.wiki_breadcrumbs() }">
@@ -206,7 +207,7 @@
                                   data-sn-call="wiki.tick(current.id, $event.detail, inSpace)" data-sn-trigger="wiki-tick" data-sn-concurrency="queue"
                                   data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(current)"
                                   data-sn-catch="ticks = wikiTickDone(ticks, $event.detail, null); tickError = { id: current?.id ?? '', text: loadErrorOr($error, m.wiki_saveError()) }">
-                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: wikiSteady(current.md?.body) }">
+                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                     <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                   </md-doc>
                   </wiki-checklist>

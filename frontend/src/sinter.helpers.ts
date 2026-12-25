@@ -196,6 +196,7 @@ export {
   wikiTasks,
   wikiTicked,
   wikiSteady,
+  wikiHasCode,
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,
@@ -212,4 +213,6 @@ export {
   wikiPublicLink,
   wikiEditorText,
 } from './lib/wiki.ts';
+// code's colours, loaded with refractor when a text has code (a let that calls it is undefined until then)
+export * as code from './lib/code-colors.ts';
 export * as md from '@tiaforge-ui/sinter-markdown';

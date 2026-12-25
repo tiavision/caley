@@ -394,6 +394,13 @@ export function wikiSteady(doc: Root | null | undefined): Root | null {
   return steady!.doc;
 }
 
+/** Whether a text has a code block in a named language, wherever it stands: only then are the colours loaded. */
+export function wikiHasCode(doc: Root | null | undefined): boolean {
+  const within = (n: { type: string; lang?: string | null; children?: readonly unknown[] }): boolean =>
+    n.type === 'code' ? !!n.lang : (n.children ?? []).some((c) => within(c as typeof n));
+  return !!doc && within(doc);
+}
+
 /** The ticks with one more, being saved; an earlier one of the same item goes. */
 export function wikiTickAdded(ticks: readonly WikiTicked[], id: string, tick: WikiTick): WikiTicked[] {
   return [...ticks.filter((t) => t.id === id && t.index !== tick.index), { ...tick, id, rev: null }];

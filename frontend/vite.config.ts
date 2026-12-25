@@ -25,10 +25,10 @@ export default defineConfig({
     // lazy: openpgp, and sinter-mail: its parser, its MIME reader and its component scripts (<mail-body>'s builder,
     // <mail-width>, <mail-warm>) load on first use, off the mail pages' bundle; <mail-warm> starts that while the page
     // waits for the message. The actions await every mail.* call.
-    // sinter-richtext (ProseMirror) loads when a wiki page is first edited.
+    // sinter-richtext (ProseMirror) loads when a wiki page is first edited, refractor when a text with code is shown.
     // compileHints: V8 compiles each page module as it loads (the mail pages parse a mail in the browser at once).
     sinter({
-      typecheck: true, strict: true, embed: true, localePrefix: true, swap: true, compileHints: true, lazy: ['openpgp', '@tiavision/sinter-mail', '@tiavision/sinter-richtext'], fonts: { preload: ['Figtree Variable'] },
+      typecheck: true, strict: true, embed: true, localePrefix: true, swap: true, compileHints: true, lazy: ['openpgp', '@tiavision/sinter-mail', '@tiavision/sinter-richtext', 'refractor'], fonts: { preload: ['Figtree Variable'] },
       libraries: ['@tiavision/sinter-mail', '@tiavision/sinter-alloy', '@tiaforge-ui/sinter-markdown', '@tiavision/sinter-richtext'],
       apis: apis('openapi.json', 'wiki-openapi.json'),
     }),

@@ -855,7 +855,7 @@
   "wiki_style": "Textart",
   "wiki_styleText": "Text",
   "wiki_styleHeading": "Überschrift {level}",
-  "wiki_styleCode": "Code",
+  "wiki_styleCode": "Codeblock",
   "wiki_bold": "Fett",
   "wiki_italic": "Kursiv",
   "wiki_strike": "Durchgestrichen",

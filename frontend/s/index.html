@@ -12,13 +12,13 @@
     <sn-resource name="open" src="site:/wiki-api/api/v1/pages/{$url.id}?md=tree" when="$url.id" type="WikiPublicPage"></sn-resource>
     <main class="public-page" data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 52rem">
       <template data-sn-if="open">
-        <div class="public-text" data-tm-layout="stack" data-tm-gap="md">
+        <div class="public-text" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: open.md?.body, inColor: wikiHasCode(text) ? code.colored(text) : null }">
           <div data-tm-layout="stack" data-tm-gap="xs">
             <h1 class="wiki-title" data-sn-text="wikiTitle(open.data)"></h1>
             <small data-tm-muted data-sn-text="m.wiki_changed({ when: date(open.published_at, 'long') })"></small>
           </div>
           <template data-sn-if="open.data.body?.trim()">
-            <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: open.md?.body }">
+            <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
               <a slot="link" data-sn-attr="{ href: wikiPublicLink($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer nofollow' : null }"><slot></slot></a>
             </md-doc>
           </template>
