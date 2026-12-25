@@ -132,16 +132,19 @@
           </template>
 
           <!-- (not while the page is edited: moved or deleted from elsewhere, its draft stays) -->
-          <template data-sn-else data-sn-if="$meta.current.error && !(editing && editing.id === current?.id)">
+          <template data-sn-else data-sn-if="$meta.current.error && !(editing && editing.id === current?.id && current.path === $url.path)">
             <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_pages()"></a>
             <div data-tm-callout role="alert"
                  data-sn-attr="{ 'data-tm-tone': $meta.current.error.status === 404 ? 'warning' : 'danger' }"
                  data-sn-text="$meta.current.error.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
           </template>
 
-          <template data-sn-else data-sn-if="current && current.path === $url.path">
+          <!-- (on the way to another page the one before stays until that is loaded, so its head and buttons do not flash) -->
+          <template data-sn-else data-sn-if="current">
             <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
-            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: wikiSteady(current.md?.body), inColor: wikiHasCode(text) ? code.colored(text) : null }">
+            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== $url.path && $meta.current.loading ? 'true' : null }"
+                 data-sn-let="{ text: wikiSteady(current.md?.body), inColor: wikiHasCode(text) ? code.colored(text) : null }">
+              <wiki-top data-sn-with="{ page: current.id }"></wiki-top>
               <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
               <div class="wiki-toolbar">
                 <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>

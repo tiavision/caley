@@ -102,6 +102,24 @@ test('a page shows its text, its links, the pages above and those that link to i
   expect(words(r.root.querySelector('.wiki-tree-link[aria-current=page]'))).toBe('Lisbon');
 });
 
+test('the page before stays, buttons included, until the next one is loaded', async () => {
+  const packing = { ...lisbon, id: 'p', path: 'travel/packing', data: { ...lisbon.data, title: 'Packing' } };
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/by-path`]: (call) => (call.url.includes('packing') ? packing : lisbon),
+    [`GET ${PAGES}/entries/p/backlinks`]: { items: [] },
+  });
+  const button = r.root.querySelector('.wiki-actions button');
+  r.root.querySelector<HTMLElement>('.wiki-text a')!.click();
+  // (the request is answered by settle())
+  await expect.poll(() => r.root.querySelector('.wiki-article')?.getAttribute('aria-busy')).toBe('true');
+  expect(r.root.querySelector('.wiki-actions button')).toBe(button);
+  expect(r.root.querySelector('.wiki-content progress')).toBeNull();
+  await r.settle();
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Packing');
+  expect(r.root.querySelector('.wiki-actions button')).toBe(button);
+  expect(r.root.querySelector('.wiki-article')!.hasAttribute('aria-busy')).toBe(false);
+});
+
 test('a path without a page says so', async () => {
   const r = await show('/wiki/?path=nowhere');
   expect(words(r.root.querySelector('.wiki-content [role=alert]'))).toBe(messages.en.wiki_noPage);
