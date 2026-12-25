@@ -1,0 +1,424 @@
+// The wiki page (wiki/index.html and its components, src/components/wiki-*.html): the page tree, moves, links.
+// Pure functions (sinter helpers); the requests that need a header are in src/actions/wiki.ts.
+//
+// Which wiki a page shows is its URL's `space`: `/wiki/?path=…` is always the user's own, `/wiki/?space=<id>&path=…` one
+// shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
+import { m } from '@tiaforge-ui/sinter/messages';
+import { text as plainText, type Root } from '@tiaforge-ui/sinter-markdown';
+import type { RtText } from '@tiavision/sinter-richtext';
+import { pagePath } from './locale-path.ts';
+
+/** A page in the tree (GET …/pages/tree: parents before their children, siblings in their order). */
+export interface WikiNode {
+  id: string;
+  parent_id?: string | null;
+  title?: string | null;
+  slug: string;
+  path: string;
+  depth: number;
+  children: number;
+  public?: boolean | null;
+}
+
+/** A wiki the user is in: their own (`personal`), or one shared with others and what they may do there. */
+export interface WikiSpace {
+  id: string;
+  name: string;
+  personal: boolean;
+  role?: WikiRole | null;
+}
+
+export type WikiRole = 'owner' | 'editor' | 'viewer';
+
+/** A page as stored (a write's answer, or read by its id): its links to pages as `entry:<id>`. */
+export interface WikiSaved {
+  id: string;
+  rev: number;
+  path?: string | null;
+  parent_id?: string | null;
+  data: { title: string; slug?: string | null; body?: string | null };
+}
+
+/** What a save came to: the page as saved, or, where somebody else changed the same words meanwhile, both edits in one
+ *  text (`merged`) over the page as it is now. */
+export interface WikiOutcome {
+  saved: WikiSaved | null;
+  merged: { base: WikiSaved; title: string; body: string } | null;
+}
+
+/** The dialog that makes a page public. */
+export interface WikiSharing {
+  id: string;
+  title: string;
+  public: boolean;
+}
+
+/** An option of a select. */
+export interface WikiChoice {
+  value: string;
+  label: string;
+}
+
+/** A page's new place: under `parent` ('' for the top level), after the sibling `after` ('' for first). */
+export interface WikiMove {
+  id: string;
+  title: string;
+  parent: string;
+  after: string;
+}
+
+/** The form of a new page (`id` empty), or of a page's title and address. */
+export interface WikiDraft {
+  id: string;
+  rev: number;
+  title: string;
+  slug: string;
+  parent: string;
+}
+
+/** A page's path changed (moved, or its address renamed): from, to. */
+export interface WikiMoved {
+  from: string;
+  to: string;
+}
+
+/** `/wiki/?space=…&path=…` in this page's language; without a path the wiki's start. `q`: the search beside it. */
+export function wikiHref(path: string | null | undefined, space: string, q?: string | null): string {
+  const params = new URLSearchParams();
+  if (space) params.set('space', space);
+  if (path) params.set('path', path);
+  if (q?.trim()) params.set('q', q);
+  // a path reads as one: `travel/lisbon`, not `travel%2Flisbon`
+  const query = params.toString().replaceAll('%2F', '/');
+  return pagePath(`/wiki/${query ? `?${query}` : ''}`);
+}
+
+/** The wiki of the URL's `space` ('' the user's own); null when there is none, or the user is not in it. */
+export function wikiSpace(spaces: readonly WikiSpace[], space: string): WikiSpace | null {
+  return spaces.find((s) => (space ? s.id === space : s.personal)) ?? null;
+}
+
+/** Whether the user may change the pages of `space`. */
+export function wikiWritable(spaces: readonly WikiSpace[], space: string): boolean {
+  const role = wikiSpace(spaces, space)?.role;
+  return !space || role === 'owner' || role === 'editor';
+}
+
+/** A wiki's name: the user's own is "My wiki". */
+export function wikiSpaceName(s: WikiSpace | null): string {
+  return s && !s.personal ? s.name : m.wiki_mine();
+}
+
+/** What someone in a space may be. */
+export function wikiRoles(): { value: WikiRole; label: string }[] {
+  return [
+    { value: 'viewer', label: m.wiki_roleViewer() },
+    { value: 'editor', label: m.wiki_roleEditor() },
+    { value: 'owner', label: m.wiki_roleOwner() },
+  ];
+}
+
+/** Why someone could not be added, changed or removed, by the server's code. */
+export function wikiPeopleError(error: { status: number | null; body: unknown }): string {
+  const code = (error.body as { code?: string } | null)?.code;
+  if (code === 'person_not_found') return m.wiki_personNotFound();
+  if (code === 'already_member') return m.wiki_alreadyMember();
+  return code === 'last_owner' ? m.wiki_lastOwner() : m.wiki_peopleError();
+}
+
+/** The names of those who write in the page too. */
+export function wikiNames(people: readonly { name: string | null }[], locale: string): string {
+  return new Intl.ListFormat(locale).format(people.map((p) => p.name || m.wiki_somebody()));
+}
+
+/** Where everyone reads a page made public. */
+export function wikiPublicUrl(id: string): string {
+  return `${location.origin}/s/${id}`;
+}
+
+export function wikiTitle(n: { title?: string | null; slug?: string | null } | null | undefined): string {
+  return n?.title || n?.slug || m.wiki_untitled();
+}
+
+/** The pages directly under `parent` ('' for the top level). */
+export function wikiChildren(items: readonly WikiNode[], parent: string): WikiNode[] {
+  return items.filter((n) => (n.parent_id ?? '') === parent);
+}
+
+export function wikiNode(items: readonly WikiNode[], id: string): WikiNode | null {
+  return items.find((n) => n.id === id) ?? null;
+}
+
+/** A page and every page below it, parents first. */
+export function wikiSubtree(items: readonly WikiNode[], id: string): string[] {
+  const ids = new Set([id]);
+  for (const n of items) if (n.parent_id && ids.has(n.parent_id)) ids.add(n.id);
+  return [...ids];
+}
+
+/** `closed` (the folded pages' ids) with page `id` folded, or unfolded. */
+export function wikiFlipped(closed: readonly string[], id: string): string[] {
+  return closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id];
+}
+
+/** Whether page `n`'s children show: not folded, or the page shown is one of them. */
+export function wikiOpen(n: WikiNode, closed: readonly string[], path: string | null | undefined): boolean {
+  return !closed.includes(n.id) || !!path?.startsWith(`${n.path}/`);
+}
+
+const indent = (n: WikiNode, top: number) => '\u2003'.repeat(Math.max(0, n.depth - top));
+
+/** Where a page may go: the top level, or any page that is not itself or below it (`id` empty: a new page). */
+export function wikiParents(items: readonly WikiNode[], id: string): WikiChoice[] {
+  const own = new Set(id ? wikiSubtree(items, id) : []);
+  const top = Math.min(...items.map((n) => n.depth));
+  return [
+    { value: '', label: m.wiki_topLevel() },
+    ...items.filter((n) => !own.has(n.id)).map((n) => ({ value: n.id, label: indent(n, top) + wikiTitle(n) })),
+  ];
+}
+
+/** The places among `parent`'s children: first, or after one of them. */
+export function wikiPlaces(items: readonly WikiNode[], id: string, parent: string): WikiChoice[] {
+  return [
+    { value: '', label: m.wiki_placeFirst() },
+    ...wikiChildren(items, parent).filter((n) => n.id !== id).map((n) => ({ value: n.id, label: m.wiki_placeAfter({ title: wikiTitle(n) }) })),
+  ];
+}
+
+/** Where the page is now, as the move dialog starts. */
+export function wikiMovePlan(items: readonly WikiNode[], id: string): WikiMove | null {
+  const n = wikiNode(items, id);
+  if (!n) return null;
+  const parent = n.parent_id ?? '';
+  const siblings = wikiChildren(items, parent);
+  return { id, title: wikiTitle(n), parent, after: siblings[siblings.findIndex((s) => s.id === id) - 1]?.id ?? '' };
+}
+
+/** The last place under `parent`: where a page dropped onto another goes, and the move dialog's new parent starts. */
+export function wikiLastIn(items: readonly WikiNode[], id: string, parent: string): WikiMove {
+  const after = wikiChildren(items, parent).filter((n) => n.id !== id).at(-1)?.id ?? '';
+  return { id, title: wikiTitle(wikiNode(items, id)), parent, after };
+}
+
+/** A sortable's move among the pages under `parent`. */
+export function wikiReorder(items: readonly WikiNode[], parent: string, move: { key: string; after: string | null }): WikiMove {
+  return { id: move.key, title: wikiTitle(wikiNode(items, move.key)), parent, after: move.after ?? '' };
+}
+
+/** Whether page `id`, being dragged, cannot be dropped onto `target` ('': the top level): itself, a page below it, or
+ *  the parent it has. */
+export function wikiDropRefused(items: readonly WikiNode[], id: string, target: string): boolean {
+  const n = wikiNode(items, id);
+  if (!n) return false;
+  return (n.parent_id ?? '') === target || (target !== '' && wikiSubtree(items, id).includes(target));
+}
+
+/** The path shown after a move: `path` itself, or its new one when it, or a page above it, was moved. */
+export function wikiPathAfter(path: string, moved: WikiMoved): string {
+  if (path === moved.from) return moved.to;
+  return path.startsWith(`${moved.from}/`) ? moved.to + path.slice(moved.from.length) : path;
+}
+
+/** Whether a navigation (sinter's `sn-navigate`) leaves the wiki page shown: not a dialog's entry, nor a search beside it. */
+export function wikiLeaves(e: { from?: string | URL; to?: string | URL }): boolean {
+  if (!e.from || !e.to) return true;
+  const from = new URL(e.from), to = new URL(e.to);
+  return from.origin + from.pathname !== to.origin + to.pathname || ['path', 'space'].some((p) => from.searchParams.get(p) !== to.searchParams.get(p));
+}
+
+export function newWikiDraft(parent: string): WikiDraft {
+  return { id: '', rev: 0, title: '', slug: '', parent };
+}
+
+export function renameWikiDraft(page: { id: string; rev: number; slug: string | null; parent_id: string | null; data: { title: string } }): WikiDraft {
+  return { id: page.id, rev: page.rev, title: page.data.title, slug: page.slug ?? '', parent: page.parent_id ?? '' };
+}
+
+/** A link's address in a page's text: a page of the wiki in this page's language, any other as it is. An `entry:` link
+ *  (the editor's preview, before a save) leads nowhere yet. */
+export function wikiLinkHref(url: string): string | null {
+  if (url.startsWith('entry:')) return null;
+  // (the server names the user's own wiki `home`)
+  return url.startsWith('/wiki/?') ? pagePath(url.replace('?space=home&', '?')) : url;
+}
+
+/** A link in a public page: one to a page that is not public is no link. */
+export function wikiPublicLink(url: string): string | null {
+  return url === '#missing' ? null : url;
+}
+
+/** Whether a link leaves the app (opens in a tab of its own). */
+export function wikiLinkOut(url: string): boolean {
+  return /^https?:/i.test(url);
+}
+
+/** Markdown's own characters in a link's text. */
+const linkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1');
+
+/** The Markdown link to a page, kept by its id: it goes on working when the page moves. */
+export function wikiPageLink(n: WikiNode): string {
+  return `[${linkText(wikiTitle(n))}](entry:${n.id})`;
+}
+
+/** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. */
+export function wikiFileInsert(file: { url: string; filename: string; alt: string; mime_type: string }): { text: string; block: boolean } {
+  return file.mime_type.startsWith('image/')
+    ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, ''))}](${file.url})`, block: true }
+    : { text: `[${linkText(file.filename)}](${file.url})`, block: false };
+}
+
+/** Why a file was not taken, by the answer's status. */
+export function wikiUploadError(status: number | null): string {
+  if (status === 413) return m.wiki_fileTooLarge();
+  return status === 415 ? m.wiki_fileType() : m.wiki_uploadError();
+}
+
+/** The pages whose title or path holds every word of `q`; without one, all. */
+export function wikiMatches(items: readonly WikiNode[], q: string): WikiNode[] {
+  const words = q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((n) => {
+    const text = `${wikiTitle(n)} ${n.path}`.toLocaleLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** The 409 of a save over a page changed meanwhile: the page as it is now; else null. */
+export function wikiConflict(error: { status: number | null; body: unknown } | null): WikiSaved | null {
+  if (error?.status !== 409) return null;
+  const body = error.body as { current?: WikiSaved } | null;
+  return typeof body?.current?.rev === 'number' ? body.current : null;
+}
+
+/** sinter-richtext's words in the page's language, where the toolbar is not the app's own (its English ones stay without). */
+export function wikiEditorText(): Partial<RtText> {
+  return {
+    formatting: m.wiki_rtFormatting(),
+    formattingOf: (label) => m.wiki_rtFormattingOf({ label }),
+    write: m.wiki_rtWrite(),
+    preview: m.wiki_rtPreview(),
+    previewOf: (label) => m.wiki_rtPreviewOf({ label }),
+    empty: m.wiki_rtEmpty(),
+    heading: m.wiki_rtHeading(),
+    bold: m.wiki_bold(),
+    italic: m.wiki_italic(),
+    strikethrough: m.wiki_strike(),
+    quote: m.wiki_quote(),
+    code: m.wiki_code(),
+    link: m.wiki_rtLink(),
+    bulletList: m.wiki_bullets(),
+    orderedList: m.wiki_numbers(),
+    taskList: m.wiki_checklist(),
+    divider: m.wiki_divider(),
+    ctrl: m.wiki_rtCtrl(),
+    kind: m.wiki_style(),
+    paragraph: m.wiki_styleText(),
+    headingOf: (level) => m.wiki_styleHeading({ level }),
+    codeBlock: m.wiki_styleCode(),
+    markdown: m.wiki_rtMarkdown(),
+    visual: m.wiki_rtVisual(),
+    address: m.wiki_address(),
+    addressExample: m.wiki_rtAddressExample(),
+    noAddress: m.wiki_rtNoAddress(),
+    setLink: m.wiki_rtSetLink(),
+    changeLink: m.wiki_rtChangeLink(),
+    removeLink: m.wiki_rtRemoveLink(),
+    cancel: m.tasks_cancel(),
+    done: m.wiki_rtDone(),
+  };
+}
+
+// ── Checklists ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** An item of a page's checklists: its text without the lists below it, by which it is found again. */
+export interface WikiTask {
+  text: string;
+  checked: boolean;
+}
+
+/** An item ticked (or unticked) in the page as it is read, the `index`th of the page. */
+export interface WikiTick extends WikiTask {
+  index: number;
+}
+
+/** A tick as the page keeps it: shown until the page `id` is loaded at revision `rev`, the one that has it saved
+ *  (null: still being saved). */
+export interface WikiTicked extends WikiTick {
+  id: string;
+  rev: number | null;
+}
+
+interface TreeNode { type: string; checked?: boolean | null; children?: readonly TreeNode[] }
+
+function taskNodes(node: TreeNode, found: TreeNode[] = []): TreeNode[] {
+  if (node.type === 'listItem' && typeof node.checked === 'boolean') found.push(node);
+  for (const child of node.children ?? []) taskNodes(child, found);
+  return found;
+}
+
+const taskText = (item: TreeNode) => plainText((item.children ?? []).filter((c) => c.type !== 'list') as unknown as Parameters<typeof plainText>[0]);
+
+/** The checklist items of a parsed page, in the order they stand. */
+export function wikiTasks(doc: Root | null | undefined): WikiTask[] {
+  return doc ? taskNodes(doc as TreeNode).map((n) => ({ text: taskText(n), checked: !!n.checked })) : [];
+}
+
+/** Which of `tasks` is the item ticked: the one in its place, or, when the page changed meanwhile, the only one with
+ *  its text; -1 for none. */
+function taskAt(tasks: readonly WikiTask[], tick: WikiTick): number {
+  if (tasks[tick.index]?.text === tick.text) return tick.index;
+  const same = tasks.flatMap((t, i) => (t.text === tick.text ? [i] : []));
+  return same.length === 1 ? same[0]! : -1;
+}
+
+/** The checklist items of the page as read, with the ticks its revision does not have yet. */
+export function wikiTicked(tasks: readonly WikiTask[], id: string, rev: number, ticks: readonly WikiTicked[]): WikiTask[] {
+  const now = [...tasks];
+  for (const tick of ticks) {
+    if (tick.id !== id || (tick.rev !== null && rev >= tick.rev)) continue;
+    const at = taskAt(tasks, tick);
+    if (at >= 0) now[at] = { ...tasks[at]!, checked: tick.checked };
+  }
+  return now;
+}
+
+let steady: { doc: Root; text: string } | null = null;
+
+/** The parsed page to draw: the same tree again while only its ticks changed, so that a tick does not draw the text
+ *  anew under the finger that is on the next box (<wiki-checklist> sets the ticks). */
+export function wikiSteady(doc: Root | null | undefined): Root | null {
+  if (!doc) return null;
+  if (doc === steady?.doc) return doc;
+  const text = JSON.stringify(doc, (key, value) => (key === 'checked' && typeof value === 'boolean' ? '' : value));
+  if (text !== steady?.text) steady = { doc, text };
+  return steady!.doc;
+}
+
+/** The ticks with one more, being saved; an earlier one of the same item goes. */
+export function wikiTickAdded(ticks: readonly WikiTicked[], id: string, tick: WikiTick): WikiTicked[] {
+  return [...ticks.filter((t) => t.id === id && t.index !== tick.index), { ...tick, id, rev: null }];
+}
+
+/** The ticks once `tick` is saved in revision `rev`, or without it, when it could not be (null). A later tick of the
+ *  same item, still being saved, stays. */
+export function wikiTickDone(ticks: readonly WikiTicked[], tick: WikiTick, rev: number | null): WikiTicked[] {
+  const it = (t: WikiTicked) => t.rev === null && t.index === tick.index && t.checked === tick.checked;
+  return rev === null ? ticks.filter((t) => !it(t)) : ticks.map((t) => (it(t) ? { ...t, rev } : t));
+}
+
+/** A page's Markdown with one checklist item ticked, the rest of it untouched; null when the item is not in it (any
+ *  more). `parse` says which brackets are a checklist's: those in code or in the middle of a line are not. */
+export function wikiTickedText(source: string, tick: WikiTick, parse: (source: string) => Root): string | null {
+  const tasks = wikiTasks(parse(source));
+  const at = taskAt(tasks, tick);
+  if (at < 0) return null;
+  if (tasks[at]!.checked === tick.checked) return source;
+  const states = (list: readonly WikiTask[]) => list.map((t) => (t.checked ? 'x' : '-')).join('');
+  const wanted = states(tasks.map((t, i) => (i === at ? { ...t, checked: tick.checked } : t)));
+  // (each item has a pair of brackets of its own, so the item's are not among the first `at`)
+  for (const box of [...source.matchAll(/\[[ \txX]\](?=\s|$)/g)].slice(at)) {
+    const text = `${source.slice(0, box.index + 1)}${tick.checked ? 'x' : ' '}${source.slice(box.index + 2)}`;
+    if (states(wikiTasks(parse(text))) === wanted) return text;
+  }
+  return null;
+}

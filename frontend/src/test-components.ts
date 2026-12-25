@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { apis } from '../apis.ts';
 import spec from '../openapi.json';
+import wikiSpec from '../wiki-openapi.json';
 import { MailWidthComponent } from '../node_modules/@tiavision/sinter-mail/sinter/components/mail-width.html';
 // The app's components and the layout, for page tests: render(page, { ...app, … }).
 // Without `scripts` the components render without their scripts (jsdom measures no layout and has no
@@ -18,11 +19,15 @@ const libraryScripts = import.meta.glob(['../node_modules/@tiavision/sinter-mail
 // calendar grid of the pickers), passed the same way.
 const alloy = import.meta.glob<string>('../node_modules/@tiavision/sinter-alloy/sinter/components/**/*.html', { query: '?raw', import: 'default', eager: true });
 const alloyScripts = import.meta.glob(['../node_modules/@tiavision/sinter-alloy/sinter/components/{alloy-split,alloy-range,alloy-month,alloy-day,alloy-drop,alloy-sortable,alloy-board,alloy-combobox,alloy-tabs,internal/alloy-calendar}.ts'], { eager: true });
+// sinter-markdown's and sinter-richtext's components (the wiki page). <md-doc>'s script draws a page; <rt-visual>'s
+// (ProseMirror) needs a browser: a test sends its `change`.
+const wiki = import.meta.glob<string>(['../node_modules/@tiaforge-ui/sinter-markdown/sinter/components/**/*.html', '../node_modules/@tiavision/sinter-richtext/sinter/components/**/*.html'], { query: '?raw', import: 'default', eager: true });
+const wikiScripts = import.meta.glob(['../node_modules/@tiaforge-ui/sinter-markdown/sinter/components/**/*.ts', '!**/*.early.ts'], { eager: true });
 const layouts = import.meta.glob<string>('./layouts/*.html', { query: '?raw', import: 'default', eager: true });
 
 const name = (path: string) => path.replace(/^.*\//, '').replace(/\.(html|ts)$/, '');
 
-export const components: Record<string, string> = Object.fromEntries([...Object.entries(library), ...Object.entries(alloy), ...Object.entries(html)].map(([p, t]) => [name(p), t]));
+export const components: Record<string, string> = Object.fromEntries([...Object.entries(library), ...Object.entries(alloy), ...Object.entries(wiki), ...Object.entries(html)].map(([p, t]) => [name(p), t]));
 export const scripts: Record<string, unknown> = Object.fromEntries(Object.entries(ts).map(([p, mod]) => [name(p), mod]));
 export const layoutFiles: Record<string, string> = Object.fromEntries(Object.entries(layouts).map(([p, t]) => [name(p), t]));
 
@@ -42,8 +47,8 @@ const lazyHelpers = {
 };
 
 export const app = {
-  components, layouts: layoutFiles, apis: apis(spec), lazyHelpers,
-  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide'),
+  components, layouts: layoutFiles, apis: apis(spec, wikiSpec), lazyHelpers,
+  scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts), ...Object.entries(wikiScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide'),
     // <dialog-shown> only opens and closes a dialog (the event detail kept in the URL), which jsdom does (test-dom.ts)
     'dialog-shown': scripts['dialog-shown'] },
 };

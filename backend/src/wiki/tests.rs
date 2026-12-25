@@ -1,0 +1,922 @@
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::*;
+use crate::cross_user_tests::{Payload, call as api_call, case, router as app_as};
+use crate::jmap::api_tests::app_state;
+use crate::oidc::AppState;
+
+const ALICE: &str = "auth0|alice";
+const MALLORY: &str = "auth0|mallory";
+const ENTRIES: &str = "/wiki-api/admin/api/collections/pages/entries";
+/// a PNG of one pixel
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0,
+    1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54,
+    0x78, 0x9c, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0d, 0x0a, 0x2d, 0xb4, 0, 0, 0, 0, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Vec<u8>) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 32 << 20)
+        .await
+        .unwrap();
+    (status, body.to_vec())
+}
+
+/// A request of `user`'s to the wiki, with the header its writes need.
+async fn ask(
+    app: &Router,
+    user: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    ask_at(app, user, method, uri, body, None).await
+}
+
+async fn ask_at(
+    app: &Router,
+    user: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    rev: Option<i64>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-test-user", user)
+        .header("x-cms-request", "1")
+        .header("content-type", "application/json");
+    if let Some(rev) = rev {
+        request = request.header("if-match", format!("\"{rev}\""));
+    }
+    let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+    let (status, body) = send(app, request.body(body).unwrap()).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn new_page(app: &Router, user: &str, title: &str, body: &str) -> Value {
+    let page = json!({ "data": { "title": title, "body": body } });
+    let (status, page) = ask(app, user, "POST", ENTRIES, Some(page)).await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    page
+}
+
+async fn upload(
+    app: &Router,
+    user: &str,
+    fields: &[(&str, &str)],
+    file: &[u8],
+) -> (StatusCode, Value) {
+    upload_to(app, user, "", fields, file).await
+}
+
+async fn upload_to(
+    app: &Router,
+    user: &str,
+    query: &str,
+    fields: &[(&str, &str)],
+    file: &[u8],
+) -> (StatusCode, Value) {
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend(
+            format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+                .bytes(),
+        );
+    }
+    body.extend(b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"my \xc3\xa4 dot.png\"\r\n\r\n");
+    body.extend(file);
+    body.extend(b"\r\n--B--\r\n");
+    let request = Request::post(format!("/wiki-api/admin/api/media{query}"))
+        .header("x-test-user", user)
+        .header("x-cms-request", "1")
+        .header("content-type", "multipart/form-data; boundary=B")
+        .body(Body::from(body))
+        .unwrap();
+    let (status, body) = send(app, request).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[test]
+fn wiki_openapi_spec_is_current() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/wiki-openapi.json");
+    let json = format!("{:#}\n", spec().unwrap());
+    if std::env::var_os("UPDATE_OPENAPI").is_some() {
+        std::fs::write(FILE, &json).unwrap();
+        return;
+    }
+    assert!(
+        std::fs::read_to_string(FILE).unwrap_or_default() == json,
+        "frontend/wiki-openapi.json is stale: run `UPDATE_OPENAPI=1 cargo test openapi` in backend/"
+    );
+}
+
+/// The router is where its links say it is, and hazel-cms finds itself there.
+#[tokio::test]
+async fn the_mount_is_right() {
+    let state = app_state().await;
+    assert_eq!(state.wiki.base_path(), BASE);
+    let app = Router::new().nest(BASE, router(&state.wiki));
+    state.wiki.verify_mount(&app).await.unwrap();
+}
+
+/// hazel-cms knows every search mode Caley does.
+#[tokio::test]
+async fn every_search_mode_opens_the_wiki() {
+    let dir = std::env::temp_dir().join(format!("caley-wiki-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+        .await
+        .unwrap();
+    for mode in [
+        "default",
+        "trigram",
+        "Arabic",
+        "Danish",
+        "Dutch",
+        "English",
+        "Finnish",
+        "French",
+        "German",
+        "Greek",
+        "Hungarian",
+        "Italian",
+        "Norwegian",
+        "Portuguese",
+        "Romanian",
+        "Russian",
+        "Spanish",
+        "Swedish",
+        "Tamil",
+        "Turkish",
+    ] {
+        open(&dir, "wiki", &mode.parse().unwrap(), db.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{mode}: {e}"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The app as served: signed out, nothing of the wiki answers.
+#[tokio::test]
+async fn signed_out_is_a_401() {
+    let state = app_state().await;
+    let store = crate::session_store::SqliteStore::new(state.db.clone());
+    store.migrate().await.unwrap();
+    let static_dir = state.data_dir.to_str().unwrap().to_owned();
+    let app = crate::app(state, store, &static_dir).unwrap();
+    for (method, path) in [
+        ("GET", "/wiki-api/admin/api/collections/pages/tree"),
+        ("GET", "/wiki-api/admin/api/events"),
+        ("GET", "/wiki-api/admin/api/openapi.json"),
+        ("GET", "/wiki-api/api/v1/openapi.json"),
+        ("GET", "/wiki-api/api/v1/pages"),
+        ("GET", "/wiki-api/api/v1/pages/x/children"),
+        ("GET", "/wiki-api/api/v1/search?q=x"),
+        ("GET", "/wiki-api/admin/api/spaces"),
+        (
+            "GET",
+            "/wiki-api/admin/api/collections/pages/entries/x/live",
+        ),
+        ("POST", "/wiki-api/api/v1/pages/x"),
+        ("POST", "/wiki-api/media/x"),
+        ("POST", ENTRIES),
+        ("POST", "/wiki-api/admin/api/media"),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-cms-request", "1")
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = send(&app, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+}
+
+/// A page is written, moved, linked, found, restored and deleted by its owner.
+#[tokio::test]
+async fn the_owner_works_with_pages() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let parent = new_page(&app, ALICE, "Travel", "").await;
+    let parent_id = parent["id"].as_str().unwrap();
+    let page = new_page(
+        &app,
+        ALICE,
+        "Lisbon",
+        &format!("Up: [Travel](entry:{parent_id})"),
+    )
+    .await;
+    let id = page["id"].as_str().unwrap();
+
+    let moved = json!({ "parent_id": parent_id, "after": null });
+    let (status, moved) = ask(
+        &app,
+        ALICE,
+        "POST",
+        &format!("{ENTRIES}/{id}/move"),
+        Some(moved),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let by_path = "/wiki-api/admin/api/collections/pages/by-path?md=tree&path=";
+    let (status, read) = ask(&app, ALICE, "GET", &format!("{by_path}travel/lisbon"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        read.to_string().contains("/wiki/?space=home&path=travel"),
+        "{read}"
+    );
+
+    // a save against an old revision is refused
+    let rev = read["rev"].as_i64().unwrap();
+    let edit = json!({ "data": { "body": "Tram 28" } });
+    let uri = format!("{ENTRIES}/{id}");
+    let (status, saved) = ask_at(&app, ALICE, "PATCH", &uri, Some(edit.clone()), Some(rev)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, _) = ask_at(&app, ALICE, "PATCH", &uri, Some(edit), Some(rev)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (_, found) = ask(
+        &app,
+        ALICE,
+        "GET",
+        "/wiki-api/admin/api/search?q=tram",
+        None,
+    )
+    .await;
+    assert_eq!(found["items"][0]["id"], id, "{found}");
+    let (_, found) = ask(
+        &app,
+        MALLORY,
+        "GET",
+        "/wiki-api/admin/api/search?q=tram",
+        None,
+    )
+    .await;
+    assert_eq!(found["items"], json!([]));
+
+    let (_, revisions) = ask(&app, ALICE, "GET", &format!("{uri}/revisions"), None).await;
+    assert!(
+        revisions["items"].as_array().unwrap().len() >= 2,
+        "{revisions}"
+    );
+    let rev = saved["rev"].as_i64().unwrap();
+    let (status, back) = ask_at(
+        &app,
+        ALICE,
+        "POST",
+        &format!("{uri}/revisions/1/restore"),
+        None,
+        Some(rev),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert!(back["data"]["body"].as_str().unwrap().starts_with("Up:"));
+
+    let rev = back["rev"].as_i64().unwrap();
+    let (status, _) = ask_at(&app, ALICE, "DELETE", &uri, None, Some(rev)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// Another user, naming the owner's ids, neither reads nor changes anything.
+#[tokio::test]
+async fn nobody_reaches_anothers_wiki() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let page = new_page(&app, ALICE, "ALICESECRET", "ALICESECRET text").await;
+    let id = page["id"].as_str().unwrap();
+    let (status, file) = upload(&app, ALICE, &[], PNG).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    let file_id = file["id"].as_str().unwrap();
+    let mine = new_page(&app, MALLORY, "Mine", "").await;
+    let mine = mine["id"].as_str().unwrap();
+
+    let entry = format!("{ENTRIES}/{id}");
+    let edit = Some(json!({ "data": { "title": "taken" } }));
+    let pages = "/wiki-api/admin/api/collections/pages";
+    for (method, uri, body) in [
+        ("GET", entry.clone(), None),
+        ("PATCH", entry.clone(), edit),
+        ("DELETE", format!("{entry}?force=true"), None),
+        (
+            "POST",
+            format!("{entry}/move"),
+            Some(json!({ "parent_id": null, "after": null })),
+        ),
+        (
+            "POST",
+            format!("{ENTRIES}/{mine}/move"),
+            Some(json!({ "parent_id": id, "after": null })),
+        ),
+        (
+            "POST",
+            ENTRIES.to_owned(),
+            Some(json!({ "parent_id": id, "data": { "title": "Below" } })),
+        ),
+        ("GET", format!("{entry}/backlinks"), None),
+        ("GET", format!("{entry}/revisions"), None),
+        ("GET", format!("{entry}/revisions/1"), None),
+        ("POST", format!("{entry}/revisions/1/restore"), None),
+        ("GET", format!("{pages}/by-path?path=alicesecret"), None),
+        ("GET", format!("/wiki-api/admin/api/media/{file_id}"), None),
+        (
+            "PATCH",
+            format!("/wiki-api/admin/api/media/{file_id}"),
+            Some(json!({ "alt": "taken" })),
+        ),
+        (
+            "DELETE",
+            format!("/wiki-api/admin/api/media/{file_id}"),
+            None,
+        ),
+        ("GET", format!("/wiki-api/media/{file_id}/dot.png"), None),
+        ("GET", format!("/wiki-api/media/{file_id}"), None),
+    ] {
+        let (status, answer) = ask_at(&app, MALLORY, method, &uri, body, Some(1)).await;
+        assert!(
+            status.is_client_error(),
+            "{method} {uri}: {status} {answer}"
+        );
+        assert!(
+            !answer.to_string().contains("ALICESECRET"),
+            "{method} {uri}: {answer}"
+        );
+    }
+    for uri in [
+        format!("{pages}/tree"),
+        format!("{pages}/entries"),
+        "/wiki-api/admin/api/search?q=alicesecret".to_owned(),
+        "/wiki-api/admin/api/media".to_owned(),
+        "/wiki-api/admin/api/changes".to_owned(),
+    ] {
+        let (_, answer) = ask(&app, MALLORY, "GET", &uri, None).await;
+        let answer = answer.to_string();
+        assert!(
+            !answer.contains("ALICESECRET") && !answer.contains(file_id),
+            "{uri}: {answer}"
+        );
+    }
+    // what runs the CMS is nobody's
+    for path in ["users", "api-keys", "webhooks", "audit"] {
+        let (status, _) = ask(
+            &app,
+            MALLORY,
+            "GET",
+            &format!("/wiki-api/admin/api/{path}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (_, page) = ask(&app, ALICE, "GET", &entry, None).await;
+    assert_eq!(page["data"]["title"], "ALICESECRET");
+}
+
+/// Without a space a file is its uploader's alone, whatever the form asks for; its bytes arrive unchanged.
+#[tokio::test]
+async fn an_upload_without_a_space_is_personal() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    for fields in [&[][..], &[("personal", "false")], &[("alt", "A dot")]] {
+        let (status, file) = upload(&app, ALICE, fields, PNG).await;
+        assert_eq!(status, StatusCode::CREATED, "{file}");
+        let url = file["url"].as_str().unwrap();
+        assert!(url.starts_with("/wiki-api/media/"), "{url}");
+        assert_eq!(
+            fetch(&app, ALICE, url).await,
+            (StatusCode::OK, PNG.to_vec())
+        );
+        assert_eq!(fetch(&app, MALLORY, url).await.0, StatusCode::NOT_FOUND);
+    }
+    // what is no image or PDF is refused, as is a file over the limit
+    let (status, _) = upload(&app, ALICE, &[], b"<script>alert(1)</script>").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (status, _) = upload(&app, ALICE, &[], &vec![0; 22 << 20]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    // a file larger than axum's own limit of 2 MB arrives
+    let mut large = PNG.to_vec();
+    large.resize(5 << 20, 0);
+    let (status, answer) = upload(&app, ALICE, &[], &large).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+}
+
+async fn fetch(app: &Router, user: &str, url: &str) -> (StatusCode, Vec<u8>) {
+    let request = Request::get(url).header("x-test-user", user);
+    send(app, request.body(Body::empty()).unwrap()).await
+}
+
+/// Every save is what readers see, in the same request.
+#[tokio::test]
+async fn a_save_is_published() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let published = |page: &Value| {
+        assert_eq!(page["status"], "published", "{page}");
+        assert_eq!(page["changed"], false, "{page}");
+    };
+    let page = new_page(&app, ALICE, "Diary", "one").await;
+    published(&page);
+    let uri = format!("{ENTRIES}/{}", page["id"].as_str().unwrap());
+    let edit = json!({ "data": { "body": "two", "slug": "log" } });
+    let (_, page) = ask_at(&app, ALICE, "PATCH", &uri, Some(edit), page["rev"].as_i64()).await;
+    published(&page);
+    assert_eq!(page["data"]["body"], "two");
+    let parent = new_page(&app, ALICE, "Notes", "").await;
+    let to = json!({ "parent_id": parent["id"], "after": null });
+    let (_, page) = ask(&app, ALICE, "POST", &format!("{uri}/move"), Some(to)).await;
+    published(&page);
+    let by_path = "/wiki-api/admin/api/collections/pages/by-path?path=notes/log";
+    let (status, read) = ask(&app, ALICE, "GET", by_path, None).await;
+    assert_eq!(
+        (status, &read["data"]["body"]),
+        (StatusCode::OK, &json!("two"))
+    );
+    // the shared text of live editing, saved as it is
+    let (status, page) = ask(&app, ALICE, "POST", &format!("{uri}/live"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    published(&page);
+    let restore = format!("{uri}/revisions/1/restore");
+    let (_, page) = ask_at(&app, ALICE, "POST", &restore, None, page["rev"].as_i64()).await;
+    published(&page);
+    assert_eq!(page["data"]["body"], "one");
+}
+
+#[test]
+fn what_is_a_save() {
+    let is = |method: Method, path: &str| saves(&method, path);
+    let pages = "/admin/api/collections/pages/entries";
+    let there = "/admin/api/spaces/S/collections/pages/entries";
+    assert_eq!(is(Method::POST, pages).as_deref(), Some(pages));
+    assert_eq!(
+        is(Method::PATCH, &format!("{pages}/a")).as_deref(),
+        Some(pages)
+    );
+    assert_eq!(
+        is(Method::POST, &format!("{there}/a/live")).as_deref(),
+        Some(there)
+    );
+    for (method, path) in [
+        (Method::GET, pages.to_owned()),
+        (Method::DELETE, format!("{pages}/a")),
+        (Method::DELETE, format!("{pages}/a/live")),
+        (Method::POST, format!("{pages}/a/share")),
+        (Method::POST, format!("{pages}/a/publish")),
+        (Method::POST, "/admin/api/media".to_owned()),
+    ] {
+        assert_eq!(is(method, &path), None, "{path}");
+    }
+}
+
+const BOB: &str = "auth0|bob";
+const SPACES: &str = "/wiki-api/admin/api/spaces";
+
+/// Alice's space, with Bob in it as `role`: its id.
+async fn shared_space(state: &AppState, app: &Router, role: &str) -> String {
+    for (user, email) in [
+        (ALICE, "alice@idp.example"),
+        (BOB, "Bob@IdP.example"),
+        (MALLORY, "mallory@idp.example"),
+    ] {
+        crate::db::set_signed_in(&state.db, user, Some(user), Some(email))
+            .await
+            .unwrap();
+    }
+    let (status, space) = ask(
+        app,
+        ALICE,
+        "POST",
+        SPACES,
+        Some(json!({ "name": "Family" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{space}");
+    let id = space["id"].as_str().unwrap().to_owned();
+    let bob = json!({ "email": " bob@idp.example ", "role": role });
+    let (status, answer) = ask(
+        app,
+        ALICE,
+        "POST",
+        &format!("{SPACES}/{id}/members"),
+        Some(bob),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    id
+}
+
+/// People share a space: who is in it, as what, and nobody else, not even by its id.
+#[tokio::test]
+async fn a_space_is_its_members_alone() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let space = shared_space(&state, &app, "viewer").await;
+    let entries = format!("{ENTRIES}?space={space}");
+    let page = json!({ "data": { "title": "FAMILYSECRET", "body": "FAMILYSECRET text" } });
+    let (status, page) = ask(&app, ALICE, "POST", &entries, Some(page)).await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    assert_eq!(page["status"], "published");
+    let id = page["id"].as_str().unwrap();
+    let rev = page["rev"].as_i64();
+    let (status, file) = upload_to(&app, ALICE, &format!("?space={space}"), &[], PNG).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    let url = file["url"].as_str().unwrap().to_owned();
+    let body = json!({ "data": { "body": format!("![dot]({url})") } });
+    let uri = format!("{ENTRIES}/{id}?space={space}");
+    let (status, page) = ask_at(&app, ALICE, "PATCH", &uri, Some(body.clone()), rev).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let rev = page["rev"].as_i64();
+
+    // a viewer reads, and changes nothing
+    let (status, tree) = ask(
+        &app,
+        BOB,
+        "GET",
+        &format!("/wiki-api/admin/api/collections/pages/tree?space={space}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, &tree["items"][0]["title"]),
+        (StatusCode::OK, &json!("FAMILYSECRET"))
+    );
+    assert_eq!(fetch(&app, BOB, &url).await.0, StatusCode::OK);
+    let writes = [
+        (
+            "POST",
+            entries.clone(),
+            Some(json!({ "data": { "title": "x" } })),
+        ),
+        ("PATCH", uri.clone(), Some(body.clone())),
+        ("DELETE", format!("{uri}&force=true"), None),
+        (
+            "POST",
+            format!("{ENTRIES}/{id}/move?space={space}"),
+            Some(json!({ "parent_id": null, "after": null })),
+        ),
+        (
+            "POST",
+            format!("{ENTRIES}/{id}/live?space={space}"),
+            Some(json!({})),
+        ),
+        ("DELETE", format!("{ENTRIES}/{id}/live?space={space}"), None),
+        (
+            "POST",
+            format!("{ENTRIES}/{id}/revisions/1/restore?space={space}"),
+            None,
+        ),
+        ("POST", format!("{ENTRIES}/{id}/share?space={space}"), None),
+        (
+            "POST",
+            format!("{ENTRIES}/{id}/publish?space={space}"),
+            None,
+        ),
+        (
+            "PATCH",
+            format!("{SPACES}/{space}"),
+            Some(json!({ "name": "Mine" })),
+        ),
+        ("DELETE", format!("{SPACES}/{space}?force=true"), None),
+        (
+            "POST",
+            format!("{SPACES}/{space}/members"),
+            Some(json!({ "email": "mallory@idp.example", "role": "viewer" })),
+        ),
+        (
+            "PATCH",
+            format!("{SPACES}/{space}/members/{BOB}"),
+            Some(json!({ "role": "owner" })),
+        ),
+        ("DELETE", format!("{SPACES}/{space}/members/{ALICE}"), None),
+    ];
+    let encoded = |uri: &str| uri.replace('|', "%7C");
+    for (method, uri, body) in &writes {
+        let (status, answer) = ask_at(&app, BOB, method, &encoded(uri), body.clone(), rev).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+    }
+    let (status, _) = upload_to(&app, BOB, &format!("?space={space}"), &[], PNG).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // for anybody else there is no such space
+    let reads = [
+        entries.clone(),
+        uri.clone(),
+        format!("/wiki-api/admin/api/collections/pages/tree?space={space}"),
+        format!("/wiki-api/admin/api/spaces/{space}/collections/pages/entries/{id}"),
+        format!("/wiki-api/admin/api/search?q=familysecret&space={space}"),
+        format!("/wiki-api/admin/api/media?space={space}"),
+        format!("/wiki-api/admin/api/events?space={space}"),
+        format!("{ENTRIES}/{id}"),
+        format!("{SPACES}/{space}"),
+        format!("{SPACES}/{space}/members"),
+        url.clone(),
+    ]
+    .map(|uri| ("GET", uri, None));
+    for (method, uri, body) in reads.iter().chain(&writes) {
+        let (status, answer) =
+            ask_at(&app, MALLORY, method, &encoded(uri), body.clone(), rev).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+    }
+    let (_, spaces) = ask(&app, MALLORY, "GET", SPACES, None).await;
+    assert!(!spaces.to_string().contains("Family"), "{spaces}");
+    // nor for Bob once Alice has taken him out
+    let bob = encoded(&format!("{SPACES}/{space}/members/{BOB}"));
+    let (status, _) = ask(&app, ALICE, "DELETE", &bob, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for (method, uri, body) in &reads {
+        let (status, _) = ask_at(&app, BOB, method, uri, body.clone(), rev).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+    }
+}
+
+/// People are found by the address their identity provider has verified: not by a mail identity they typed in, not by
+/// one that two people have.
+#[tokio::test]
+async fn people_are_found_by_their_verified_address_only() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let space = shared_space(&state, &app, "editor").await;
+    // (no mail account is needed for the row to be there)
+    let mut db = state.db.acquire().await.unwrap();
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO email_identities (identity_id, account_id, user_id, name, email, is_default, sort_order)
+         VALUES ('i', 'm', ?, 'Boss', 'boss@idp.example', 1, 0)",
+    )
+    .bind(MALLORY)
+    .execute(&mut *db)
+    .await
+    .unwrap();
+    sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    drop(db);
+    let add = async |email: &str| {
+        let body = json!({ "email": email, "role": "viewer" });
+        ask(
+            &app,
+            ALICE,
+            "POST",
+            &format!("{SPACES}/{space}/members"),
+            Some(body),
+        )
+        .await
+    };
+    let (status, answer) = add("boss@idp.example").await;
+    assert_eq!(
+        (status, &answer["code"]),
+        (StatusCode::NOT_FOUND, &json!("person_not_found"))
+    );
+    // Mallory's address is no longer verified at the next sign-in
+    crate::db::set_signed_in(&state.db, MALLORY, None, None)
+        .await
+        .unwrap();
+    assert_eq!(add("mallory@idp.example").await.0, StatusCode::NOT_FOUND);
+    crate::db::set_signed_in(&state.db, MALLORY, None, Some("eve@idp.example"))
+        .await
+        .unwrap();
+    crate::db::set_signed_in(&state.db, "auth0|eve", None, Some("eve@idp.example"))
+        .await
+        .unwrap();
+    assert_eq!(add("eve@idp.example").await.0, StatusCode::NOT_FOUND);
+    crate::db::delete_user(&state.db, "auth0|eve")
+        .await
+        .unwrap();
+    assert_eq!(add("EVE@idp.example").await.0, StatusCode::CREATED);
+}
+
+/// The only owner of a space others are in cannot delete their account; nothing is deleted by the attempt.
+#[tokio::test]
+async fn the_only_owner_hands_a_space_over_first() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let space = shared_space(&state, &app, "editor").await;
+    new_page(&app, ALICE, "Diary", "").await;
+    let delete = case("DELETE", "/api/account", Payload::None);
+    let (status, answer) = api_call(&app, ALICE, &delete).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(answer.contains("owns_spaces"), "{answer}");
+    let tree = "/wiki-api/admin/api/collections/pages/tree";
+    let (_, pages) = ask(&app, ALICE, "GET", tree, None).await;
+    assert_eq!(pages["items"].as_array().unwrap().len(), 1);
+    let bob = format!("{SPACES}/{space}/members/{}", BOB.replace('|', "%7C"));
+    let (status, _) = ask(&app, ALICE, "PATCH", &bob, Some(json!({ "role": "owner" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(api_call(&app, ALICE, &delete).await.0, StatusCode::OK);
+    let (status, _) = ask(&app, BOB, "GET", &format!("{SPACES}/{space}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A page made public is read by anyone, with the files it uses, and nothing around it is.
+#[tokio::test]
+async fn a_public_page_is_open_and_nothing_else() {
+    let state = app_state().await;
+    let store = crate::session_store::SqliteStore::new(state.db.clone());
+    store.migrate().await.unwrap();
+    let static_dir = state.data_dir.to_str().unwrap().to_owned();
+    let served = crate::app(state.clone(), store, &static_dir).unwrap();
+    let app = app_as(&state);
+    let (_, used) = upload(&app, ALICE, &[], PNG).await;
+    let mut other = PNG.to_vec();
+    other.push(0);
+    let (_, unused) = upload(&app, ALICE, &[], &other).await;
+    let image = used["url"].as_str().unwrap();
+    let hidden = new_page(&app, ALICE, "HIDDENPAGE", "").await;
+    let hidden = hidden["id"].as_str().unwrap();
+    let text = format!("![dot]({image}) and [more](entry:{hidden})");
+    let page = new_page(&app, ALICE, "Open", &text).await;
+    let id = page["id"].as_str().unwrap();
+    let visit = async |uri: &str| {
+        let (status, body) = send(&served, Request::get(uri).body(Body::empty()).unwrap()).await;
+        (status, String::from_utf8_lossy(&body).into_owned())
+    };
+    let public = format!("/wiki-api/api/v1/pages/{id}?md=tree");
+    assert_eq!(visit(&public).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(visit(image).await.0, StatusCode::NOT_FOUND);
+
+    let (status, shared) = ask(&app, ALICE, "POST", &format!("{ENTRIES}/{id}/share"), None).await;
+    assert_eq!((status, &shared["public"]), (StatusCode::OK, &json!(true)));
+    let (status, body) = visit(&public).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Open") && !body.contains("HIDDENPAGE") && !body.contains(ALICE),
+        "{body}"
+    );
+    assert_eq!(visit(image).await.0, StatusCode::OK);
+    for uri in [
+        format!("/wiki-api/api/v1/pages/{hidden}"),
+        unused["url"].as_str().unwrap().to_owned(),
+    ] {
+        assert_eq!(visit(&uri).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    // a save is public at once
+    let edit = json!({ "data": { "body": "NEWTEXT" } });
+    let uri = format!("{ENTRIES}/{id}");
+    let (status, _) = ask_at(
+        &app,
+        ALICE,
+        "PATCH",
+        &uri,
+        Some(edit),
+        shared["rev"].as_i64(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(visit(&public).await.1.contains("NEWTEXT"));
+    assert_eq!(visit(image).await.0, StatusCode::NOT_FOUND);
+
+    // its lasting address leads to the page that shows it
+    let answer = served
+        .clone()
+        .oneshot(
+            Request::get(format!("/s/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(answer.headers()["location"], format!("/s/?id={id}"));
+    assert_eq!(
+        visit("/s/%2F%2Fevil.example").await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (status, _) = ask(
+        &app,
+        ALICE,
+        "POST",
+        &format!("{ENTRIES}/{id}/unshare"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(visit(&public).await.0, StatusCode::NOT_FOUND);
+}
+
+/// A wiki of hazel-cms 0.1.0 (the demo's, made by Caley's first wiki version) opens with every page, its history and links.
+#[tokio::test]
+async fn a_wiki_of_the_first_version_opens() {
+    use std::io::Read;
+    const OWNER: &str = "demo@demo.example";
+    let old = include_bytes!("testdata/wiki-0.1.0.db.gz");
+    let mut db = Vec::new();
+    flate2::read::GzDecoder::new(&old[..])
+        .read_to_end(&mut db)
+        .unwrap();
+    let mut state = app_state().await;
+    let dir = state.data_dir.join("old");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("wiki.db"), db).unwrap();
+    state.wiki = open(&dir, "wiki", &SearchMode::Default, state.db.clone())
+        .await
+        .unwrap();
+    let app = app_as(&state);
+    let pages = "/wiki-api/admin/api/collections/pages";
+    let (_, tree) = ask(&app, OWNER, "GET", &format!("{pages}/tree"), None).await;
+    let items = tree["items"].as_array().unwrap();
+    assert_eq!(items.len(), 8, "{tree}");
+    for page in items {
+        assert_eq!(
+            (&page["published"], &page["changed"], &page["public"]),
+            (&json!(true), &json!(false), &json!(false)),
+            "{page}"
+        );
+        let path = page["path"].as_str().unwrap();
+        let (status, _) = ask(
+            &app,
+            OWNER,
+            "GET",
+            &format!("{pages}/by-path?path={path}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let id = page["id"].as_str().unwrap();
+        let (_, history) = ask(
+            &app,
+            OWNER,
+            "GET",
+            &format!("{ENTRIES}/{id}/revisions"),
+            None,
+        )
+        .await;
+        assert!(!history["items"].as_array().unwrap().is_empty());
+    }
+    let (_, tree) = ask(&app, MALLORY, "GET", &format!("{pages}/tree"), None).await;
+    assert_eq!(tree["items"], json!([]));
+}
+
+/// The write header keeps another site's form from writing.
+#[tokio::test]
+async fn a_write_needs_the_header() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let page = Payload::Json(json!({ "data": { "title": "x" } }));
+    let (status, _) = api_call(&app, ALICE, &case("POST", ENTRIES, page)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// Deleting the account takes the user's pages and files, and nobody else's.
+#[tokio::test]
+async fn deleting_the_account_deletes_the_wiki() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    for user in [ALICE, MALLORY] {
+        crate::db::ensure_user(&state.db, user, None).await.unwrap();
+        new_page(&app, user, "Diary", "").await;
+        upload(&app, user, &[], PNG).await;
+    }
+    let (status, _) = api_call(&app, ALICE, &case("DELETE", "/api/account", Payload::None)).await;
+    assert_eq!(status, StatusCode::OK);
+    for (user, left) in [(ALICE, 0), (MALLORY, 1)] {
+        let tree = "/wiki-api/admin/api/collections/pages/tree";
+        let (_, tree) = ask(&app, user, "GET", tree, None).await;
+        assert_eq!(tree["items"].as_array().unwrap().len(), left, "{user}");
+        let (_, files) = ask(&app, user, "GET", "/wiki-api/admin/api/media", None).await;
+        assert_eq!(files["items"].as_array().unwrap().len(), left, "{user}");
+    }
+}
+
+/// The demo's pages are there once, their links leading somewhere, and the user's own changes stay.
+#[tokio::test]
+async fn the_demo_has_pages() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    seed_demo(&state.wiki, ALICE).await.unwrap();
+    let uri = "/wiki-api/admin/api/collections/pages/tree";
+    let (_, first) = ask(&app, ALICE, "GET", uri, None).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 8, "{first}");
+    seed_demo(&state.wiki, ALICE).await.unwrap();
+    let (_, second) = ask(&app, ALICE, "GET", uri, None).await;
+    assert_eq!(first, second);
+    let packing = "/wiki-api/admin/api/collections/pages/by-path?path=travel/packing-list&md=tree";
+    let (_, page) = ask(&app, ALICE, "GET", packing, None).await;
+    assert!(
+        page.to_string().contains("/wiki/?space=home&path=travel"),
+        "{page}"
+    );
+    assert!(!page.to_string().contains("{travel}"));
+    // and one wiki shared with somebody
+    for _ in 0..2 {
+        seed_demo_space(&state.wiki, ALICE, BOB).await.unwrap();
+    }
+    let (_, spaces) = ask(&app, BOB, "GET", SPACES, None).await;
+    assert_eq!(spaces["items"].as_array().unwrap().len(), 2, "{spaces}");
+    assert_eq!(spaces["items"][1]["role"], "editor");
+    let uri = format!("{uri}?space={}", spaces["items"][1]["id"].as_str().unwrap());
+    let (_, pages) = ask(&app, BOB, "GET", &uri, None).await;
+    assert_eq!(pages["items"].as_array().unwrap().len(), 2, "{pages}");
+}

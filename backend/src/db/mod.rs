@@ -93,6 +93,45 @@ pub async fn ensure_user(
     Ok(())
 }
 
+/// What the identity provider said of the user at this sign-in: their name, and the email address it has verified
+/// (none: any from before is gone).
+pub async fn set_signed_in(
+    pool: &SqlitePool,
+    user_id: &str,
+    display_name: Option<&str>,
+    verified_email: Option<&str>,
+) -> anyhow::Result<()> {
+    ensure_user(pool, user_id, display_name).await?;
+    sqlx::query(
+        "UPDATE user_settings SET display_name = COALESCE(?, display_name), verified_email = ? WHERE user_id = ?",
+    )
+    .bind(display_name)
+    .bind(verified_email.map(email_key))
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The user whose identity provider has verified `email`, and their name. An address two users have finds nobody:
+/// it would be a guess whose it is.
+pub async fn user_by_verified_email(
+    pool: &SqlitePool,
+    email: &str,
+) -> anyhow::Result<Option<(String, Option<String>)>> {
+    let mut users = sqlx::query_as(
+        "SELECT user_id, display_name FROM user_settings WHERE verified_email = ? LIMIT 2",
+    )
+    .bind(email_key(email))
+    .fetch_all(pool)
+    .await?;
+    Ok(if users.len() == 1 { users.pop() } else { None })
+}
+
+fn email_key(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
 /// Return the user's first CalDAV account for legacy code paths (the single-account
 /// settings form, `/api/user`'s `has_settings`). New calendar/contact code should use account-specific APIs.
 pub async fn get_settings(

@@ -13,6 +13,7 @@ pub(crate) mod email;
 pub(crate) mod tasks;
 
 pub const DEMO_USER_ID: &str = "demo@demo.example";
+pub const DEMO_ALICE_ID: &str = "alice@acme.example";
 pub(super) const DEMO_CALDAV_ACCOUNT: &str = "demo-caldav";
 pub(super) const DEMO_CALDAV_URL: &str = "https://demo.caldav.example";
 pub(super) const DEMO_WORK_ACCOUNT: &str = "demo-work";
@@ -48,11 +49,14 @@ pub async fn seed(
 }
 
 async fn seed_user(pool: &SqlitePool) -> anyhow::Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO user_settings (user_id, display_name) VALUES (?, ?)")
-        .bind(DEMO_USER_ID)
-        .bind("Demo User")
-        .execute(pool)
-        .await?;
+    // (nobody signs in as Alice: she is who the demo's shared wiki is shared with, and can be added to another)
+    for (id, name) in [
+        (DEMO_USER_ID, "Demo User"),
+        (DEMO_ALICE_ID, "Alice Brennan"),
+        ("ben@demo.example", "Ben Okafor"),
+    ] {
+        crate::db::set_signed_in(pool, id, Some(name), Some(id)).await?;
+    }
     Ok(())
 }
 

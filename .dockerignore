@@ -8,3 +8,5 @@ yaak/
 **/.env
 **/.env.*
 **/*.md
+# compiled into the backend (backend/src/wiki.rs)
+!backend/src/wiki/demo/*.md

@@ -1,0 +1,31 @@
+# The model of the wikis (wiki.rs): one tree of pages per person and per shared space, compiled into the binary.
+label: Wiki
+kind: tree
+# every signed-in user has a tree of their own, which nobody else can read, and there is one per space people share
+spaces: true
+title_field: title
+slug_field: slug
+# What `entry:` links between pages become when a page is read (`by-path?md=tree`). Without a language prefix: the
+# page adds its own (frontend/src/lib/wiki.ts).
+# `{space}` is `home` for the reader's own wiki, whose address has no `space` in the app (the same file).
+x-cms-url: /wiki/?space={space}&path={path}
+x-cms-missing-url: "#missing"
+# single pages can be made readable by everyone, here (landing.rs)
+x-cms-share-url: /s/{id}
+# a wiki keeps its whole history
+x-cms-revisions: all
+fields:
+  title:
+    type: string
+    minLength: 1
+    maxLength: 200
+    required: true
+    x-cms-label: Title
+  slug:
+    type: string
+    x-cms-label: Slug
+  body:
+    type: string
+    x-cms-widget: markdown
+    x-cms-label: Body
+    x-cms-search: true

@@ -1,0 +1,123 @@
+<!-- The dialogs of the wiki's shared spaces. It wraps the part of the page that opens them:
+       - `wiki-space-edit` (a space, null for a new one): #wiki-space, its name;
+       - `wiki-people` (a space): #wiki-people, who is in it and as what. Owners add people by the address their sign-in
+         has confirmed, change roles and remove people; everybody can leave;
+       - `wiki-space-delete` (a space): #wiki-space-delete, its pages and files with it.
+     Emits `wiki-space-changed` (the space to show: '' the user's own wiki). -->
+<template data-sn-props="" data-sn-emits="{ 'wiki-space-edit': WikiSpace | null; 'wiki-people': WikiSpace; 'wiki-space-delete': WikiSpace; 'wiki-space-changed': string }">
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), spaceName: '', email: '', role: /** @type {WikiRole} */ ('editor'), seeing: false, refused: 0, busy: false, spaceError: '' }"
+       data-sn-on-wiki-space-edit="of = $event.detail; spaceName = $event.detail?.name ?? ''; openDialog('wiki-space')"
+       data-sn-on-wiki-people="of = $event.detail; seeing = true; openDialog('wiki-people')"
+       data-sn-on-wiki-space-delete="of = $event.detail; openDialog('wiki-space-delete')">
+    <sn-resource name="me" when="seeing" src="wiki:/admin/api/me"></sn-resource>
+    <sn-resource name="members" when="seeing && of" src="wiki:/admin/api/spaces/{of?.id}/members"></sn-resource>
+    <slot></slot>
+
+    <dialog id="wiki-space" closedby="any" aria-labelledby="wiki-space-title" data-sn-on-close="spaceError = ''; busy = false">
+      <header>
+        <h2 id="wiki-space-title" data-sn-text="of ? m.wiki_spaceRename() : m.wiki_spaceNew()"></h2>
+        <button type="button" commandfor="wiki-space" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="spaceError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="spaceError"></div>
+      </template>
+      <form data-tm-layout="stack" data-tm-gap="md" data-sn-call="wiki.saveSpace(of?.id ?? '', spaceName)"
+            data-sn-on-submit="busy = true; spaceError = ''"
+            data-sn-then="busy = false; closeDialog(); emit('wiki-space-changed', $result.id)"
+            data-sn-catch="busy = false; spaceError = m.wiki_spaceError()">
+        <label>
+          <span data-sn-text="m.wiki_spaceName()"></span>
+          <input type="text" required maxlength="100" pattern=".*\S.*" autofocus data-sn-model="spaceName">
+          <template data-sn-if="!of"><small data-tm-muted data-sn-text="m.wiki_spaceHint()"></small></template>
+        </label>
+        <footer>
+          <button type="button" data-tm-variant="ghost" commandfor="wiki-space" command="close" data-sn-text="m.tasks_cancel()"></button>
+          <button type="submit" data-sn-attr="{ disabled: busy }" data-sn-text="of ? m.tasks_save() : m.wiki_create()"></button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="wiki-people" closedby="any" aria-labelledby="wiki-people-title" data-sn-on-close="spaceError = ''; busy = false; seeing = false; email = ''">
+      <header>
+        <h2 id="wiki-people-title" data-sn-text="m.wiki_peopleIn({ name: of?.name ?? '' })"></h2>
+        <button type="button" commandfor="wiki-people" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="spaceError || $meta.members.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="spaceError || m.wiki_peopleError()"></div>
+      </template>
+      <div data-tm-layout="stack" data-tm-gap="md">
+        <ul class="wiki-people" role="list" data-sn-attr="{ 'aria-label': m.wiki_people() }">
+          <template data-sn-for="p in members" data-sn-key="p.id">
+            <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
+              <span data-tm-grow data-tm-truncate data-sn-text="(p.name || m.wiki_somebody()) + (p.id === me?.id ? ' ' + m.wiki_you() : '')"></span>
+              <template data-sn-if="of?.role === 'owner'">
+                <!-- (rendered again after a refusal, with the role the person still has) -->
+                <template data-sn-for="n in [refused]" data-sn-key="n">
+                  <select data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_roleOf({ name: p.name || m.wiki_somebody() }) }"
+                          data-sn-call="wiki.setRole(of?.id ?? '', p.id, wikiRoles()[$el.selectedIndex].value)" data-sn-trigger="change"
+                          data-sn-then="spaceError = ''; refresh(members); p.id === me?.id && emit('wiki-space-changed', of?.id ?? '')"
+                          data-sn-catch="spaceError = wikiPeopleError($error); refused = refused + 1">
+                    <template data-sn-for="r in wikiRoles()" data-sn-key="r.value">
+                      <option data-sn-attr="{ value: r.value, selected: r.value === p.role }" data-sn-text="r.label"></option>
+                    </template>
+                  </select>
+                </template>
+              </template>
+              <template data-sn-else><small data-tm-muted data-sn-text="wikiRoles().find((r) => r.value === p.role)?.label ?? ''"></small></template>
+              <template data-sn-if="of?.role === 'owner' && p.id !== me?.id">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-minus" data-tm-tooltip
+                        data-sn-attr="{ 'aria-label': m.wiki_removePerson({ name: p.name || m.wiki_somebody() }) }"
+                        data-sn-call="wiki.removeMember(of?.id ?? '', p.id)" data-sn-then="spaceError = ''; refresh(members)"
+                        data-sn-catch="spaceError = wikiPeopleError($error)"></button>
+              </template>
+            </li>
+          </template>
+        </ul>
+        <template data-sn-if="of?.role === 'owner'">
+          <form data-tm-layout="stack" data-tm-gap="sm" data-sn-call="wiki.addMember(of?.id ?? '', email, role)"
+                data-sn-on-submit="busy = true; spaceError = ''"
+                data-sn-then="busy = false; email = ''; refresh(members)"
+                data-sn-catch="busy = false; spaceError = wikiPeopleError($error)">
+            <label>
+              <span data-sn-text="m.wiki_addPerson()"></span>
+              <input type="email" required maxlength="320" autocomplete="off" data-sn-model="email" data-sn-attr="{ placeholder: m.wiki_emailPlaceholder() }">
+              <small data-tm-muted data-sn-text="m.wiki_addHint()"></small>
+            </label>
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+              <select class="wiki-role" data-sn-model="role" data-sn-attr="{ 'aria-label': m.wiki_role() }">
+                <template data-sn-for="r in wikiRoles()" data-sn-key="r.value">
+                  <option data-sn-attr="{ value: r.value }" data-sn-text="r.label"></option>
+                </template>
+              </select>
+              <button type="submit" data-tm-icon="user-plus" data-sn-attr="{ disabled: busy }" data-sn-text="m.wiki_add()"></button>
+            </div>
+          </form>
+        </template>
+        <button type="button" data-tm-variant="outline" data-tm-self="start" data-tm-icon="log-out" data-sn-attr="{ disabled: !me }"
+                data-sn-call="wiki.removeMember(of?.id ?? '', me?.id ?? '')" data-sn-confirm="m.wiki_leaveConfirm({ name: of?.name ?? '' })"
+                data-sn-then="closeDialog(); emit('wiki-space-changed', '')"
+                data-sn-catch="spaceError = wikiPeopleError($error)" data-sn-text="m.wiki_leave()"></button>
+      </div>
+    </dialog>
+
+    <dialog id="wiki-space-delete" closedby="any" aria-labelledby="wiki-space-delete-title" data-sn-on-close="spaceError = ''; busy = false">
+      <header>
+        <h2 id="wiki-space-delete-title" data-sn-text="m.wiki_deleteTitle({ title: of?.name ?? '' })"></h2>
+        <button type="button" commandfor="wiki-space-delete" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="spaceError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="spaceError"></div>
+      </template>
+      <div data-tm-layout="stack" data-tm-gap="md">
+        <p data-sn-text="m.wiki_spaceDeleteText()"></p>
+        <footer>
+          <button type="button" data-tm-variant="ghost" autofocus commandfor="wiki-space-delete" command="close" data-sn-text="m.tasks_cancel()"></button>
+          <button type="button" data-tm-tone="danger" data-sn-attr="{ disabled: busy }" data-sn-on-click="busy = true; spaceError = ''"
+                  data-sn-call="wiki.removeSpace(of?.id ?? '')"
+                  data-sn-then="busy = false; closeDialog(); emit('wiki-space-changed', '')"
+                  data-sn-catch="busy = false; spaceError = m.wiki_spaceDeleteError()" data-sn-text="m.wiki_deleteButton()"></button>
+        </footer>
+      </div>
+    </dialog>
+  </div>
+</template>

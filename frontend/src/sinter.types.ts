@@ -72,3 +72,32 @@ export interface EventRemovedEvent {
 
 // Tasks page (tasks/index.html, src/components/task-*.html).
 export type { Task, TaskDraft, ListDraft } from './lib/tasks.ts';
+
+// Wiki page (wiki/, src/components/wiki-*.html).
+export type { WikiNode, WikiSaved, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing, WikiTask, WikiTick, WikiTicked } from './lib/wiki.ts';
+export type { LiveCursor, LiveState } from '@tiavision/hazel-cms-live';
+import type { Root } from '@tiaforge-ui/sinter-markdown';
+export type { Root } from '@tiaforge-ui/sinter-markdown';
+
+/** A page and its current revision: whose history to show. */
+export interface WikiVersion {
+  id: string;
+  rev: number;
+}
+
+/** A page made public, as anyone reads it (GET /wiki-api/api/v1/pages/{id}?md=tree; hazel-cms's spec has the signed-in API only). */
+export interface WikiPublicPage {
+  id: string;
+  published_at: string;
+  data: { title: string; body?: string | null };
+  md?: { body?: Root };
+}
+
+/** A file of the user's wiki (POST /wiki-api/admin/api/media). */
+export interface WikiFile {
+  id: string;
+  filename: string;
+  mime_type: string;
+  alt: string;
+  url: string;
+}

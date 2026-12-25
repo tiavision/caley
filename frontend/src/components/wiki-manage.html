@@ -1,0 +1,160 @@
+<!-- The wiki's dialogs that make, rename, move and delete pages. It wraps the part of the page that opens them:
+       - `wiki-new` (the id of the page it goes under, '' for the top level) and `wiki-rename` (WikiDraft): the form
+         #wiki-form; a page's address is made from its title by the server and changed only here;
+       - `wiki-move` (a page's id): #wiki-move, a new parent and a place, what dragging in the tree does;
+       - `wiki-delete` (a page's id): #wiki-delete, which says how many pages below it go too.
+       - `wiki-share` (WikiSharing): #wiki-public, which makes a page readable by everyone with its link (`/s/<id>`), copies
+         the link, and ends it.
+     Emits `wiki-shared` when that changed, `wiki-created` (the page), `wiki-moved` (its path before and after, also of a new address) and
+     `wiki-deleted` (the path to show next: the page's parent) once the server took it. -->
+<template data-sn-props="{ pages: WikiNode[]; space: string }"
+          data-sn-emits="{ 'wiki-new': string; 'wiki-rename': WikiDraft; 'wiki-move': string; 'wiki-delete': string; 'wiki-created': WikiSaved; 'wiki-moved': WikiMoved; 'wiki-deleted': string; 'wiki-share': WikiSharing; 'wiki-shared': null }">
+  <div class="wiki-root" data-sn-state="{ form: newWikiDraft(''), plan: /** @type {WikiMove|null} */ (null), doomed: '', sharing: /** @type {WikiSharing|null} */ (null), copied: false, busy: false, manageError: '' }"
+       data-sn-on-wiki-new="form = newWikiDraft($event.detail); openDialog('wiki-form')"
+       data-sn-on-wiki-rename="form = $event.detail; openDialog('wiki-form')"
+       data-sn-on-wiki-move="plan = wikiMovePlan(pages, $event.detail); openDialog('wiki-move')"
+       data-sn-on-wiki-share="sharing = $event.detail; copied = false; openDialog('wiki-public')"
+       data-sn-on-wiki-delete="doomed = $event.detail; openDialog('wiki-delete')">
+    <slot></slot>
+
+    <dialog id="wiki-form" closedby="any" aria-labelledby="wiki-form-title" data-sn-on-close="manageError = ''; busy = false">
+      <header>
+        <h2 id="wiki-form-title" data-sn-text="form.id ? m.wiki_rename() : m.wiki_newPage()"></h2>
+        <button type="button" commandfor="wiki-form" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="manageError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
+      </template>
+      <form data-tm-layout="stack" data-tm-gap="md"
+            data-sn-call="wiki.saveDraft(form, space)"
+            data-sn-on-submit="busy = true; manageError = ''"
+            data-sn-then="busy = false; closeDialog(); form.id ? emit('wiki-moved', { from: wikiNode(pages, form.id)?.path ?? '', to: $result.path ?? '' }) : emit('wiki-created', $result)"
+            data-sn-catch="busy = false; manageError = form.id && $error.status === 422 ? m.wiki_addressTaken() : m.wiki_saveError()">
+        <label>
+          <span data-sn-text="m.wiki_title()"></span>
+          <input type="text" required maxlength="200" pattern=".*\S.*" autofocus data-sn-model="form.title">
+        </label>
+        <template data-sn-if="form.id">
+          <label>
+            <span data-sn-text="m.wiki_address()"></span>
+            <input type="text" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize="off" spellcheck="false" data-sn-model="form.slug"
+                   data-sn-attr="{ title: m.wiki_addressHint() }">
+            <small data-tm-muted data-sn-text="m.wiki_addressHint()"></small>
+          </label>
+        </template>
+        <template data-sn-else>
+          <label>
+            <span data-sn-text="m.wiki_parent()"></span>
+            <select data-sn-on-change="form = { ...form, parent: $el.value }">
+              <template data-sn-for="c in wikiParents(pages, '')" data-sn-key="c.value">
+                <option data-sn-attr="{ value: c.value, selected: c.value === form.parent }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+        </template>
+        <footer>
+          <button type="button" data-tm-variant="ghost" commandfor="wiki-form" command="close" data-sn-text="m.tasks_cancel()"></button>
+          <button type="submit" data-sn-attr="{ disabled: busy }" data-sn-text="form.id ? m.tasks_save() : m.wiki_create()"></button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="wiki-move" closedby="any" aria-labelledby="wiki-move-title" data-sn-on-close="manageError = ''; busy = false">
+      <header>
+        <h2 id="wiki-move-title" data-sn-text="m.wiki_moveTitle({ title: plan?.title ?? '' })"></h2>
+        <button type="button" commandfor="wiki-move" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="manageError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
+      </template>
+      <template data-sn-if="plan">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="wiki.move(plan, wikiNode(pages, plan.id)?.path ?? '', space)"
+              data-sn-on-submit="busy = true; manageError = ''"
+              data-sn-then="busy = false; closeDialog(); emit('wiki-moved', $result)"
+              data-sn-catch="busy = false; manageError = m.wiki_moveError()">
+          <label>
+            <span data-sn-text="m.wiki_parent()"></span>
+            <select data-sn-on-change="plan = plan && wikiLastIn(pages, plan.id, $el.value)">
+              <template data-sn-for="c in wikiParents(pages, plan.id)" data-sn-key="c.value">
+                <option data-sn-attr="{ value: c.value, selected: c.value === plan.parent }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+          <label>
+            <span data-sn-text="m.wiki_place()"></span>
+            <select data-sn-on-change="plan = plan && { ...plan, after: $el.value }">
+              <template data-sn-for="c in wikiPlaces(pages, plan.id, plan.parent)" data-sn-key="c.value">
+                <option data-sn-attr="{ value: c.value, selected: c.value === plan.after }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+          <small data-tm-muted data-sn-text="m.wiki_moveHint()"></small>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-move" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-attr="{ disabled: busy }" data-sn-text="m.wiki_moveButton()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+
+    <dialog id="wiki-delete" closedby="any" aria-labelledby="wiki-delete-title" data-sn-on-close="manageError = ''; busy = false">
+      <header>
+        <h2 id="wiki-delete-title" data-sn-text="m.wiki_deleteTitle({ title: wikiTitle(wikiNode(pages, doomed)) })"></h2>
+        <button type="button" commandfor="wiki-delete" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="manageError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
+      </template>
+      <div data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ ids: wikiSubtree(pages, doomed) }">
+        <p data-sn-text="m.wiki_deleteText()"></p>
+        <template data-sn-if="ids.length > 1">
+          <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="ids.length === 2 ? m.wiki_deleteBelowOne() : m.wiki_deleteBelow({ count: ids.length - 1 })"></div>
+        </template>
+        <footer>
+          <button type="button" data-tm-variant="ghost" autofocus commandfor="wiki-delete" command="close" data-sn-text="m.tasks_cancel()"></button>
+          <button type="button" data-tm-tone="danger" data-sn-attr="{ disabled: busy }"
+                  data-sn-on-click="busy = true; manageError = ''"
+                  data-sn-call="wiki.remove(ids, space)"
+                  data-sn-then="busy = false; closeDialog(); emit('wiki-deleted', wikiNode(pages, wikiNode(pages, doomed)?.parent_id ?? '')?.path ?? '')"
+                  data-sn-catch="busy = false; manageError = m.wiki_deleteError()"
+                  data-sn-text="m.wiki_deleteButton()"></button>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog id="wiki-public" closedby="any" aria-labelledby="wiki-public-title" data-sn-on-close="manageError = ''; busy = false; copied = false">
+      <header>
+        <h2 id="wiki-public-title" data-sn-text="m.wiki_shareTitle({ title: sharing?.title ?? '' })"></h2>
+        <button type="button" commandfor="wiki-public" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="manageError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
+      </template>
+      <template data-sn-if="sharing">
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <template data-sn-if="sharing.public">
+            <p data-sn-text="m.wiki_shareOn()"></p>
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+              <input type="text" readonly class="wiki-public-link" data-tm-grow data-sn-attr="{ value: wikiPublicUrl(sharing.id), 'aria-label': m.wiki_shareLink() }" data-sn-on-focus="$el.select()">
+              <button type="button" data-tm-icon="copy" data-sn-call="wiki.copyLink(sharing.id)" data-sn-then="copied = true" data-sn-catch="manageError = m.wiki_copyError()"
+                      data-sn-text="m.wiki_copyLink()"></button>
+            </div>
+            <p><a target="_blank" data-sn-attr="{ href: wikiPublicUrl(sharing.id) }" data-sn-text="m.wiki_shareOpen()"></a></p>
+          </template>
+          <template data-sn-else><p data-sn-text="m.wiki_shareOff()"></p></template>
+          <div class="live-region" role="status"><template data-sn-if="copied"><small data-sn-text="m.wiki_copied()"></small></template></div>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-public" command="close" data-sn-text="m.weekly_aria_close()"></button>
+            <button type="button" data-sn-attr="{ disabled: busy, 'data-tm-variant': sharing.public ? 'outline' : null, 'data-tm-tone': sharing.public ? 'danger' : null }"
+                    data-sn-on-click="busy = true; manageError = ''; copied = false"
+                    data-sn-call="wiki.share(sharing.id, !sharing.public, space)"
+                    data-sn-then="busy = false; sharing = sharing && { ...sharing, public: $result }; emit('wiki-shared', null)"
+                    data-sn-catch="busy = false; manageError = m.wiki_shareError()"
+                    data-sn-text="sharing.public ? m.wiki_shareStop() : m.wiki_shareStart()"></button>
+          </footer>
+        </div>
+      </template>
+    </dialog>
+  </div>
+</template>
