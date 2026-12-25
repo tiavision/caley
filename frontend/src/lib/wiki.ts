@@ -394,10 +394,13 @@ export function wikiSteady(doc: Root | null | undefined): Root | null {
   return steady!.doc;
 }
 
+/** Whether a code block is a Mermaid diagram, drawn (<wiki-diagram>) and not shown as code. */
+export const wikiIsDiagram = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'mermaid';
+
 /** Whether a text has a code block in a named language, wherever it stands: only then are the colours loaded. */
 export function wikiHasCode(doc: Root | null | undefined): boolean {
   const within = (n: { type: string; lang?: string | null; children?: readonly unknown[] }): boolean =>
-    n.type === 'code' ? !!n.lang : (n.children ?? []).some((c) => within(c as typeof n));
+    n.type === 'code' ? !!n.lang && !wikiIsDiagram(n) : (n.children ?? []).some((c) => within(c as typeof n));
   return !!doc && within(doc);
 }
 

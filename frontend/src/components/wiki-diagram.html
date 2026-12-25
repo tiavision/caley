@@ -1,0 +1,14 @@
+<!-- A ```mermaid block of a page as its diagram (in <md-doc>'s `code` slot, where a page is read or previewed). Its script
+     (wiki-diagram.ts) draws it into .wiki-diagram-drawing; a text with a mistake shows as the code it is, with what
+     is wrong. While mermaid loads, the code holds the place unseen. -->
+<template data-sn-props="{ text: string }">
+  <div class="wiki-diagram" data-sn-state="{ shown: /** @type {'wait'|'drawing'|'mistake'|'failed'} */ ('wait'), mistake: '', line: 0 }">
+    <div class="wiki-diagram-drawing" data-sn-attr="{ hidden: shown !== 'drawing' }"></div>
+    <template data-sn-if="shown !== 'drawing'">
+      <pre data-sn-class="{ 'wiki-diagram-wait': shown === 'wait' }"><code data-sn-text="text"></code></pre>
+    </template>
+    <template data-sn-if="shown === 'mistake' || shown === 'failed'">
+      <p class="wiki-diagram-note"><small data-sn-text="shown === 'failed' ? m.wiki_diagramError() : line ? m.wiki_diagramMistakeAt({ line, mistake }) : m.wiki_diagramMistake({ mistake })"></small></p>
+    </template>
+  </div>
+</template>

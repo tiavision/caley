@@ -197,6 +197,7 @@ export {
   wikiTicked,
   wikiSteady,
   wikiHasCode,
+  wikiIsDiagram,
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,
