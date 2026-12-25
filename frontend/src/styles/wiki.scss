@@ -125,6 +125,26 @@
 
 .wiki-title { font-size: calc(var(--tm-text-xl) * 1.3); overflow-wrap: anywhere; }
 .wiki-back { text-decoration: none; }
+
+// The head of a page: the way up, its title with what is said under it, the buttons.
+.wiki-toolbar {
+  display: grid;
+  grid-template: 'crumbs crumbs' auto 'title actions' auto / minmax(0, 1fr) auto;
+  column-gap: var(--tm-space-md);
+  align-items: start;
+}
+.wiki-crumbs { grid-area: crumbs; padding-block-end: var(--tm-space-xs); }
+.wiki-heads { grid-area: title; min-inline-size: 0; }
+.wiki-actions { grid-area: actions; padding-block-start: var(--tm-space-xs); } // (level with the title's first line)
+@media (max-width: 47.99rem) {
+  .wiki-toolbar {
+    grid-template: 'back crumbs actions' auto 'title title title' auto / auto minmax(0, 1fr) auto;
+    gap: var(--tm-space-sm);
+    align-items: center;
+  }
+  .wiki-toolbar > .wiki-back { grid-area: back; }
+  .wiki-crumbs, .wiki-actions { padding: 0; }
+}
 .wiki-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tm-space-md); a { color: inherit; } }
 .wiki-public-link { min-inline-size: 0; }
 .public-page { padding-block: var(--tm-space-xl); }
