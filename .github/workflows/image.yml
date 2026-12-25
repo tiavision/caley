@@ -5,8 +5,7 @@ name: Image
 
 on:
   push:
-    # claude/project-thread-kmirrl: the wiki's test image, `:wiki` (goes before the branch becomes a pull request)
-    branches: [main, claude/project-thread-kmirrl]
+    branches: [main]
   workflow_call:
     inputs:
       ref:
@@ -32,7 +31,7 @@ jobs:
           ref: ${{ inputs.ref }}
       - id: tags
         env:
-          TAGS: ${{ inputs.tags || (github.ref == 'refs/heads/main' && 'main' || 'wiki') }}
+          TAGS: ${{ inputs.tags || 'main' }}
           OWNER: ${{ github.repository_owner }}
           NAME: ${{ github.event.repository.name }}
         run: |
