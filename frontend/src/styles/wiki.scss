@@ -7,13 +7,13 @@
 .wiki-root { display: contents; }
 
 .wiki-side {
-  flex: none;
-  inline-size: 18rem;
-  min-block-size: 0;
+  block-size: 100%;
   padding: var(--tm-space-md);
-  border-inline-end: 1px solid var(--tm-border);
   overflow-y: auto;
 }
+
+// The bar between the two is sinter-alloy's line; without temper's own mark for a focusable separator (as in mail.scss).
+.wiki-columns > [role='separator'] { border: 0; outline: none; }
 
 #wiki-space-menu [aria-current] { font-weight: 600; }
 
@@ -26,7 +26,7 @@
 }
 
 .wiki-content {
-  min-inline-size: 0;
+  block-size: 100%;
   padding: var(--tm-space-md) var(--tm-space-lg) var(--tm-space-xl);
 }
 
@@ -36,9 +36,11 @@
 }
 
 @media (max-width: 47.99rem) {
-  .wiki-side { flex: 1; inline-size: auto; border: 0; }
-  .wiki-content { flex: 1; padding-inline: var(--tm-space-md); }
-  .wiki-reading .wiki-side, .wiki-layout:not(.wiki-reading) .wiki-content { display: none; }
+  .wiki-columns { grid-template-columns: minmax(0, 1fr); }
+  .wiki-content { padding-inline: var(--tm-space-md); }
+  .wiki-columns > [role='separator'],
+  .wiki-reading .wiki-columns > .al-start,
+  .wiki-layout:not(.wiki-reading) .wiki-columns > .al-end { display: none; }
 }
 
 // ── The tree ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -46,6 +48,7 @@
 .wiki-tree-row {
   display: flex;
   align-items: center;
+  min-block-size: 2rem; // (as high with a fold as without)
   min-inline-size: 0;
   border-radius: var(--tm-radius);
 
@@ -54,13 +57,21 @@
 }
 
 .wiki-tree-item { min-inline-size: 0; }
-// (the handle's column is there again in each group: a level is indented by less than it)
-.wiki-tree { margin-inline-start: calc(-1 * var(--tm-space-sm)); }
-.wiki-tree-group .wiki-tree-group { margin-inline-start: calc(-1 * var(--tm-space-sm)); }
-// a page's handle stands beside its own row, not beside the middle of the pages below it
-.wiki-tree-group li[data-al-key] > .al-handle { align-self: flex-start; }
+// each level is indented by less than the fold's column
+.wiki-tree-group .wiki-tree-group { margin-inline-start: var(--tm-space-md); }
+// a page's handle lies over the end of its own row, so it takes no room before the title
+.wiki-tree-group li[data-al-key] > .al-handle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  min-inline-size: 0;
+  inline-size: 1.75rem;
+  padding-inline: 0;
+}
+.movable .wiki-tree-link { padding-inline-end: 1.75rem; }
 
-.wiki-fold, .wiki-leaf { flex: none; inline-size: 1.75rem; }
+.wiki-fold, .wiki-leaf { flex: none; inline-size: 1.5rem; }
 .wiki-fold {
   min-inline-size: 0;
   padding-inline: 0;
@@ -76,6 +87,7 @@
   gap: var(--tm-space-xs);
   flex: 1;
   min-inline-size: 0;
+  padding-inline-start: var(--tm-space-xs);
   text-decoration: none;
 }
 
