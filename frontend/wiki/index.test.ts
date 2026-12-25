@@ -193,6 +193,7 @@ const inSpace = (r: Shown) => r.requests.calls.filter((c) => c.url.includes('/co
 test('a shared wiki: every request and link names it', async () => {
   const r = await show('/wiki/?space=S1&path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 4 }), [`POST ${PAGES}/entries`]: { ...entry('l'), id: 'n', path: 'travel/lisbon/food' } });
   expect(words(r.root.querySelector('.wiki-heading'))).toBe('Family');
+  expect(r.root.querySelector('.wiki-heading button')!.getAttribute('popovertarget')).toBe('wiki-space-menu');
   expect(r.root.querySelector('.wiki-tree-link')!.getAttribute('href')).toBe('/wiki/?space=S1&path=travel');
   await edit(r, 'Mine');
   await click(r, '.wiki-editor button[type=submit]');
@@ -247,11 +248,11 @@ test('an owner adds people by address and hears why not', async () => {
 
 test('a page is made public and its link shown', async () => {
   const r = await show('/wiki/?path=travel/lisbon', { [`POST ${PAGES}/entries/l/share`]: entry('l', { public: true }) });
-  await menu(r, 'Public link…');
+  await menu(r, 'Public access…');
   expect(r.root.querySelector('.wiki-public-link')).toBeNull();
   await click(r, '#wiki-public button', 'Make public');
   expect(r.root.querySelector<HTMLInputElement>('.wiki-public-link')!.value).toMatch(/\/s\/l$/);
-  expect([...r.root.querySelectorAll('#wiki-public button')].map(words)).toContain('Stop sharing');
+  expect([...r.root.querySelectorAll('#wiki-public button')].map(words)).toContain('Stop public access');
 });
 
 test('cancel asks before it drops changes', async () => {
@@ -394,4 +395,22 @@ test('who only reads cannot tick', async () => {
   const { routes } = checklist();
   const r = await show('/wiki/?space=S1&path=travel/lisbon', { ...routes, [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
   expect(boxes(r).map((b) => b.disabled)).toEqual([true, true]);
+});
+
+test('a public page says so, and the mark leads to ending it', async () => {
+  let open = true;
+  const routes: Record<string, RouteResponse> = {
+    [`GET ${PAGES}/by-path`]: () => ({ ...lisbon, public: open }),
+    [`POST ${PAGES}/entries/l/unshare`]: () => { open = false; return entry('l', { public: false }); },
+  };
+  const r = await show('/wiki/?path=travel/lisbon', routes);
+  await click(r, '.wiki-public-mark', 'Public');
+  await click(r, '#wiki-public button', 'Stop public access');
+  expect(r.root.querySelector('.wiki-public-mark')).toBeNull();
+  expect(r.root.querySelector('.wiki-public-link')).toBeNull();
+  // who only reads gets the link
+  open = true;
+  const reader = await show('/wiki/?space=S1&path=travel/lisbon', { ...routes, [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
+  expect(reader.root.querySelector('.wiki-public-mark')).toBeNull();
+  expect(reader.root.querySelector('.wiki-facts a')!.getAttribute('href')).toMatch(/\/s\/l$/);
 });

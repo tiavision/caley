@@ -140,12 +140,13 @@
               <button type="button" data-tm-icon="copy" data-sn-call="wiki.copyLink(sharing.id)" data-sn-then="copied = true" data-sn-catch="manageError = m.wiki_copyError()"
                       data-sn-text="m.wiki_copyLink()"></button>
             </div>
+            <p><a target="_blank" data-sn-attr="{ href: wikiPublicUrl(sharing.id) }" data-sn-text="m.wiki_shareOpen()"></a></p>
           </template>
           <template data-sn-else><p data-sn-text="m.wiki_shareOff()"></p></template>
           <div class="live-region" role="status"><template data-sn-if="copied"><small data-sn-text="m.wiki_copied()"></small></template></div>
           <footer>
             <button type="button" data-tm-variant="ghost" commandfor="wiki-public" command="close" data-sn-text="m.weekly_aria_close()"></button>
-            <button type="button" data-sn-attr="{ disabled: busy, 'data-tm-variant': sharing.public ? 'outline' : null }"
+            <button type="button" data-sn-attr="{ disabled: busy, 'data-tm-variant': sharing.public ? 'outline' : null, 'data-tm-tone': sharing.public ? 'danger' : null }"
                     data-sn-on-click="busy = true; manageError = ''; copied = false"
                     data-sn-call="wiki.share(sharing.id, !sharing.public, space)"
                     data-sn-then="busy = false; sharing = sharing && { ...sharing, public: $result }; emit('wiki-shared', null)"

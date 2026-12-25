@@ -18,9 +18,11 @@
 #wiki-space-menu [aria-current] { font-weight: 600; }
 
 .wiki-heading {
+  flex: 1;
   min-inline-size: 0;
   font-size: var(--tm-text-xl);
-  a { display: block; color: inherit; text-decoration: none; }
+  // (the name is the button that opens the wikis' menu)
+  button { inline-size: 100%; text-align: start; font-size: inherit; font-weight: inherit; }
 }
 
 .wiki-content {
@@ -66,7 +68,7 @@
   &.folded::before { transform: rotate(-90deg); }
 }
 
-.wiki-new { margin-inline-start: auto; flex: none; white-space: nowrap; }
+.wiki-new { white-space: nowrap; }
 
 .wiki-tree-link {
   display: flex;
@@ -111,7 +113,7 @@
 
 .wiki-title { font-size: calc(var(--tm-text-xl) * 1.3); overflow-wrap: anywhere; }
 .wiki-back { text-decoration: none; }
-.wiki-facts { display: flex; flex-wrap: wrap; gap: var(--tm-space-md); a { color: inherit; } }
+.wiki-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tm-space-md); a { color: inherit; } }
 .wiki-public-link { min-inline-size: 0; }
 .public-page { padding-block: var(--tm-space-xl); }
 :root:has(.public-page), body:has(> .public-page) { background: var(--tm-surface); }

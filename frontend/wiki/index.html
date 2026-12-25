@@ -42,9 +42,11 @@
         <section class="wiki-side" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': m.wiki_pages() }">
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
             <nav-toggle></nav-toggle>
-            <h1 class="wiki-heading"><a data-tm-truncate data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="wikiSpaceName(here)"></a></h1>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevrons-up-down" data-tm-tooltip popovertarget="wiki-space-menu"
-                    data-sn-attr="{ 'aria-label': m.wiki_spaces() }"></button>
+            <h1 class="wiki-heading">
+              <button type="button" data-tm-variant="outline" popovertarget="wiki-space-menu" data-sn-attr="{ title: m.wiki_spaces() }">
+                <span data-tm-truncate data-tm-grow data-sn-text="wikiSpaceName(here)"></span>
+              </button>
+            </h1>
             <div popover id="wiki-space-menu" data-tm-menu>
               <template data-sn-for="s in spaces" data-sn-key="s.id">
                 <a data-sn-attr="{ href: wikiHref('', s.personal ? '' : s.id), 'aria-current': s.id === here?.id ? 'page' : null, 'data-tm-icon': s.personal ? 'user' : 'users' }"
@@ -60,11 +62,11 @@
                 <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="closePopover(); here && emit('wiki-space-delete', here)" data-sn-text="m.wiki_spaceDeleteItem()"></button>
               </template>
             </div>
-            <template data-sn-if="writable">
-              <button type="button" class="wiki-new" data-tm-size="sm" data-tm-icon="plus" data-tm-show="wide" data-shortcut="c"
-                      data-sn-attr="{ disabled: !!editing && editing.id === current?.id }" data-sn-on-click="emit('wiki-new', '')" data-sn-text="m.wiki_newPage()"></button>
-            </template>
           </div>
+          <template data-sn-if="writable">
+            <button type="button" class="wiki-new" data-tm-icon="plus" data-tm-show="wide" data-shortcut="c"
+                    data-sn-attr="{ disabled: !!editing && editing.id === current?.id }" data-sn-on-click="emit('wiki-new', '')" data-sn-text="m.wiki_newPage()"></button>
+          </template>
           <template data-sn-if="!!$meta.spaces.loadedAt && !here">
             <div data-tm-callout data-tm-tone="warning" role="alert" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start">
               <span data-sn-text="m.wiki_noSpace()"></span>
@@ -180,7 +182,14 @@
                   <small class="wiki-facts" data-tm-muted>
                     <span data-sn-text="m.wiki_changed({ when: date(current.published_at, 'medium', 'short') })"></span>
                     <template data-sn-if="current.public">
-                      <a target="_blank" data-tm-icon="globe" data-sn-attr="{ href: wikiPublicUrl(current.id), title: m.wiki_shareOn() }" data-sn-text="m.wiki_public()"></a>
+                      <!-- (for who may end it, the way to that) -->
+                      <template data-sn-if="writable">
+                        <button type="button" class="wiki-public-mark" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="globe" data-sn-attr="{ title: m.wiki_shareMark() }"
+                                data-sn-on-click="emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_public()"></button>
+                      </template>
+                      <template data-sn-else>
+                        <a target="_blank" data-tm-icon="globe" data-sn-attr="{ href: wikiPublicUrl(current.id), title: m.wiki_shareOn() }" data-sn-text="m.wiki_public()"></a>
+                      </template>
                     </template>
                   </small>
                 </div>
