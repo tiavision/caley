@@ -433,3 +433,12 @@ test('top-level titles start at the edge unless a page beside them can be folded
   const nested = await show();
   expect(nested.root.querySelector('.wiki-leaf')).not.toBeNull();
 });
+
+test('code in a named language is coloured in the page', async () => {
+  const body = { type: 'root', children: [{ type: 'code', lang: 'ts', meta: null, value: "const a = 'x';" }, { type: 'code', lang: null, meta: null, value: 'const b' }] };
+  const r = await show('/wiki/?path=travel/lisbon', { [`GET ${PAGES}/by-path`]: { ...lisbon, md: { body } } });
+  const [ts, plain] = [...r.root.querySelectorAll('.wiki-text pre code')];
+  expect(ts.textContent).toBe("const a = 'x';");
+  expect(words(ts.querySelector('.hl-keyword'))).toBe('const');
+  expect(plain.querySelector('span')).toBeNull();
+});

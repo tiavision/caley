@@ -140,10 +140,12 @@
           </template>
 
           <template data-sn-else data-sn-if="current && current.path === $url.path">
-            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md">
-              <div class="wiki-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
+            <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
+            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: wikiSteady(current.md?.body), inColor: wikiHasCode(text) ? code.colored(text) : null }">
+              <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
+              <div class="wiki-toolbar">
                 <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
-                <nav class="wiki-crumbs" data-tm-grow data-sn-attr="{ 'aria-label': m.wiki_breadcrumbs() }">
+                <nav class="wiki-crumbs" data-sn-show="current.breadcrumbs.length > 0" data-sn-attr="{ 'aria-label': m.wiki_breadcrumbs() }">
                   <ol role="list">
                     <template data-sn-for="b in current.breadcrumbs" data-sn-key="b.id">
                       <li><a data-sn-attr="{ href: wikiHref(b.path, inSpace) }" data-sn-text="wikiTitle(b)"></a></li>
@@ -151,25 +153,43 @@
                   </ol>
                 </nav>
                 <template data-sn-if="editing?.id !== current.id">
-                  <template data-sn-if="writable">
-                    <button type="button" data-tm-size="sm" data-tm-variant="outline" data-tm-icon="pencil" data-shortcut="e"
-                            data-sn-call="wiki.stored(current.id, inSpace)" data-sn-then="wikiError = ''; editing = $result"
-                            data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())" data-sn-text="m.wiki_edit()"></button>
-                  </template>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="ellipsis" data-tm-tooltip popovertarget="wiki-page-menu"
-                          data-sn-attr="{ 'aria-label': m.wiki_pageMenu() }"></button>
-                  <div popover id="wiki-page-menu" data-tm-menu>
+                  <div class="wiki-heads" data-tm-layout="stack" data-tm-gap="xs">
+                    <h1 class="wiki-title" data-sn-text="wikiTitle(current.data)"></h1>
+                    <small class="wiki-facts" data-tm-muted>
+                      <span data-sn-text="m.wiki_changed({ when: date(current.published_at, 'medium', 'short') })"></span>
+                      <template data-sn-if="current.public">
+                        <!-- (for who may end it, the way to that) -->
+                        <template data-sn-if="writable">
+                          <button type="button" class="wiki-public-mark" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="globe" data-sn-attr="{ title: m.wiki_shareMark() }"
+                                  data-sn-on-click="emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_public()"></button>
+                        </template>
+                        <template data-sn-else>
+                          <a target="_blank" data-tm-icon="globe" data-sn-attr="{ href: wikiPublicUrl(current.id), title: m.wiki_shareOn() }" data-sn-text="m.wiki_public()"></a>
+                        </template>
+                      </template>
+                    </small>
+                  </div>
+                  <div class="wiki-actions" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                     <template data-sn-if="writable">
-                      <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-new', current.id)" data-sn-text="m.wiki_newBelow()"></button>
-                      <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="m.wiki_rename()"></button>
-                      <button type="button" data-tm-icon="folder-input" data-sn-on-click="closePopover(); emit('wiki-move', current.id)" data-sn-text="m.wiki_move()"></button>
-                      <button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button>
+                      <button type="button" data-tm-size="sm" data-tm-variant="outline" data-tm-icon="pencil" data-shortcut="e"
+                              data-sn-call="wiki.stored(current.id, inSpace)" data-sn-then="wikiError = ''; editing = $result"
+                              data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())" data-sn-text="m.wiki_edit()"></button>
                     </template>
-                    <button type="button" data-tm-icon="history" data-sn-on-click="closePopover(); emit('wiki-versions', { id: current.id, rev: current.rev })" data-sn-text="m.wiki_history()"></button>
-                    <template data-sn-if="writable">
-                      <hr>
-                      <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="closePopover(); emit('wiki-delete', current.id)" data-sn-text="m.wiki_delete()"></button>
-                    </template>
+                    <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="ellipsis" data-tm-tooltip popovertarget="wiki-page-menu"
+                            data-sn-attr="{ 'aria-label': m.wiki_pageMenu() }"></button>
+                    <div popover id="wiki-page-menu" data-tm-menu>
+                      <template data-sn-if="writable">
+                        <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-new', current.id)" data-sn-text="m.wiki_newBelow()"></button>
+                        <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="m.wiki_rename()"></button>
+                        <button type="button" data-tm-icon="folder-input" data-sn-on-click="closePopover(); emit('wiki-move', current.id)" data-sn-text="m.wiki_move()"></button>
+                        <button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button>
+                      </template>
+                      <button type="button" data-tm-icon="history" data-sn-on-click="closePopover(); emit('wiki-versions', { id: current.id, rev: current.rev })" data-sn-text="m.wiki_history()"></button>
+                      <template data-sn-if="writable">
+                        <hr>
+                        <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="closePopover(); emit('wiki-delete', current.id)" data-sn-text="m.wiki_delete()"></button>
+                      </template>
+                    </div>
                   </div>
                 </template>
               </div>
@@ -180,22 +200,6 @@
                              data-sn-on-wiki-cancel="editing = null"></wiki-editor>
               </template>
               <template data-sn-else>
-                <div data-tm-layout="stack" data-tm-gap="xs">
-                  <h1 class="wiki-title" data-sn-text="wikiTitle(current.data)"></h1>
-                  <small class="wiki-facts" data-tm-muted>
-                    <span data-sn-text="m.wiki_changed({ when: date(current.published_at, 'medium', 'short') })"></span>
-                    <template data-sn-if="current.public">
-                      <!-- (for who may end it, the way to that) -->
-                      <template data-sn-if="writable">
-                        <button type="button" class="wiki-public-mark" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="globe" data-sn-attr="{ title: m.wiki_shareMark() }"
-                                data-sn-on-click="emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_public()"></button>
-                      </template>
-                      <template data-sn-else>
-                        <a target="_blank" data-tm-icon="globe" data-sn-attr="{ href: wikiPublicUrl(current.id), title: m.wiki_shareOn() }" data-sn-text="m.wiki_public()"></a>
-                      </template>
-                    </template>
-                  </small>
-                </div>
                 <template data-sn-if="current.data.body?.trim()">
                   <template data-sn-if="tickError.text && tickError.id === current.id">
                     <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="tickError.text"></div>
@@ -206,7 +210,7 @@
                                   data-sn-call="wiki.tick(current.id, $event.detail, inSpace)" data-sn-trigger="wiki-tick" data-sn-concurrency="queue"
                                   data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(current)"
                                   data-sn-catch="ticks = wikiTickDone(ticks, $event.detail, null); tickError = { id: current?.id ?? '', text: loadErrorOr($error, m.wiki_saveError()) }">
-                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: wikiSteady(current.md?.body) }">
+                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                     <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                   </md-doc>
                   </wiki-checklist>

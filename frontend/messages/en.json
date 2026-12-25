@@ -855,7 +855,7 @@
   "wiki_style": "Kind of text",
   "wiki_styleText": "Text",
   "wiki_styleHeading": "Heading {level}",
-  "wiki_styleCode": "Code",
+  "wiki_styleCode": "Code block",
   "wiki_bold": "Bold",
   "wiki_italic": "Italic",
   "wiki_strike": "Strikethrough",
