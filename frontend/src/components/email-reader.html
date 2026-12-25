@@ -219,27 +219,30 @@
                   </span>
                 </template>
               </span>
-              <button type="button" class="meta-primary" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none"
-                      data-sn-attr="{'aria-expanded': meta ? 'true' : 'false', title: messageDateTime(msg.sent_at),
-                                     'aria-label': `${formatDate(msg.sent_at)}, ${m.mail_messageDetails()}`}"
-                      data-sn-on-click="meta = !meta">
-                <span class="meta-date" data-sn-text="formatDate(msg.sent_at)"></span>
-                <span class="caret" data-tm-icon="chevron-down" aria-hidden="true"></span>
-              </button>
-              <template data-sn-if="b && b.badges.some(x => isIconBadge(x))">
-                <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                  <template data-sn-for="badge in b.badges.filter(x => isIconBadge(x))" data-sn-key="badge">
-                    <span data-tm-badge role="img" data-sn-attr="{'data-tm-tone': badge === 'verified' ? 'success' : 'accent', title: pgpBadgeLabel(badge), 'aria-label': pgpBadgeLabel(badge)}">
-                      <span data-tm-icon="lock" data-sn-show="badge === 'encrypted'"></span><span data-tm-icon="signature" data-sn-show="badge === 'signed'"></span><span data-tm-icon="badge-check" data-sn-show="badge === 'verified'"></span>
-                    </span>
-                  </template>
-                </span>
-              </template>
-              <template data-sn-if="(thread?.length ?? 0) > 1 || (threadEvents ?? []).some(g => g.events.length > 0)">
-                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-tree"
-                        data-sn-on-click="emit('thread-open', {account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid, current: true})"
-                        data-sn-text="m.mail_threads()"></button>
-              </template>
+              <!-- On the name's line: the date, the badges, the thread button (an icon: its label took the name's room). -->
+              <div class="meta-end" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                <button type="button" class="meta-primary" data-tm-variant="ghost" data-tm-size="sm" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none"
+                        data-sn-attr="{'aria-expanded': meta ? 'true' : 'false', title: messageDateTime(msg.sent_at),
+                                       'aria-label': `${formatDate(msg.sent_at)}, ${m.mail_messageDetails()}`}"
+                        data-sn-on-click="meta = !meta">
+                  <span class="meta-date" data-sn-text="formatDate(msg.sent_at)"></span>
+                  <span class="caret" data-tm-icon="chevron-down" aria-hidden="true"></span>
+                </button>
+                <template data-sn-if="b && b.badges.some(x => isIconBadge(x))">
+                  <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                    <template data-sn-for="badge in b.badges.filter(x => isIconBadge(x))" data-sn-key="badge">
+                      <span data-tm-badge role="img" data-sn-attr="{'data-tm-tone': badge === 'verified' ? 'success' : 'accent', title: pgpBadgeLabel(badge), 'aria-label': pgpBadgeLabel(badge)}">
+                        <span data-tm-icon="lock" data-sn-show="badge === 'encrypted'"></span><span data-tm-icon="signature" data-sn-show="badge === 'signed'"></span><span data-tm-icon="badge-check" data-sn-show="badge === 'verified'"></span>
+                      </span>
+                    </template>
+                  </span>
+                </template>
+                <template data-sn-if="(thread?.length ?? 0) > 1 || (threadEvents ?? []).some(g => g.events.length > 0)">
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-tree" data-tm-tooltip
+                          data-sn-on-click="emit('thread-open', {account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid, current: true})"
+                          data-sn-attr="{'aria-label': m.mail_threads()}"></button>
+                </template>
+              </div>
             </div>
             <!-- Replies go elsewhere: on the sender's domain a plain line; on another domain it is one of the sender hints. -->
             <template data-sn-if="replyTo && !replyTo.otherDomain">

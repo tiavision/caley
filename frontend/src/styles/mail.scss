@@ -518,9 +518,13 @@ $phone: 639px;
   color: var(--tm-text-muted);
 }
 
-.meta-primary {
+// The end of the sender's row (the date, the badges, the thread button): one line, level with the name.
+.meta-end {
   flex-shrink: 0;
   align-self: start;
+}
+
+.meta-primary {
   color: var(--tm-text-muted);
   font-weight: 400;
 }
