@@ -5,7 +5,7 @@
      changed last) and `q` (the search, whose results stand in the tree's place). `space`: a wiki shared with others,
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
-     On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
+     A bar between the two sets the tree's width (`sideW`, kept in the browser). On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
      Reading: the page's Markdown comes parsed (`md=tree`), its `entry:` links as `/wiki/?path=…`, a link to a page
      that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
      Editing (`editing`: the page as stored, read when Edit is pressed: its `entry:` links follow a page wherever it is moved,
@@ -38,8 +38,11 @@
                  data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
                  data-sn-on-wiki-deleted="wikiError = ''; refresh(wikiPages); navigate(wikiHref($event.detail, inSpace), { replace: true })">
       <div class="wiki-layout" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch" data-tm-grow
-           data-sn-class="{ 'wiki-reading': !!$url.path }">
-        <section class="wiki-side" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': m.wiki_pages() }">
+           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path }">
+        <!-- (value + change, not data-sn-model: the fields' own `change` events bubble here too) -->
+        <alloy-split class="wiki-columns" data-tm-grow data-sn-on-change="$event.target === $el && (sideW = $event.detail)"
+                     data-sn-with="{ value: sideW, initial: 288, min: 200, max: 560, label: m.wiki_resize() }">
+        <section slot="start" class="wiki-side" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': m.wiki_pages() }">
           <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
             <nav-toggle></nav-toggle>
             <h1 class="wiki-heading">
@@ -105,7 +108,7 @@
           </template>
         </section>
 
-        <section class="wiki-content" data-tm-grow data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
+        <section slot="end" class="wiki-content" data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
           <template data-sn-if="!$url.path">
             <h2 data-sn-text="m.wiki_recent()"></h2>
             <ul data-tm-list class="wiki-recent">
@@ -238,6 +241,7 @@
             <progress data-sn-attr="{ 'aria-label': m.wiki_loading() }"></progress>
           </template>
         </section>
+        </alloy-split>
         <template data-sn-if="!$url.path && writable">
           <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c"
                   data-sn-attr="{ 'aria-label': m.wiki_newPage() }" data-sn-on-click="emit('wiki-new', '')"></button>

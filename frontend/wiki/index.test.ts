@@ -39,7 +39,7 @@ const conflict = (body: string) => ({ status: 409, body: { code: 'conflict', mes
 const home = { id: 'home', name: '', personal: true, role: 'owner', created_at: null };
 const family = { id: 'S1', name: 'Family', personal: false, role: 'owner', created_at: '2026-12-01T10:00:00Z' };
 
-async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}) {
+async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
   const requests = mockRequests({
     'GET /api/user': user,
     [`GET ${API}/spaces`]: { items: [home, family], can_create: true },
@@ -56,7 +56,7 @@ async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}) 
   const stream = mockStream();
   const actions = { wiki, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
   const r = await render(page, { ...app,
-    messages, requests, actions, helpers, locale: 'en', url, storage: memoryStorage(),
+    messages, requests, actions, helpers, locale: 'en', url, storage,
     streams: { '/api/events/stream': mockStream(), [`${API}/events`]: stream },
     scripts: { ...app.scripts, 'wiki-checklist': scripts['wiki-checklist'] },
   });
@@ -413,4 +413,23 @@ test('a public page says so, and the mark leads to ending it', async () => {
   const reader = await show('/wiki/?space=S1&path=travel/lisbon', { ...routes, [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
   expect(reader.root.querySelector('.wiki-public-mark')).toBeNull();
   expect(reader.root.querySelector('.wiki-facts a')!.getAttribute('href')).toMatch(/\/s\/l$/);
+});
+
+test('the bar beside the tree sets its width, which is kept for the next visit', async () => {
+  const storage = memoryStorage();
+  storage.setItem('sn:wiki-width', JSON.stringify({ sideW: 340 }));
+  const r = await show('/wiki/', {}, storage);
+  const bar = r.root.querySelector<HTMLElement>('.wiki-columns > [role=separator]')!;
+  expect(bar.getAttribute('aria-valuenow')).toBe('340');
+  expect(bar.getAttribute('aria-label')).toBe(messages.en.wiki_resize);
+  bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await r.settle();
+  expect(JSON.parse(storage.getItem('sn:wiki-width')!).sideW).toBeGreaterThan(340);
+});
+
+test('top-level titles start at the edge unless a page beside them can be folded', async () => {
+  const flat = await show('/wiki/', { [`GET ${PAGES}/tree`]: { items: [node('h', 'Home', 'home', null)] } });
+  expect(flat.root.querySelector('.wiki-leaf')).toBeNull();
+  const nested = await show();
+  expect(nested.root.querySelector('.wiki-leaf')).not.toBeNull();
 });
