@@ -15,10 +15,10 @@ const library = import.meta.glob<string>('../node_modules/@tiavision/sinter-mail
 // renders nothing. jsdom lays nothing out and has no ResizeObserver, so <mail-width> reports a wide reader at once
 // (`mailWidth('narrow')`: a phone's).
 const libraryScripts = import.meta.glob(['../node_modules/@tiavision/sinter-mail/sinter/components/**/*.ts', '!**/mail-width.ts'], { eager: true });
-// sinter-alloy's components and the scripts of those the pages use (split, range, month, day, drop, sortable, board, combobox, the
+// sinter-alloy's components and the scripts of those the pages use (split, range, month, day, drop, sortable, board, combobox, tabs, the
 // calendar grid of the pickers), passed the same way.
 const alloy = import.meta.glob<string>('../node_modules/@tiavision/sinter-alloy/sinter/components/**/*.html', { query: '?raw', import: 'default', eager: true });
-const alloyScripts = import.meta.glob(['../node_modules/@tiavision/sinter-alloy/sinter/components/{alloy-split,alloy-range,alloy-month,alloy-day,alloy-drop,alloy-sortable,alloy-board,alloy-combobox,internal/alloy-calendar}.ts'], { eager: true });
+const alloyScripts = import.meta.glob(['../node_modules/@tiavision/sinter-alloy/sinter/components/{alloy-split,alloy-range,alloy-month,alloy-day,alloy-drop,alloy-sortable,alloy-board,alloy-combobox,alloy-tabs,internal/alloy-calendar}.ts'], { eager: true });
 // sinter-markdown's and sinter-richtext's components (the wiki page). <md-doc>'s script draws a page; <rt-visual>'s
 // (ProseMirror) needs a browser: a test sends its `change`.
 const wiki = import.meta.glob<string>(['../node_modules/@tiaforge-ui/sinter-markdown/sinter/components/**/*.html', '../node_modules/@tiavision/sinter-richtext/sinter/components/**/*.html'], { query: '?raw', import: 'default', eager: true });

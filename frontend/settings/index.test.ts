@@ -104,7 +104,7 @@ const readKey: ReadPublicKey = async (armored, all = []) => {
 // what pgpKeys.storedKeyFacts reads of a stored key (the accept dialog)
 const storedKeyFacts = async (key: { fingerprint: string; email: string }) => ({ fingerprint: key.fingerprint, userIds: [`Bob <${key.email}>`], emails: [key.email] });
 
-async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView | null = lockedVault, failUnlock = false, publicKey = readKey) {
+async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView | null = lockedVault, failUnlock = false, publicKey = readKey, url = '/settings/') {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/caldav/accounts': { accounts: [account()] },
@@ -122,7 +122,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     pgpVault: pgp.ns,
     pgpKeys: { keyFile, publicKey, storedKeyFacts },
   };
-  const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, streams: { '/api/events/stream': stream } });
+  const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
   await r.settle();
   return { ...r, requests, stream, pgp };
 }
@@ -178,7 +178,7 @@ test('the accounts are reordered with a handle\'s keys; the order is saved', asy
 test('no accounts: the hint', async () => {
   const { root } = await show({ 'GET /api/caldav/accounts': { accounts: [] } });
   expect(root.querySelector('main article')).toBeNull();
-  expect(root.querySelector('#settings-panel-general p[data-tm-muted]')!.textContent).toBe(m.settings_subtitle());
+  expect(root.querySelector('.settings-general p[data-tm-muted]')!.textContent).toBe(m.settings_subtitle());
 });
 
 test('toggles a calendar', async () => {
@@ -468,8 +468,8 @@ async function encryptionTab(vault: VaultView | null = lockedVault, routes: Reco
 
 test('encryption tab: a locked vault, unlocked with this browser\'s passkey, then locked again', async () => {
   const { root, settle, pgp } = await encryptionTab();
-  const panel = root.querySelector<HTMLElement>('#settings-panel-encryption')!;
-  expect(panel.hidden).toBe(false);
+  const panel = root.querySelector<HTMLElement>('.settings-encryption')!;
+  expect(panel.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(false);
   expect(panel.querySelector('[data-tm-badge]')!.textContent).toBe(m.pgp_vaultLocked());
   expect(panel.querySelector('code')!.textContent).toBe('AAAA1111');
   expect([...panel.querySelectorAll('li span[data-tm-grow]')].map((s) => s.textContent!.replace(/\s+/g, ''))).toEqual(['Laptop' + m.pgp_thisBrowser().replace(/\s+/g, ''), 'Phone']);
@@ -498,7 +498,31 @@ test('encryption tab: switching away and back keeps its data (no new load, no em
   await settle();
   expect(pgp.calls.filter(([name]) => name === 'status')).toHaveLength(1);
   expect(keyLoads()).toBe(loads);
-  expect(root.querySelector('#settings-panel-encryption code')!.textContent).toBe('AAAA1111');
+  expect(root.querySelector('.settings-encryption code')!.textContent).toBe('AAAA1111');
+});
+
+test('the open tab is in the URL: a link or a reload opens it with its data, and it is kept after switching away', async () => {
+  const { root, settle, pgp } = await show({}, lockedVault, false, readKey, '/settings/?tab=encryption');
+  const selected = () => root.querySelector('[role=tab][aria-selected=true]')!.textContent;
+  const panel = root.querySelector('.settings-encryption')!;
+  expect(selected()).toBe(m.pgp_tabEncryption());
+  expect(panel.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(false);
+  expect(panel.querySelector('code')!.textContent).toBe('AAAA1111');
+  button(root, m.settings_tabGeneral()).click();
+  await settle();
+  expect(selected()).toBe('General');
+  expect(panel.querySelector('code')!.textContent).toBe('AAAA1111');
+  expect(pgp.calls.filter(([name]) => name === 'status')).toHaveLength(1);
+});
+
+test('the tabs move with the arrow keys', async () => {
+  const { root, settle } = await show();
+  const tabs = [...root.querySelectorAll<HTMLElement>('[role=tab]')];
+  tabs[0]!.focus();
+  tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  await settle();
+  expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+  expect(document.activeElement).toBe(tabs[1]);
 });
 
 test('encryption tab: approving a pending device asks with its pairing code, and only for a device the user is adding now', async () => {
@@ -516,12 +540,12 @@ test('encryption tab: an unlock failure shows the error', async () => {
   const { root, settle } = await encryptionTab(lockedVault, {}, true);
   button(root, m.pgp_unlockVaultButton()).click();
   await settle();
-  expect(root.querySelector('#settings-panel-encryption [role=alert]')!.textContent).toBe(`${m.pgp_unlockError()} NotAllowedError`);
+  expect(root.querySelector('.settings-encryption [role=alert]')!.textContent).toBe(`${m.pgp_unlockError()} NotAllowedError`);
 });
 
 test('encryption tab, no vault: import a private key and create the vault with a passkey', async () => {
   const { root, settle, pgp } = await encryptionTab(null);
-  const panel = root.querySelector<HTMLElement>('#settings-panel-encryption')!;
+  const panel = root.querySelector<HTMLElement>('.settings-encryption')!;
   expect(panel.querySelector('p')!.textContent).toBe(m.pgp_setupHint());
   button(root, m.pgp_importPrivateKeyButton()).click();
   await settle();
@@ -578,7 +602,7 @@ test('encryption tab: create a private key in the unlocked vault', async () => {
   await settle();
   expect(pgp.calls.find((c) => c[0] === 'store')).toEqual(['store', ['']]);
   expect(dialog.open).toBe(false);
-  expect(root.querySelector('#settings-panel-encryption small[data-tm-tone=success]')!.textContent).toBe(m.pgp_enrolled());
+  expect(root.querySelector('.settings-encryption small[data-tm-tone=success]')!.textContent).toBe(m.pgp_enrolled());
 });
 
 test('encryption tab: a key file fills the import dialog; a file without a key says so', async () => {
@@ -607,7 +631,7 @@ test('encryption tab: sender keys with their full fingerprint and state; an impo
     'DELETE /api/pgp/key': null,
     'POST /api/pgp/key': (call) => ({ ...(call.body as object), trust: 'trusted' }),
   });
-  const panel = root.querySelector('#settings-panel-encryption')!;
+  const panel = root.querySelector('.settings-encryption')!;
   const trusted = () => [...panel.querySelectorAll('.sender-keys li span[data-tm-truncate]')].map((s) => s.textContent);
   expect(trusted()).toEqual(['bob@example.com']);           // own keys are not listed here
   expect(panel.querySelector('.sender-keys li code')!.textContent).toBe('CCCC 3333 DDDD 4444 EEEE');   // the whole fingerprint
@@ -654,7 +678,7 @@ test('encryption tab: a key found in mail is trusted only once accepted in a dia
     'GET /api/pgp/keys': () => keys(),
     'POST /api/pgp/key/accept': () => { accepted = true; return keys()[0]; },
   });
-  const panel = root.querySelector('#settings-panel-encryption')!;
+  const panel = root.querySelector('.settings-encryption')!;
   button(root, m.pgp_reviewKey()).click();
   await settle();
   const dialog = root.querySelector<HTMLDialogElement>('#pgp-accept-dialog')!;
@@ -678,7 +702,7 @@ test('encryption tab: a key found in mail for an address with a trusted key is a
     ],
     'POST /api/pgp/key/accept': (call) => ({ fingerprint: 'BBBB', email: 'bob@example.com', armored: '', is_own: false, source: 'harvested_autocrypt', trust: 'trusted', ...(call.body as object) }),
   });
-  const panel = root.querySelector('#settings-panel-encryption')!;
+  const panel = root.querySelector('.settings-encryption')!;
   expect([...panel.querySelectorAll('.sender-keys li [data-tm-badge]')].map((b) => b.textContent)).toEqual([m.pgp_keyTrusted(), m.pgp_keyChanged()]);
   button(root, m.pgp_reviewKey()).click();
   await settle();
@@ -727,7 +751,7 @@ test('encryption tab: importing a key for an address another sender\'s key is tr
   ]);
   expect(dialog.open).toBe(false);
   // the list as the server has it now: the old key is gone
-  const panel = root.querySelector('#settings-panel-encryption')!;
+  const panel = root.querySelector('.settings-encryption')!;
   expect([...panel.querySelectorAll('.sender-keys li code')].map((c) => c.textContent)).toEqual(['FFFF 0000']);
 });
 
@@ -750,12 +774,12 @@ test('encryption tab: a key change the dialog did not know of (409) says so and 
 
 test('encryption tab: a failed key removal brings the key back with the error', async () => {
   const { root, settle } = await encryptionTab(lockedVault, { 'DELETE /api/pgp/key': { status: 500 } });
-  const trusted = () => [...root.querySelectorAll('#settings-panel-encryption li span[data-tm-truncate]')].map((s) => s.textContent);
-  const remove = root.querySelectorAll<HTMLButtonElement>('#settings-panel-encryption li button[data-tm-tone=danger]');
+  const trusted = () => [...root.querySelectorAll('.settings-encryption li span[data-tm-truncate]')].map((s) => s.textContent);
+  const remove = root.querySelectorAll<HTMLButtonElement>('.settings-encryption li button[data-tm-tone=danger]');
   remove[remove.length - 1]!.click();
   await settle();
   expect(trusted()).toEqual(['bob@example.com']);
-  expect(root.querySelector('#settings-panel-encryption')!.textContent).toContain(m.pgp_publicKeyRemoveError());
+  expect(root.querySelector('.settings-encryption')!.textContent).toContain(m.pgp_publicKeyRemoveError());
 });
 
 test('encryption tab: a key import whose openpgp is gone from the server (a deploy) says to reload, not that the key failed', async () => {

@@ -1,15 +1,19 @@
-<!-- Settings → Encryption: the synced OpenPGP private-key vault (passkeys with PRF, devices, keys, identities)
-     and senders' public keys (trusted, or found in mail and waiting to be accepted). In the settings page's encryption tab panel:
-       <pgp-settings data-sn-with="{ opened: encOpened }"></pgp-settings>
-     It loads its resources (`vault`, `publicKeys`) once `opened` (the tab was opened at least once) and keeps them:
-     `when` empties a resource while it is false, so it must not follow the open tab. All crypto and WebAuthn runs in
-     src/actions/pgp-vault.ts and pgp-keys.ts; `vault` is their VaultView (no private key material). -->
-<template data-sn-props="{ opened: boolean }">
+<!-- The settings page's tabs: General (the content it wraps) and Encryption, this component's own: the synced OpenPGP
+     private-key vault (passkeys with PRF, devices, keys, identities) and senders' public keys (trusted, or found in mail
+     and waiting to be accepted).
+       <pgp-settings><div slot="general">…the General tab…</div></pgp-settings>
+     It holds the tabs, not the other way round: <alloy-tabs> renders its panels in a list, where there can be neither
+     resources nor dialogs with an id, so both are here, around the tabs. The open tab is in the URL (?tab=encryption;
+     none: General); a pick replaces the entry's URL, so Back leaves the page. The resources (`vault`, `publicKeys`) load
+     once the Encryption tab was open and are kept (`seen`: `when` empties a resource while it is false, so it must not
+     follow the open tab). All crypto and WebAuthn runs in src/actions/pgp-vault.ts and pgp-keys.ts; `vault` is their
+     VaultView (no private key material). -->
+<template data-sn-props="">
   <!-- pk: the private key dialog (mode 'import': armored key, passphrase; mode 'create': name, email; device label;
        fingerprint once read or generated);
        ident: the identity dialog; ownPub: the own public key dialog; recovery: unlock dialog lists every approved device. -->
-  <div data-tm-layout="stack" data-tm-gap="lg"
-       data-sn-state="{
+  <div data-sn-state="{
+         seen: false,
          unlockError: '',
          deviceError: '',
          enrollError: '',
@@ -31,276 +35,285 @@
          localActive: vault ? vault.active.filter(d => d.local) : [],
          localPending: vault ? vault.pending.filter(d => d.local) : [],
        }">
-    <sn-resource name="vault" call="pgpVault.status()" when="opened" type="VaultView"></sn-resource>
-    <sn-resource name="publicKeys" src="/pgp/keys" when="opened"></sn-resource>
+    <sn-resource name="vault" call="pgpVault.status()" when="seen || $url.tab === 'encryption'" type="VaultView"></sn-resource>
+    <sn-resource name="publicKeys" src="/pgp/keys" when="seen || $url.tab === 'encryption'"></sn-resource>
     <!-- another device changed the vault (approved this one waiting with its emoji, added a key): read it again -->
     <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="vault_changed" resource="vault" op="refresh"></sn-event>
       <sn-event name="vault_changed" resource="publicKeys" op="refresh"></sn-event>
     </sn-sync>
-    <template data-sn-if="vault">
-      <template data-sn-if="vault.exists">
-        <section data-tm-layout="stack" data-tm-gap="md">
-          <div data-tm-layout="row" data-tm-gap="sm">
-            <h3 data-sn-text="m.pgp_vaultHeading()"></h3>
-            <template data-sn-if="vault.unlocked">
-              <span data-tm-badge data-tm-tone="success"><span data-tm-icon="lock-open" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultUnlocked()"></span></span>
-            </template>
-            <template data-sn-else>
-              <span data-tm-badge data-tm-tone="neutral"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultLocked()"></span></span>
-            </template>
-          </div>
-          <template data-sn-if="unlockError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="unlockError"></div></template>
-          <template data-sn-if="deviceError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="deviceError"></div></template>
-
-          <div data-tm-layout="row" data-tm-gap="sm">
-            <template data-sn-if="vault.unlocked">
-              <button type="button" data-tm-variant="secondary" data-tm-icon="lock"
-                      data-sn-call="pgpVault.lock()" data-sn-then="upsert(vault, $result)" data-sn-text="m.pgp_lockVault()"></button>
-            </template>
-            <template data-sn-else>
-              <template data-sn-if="localActive.length === 1">
-                <button type="button" data-tm-icon="lock-open" data-sn-concurrency="block"
-                        data-sn-call="pgpVault.unlock(localActive[0].cred_id)" data-sn-on-click="unlockError = ''"
-                        data-sn-then="upsert(vault, $result)"
-                        data-sn-catch="unlockError = loadErrorOr($error, m.pgp_unlockError() + ' ' + $error.detail)"
-                        data-sn-text="m.pgp_unlockVaultButton()"></button>
-              </template>
-              <template data-sn-if="localActive.length > 1">
-                <button type="button" data-tm-icon="lock-open" commandfor="pgp-unlock-dialog" command="show-modal"
-                        data-sn-on-click="recovery = false; unlockError = ''" data-sn-text="m.pgp_unlockVaultButton()"></button>
-              </template>
-            </template>
-            <template data-sn-if="vault.unlocked">
-              <button type="button" data-tm-variant="secondary" data-sn-concurrency="block"
-                      data-sn-call="pgpVault.rotate()" data-sn-confirm="m.pgp_confirmRotate()"
-                      data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
-                      data-sn-text="m.pgp_rotateVaultKey()"></button>
-            </template>
-            <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-concurrency="block"
-                    data-sn-call="pgpVault.reset()" data-sn-confirm="m.pgp_confirmStartOver()"
-                    data-sn-on-click="deviceError = ''; enrollError = ''"
-                    data-sn-then="upsert(vault, $result); justEnrolled = ''"
-                    data-sn-catch="deviceError = loadErrorOr($error, m.pgp_resetError()); enrollError = deviceError"
-                    data-sn-text="m.pgp_startOverButton()"></button>
-          </div>
-        </section>
-
-        <section data-tm-layout="stack" data-tm-gap="sm">
-          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-            <h4 data-tm-grow data-sn-text="m.pgp_privateKeysHeading()"></h4>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
-                    commandfor="pgp-private-key-dialog" command="show-modal"
-                    data-sn-on-click="pk = { mode: 'create', armored: '', passphrase: '', name: user?.display_name ?? '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
-                    data-sn-attr="{disabled: !vault.unlocked, 'aria-label': vault.unlocked ? m.pgp_createPrivateKeyButton() : m.pgp_createUnlockFirst()}"></button>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
-                    commandfor="pgp-private-key-dialog" command="show-modal"
-                    data-sn-on-click="pk = { mode: 'import', armored: '', passphrase: '', name: '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
-                    data-sn-attr="{disabled: !vault.unlocked, 'aria-label': vault.unlocked ? m.pgp_importPrivateKeyButton() : m.pgp_importUnlockFirst()}"></button>
-          </div>
-          <p data-tm-muted data-sn-text="m.pgp_privateKeysHint()"></p>
-          <template data-sn-if="vault.keys.length > 0">
-            <ul data-tm-list>
-              <template data-sn-for="key in vault.keys" data-sn-key="key.fingerprint">
-                <li data-tm-layout="stack" data-tm-gap="xs">
-                  <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-                    <code data-tm-grow data-tm-truncate data-sn-attr="{title: key.fingerprint}" data-sn-text="key.fingerprint"></code>
-                    <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                      <template data-sn-if="vault.unlocked">
-                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus" data-tm-tooltip
-                                commandfor="pgp-identity-dialog" command="show-modal"
-                                data-sn-on-click="ident = { fingerprint: key.fingerprint, name: '', email: '', comment: '' }; keyError = ''"
-                                data-sn-attr="{'aria-label': m.pgp_addIdentity()}"></button>
-                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
-                                commandfor="pgp-own-public-key-dialog" command="show-modal"
-                                data-sn-on-click="ownPub = { fingerprint: key.fingerprint, armored: '' }; keyError = ''"
-                                data-sn-attr="{'aria-label': m.pgp_importOwnPublicKey()}"></button>
-                      </template>
-                      <template data-sn-if="key.exportable">
-                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="download" data-tm-tooltip
-                                data-sn-call="pgpVault.exportPublic(key.fingerprint)"
-                                data-sn-attr="{'aria-label': m.pgp_exportPublicKey()}"></button>
-                      </template>
-                      <template data-sn-if="vault.unlocked">
-                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
-                                data-sn-call="pgpVault.removeKey(key.fingerprint)" data-sn-confirm="m.pgp_confirmRemoveKey()"
-                                data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
-                                data-sn-attr="{'aria-label': m.pgp_removeKey()}"></button>
-                      </template>
-                    </div>
-                  </div>
-                  <template data-sn-if="key.fingerprint === justEnrolled">
-                    <small data-tm-tone="success" data-sn-text="m.pgp_enrolled()"></small>
-                  </template>
-                  <template data-sn-if="key.identities.length > 0">
-                    <small data-tm-caption data-sn-text="m.pgp_keyIdentities()"></small>
-                    <template data-sn-for="identity in key.identities" data-sn-key="identity">
-                      <span data-sn-text="identity"></span>
-                    </template>
-                  </template>
-                </li>
-              </template>
-            </ul>
-          </template>
-        </section>
-
-        <section data-tm-layout="stack" data-tm-gap="sm">
-          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-            <h4 data-tm-grow data-sn-text="m.pgp_devicesHeading()"></h4>
-            <template data-sn-if="vault.unlocked">
-              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
-                      commandfor="pgp-access-dialog" command="show-modal" data-sn-on-click="label = ''; enrollError = ''"
-                      data-sn-attr="{'aria-label': m.pgp_addAccessMethod()}"></button>
-            </template>
-          </div>
-          <p data-tm-muted data-sn-text="m.pgp_accessMethodsHint()"></p>
-          <template data-sn-if="vault.active.length > 0">
-            <ul data-tm-list>
-              <template data-sn-for="device in vault.active" data-sn-key="device.cred_id">
-                <li data-tm-layout="row" data-tm-justify="between">
-                  <span data-tm-grow>
-                    <span data-sn-text="device.label ?? m.pgp_defaultAccessMethod()"></span>
-                    <template data-sn-if="device.local">
-                      <span data-tm-badge data-tm-tone="accent" data-sn-text="m.pgp_thisBrowser()"></span>
-                    </template>
-                  </span>
-                  <template data-sn-if="vault.unlocked">
-                    <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
-                            data-sn-call="pgpVault.removeDevice(device.cred_id)"
-                            data-sn-confirm="m.pgp_confirmRemoveDevice({device: device.label ?? m.pgp_defaultAccessMethod()})"
-                            data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
-                            data-sn-attr="{'aria-label': m.pgp_removeDevice()}"></button>
-                  </template>
-                </li>
-              </template>
-            </ul>
-          </template>
-
-          <template data-sn-if="vault.pending.length > 0">
-            <h4 data-sn-text="m.pgp_pendingDevices()"></h4>
-            <ul data-tm-list>
-              <template data-sn-for="device in vault.pending" data-sn-key="device.cred_id">
-                <li data-tm-layout="row" data-tm-justify="between">
-                  <span data-tm-grow>
-                    <span data-sn-text="device.label ?? m.pgp_defaultAccessMethod()"></span>
-                    <template data-sn-if="device.local">
-                      <span data-tm-badge data-tm-tone="accent" data-sn-text="m.pgp_thisBrowser()"></span>
-                    </template>
-                  </span>
-                  <template data-sn-if="vault.unlocked">
-                    <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                      <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-sn-concurrency="block"
-                              data-sn-call="pgpVault.approve(device.cred_id)" data-sn-confirm="m.pgp_confirmApprove({sas: device.sas})"
-                              data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
-                              data-sn-text="m.pgp_approveDevice()"></button>
-                      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
-                              data-sn-call="pgpVault.removeDevice(device.cred_id)"
-                              data-sn-confirm="m.pgp_confirmRemoveDevice({device: device.label ?? m.pgp_defaultAccessMethod()})"
-                              data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
-                              data-sn-attr="{'aria-label': m.pgp_removeDevice()}"></button>
-                    </div>
-                  </template>
-                </li>
-              </template>
-            </ul>
-          </template>
-
-          <div class="live-region" role="status">
-            <template data-sn-if="localPending.length > 0 && vault.pairingSas">
-              <div data-tm-callout data-sn-text="m.pgp_pairingWaiting({sas: vault.pairingSas})"></div>
-            </template>
-          </div>
-          <template data-sn-if="!vault.unlocked && localActive.length === 0 && localPending.length === 0">
-            <div data-tm-layout="row" data-tm-gap="sm">
-              <button type="button" data-tm-variant="secondary" commandfor="pgp-access-dialog" command="show-modal"
-                      data-sn-on-click="label = ''; enrollError = ''" data-sn-text="m.pgp_setupBrowser()"></button>
-              <button type="button" data-tm-variant="secondary" commandfor="pgp-unlock-dialog" command="show-modal"
-                      data-sn-on-click="recovery = true; unlockError = ''" data-sn-text="m.pgp_recoverAccessMethod()"></button>
-            </div>
-          </template>
-        </section>
-      </template>
+    <alloy-tabs data-sn-with="{ items: ['general', 'encryption'], label: m.settings_heading(), value: $url.tab,
+                                nameOf: (t) => t === 'encryption' ? m.pgp_tabEncryption() : m.settings_tabGeneral() }"
+                data-sn-on-pick="seen = true; navigate(pagePath($event.detail === 'encryption' ? '/settings/?tab=encryption' : '/settings/'), { replace: true })">
+      <template slot="panel" data-sn-if="$slot.key === 'general'"><slot name="general"></slot></template>
       <template data-sn-else>
-        <section data-tm-layout="stack" data-tm-gap="md">
-          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-            <h3 data-tm-grow data-sn-text="m.pgp_vaultHeading()"></h3>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
-                    commandfor="pgp-private-key-dialog" command="show-modal"
-                    data-sn-on-click="pk = { mode: 'create', armored: '', passphrase: '', name: user?.display_name ?? '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
-                    data-sn-attr="{'aria-label': m.pgp_createPrivateKeyButton()}"></button>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
-                    commandfor="pgp-private-key-dialog" command="show-modal"
-                    data-sn-on-click="pk = { mode: 'import', armored: '', passphrase: '', name: '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
-                    data-sn-attr="{'aria-label': m.pgp_importPrivateKeyButton()}"></button>
-          </div>
-          <p data-sn-text="m.pgp_setupHint()"></p>
-          <template data-sn-if="vault.hasCredentials">
-            <p data-sn-text="m.pgp_partialEnrollment()"></p>
-            <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-self="start" data-sn-concurrency="block"
-                    data-sn-call="pgpVault.reset()" data-sn-confirm="m.pgp_confirmStartOver()"
-                    data-sn-on-click="deviceError = ''; enrollError = ''"
-                    data-sn-then="upsert(vault, $result); justEnrolled = ''"
-                    data-sn-catch="deviceError = loadErrorOr($error, m.pgp_resetError()); enrollError = deviceError"
-                    data-sn-text="m.pgp_startOverButton()"></button>
-          </template>
-        </section>
-      </template>
-
-      <hr />
-
-      <section data-tm-layout="stack" data-tm-gap="sm">
-        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-          <h3 data-tm-grow data-sn-text="m.pgp_publicKeysHeading()"></h3>
-          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
-                  commandfor="pgp-public-key-dialog" command="show-modal" data-sn-on-click="pubArmored = ''; pubKey = null; pubError = ''"
-                  data-sn-attr="{'aria-label': m.pgp_importPublicKeyButton()}"></button>
-        </div>
-        <p data-tm-muted data-sn-text="m.pgp_publicKeysHint()"></p>
-        <template data-sn-if="pubError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="pubError"></div></template>
-        <div class="live-region" role="status"><template data-sn-if="pubSuccess"><div data-tm-callout data-tm-tone="success" data-sn-text="pubSuccess"></div></template></div>
-
-        <template data-sn-if="publicKeys.some(k => !k.is_own)">
-          <h4 data-sn-text="m.pgp_trustedKeys()"></h4>
-          <!-- Each key with its full fingerprint and its state: trusted, or found in mail and waiting to be accepted
-               (a key change when another key is trusted for its address), which only the accept dialog trusts. -->
-          <ul data-tm-list class="sender-keys">
-            <template data-sn-for="key in publicKeys.filter(k => !k.is_own)" data-sn-key="key.fingerprint">
-              <li data-tm-layout="row" data-tm-justify="between" data-tm-wrap="none" data-sn-let="{ state: keyState(key, publicKeys) }">
-                <div data-tm-grow data-tm-layout="stack" data-tm-gap="none">
-                  <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                    <span data-tm-truncate data-sn-text="key.email || m.pgp_noKeyEmail()"></span>
-                    <span data-tm-badge data-sn-attr="{'data-tm-tone': state === 'trusted' ? 'success' : state === 'change' ? 'danger' : 'warning'}"
-                          data-sn-text="keyStateLabel(state)"></span>
-                  </span>
-                  <small><code class="key-fingerprint" data-sn-text="fingerprintText(key.fingerprint)"></code></small>
-                  <template data-sn-if="key.source === 'harvested_autocrypt'">
-                    <small data-tm-muted data-sn-text="m.pgp_sourceAutocrypt()"></small>
+        <div class="settings-encryption" data-tm-layout="stack" data-tm-gap="lg">
+          <template data-sn-if="vault">
+            <template data-sn-if="vault.exists">
+              <section data-tm-layout="stack" data-tm-gap="md">
+                <div data-tm-layout="row" data-tm-gap="sm">
+                  <h3 data-sn-text="m.pgp_vaultHeading()"></h3>
+                  <template data-sn-if="vault.unlocked">
+                    <span data-tm-badge data-tm-tone="success"><span data-tm-icon="lock-open" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultUnlocked()"></span></span>
                   </template>
-                  <template data-sn-if="key.source === 'harvested_attachment'">
-                    <small data-tm-muted data-sn-text="m.pgp_sourceSignedAttachment()"></small>
+                  <template data-sn-else>
+                    <span data-tm-badge data-tm-tone="neutral"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.pgp_vaultLocked()"></span></span>
                   </template>
                 </div>
-                <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                  <template data-sn-if="state !== 'trusted'">
-                    <button type="button" data-tm-variant="outline" data-tm-size="sm" data-sn-on-click="pubError = ''"
-                            data-sn-call="pgpKeys.storedKeyFacts(key)"
-                            data-sn-then="accepting = { key, facts: $result, change: state === 'change' }; openDialog('pgp-accept-dialog')"
-                            data-sn-catch="pubError = loadErrorOr($error, $error.detail ?? m.pgp_keyAcceptError())"
-                            data-sn-text="m.pgp_reviewKey()"></button>
+                <template data-sn-if="unlockError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="unlockError"></div></template>
+                <template data-sn-if="deviceError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="deviceError"></div></template>
+
+                <div data-tm-layout="row" data-tm-gap="sm">
+                  <template data-sn-if="vault.unlocked">
+                    <button type="button" data-tm-variant="secondary" data-tm-icon="lock"
+                            data-sn-call="pgpVault.lock()" data-sn-then="upsert(vault, $result)" data-sn-text="m.pgp_lockVault()"></button>
                   </template>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
-                          data-sn-delete="/pgp/key" data-sn-body="{ fingerprint: key.fingerprint }"
-                          data-sn-confirm="m.pgp_confirmRemovePublicKey()"
-                          data-sn-optimistic="remove(key)"
-                          data-sn-catch="pubError = m.pgp_publicKeyRemoveError()"
-                          data-sn-attr="{'aria-label': m.pgp_removeKey()}"></button>
+                  <template data-sn-else>
+                    <template data-sn-if="localActive.length === 1">
+                      <button type="button" data-tm-icon="lock-open" data-sn-concurrency="block"
+                              data-sn-call="pgpVault.unlock(localActive[0].cred_id)" data-sn-on-click="unlockError = ''"
+                              data-sn-then="upsert(vault, $result)"
+                              data-sn-catch="unlockError = loadErrorOr($error, m.pgp_unlockError() + ' ' + $error.detail)"
+                              data-sn-text="m.pgp_unlockVaultButton()"></button>
+                    </template>
+                    <template data-sn-if="localActive.length > 1">
+                      <button type="button" data-tm-icon="lock-open" commandfor="pgp-unlock-dialog" command="show-modal"
+                              data-sn-on-click="recovery = false; unlockError = ''" data-sn-text="m.pgp_unlockVaultButton()"></button>
+                    </template>
+                  </template>
+                  <template data-sn-if="vault.unlocked">
+                    <button type="button" data-tm-variant="secondary" data-sn-concurrency="block"
+                            data-sn-call="pgpVault.rotate()" data-sn-confirm="m.pgp_confirmRotate()"
+                            data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                            data-sn-text="m.pgp_rotateVaultKey()"></button>
+                  </template>
+                  <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-concurrency="block"
+                          data-sn-call="pgpVault.reset()" data-sn-confirm="m.pgp_confirmStartOver()"
+                          data-sn-on-click="deviceError = ''; enrollError = ''"
+                          data-sn-then="upsert(vault, $result); justEnrolled = ''"
+                          data-sn-catch="deviceError = loadErrorOr($error, m.pgp_resetError()); enrollError = deviceError"
+                          data-sn-text="m.pgp_startOverButton()"></button>
                 </div>
-              </li>
+              </section>
+
+              <section data-tm-layout="stack" data-tm-gap="sm">
+                <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                  <h4 data-tm-grow data-sn-text="m.pgp_privateKeysHeading()"></h4>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
+                          commandfor="pgp-private-key-dialog" command="show-modal"
+                          data-sn-on-click="pk = { mode: 'create', armored: '', passphrase: '', name: user?.display_name ?? '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
+                          data-sn-attr="{disabled: !vault.unlocked, 'aria-label': vault.unlocked ? m.pgp_createPrivateKeyButton() : m.pgp_createUnlockFirst()}"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
+                          commandfor="pgp-private-key-dialog" command="show-modal"
+                          data-sn-on-click="pk = { mode: 'import', armored: '', passphrase: '', name: '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
+                          data-sn-attr="{disabled: !vault.unlocked, 'aria-label': vault.unlocked ? m.pgp_importPrivateKeyButton() : m.pgp_importUnlockFirst()}"></button>
+                </div>
+                <p data-tm-muted data-sn-text="m.pgp_privateKeysHint()"></p>
+                <template data-sn-if="vault.keys.length > 0">
+                  <ul data-tm-list>
+                    <template data-sn-for="key in vault.keys" data-sn-key="key.fingerprint">
+                      <li data-tm-layout="stack" data-tm-gap="xs">
+                        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                          <code data-tm-grow data-tm-truncate data-sn-attr="{title: key.fingerprint}" data-sn-text="key.fingerprint"></code>
+                          <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                            <template data-sn-if="vault.unlocked">
+                              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-plus" data-tm-tooltip
+                                      commandfor="pgp-identity-dialog" command="show-modal"
+                                      data-sn-on-click="ident = { fingerprint: key.fingerprint, name: '', email: '', comment: '' }; keyError = ''"
+                                      data-sn-attr="{'aria-label': m.pgp_addIdentity()}"></button>
+                              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
+                                      commandfor="pgp-own-public-key-dialog" command="show-modal"
+                                      data-sn-on-click="ownPub = { fingerprint: key.fingerprint, armored: '' }; keyError = ''"
+                                      data-sn-attr="{'aria-label': m.pgp_importOwnPublicKey()}"></button>
+                            </template>
+                            <template data-sn-if="key.exportable">
+                              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="download" data-tm-tooltip
+                                      data-sn-call="pgpVault.exportPublic(key.fingerprint)"
+                                      data-sn-attr="{'aria-label': m.pgp_exportPublicKey()}"></button>
+                            </template>
+                            <template data-sn-if="vault.unlocked">
+                              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
+                                      data-sn-call="pgpVault.removeKey(key.fingerprint)" data-sn-confirm="m.pgp_confirmRemoveKey()"
+                                      data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                      data-sn-attr="{'aria-label': m.pgp_removeKey()}"></button>
+                            </template>
+                          </div>
+                        </div>
+                        <template data-sn-if="key.fingerprint === justEnrolled">
+                          <small data-tm-tone="success" data-sn-text="m.pgp_enrolled()"></small>
+                        </template>
+                        <template data-sn-if="key.identities.length > 0">
+                          <small data-tm-caption data-sn-text="m.pgp_keyIdentities()"></small>
+                          <template data-sn-for="identity in key.identities" data-sn-key="identity">
+                            <span data-sn-text="identity"></span>
+                          </template>
+                        </template>
+                      </li>
+                    </template>
+                  </ul>
+                </template>
+              </section>
+
+              <section data-tm-layout="stack" data-tm-gap="sm">
+                <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                  <h4 data-tm-grow data-sn-text="m.pgp_devicesHeading()"></h4>
+                  <template data-sn-if="vault.unlocked">
+                    <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
+                            commandfor="pgp-access-dialog" command="show-modal" data-sn-on-click="label = ''; enrollError = ''"
+                            data-sn-attr="{'aria-label': m.pgp_addAccessMethod()}"></button>
+                  </template>
+                </div>
+                <p data-tm-muted data-sn-text="m.pgp_accessMethodsHint()"></p>
+                <template data-sn-if="vault.active.length > 0">
+                  <ul data-tm-list>
+                    <template data-sn-for="device in vault.active" data-sn-key="device.cred_id">
+                      <li data-tm-layout="row" data-tm-justify="between">
+                        <span data-tm-grow>
+                          <span data-sn-text="device.label ?? m.pgp_defaultAccessMethod()"></span>
+                          <template data-sn-if="device.local">
+                            <span data-tm-badge data-tm-tone="accent" data-sn-text="m.pgp_thisBrowser()"></span>
+                          </template>
+                        </span>
+                        <template data-sn-if="vault.unlocked">
+                          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
+                                  data-sn-call="pgpVault.removeDevice(device.cred_id)"
+                                  data-sn-confirm="m.pgp_confirmRemoveDevice({device: device.label ?? m.pgp_defaultAccessMethod()})"
+                                  data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                  data-sn-attr="{'aria-label': m.pgp_removeDevice()}"></button>
+                        </template>
+                      </li>
+                    </template>
+                  </ul>
+                </template>
+
+                <template data-sn-if="vault.pending.length > 0">
+                  <h4 data-sn-text="m.pgp_pendingDevices()"></h4>
+                  <ul data-tm-list>
+                    <template data-sn-for="device in vault.pending" data-sn-key="device.cred_id">
+                      <li data-tm-layout="row" data-tm-justify="between">
+                        <span data-tm-grow>
+                          <span data-sn-text="device.label ?? m.pgp_defaultAccessMethod()"></span>
+                          <template data-sn-if="device.local">
+                            <span data-tm-badge data-tm-tone="accent" data-sn-text="m.pgp_thisBrowser()"></span>
+                          </template>
+                        </span>
+                        <template data-sn-if="vault.unlocked">
+                          <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                            <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-sn-concurrency="block"
+                                    data-sn-call="pgpVault.approve(device.cred_id)" data-sn-confirm="m.pgp_confirmApprove({sas: device.sas})"
+                                    data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                    data-sn-text="m.pgp_approveDevice()"></button>
+                            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
+                                    data-sn-call="pgpVault.removeDevice(device.cred_id)"
+                                    data-sn-confirm="m.pgp_confirmRemoveDevice({device: device.label ?? m.pgp_defaultAccessMethod()})"
+                                    data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                    data-sn-attr="{'aria-label': m.pgp_removeDevice()}"></button>
+                          </div>
+                        </template>
+                      </li>
+                    </template>
+                  </ul>
+                </template>
+
+                <div class="live-region" role="status">
+                  <template data-sn-if="localPending.length > 0 && vault.pairingSas">
+                    <div data-tm-callout data-sn-text="m.pgp_pairingWaiting({sas: vault.pairingSas})"></div>
+                  </template>
+                </div>
+                <template data-sn-if="!vault.unlocked && localActive.length === 0 && localPending.length === 0">
+                  <div data-tm-layout="row" data-tm-gap="sm">
+                    <button type="button" data-tm-variant="secondary" commandfor="pgp-access-dialog" command="show-modal"
+                            data-sn-on-click="label = ''; enrollError = ''" data-sn-text="m.pgp_setupBrowser()"></button>
+                    <button type="button" data-tm-variant="secondary" commandfor="pgp-unlock-dialog" command="show-modal"
+                            data-sn-on-click="recovery = true; unlockError = ''" data-sn-text="m.pgp_recoverAccessMethod()"></button>
+                  </div>
+                </template>
+              </section>
             </template>
-          </ul>
-        </template>
-      </section>
-    </template>
+            <template data-sn-else>
+              <section data-tm-layout="stack" data-tm-gap="md">
+                <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                  <h3 data-tm-grow data-sn-text="m.pgp_vaultHeading()"></h3>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="key-round" data-tm-tooltip
+                          commandfor="pgp-private-key-dialog" command="show-modal"
+                          data-sn-on-click="pk = { mode: 'create', armored: '', passphrase: '', name: user?.display_name ?? '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
+                          data-sn-attr="{'aria-label': m.pgp_createPrivateKeyButton()}"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
+                          commandfor="pgp-private-key-dialog" command="show-modal"
+                          data-sn-on-click="pk = { mode: 'import', armored: '', passphrase: '', name: '', email: '', label: '', fingerprint: '' }; pkError = ''; enrollError = ''"
+                          data-sn-attr="{'aria-label': m.pgp_importPrivateKeyButton()}"></button>
+                </div>
+                <p data-sn-text="m.pgp_setupHint()"></p>
+                <template data-sn-if="vault.hasCredentials">
+                  <p data-sn-text="m.pgp_partialEnrollment()"></p>
+                  <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-self="start" data-sn-concurrency="block"
+                          data-sn-call="pgpVault.reset()" data-sn-confirm="m.pgp_confirmStartOver()"
+                          data-sn-on-click="deviceError = ''; enrollError = ''"
+                          data-sn-then="upsert(vault, $result); justEnrolled = ''"
+                          data-sn-catch="deviceError = loadErrorOr($error, m.pgp_resetError()); enrollError = deviceError"
+                          data-sn-text="m.pgp_startOverButton()"></button>
+                </template>
+              </section>
+            </template>
+
+            <hr />
+
+            <section data-tm-layout="stack" data-tm-gap="sm">
+              <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                <h3 data-tm-grow data-sn-text="m.pgp_publicKeysHeading()"></h3>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="import" data-tm-tooltip
+                        commandfor="pgp-public-key-dialog" command="show-modal" data-sn-on-click="pubArmored = ''; pubKey = null; pubError = ''"
+                        data-sn-attr="{'aria-label': m.pgp_importPublicKeyButton()}"></button>
+              </div>
+              <p data-tm-muted data-sn-text="m.pgp_publicKeysHint()"></p>
+              <template data-sn-if="pubError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="pubError"></div></template>
+              <div class="live-region" role="status"><template data-sn-if="pubSuccess"><div data-tm-callout data-tm-tone="success" data-sn-text="pubSuccess"></div></template></div>
+
+              <template data-sn-if="publicKeys.some(k => !k.is_own)">
+                <h4 data-sn-text="m.pgp_trustedKeys()"></h4>
+                <!-- Each key with its full fingerprint and its state: trusted, or found in mail and waiting to be accepted
+                     (a key change when another key is trusted for its address), which only the accept dialog trusts. -->
+                <ul data-tm-list class="sender-keys">
+                  <template data-sn-for="key in publicKeys.filter(k => !k.is_own)" data-sn-key="key.fingerprint">
+                    <li data-tm-layout="row" data-tm-justify="between" data-tm-wrap="none" data-sn-let="{ state: keyState(key, publicKeys) }">
+                      <div data-tm-grow data-tm-layout="stack" data-tm-gap="none">
+                        <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                          <span data-tm-truncate data-sn-text="key.email || m.pgp_noKeyEmail()"></span>
+                          <span data-tm-badge data-sn-attr="{'data-tm-tone': state === 'trusted' ? 'success' : state === 'change' ? 'danger' : 'warning'}"
+                                data-sn-text="keyStateLabel(state)"></span>
+                        </span>
+                        <small><code class="key-fingerprint" data-sn-text="fingerprintText(key.fingerprint)"></code></small>
+                        <template data-sn-if="key.source === 'harvested_autocrypt'">
+                          <small data-tm-muted data-sn-text="m.pgp_sourceAutocrypt()"></small>
+                        </template>
+                        <template data-sn-if="key.source === 'harvested_attachment'">
+                          <small data-tm-muted data-sn-text="m.pgp_sourceSignedAttachment()"></small>
+                        </template>
+                      </div>
+                      <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                        <template data-sn-if="state !== 'trusted'">
+                          <button type="button" data-tm-variant="outline" data-tm-size="sm" data-sn-on-click="pubError = ''"
+                                  data-sn-call="pgpKeys.storedKeyFacts(key)"
+                                  data-sn-then="accepting = { key, facts: $result, change: state === 'change' }; openDialog('pgp-accept-dialog')"
+                                  data-sn-catch="pubError = loadErrorOr($error, $error.detail ?? m.pgp_keyAcceptError())"
+                                  data-sn-text="m.pgp_reviewKey()"></button>
+                        </template>
+                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
+                                data-sn-delete="/pgp/key" data-sn-body="{ fingerprint: key.fingerprint }"
+                                data-sn-confirm="m.pgp_confirmRemovePublicKey()"
+                                data-sn-optimistic="remove(key)"
+                                data-sn-catch="pubError = m.pgp_publicKeyRemoveError()"
+                                data-sn-attr="{'aria-label': m.pgp_removeKey()}"></button>
+                      </div>
+                    </li>
+                  </template>
+                </ul>
+              </template>
+            </section>
+          </template>
+        </div>
+      </template>
+    </alloy-tabs>
 
     <!-- Import a private key (read it, decrypting with the passphrase) or create one (generate it for a name and
          email), then store it in the vault (or a new one). -->

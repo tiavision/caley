@@ -288,3 +288,15 @@
 }
 .wiki-version-of { display: flex; flex-direction: column; align-items: start; min-inline-size: 0; }
 .wiki-version { min-inline-size: 0; }
+
+// ── Diagrams (<wiki-diagram>) ──────────────────────────────────────────────────────────────────────────────
+
+.wiki-diagram {
+  // what lies behind a line's label
+  --mermaid-background: var(--tm-surface);
+  // (one too wide even so, a long timeline, is drawn smaller: the drawing's own width is 100 %)
+  min-inline-size: 0;
+}
+.wiki-diagram-drawing > svg { display: block; block-size: auto; margin-inline: auto; }
+.wiki-diagram-wait { visibility: hidden; }
+.wiki-diagram-note { color: var(--tm-danger); overflow-wrap: anywhere; }
