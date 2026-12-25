@@ -105,8 +105,10 @@ pub struct AppState {
     pub origin: Arc<crate::public_origin::OriginConfig>,
     /// the tokens of the users' OIDC sign-ins (JMAP accounts that sign in with them)
     pub oidc_tokens: Arc<crate::oidc_tokens::OidcTokens>,
-    /// scopes asked for besides `openid profile` (`OIDC_SCOPES`)
+    /// scopes asked for besides `openid profile email` (`OIDC_SCOPES`)
     pub oidc_scopes: Vec<String>,
+    /// the personal wikis (wiki.rs)
+    pub wiki: hazel_cms::Cms,
 }
 
 pub struct CurrentUser {
@@ -170,16 +172,27 @@ pub fn extract_user_id(
         UserIdClaim::PreferredUsername => {
             claims.preferred_username().map(|u| u.as_str().to_owned())
         }
-        UserIdClaim::Email => claims
-            .email()
-            .filter(|_| claims.email_verified() == Some(true))
-            .map(|e| e.as_str().to_owned()),
+        UserIdClaim::Email => verified_email(claims),
         UserIdClaim::Name => claims
             .name()
             .and_then(|n| n.get(None))
             .map(|s| s.as_str().to_owned()),
     };
     id.filter(|id| !id.trim().is_empty())
+}
+
+/// The ID token's email address, if the provider says that it has verified it.
+fn verified_email(
+    claims: &openidconnect::IdTokenClaims<
+        openidconnect::EmptyAdditionalClaims,
+        openidconnect::core::CoreGenderClaim,
+    >,
+) -> Option<String> {
+    claims
+        .email()
+        .filter(|_| claims.email_verified() == Some(true))
+        .map(|e| e.as_str().to_owned())
+        .filter(|e| !e.trim().is_empty())
 }
 
 /// The signed-in user (an OIDC or a demo session alike).
@@ -452,8 +465,17 @@ pub async fn oidc_handler(
             .or_else(|| claims.preferred_username().map(|u| u.as_str().to_owned()))
             .or_else(|| Some(claims.subject().as_str().to_owned()));
 
-        if let Err(e) = db::ensure_user(&state.db, &user_id, display_name.as_deref()).await {
-            eprintln!("ensure_user failed for OIDC user {user_id}: {e}");
+        // the address others find them by, to share a wiki space with them (wiki.rs)
+        let email = verified_email(claims);
+        if let Err(e) = db::set_signed_in(
+            &state.db,
+            &user_id,
+            display_name.as_deref(),
+            email.as_deref(),
+        )
+        .await
+        {
+            eprintln!("could not keep the sign-in of OIDC user {user_id}: {e}");
         }
 
         if let Err(e) = session.cycle_id().await {
@@ -510,6 +532,7 @@ pub async fn oidc_handler(
             Nonce::new_random,
         )
         .add_scope(Scope::new("profile".to_owned()))
+        .add_scope(Scope::new("email".to_owned()))
         .add_scopes(state.oidc_scopes.iter().cloned().map(Scope::new))
         .set_pkce_challenge(pkce_challenge)
         .set_redirect_uri(Cow::Borrowed(&redirect_uri));
@@ -584,6 +607,8 @@ where
         if path.starts_with("/auth/")
             || path == "/logout"
             || path == "/api/auth/config"
+            || crate::wiki::open_to_visitors(request.method(), &path)
+            || landing::is_public_page(&path)
             || is_static
         {
             return Box::pin(async move { inner.call(request).await });
@@ -619,7 +644,7 @@ where
                 }
                 return inner.call(request).await;
             }
-            if path.starts_with("/api/") {
+            if path.starts_with("/api/") || path.starts_with("/wiki-api/") {
                 return Ok((
                     StatusCode::UNAUTHORIZED,
                     Json(json!({"error": "Unauthorized"})),

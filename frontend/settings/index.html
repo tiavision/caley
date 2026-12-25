@@ -7,6 +7,7 @@
               draft: /** @type {AccountDraft|null} */ (null),
               draftError: '',
               orderError: '',
+              deleteError: '',
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
@@ -147,8 +148,13 @@
           </template>
 
           <hr />
+          <template data-sn-if="deleteError">
+            <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="deleteError"></div>
+          </template>
+          <!-- (409: the only owner of a shared wiki that others are in, backend/src/wiki.rs) -->
           <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-self="start" data-tm-icon="trash-2"
                   data-sn-delete="/account" data-sn-confirm="m.settings_deleteAccountConfirm()"
+                  data-sn-catch="deleteError = $error.status === 409 ? m.settings_deleteAccountSpaces() : m.settings_deleteAccountError()"
                   data-sn-then="navigate(pagePath($result.redirect || '/'))"
                   data-sn-text="m.settings_deleteAccount()"></button>
         </div>

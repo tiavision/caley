@@ -14,7 +14,8 @@
 //! (sinter-axum), and the calendar fallback is unprefixed for that.
 
 use axum::Json;
-use axum::http::{HeaderMap, Method};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use tower_sessions::Session;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -30,6 +31,7 @@ const FALLBACK: &str = "/calendar/";
 const PAGES: &[&str] = &[
     "/calendar/",
     "/tasks/",
+    "/wiki/",
     "/mail/",
     "/contacts/",
     "/search/",
@@ -63,6 +65,26 @@ pub fn locale_prefix(path: &str) -> &str {
 /// The login page: `/`, or its copy in a language (`/de/`).
 pub fn is_login_page(path: &str) -> bool {
     without_locale(path) == "/"
+}
+
+/// The page that shows a wiki page made public (`/s/<id>`, and `/s/?id=<id>`, that is `/de/s/?id=<id>`): for
+/// everyone, signed in or not.
+pub fn is_public_page(path: &str) -> bool {
+    path.starts_with("/s/") || without_locale(path) == "/s/"
+}
+
+/// `/s/<id>`, the lasting address of a public wiki page (`x-cms-share-url`, wiki/pages.yaml), to the page that shows
+/// it, which the embed layer sends on to the visitor's language. Whoever has the address has the page, so search
+/// engines are asked not to list it.
+pub async fn public_page(axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [("x-robots-tag", "noindex")],
+        Redirect::temporary(&format!("/s/?id={id}")),
+    )
+        .into_response()
 }
 
 /// A URL on this site under one of the app's pages, safe to redirect to (no other origin, no `//host`).
@@ -214,6 +236,9 @@ mod tests {
     fn only_pages_are_remembered() {
         assert!(is_landing_page("/contacts/"));
         assert!(is_landing_page("/tasks/"));
+        assert!(is_landing_page("/de/wiki/"));
+        // a file of the wiki opened as a page of its own
+        assert!(!is_landing_page("/wiki-api/media/1/a.png"));
         assert!(is_landing_page("/de/contacts/"));
         assert!(!is_landing_page("/de/mail/view/"));
         assert!(!is_landing_page("/mail/view/"));

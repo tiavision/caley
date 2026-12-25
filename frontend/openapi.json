@@ -16,7 +16,7 @@
   "paths": {
     "/account": {
       "delete": {
-        "summary": "Deletes the user with all their data (accounts, caches, mail files) and ends the session.",
+        "summary": "Deletes the user with all their data (accounts, caches, mail files, wiki) and ends the session.",
         "operationId": "delete_account",
         "responses": {
           "200": {
@@ -24,6 +24,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountDeleted"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`owns_spaces`: others are in a wiki space that only this user owns; nothing was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

@@ -821,7 +821,8 @@ pub(crate) fn router(state: &AppState) -> Router {
     let api = Router::new()
         .nest("/api", crate::api::private().split_for_parts().0)
         .nest("/api", crate::api::public().split_for_parts().0)
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .nest(crate::wiki::BASE, crate::wiki::router(&state.wiki));
     let store = Arc::new(crate::session_store::SqliteStore::new(state.db.clone()));
     api.layer(axum::middleware::from_fn(
         move |mut request: Request<Body>, next: axum::middleware::Next| {

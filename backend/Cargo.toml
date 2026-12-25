@@ -26,7 +26,7 @@ sha2 = "0.11"
 hyper-rustls = { version = "0.27.9", default-features = false, features = ["webpki-tokio", "logging"] }
 hyper-util = { version = "0.1.20", features = ["client", "client-proxy", "tokio"] }
 sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "macros", "migrate", "time"] }
-tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "time", "sync"] }
+tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "time", "sync", "signal"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 hmac = "0.13"
 tower = "0.5"
@@ -62,3 +62,6 @@ utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
 utoipa-axum = "0.3"
 axum-extra = { version = "0.12", default-features = false, features = ["query", "form"] }
 axum_typed_multipart = { version = "0.18", default-features = false }
+hazel-cms = { version = "0.2", default-features = false }
+hazel-cms-store = { version = "0.2", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

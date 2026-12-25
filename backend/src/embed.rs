@@ -71,6 +71,24 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
         // helper), which only the browser knows.
         embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));
+        // A shared wiki the user is not in (`?space=`) is a 404: the page's note, not a failed page.
+        for resource in ["wikiPages", "recent", "hits"] {
+            let wiki_api = api.clone();
+            embed = embed.resolve(format!("{dir}wiki/index.html:{resource}"), move |req| {
+                let api = wiki_api.clone();
+                async move {
+                    match get(&api, req.url.as_deref()?, &req.headers).await? {
+                        (StatusCode::OK, body) => Some(body),
+                        (StatusCode::NOT_FOUND, _) => Some(Bytes::from_static(b"{\"items\":[]}")),
+                        _ => None,
+                    }
+                }
+            });
+        }
+        // A public wiki page: its 404 (not public any more) is its note too.
+        embed = embed.skip(format!("{dir}s/index.html:open"));
+        // A wiki page by its path: its 404 (moved, deleted) is the page's note, not a failed page.
+        embed = embed.skip(format!("{dir}wiki/index.html:current"));
     }
     Ok(Some(embed.build()?))
 }

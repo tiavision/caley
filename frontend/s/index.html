@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <app-head data-sn-with="{ title: open ? wikiTitle(open.data) : 'Caley' }"></app-head>
+    <meta name="robots" content="noindex">
+  </head>
+  <!-- A wiki page its owner made public, for anyone with its link, signed in or not (`/s/<id>`, which the backend
+       redirects to `/s/?id=<id>`, landing.rs). It shows the page and nothing of the wiki around it: a link to a page that is
+       not public is plain text. -->
+  <body>
+    <!-- (its 404 is the page's note: embed.rs leaves it to the browser) -->
+    <sn-resource name="open" src="site:/wiki-api/api/v1/pages/{$url.id}?md=tree" when="$url.id" type="WikiPublicPage"></sn-resource>
+    <main class="public-page" data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 52rem">
+      <template data-sn-if="open">
+        <div class="public-text" data-tm-layout="stack" data-tm-gap="md">
+          <div data-tm-layout="stack" data-tm-gap="xs">
+            <h1 class="wiki-title" data-sn-text="wikiTitle(open.data)"></h1>
+            <small data-tm-muted data-sn-text="m.wiki_changed({ when: date(open.published_at, 'long') })"></small>
+          </div>
+          <template data-sn-if="open.data.body?.trim()">
+            <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: open.md?.body }">
+              <a slot="link" data-sn-attr="{ href: wikiPublicLink($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer nofollow' : null }"><slot></slot></a>
+            </md-doc>
+          </template>
+          <template data-sn-else><p data-tm-muted data-sn-text="m.wiki_emptyPage()"></p></template>
+        </div>
+      </template>
+      <template data-sn-else data-sn-if="$meta.open.error || !$url.id">
+        <div data-tm-callout role="alert" data-sn-text="$meta.open.error && $meta.open.error.status !== 404 ? m.wiki_publicError() : m.wiki_publicNone()"></div>
+      </template>
+      <template data-sn-else>
+        <progress data-sn-attr="{ 'aria-label': m.wiki_loading() }"></progress>
+      </template>
+    </main>
+    <script type="module" src="/src/main/wiki-public.ts"></script>
+  </body>
+</html>

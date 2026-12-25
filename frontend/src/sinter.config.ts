@@ -14,6 +14,8 @@ configure({
       if (withoutLocale(location.pathname) === '/') {
         return new URL(req.url).pathname === '/api/user' ? Response.json(null) : res;
       }
+      // a public wiki page is read signed out too: nothing on it asks for a sign-in
+      if (withoutLocale(location.pathname) === '/s/') return res;
       location.href = loginUrl();
       return new Promise<Response>(() => {});
     }),
