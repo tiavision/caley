@@ -1,68 +1,143 @@
 // `wiki` actions: the wiki's writes. hazel-cms wants a header on each (`X-CMS-Request`, which another site's form
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
-// action attribute cannot give.
-import { insertMarkdown } from '@tiavision/sinter-richtext';
+// action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts).
+import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import type { WikiDraft, WikiMove, WikiMoved, WikiSaved } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, type WikiDraft, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace } from '../lib/wiki.ts';
+import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/pages/entries`;
+const SPACES = `${API}/spaces`;
+
+const spaceUrl = (id: string) => `${SPACES}/${encodeURIComponent(id)}`;
+const memberUrl = (space: string, person: string) => `${spaceUrl(space)}/members/${encodeURIComponent(person)}`;
 
 function headers(rev?: number): Record<string, string> {
   return rev === undefined ? { 'X-CMS-Request': '1' } : { 'X-CMS-Request': '1', 'If-Match': `"${rev}"` };
 }
 
+/** `url` with its parameters, and the space unless it is the user's own. */
+function at(url: string, space: string, params: Record<string, string> = {}): string {
+  const query = new URLSearchParams(space ? { ...params, space } : params).toString();
+  return query ? `${url}?${query}` : url;
+}
+
 const page = (id: string) => `${PAGES}/${encodeURIComponent(id)}`;
 
 /** Creates the page of the form, or saves its title and address; the page as it is now. */
-export async function saveDraft(draft: WikiDraft, ctx: CallContext): Promise<WikiSaved> {
+export async function saveDraft(draft: WikiDraft, space: string, ctx: CallContext): Promise<WikiSaved> {
   const title = draft.title.trim();
   if (!draft.id) {
     const body = { parent_id: draft.parent || null, data: { title } };
-    return (await ctx.request(PAGES, { method: 'POST', headers: headers(), body })) as WikiSaved;
+    return (await ctx.request(at(PAGES, space), { method: 'POST', headers: headers(), body })) as WikiSaved;
   }
   const slug = draft.slug.trim();
   const body = { data: slug ? { title, slug } : { title } };
-  return (await ctx.request(page(draft.id), { method: 'PATCH', headers: headers(draft.rev), body })) as WikiSaved;
+  return (await ctx.request(at(page(draft.id), space), { method: 'PATCH', headers: headers(draft.rev), body })) as WikiSaved;
 }
 
 /** The page as stored, to edit: read by its path it has the addresses of the pages it links to in place of `entry:<id>`. */
-export async function stored(id: string, ctx: CallContext): Promise<WikiSaved> {
-  return (await ctx.request(page(id))) as WikiSaved;
+export async function stored(id: string, space: string, ctx: CallContext): Promise<WikiSaved> {
+  return (await ctx.request(at(page(id), space))) as WikiSaved;
 }
 
-/** Saves a page's title and text over revision `rev`. */
-export async function save(id: string, rev: number, title: string, body: string, ctx: CallContext): Promise<WikiSaved> {
-  const data = { title: title.trim(), body };
-  return (await ctx.request(page(id), { method: 'PATCH', headers: headers(rev), body: { data } })) as WikiSaved;
+/** Saves a page's title and text. Edited live, the shared text is what is saved, with what everyone typed. Otherwise
+ *  they go over `base`, the page they started from; what somebody else saved meanwhile is put together with them, and
+ *  only an edit of the same words comes back unsaved, for the user to look at. */
+export async function save(base: WikiSaved, title: string, body: string, space: string, ctx: CallContext): Promise<WikiOutcome> {
+  const live = liveEditor();
+  if (live?.joined) return { saved: await live.save(title.trim(), body, (url, init) => ctx.request(url, init)), merged: null };
+  for (let i = 0; ; i++) {
+    try {
+      const data = { title: title.trim(), body };
+      const saved = await ctx.request(at(page(base.id), space), { method: 'PATCH', headers: headers(base.rev), body: { data } });
+      return { saved: saved as WikiSaved, merged: null };
+    } catch (e) {
+      const now = wikiConflict(e as { status: number | null; body: unknown });
+      if (!now || i === 4) throw e;
+      const text = await mergeText(base.data.body ?? '', body, now.data.body ?? '');
+      if (title.trim() === base.data.title) title = now.data.title;
+      base = now;
+      body = text.text;
+      if (text.conflict) return { saved: null, merged: { base, title, body } };
+    }
+  }
+}
+
+/** Drops what was typed since the last save; edited live, for everyone who writes there. */
+export async function discard(ctx: CallContext): Promise<null> {
+  const live = liveEditor();
+  if (live?.joined) await live.discard((url, init) => ctx.request(url, init));
+  return null;
 }
 
 /** Moves a page, with the pages below it; its path before (`from`) and after. */
-export async function move(plan: WikiMove, from: string, ctx: CallContext): Promise<WikiMoved> {
+export async function move(plan: WikiMove, from: string, space: string, ctx: CallContext): Promise<WikiMoved> {
   const body = { parent_id: plan.parent || null, after: plan.after || null };
-  const moved = (await ctx.request(`${page(plan.id)}/move`, { method: 'POST', headers: headers(), body })) as WikiSaved;
+  const moved = (await ctx.request(at(`${page(plan.id)}/move`, space), { method: 'POST', headers: headers(), body })) as WikiSaved;
   return { from, to: moved.path ?? from };
 }
 
 /** Deletes pages, given parents first: the deepest go first, since a page with pages below it is not deleted. */
-export async function remove(ids: readonly string[], ctx: CallContext): Promise<null> {
+export async function remove(ids: readonly string[], space: string, ctx: CallContext): Promise<null> {
   for (const id of [...ids].reverse()) {
-    await ctx.request(`${page(id)}?force=true`, { method: 'DELETE', headers: headers() });
+    await ctx.request(at(page(id), space, { force: 'true' }), { method: 'DELETE', headers: headers() });
   }
   return null;
 }
 
 /** Makes revision `old` the page again, as a new revision over `rev`. */
-export async function restore(id: string, old: number, rev: number, ctx: CallContext): Promise<WikiSaved> {
-  return (await ctx.request(`${page(id)}/revisions/${old}/restore`, { method: 'POST', headers: headers(rev) })) as WikiSaved;
+export async function restore(id: string, old: number, rev: number, space: string, ctx: CallContext): Promise<WikiSaved> {
+  return (await ctx.request(at(`${page(id)}/revisions/${old}/restore`, space), { method: 'POST', headers: headers(rev) })) as WikiSaved;
 }
 
-/** Uploads a file (the server keeps it to the user, whatever the form says). */
-export async function upload(file: File, ctx: CallContext): Promise<WikiFile> {
+/** Makes a page readable by everyone with its link, or ends that; whether it is public now. */
+export async function share(id: string, on: boolean, space: string, ctx: CallContext): Promise<boolean> {
+  await ctx.request(at(`${page(id)}/${on ? 'share' : 'unshare'}`, space), { method: 'POST', headers: headers() });
+  return on;
+}
+
+/** Puts a public page's address on the clipboard. */
+export async function copyLink(id: string, _ctx: CallContext): Promise<void> {
+  await navigator.clipboard.writeText(wikiPublicUrl(id));
+}
+
+/** Uploads a file into the wiki shown. */
+export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile> {
   const form = new FormData();
   form.append('file', file);
-  return (await ctx.request(`${API}/media`, { method: 'POST', headers: headers(), body: form })) as WikiFile;
+  return (await ctx.request(at(`${API}/media`, space), { method: 'POST', headers: headers(), body: form })) as WikiFile;
+}
+
+/** Makes a space (`id` empty), or gives one another name. */
+export async function saveSpace(id: string, name: string, ctx: CallContext): Promise<WikiSpace> {
+  const body = { name: name.trim() };
+  return (await ctx.request(id ? spaceUrl(id) : SPACES, { method: id ? 'PATCH' : 'POST', headers: headers(), body })) as WikiSpace;
+}
+
+/** Deletes a space with its pages and files. */
+export async function removeSpace(id: string, ctx: CallContext): Promise<null> {
+  await ctx.request(`${spaceUrl(id)}?force=true`, { method: 'DELETE', headers: headers() });
+  return null;
+}
+
+/** Adds the person whose sign-in has this address to a space. */
+export async function addMember(space: string, email: string, role: WikiRole, ctx: CallContext): Promise<null> {
+  await ctx.request(`${spaceUrl(space)}/members`, { method: 'POST', headers: headers(), body: { email: email.trim(), role } });
+  return null;
+}
+
+export async function setRole(space: string, person: string, role: WikiRole, ctx: CallContext): Promise<null> {
+  await ctx.request(memberUrl(space, person), { method: 'PATCH', headers: headers(), body: { role } });
+  return null;
+}
+
+/** Takes a person out of a space; the user's own id: leaves it. */
+export async function removeMember(space: string, person: string, ctx: CallContext): Promise<null> {
+  await ctx.request(memberUrl(space, person), { method: 'DELETE', headers: headers() });
+  return null;
 }
 
 /** Puts Markdown in at the cursor of the editor in `#wiki-editor`, whose text is the editor's own, not the page's

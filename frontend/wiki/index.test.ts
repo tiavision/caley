@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
 import * as wiki from '../src/actions/wiki.ts';
+import { setLiveEditor } from '../src/lib/wiki-live.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
@@ -27,16 +28,21 @@ const entry = (id: string, extra: object = {}) => {
   };
 };
 const lisbon = entry('l', {
+  published_at: '2026-12-02T10:00:00Z', public: false,
   // (read by its path: the address in place of the link)
   data: { title: 'Lisbon', slug: 'lisbon', body: 'Take the [list](/wiki/?path=travel/packing).' },
   links: {}, breadcrumbs: [{ id: 't', title: 'Travel', path: 'travel' }],
   md: { body: { type: 'root', children: [{ type: 'paragraph', children: [text('Take the '), link('/wiki/?path=travel/packing', 'list'), link('#missing', 'gone'), link('https://example.com/', 'site')] }] } },
 });
-const conflict = { status: 409, body: { code: 'conflict', message: 'stale', current: { rev: 9 } } };
+const conflict = (body: string) => ({ status: 409, body: { code: 'conflict', message: 'stale', current: entry('l', { rev: 9, data: { title: 'Lisbon', slug: 'lisbon', body } }) } });
+const home = { id: 'home', name: '', personal: true, role: 'owner', created_at: null };
+const family = { id: 'S1', name: 'Family', personal: false, role: 'owner', created_at: '2026-12-01T10:00:00Z' };
 
 async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}) {
   const requests = mockRequests({
     'GET /api/user': user,
+    [`GET ${API}/spaces`]: { items: [home, family], can_create: true },
+    [`GET ${API}/me`]: { id: 'u', via: 'host', scopes: [], name: 'Demo User' },
     [`GET ${PAGES}/tree`]: { items: tree },
     [`GET ${PAGES}/by-path`]: (call) => (new URL(call.url, 'http://x').searchParams.get('path') === 'travel/lisbon' ? lisbon : { status: 404, body: { code: 'not_found', message: 'no' } }),
     [`GET ${PAGES}/entries`]: { items: [{ ...entry('h'), cursor: 'c' }], next: null },
@@ -142,17 +148,108 @@ test('the text edited is the stored one, whose links follow a moved page', async
   expect(sent(r, 'PATCH')[0]!.body).toEqual({ data: { title: 'Lisbon!', body: 'Take the [list](entry:p~packing).' } });
 });
 
-test('a page changed meanwhile keeps the draft and asks', async () => {
+test('a page changed elsewhere meanwhile is put together with the draft and saved', async () => {
   let first = true;
-  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: () => (first ? ((first = false), conflict) : entry('l', { rev: 10 })) });
-  await edit(r, 'Mine');
+  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: () => (first ? ((first = false), conflict('Take the [list](entry:p~packing).\n\nTheirs.')) : entry('l', { rev: 10 })) });
+  await edit(r, 'Please take the [list](entry:p~packing).');
   await click(r, '.wiki-editor button[type=submit]');
-  expect(words(r.root.querySelector('.wiki-editor [role=alert] span'))).toBe(messages.en.wiki_conflict);
-  await click(r, '.wiki-editor [role=alert] button');
   const again = sent(r, 'PATCH').at(-1)!;
-  expect(again.body).toEqual({ data: { title: 'Lisbon', body: 'Mine' } });
+  expect(again.body).toEqual({ data: { title: 'Lisbon', body: 'Please take the [list](entry:p~packing).\n\nTheirs.' } });
   expect(new Headers(again.headers).get('if-match')).toBe('"9"');
   expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+test('where both changed the same words, both stand in the text and nothing is saved', async () => {
+  let first = true;
+  const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: () => (first ? ((first = false), conflict('Take the tram.')) : entry('l', { rev: 10 })) });
+  await edit(r, 'Take the ferry.');
+  await click(r, '.wiki-editor button[type=submit]');
+  expect(words(r.root.querySelector('.wiki-editor [role=alert]'))).toBe(messages.en.wiki_merged);
+  expect(sent(r, 'PATCH').length).toBe(1);
+  await click(r, '.wiki-editor button[type=submit]');
+  const again = sent(r, 'PATCH').at(-1)!;
+  expect(new Headers(again.headers).get('if-match')).toBe('"9"');
+  const { body } = (again.body as { data: { body: string } }).data;
+  expect(body).toContain('tram');
+  expect(body).toContain('ferry');
+  expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+test('edited live, the shared text is what is saved', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  await edit(r, 'Mine');
+  const saved: string[] = [];
+  setLiveEditor({ joined: true, save: async (title, body) => (saved.push(title, body), { ...entry('l', { rev: 4 }), id: 'l', rev: 4, data: { title, body } }), discard: async () => {} });
+  try { await click(r, '.wiki-editor button[type=submit]'); } finally { setLiveEditor(null); }
+  expect(saved).toEqual(['Lisbon', 'Mine']);
+  expect(sent(r, 'PATCH')).toEqual([]);
+  expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+const inSpace = (r: Shown) => r.requests.calls.filter((c) => c.url.includes('/collections/pages')).map((c) => new URL(c.url, 'http://x').searchParams.get('space'));
+
+test('a shared wiki: every request and link names it', async () => {
+  const r = await show('/wiki/?space=S1&path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 4 }), [`POST ${PAGES}/entries`]: { ...entry('l'), id: 'n', path: 'travel/lisbon/food' } });
+  expect(words(r.root.querySelector('.wiki-heading'))).toBe('Family');
+  expect(r.root.querySelector('.wiki-tree-link')!.getAttribute('href')).toBe('/wiki/?space=S1&path=travel');
+  await edit(r, 'Mine');
+  await click(r, '.wiki-editor button[type=submit]');
+  await menu(r, 'New page below');
+  type(r.root.querySelector('#wiki-form input'), 'Food');
+  await r.settle();
+  await click(r, '#wiki-form button[type=submit]');
+  expect(sent(r, 'PATCH').length + sent(r, 'POST').length).toBe(2);
+  expect(new Set(inSpace(r))).toEqual(new Set(['S1']));
+  // the user's own needs no name
+  expect(new Set(inSpace(await show('/wiki/?path=travel/lisbon')))).toEqual(new Set([null]));
+});
+
+test('who only reads a shared wiki sees nothing to change it with', async () => {
+  const r = await show('/wiki/?space=S1&path=travel/lisbon', { [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+  expect([...r.root.querySelectorAll('#wiki-page-menu button')].map(words)).toEqual(['History']);
+  expect([...r.root.querySelectorAll('button')].map(words).filter((w) => w === 'Edit' || w === 'New page')).toEqual([]);
+  expect(r.root.querySelector('[data-al-drag]')).toBeNull();
+  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New shared wiki…', 'People…']);
+});
+
+test('a shared wiki the user is not in says so', async () => {
+  const none = { status: 404, body: { code: 'not_found', message: 'no' } };
+  const r = await show('/wiki/?space=S9', { [`GET ${PAGES}/tree`]: none, [`GET ${PAGES}/entries`]: none });
+  expect(words(r.root.querySelector('.wiki-side [role=alert] span'))).toBe(messages.en.wiki_noSpace);
+  expect(r.root.querySelectorAll('.wiki-side [role=alert]').length).toBe(1);
+});
+
+test('an owner adds people by address and hears why not', async () => {
+  let known = false;
+  const people = [{ id: 'u', name: 'Demo User', role: 'owner', added_at: '' }];
+  const r = await show('/wiki/?space=S1', {
+    [`GET ${API}/spaces/S1/members`]: () => ({ items: [...people] }),
+    [`POST ${API}/spaces/S1/members`]: () => (known ? (people.push({ id: 'a|b', name: 'Alice', role: 'editor', added_at: '' }), { status: 201, body: people[1] }) : { status: 404, body: { code: 'person_not_found', message: 'no' } }),
+    [`PATCH ${API}/spaces/S1/members/a%7Cb`]: { id: 'a|b', role: 'viewer', added_at: '' },
+  });
+  await click(r, '#wiki-space-menu button', 'People…');
+  expect(words(r.root.querySelector('.wiki-people li'))).toContain('Demo User (you)');
+  type(r.root.querySelector('#wiki-people input[type=email]'), 'alice@acme.example');
+  await r.settle();
+  await click(r, '#wiki-people button[type=submit]');
+  expect(words(r.root.querySelector('#wiki-people [role=alert]'))).toBe(messages.en.wiki_personNotFound);
+  known = true;
+  await click(r, '#wiki-people button[type=submit]');
+  expect(sent(r, 'POST').at(-1)!.body).toEqual({ email: 'alice@acme.example', role: 'editor' });
+  expect(r.root.querySelectorAll('.wiki-people li').length).toBe(2);
+  type(r.root.querySelectorAll('.wiki-people select')[1]!, 'viewer');
+  await r.settle();
+  expect(sent(r, 'PATCH').at(-1)!.body).toEqual({ role: 'viewer' });
+});
+
+test('a page is made public and its link shown', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', { [`POST ${PAGES}/entries/l/share`]: entry('l', { public: true }) });
+  await menu(r, 'Public link…');
+  expect(r.root.querySelector('.wiki-public-link')).toBeNull();
+  await click(r, '#wiki-public button', 'Make public');
+  expect(r.root.querySelector<HTMLInputElement>('.wiki-public-link')!.value).toMatch(/\/s\/l$/);
+  expect([...r.root.querySelectorAll('#wiki-public button')].map(words)).toContain('Stop sharing');
 });
 
 test('cancel asks before it drops changes', async () => {

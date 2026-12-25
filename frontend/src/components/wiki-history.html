@@ -1,11 +1,11 @@
 <!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision) from
      its content: every save, newest first, one of them shown as it was, and "Restore", which makes it the page again
-     (a new revision: nothing is lost). Emits `wiki-restored`. -->
-<template data-sn-props="" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
+     (a new revision: nothing is lost), for who may write (`writable`). In a shared space it says who saved it. Emits `wiki-restored`. -->
+<template data-sn-props="{ space: string; writable: boolean }" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
   <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, busy: false, historyError: '' }"
        data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.rev; openDialog('wiki-history')">
-    <sn-resource name="versions" when="of" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100"></sn-resource>
-    <sn-resource name="version" when="of && shown" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}"></sn-resource>
+    <sn-resource name="versions" when="of" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100&space={space || null}"></sn-resource>
+    <sn-resource name="version" when="of && shown" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}?space={space || null}"></sn-resource>
     <slot></slot>
     <dialog id="wiki-history" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
             data-sn-on-close="historyError = ''; busy = false; of = null">
@@ -22,7 +22,10 @@
             <li>
               <button type="button" data-tm-variant="item" data-tm-size="sm" data-sn-attr="{ 'aria-current': v.rev === shown ? 'true' : null }"
                       data-sn-on-click="shown = v.rev">
-                <span data-tm-grow data-sn-text="date(v.created_at, 'medium', 'short')"></span>
+                <span class="wiki-version-of" data-tm-grow>
+                  <span data-sn-text="date(v.created_at, 'medium', 'short')"></span>
+                  <template data-sn-if="space && v.by_name"><small data-tm-muted data-tm-truncate data-sn-text="v.by_name"></small></template>
+                </span>
                 <template data-sn-if="v.current"><span data-tm-badge data-sn-text="m.wiki_now()"></span></template>
               </button>
             </li>
@@ -32,10 +35,10 @@
           <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md">
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
               <h3 data-tm-grow data-sn-text="version.data.title"></h3>
-              <template data-sn-if="!version.current">
+              <template data-sn-if="!version.current && writable">
                 <button type="button" data-tm-size="sm" data-tm-icon="undo-2" data-sn-attr="{ disabled: busy }"
                         data-sn-on-click="busy = true; historyError = ''"
-                        data-sn-call="wiki.restore(of?.id ?? '', shown, of?.rev ?? 0)"
+                        data-sn-call="wiki.restore(of?.id ?? '', shown, of?.rev ?? 0, space)"
                         data-sn-then="busy = false; closeDialog(); emit('wiki-restored', $result)"
                         data-sn-catch="busy = false; historyError = $error.status === 409 ? m.wiki_restoreConflict() : m.wiki_restoreError()"
                         data-sn-text="m.wiki_restore()"></button>

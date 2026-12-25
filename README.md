@@ -8,7 +8,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 
 - Calendar: CalDAV calendar sync, active-calendar filtering, event creation/editing/deletion, events spanning several days, recurring event overrides, events dragged to another day, ICS import/preview (also a file dropped on the calendar), read-only calendars (the server's, or switched read-only in Settings), reminders, full-text calendar search, live updates through SSE.
 - Tasks: CalDAV tasks (VTODO), interoperable with other clients (Thunderbird, jtx Board, Apple Reminders, …). Smart lists (Today, Scheduled, Important, From mail, Completed) and your task lists, as a list in manual order or as a board by status. Due and start dates with optional times, priority, progress, tags, repeating tasks, subtasks, moving between lists, quick add. Tasks also appear in the calendar on their due day (overdue ones on today), where they can be ticked off or dragged to another day. New task lists can be created from the app.
-- Wiki: your own tree of Markdown pages, written as text or as Markdown with a preview. Links between pages that follow a page when it is moved, images and PDFs, search, and every earlier version to look at and restore. Kept on the Caley server, visible only to you.
+- Wiki: your own tree of Markdown pages, and wikis shared with other users of the instance (who can read, edit or own them), edited together live; single pages can be made public by link. Pages are written as text or as Markdown with a preview. Links between pages that follow a page when it is moved, images and PDFs, search, and every earlier version to look at and restore. Kept on the Caley server; your own wiki is visible only to you.
 - Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses.
 - Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it.
 - Notifications: new mail and calendar reminders as Web Push to the Android app (through a UnifiedPush distributor such as ntfy) while no page is open; in the browser while a page is open.
@@ -50,7 +50,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `CALDAV_PORT` | Backend listen port. Default: `3000`. | No |
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
 | `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |
-| `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
+| `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile email`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
@@ -82,7 +82,7 @@ Demo mode lets you explore the full Caley UI without connecting to any external 
 | Events | ~18 seeds (recurring standups, appointments, vacation block, school events) expanding to 30+ occurrences |
 | Task lists | Work (events and tasks), Home, and Caley (tasks only) |
 | Tasks | 18 tasks dated relative to the first start: due today with a reminder, overdue, repeating (one in another time zone), with progress and subtasks, completed, and two made from mails |
-| Wiki | 8 pages in a small tree (recipes, travel, work notes) with links, a table and checklists |
+| Wiki | 8 pages in a small tree (recipes, travel, work notes) with links, a table and checklists, and a shared wiki "Family" |
 | Contacts | 31 contacts with emails, phone numbers, and organisations |
 | Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
 | Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
@@ -261,6 +261,8 @@ volumes:
 
 Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cached mail files, the wiki and its files, sessions, credentials, and OpenPGP vault metadata survive restarts.
 
+When upgrading from a version before shared wikis: the wiki's database is converted at the first start, and the older version cannot open it afterwards. Copy `wiki.db`, `wiki.key` and `wiki-media/` (beside `caley.db`) with the server stopped first, if you may want to go back.
+
 Podman works with the same build/run flags.
 
 ## The App (Android and Desktop)
@@ -284,6 +286,9 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 - OpenPGP private keys are stored through the encrypted vault flow and should only be decrypted client-side after WebAuthn unlock.
 - Sessions are stored in SQLite and expire after 7 days of inactivity.
 - The app does not terminate TLS. Put it behind Caddy, nginx, Traefik, or another reverse proxy for HTTPS.
+- People are added to a shared wiki by the email address of their sign-in, so the identity provider must send `email` with `email_verified: true`; without it nobody finds them (signing in is not affected). They must have signed in once since the upgrade.
+- Editing a wiki page together needs WebSockets through the reverse proxy, and the original `Host`. Caddy and Traefik pass both; nginx needs `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;` for `/wiki-api/`. Without them pages are edited alone and merged when saved.
+- A wiki page made public can be read by anyone with its link (`/s/<id>`), without signing in.
 - Use the public HTTPS URL as `APP_BASE_URL` in production, especially for OIDC and WebAuthn.
 
 ## Account Management

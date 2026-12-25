@@ -2,11 +2,11 @@
      kept by the page's id, so it goes on working when the page moves) or a file (#wiki-file, `wiki-pick-file`: one from the
      device, or one uploaded before; an image is shown, a PDF linked). The editor holds the cursor while a dialog is open, and the dialog's
      closing gives it back. -->
-<template data-sn-props="{ pages: WikiNode[] }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
+<template data-sn-props="{ pages: WikiNode[]; space: string }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
   <div class="wiki-root" data-sn-state="{ find: '', picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
        data-sn-on-wiki-pick-page="find = ''; openDialog('wiki-link')"
        data-sn-on-wiki-pick-file="picking = true; openDialog('wiki-file')">
-    <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60"></sn-resource>
+    <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60&space={space || null}"></sn-resource>
     <slot></slot>
     <span hidden id="wiki-put" data-sn-call="wiki.insert(put.text, put.block)"></span>
 
@@ -49,7 +49,7 @@
           <small data-tm-muted data-sn-text="m.wiki_uploadHint()"></small>
         </label>
         </template>
-        <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen)"
+        <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space)"
               data-sn-then="uploading = false; put = wikiFileInsert($result); closeDialog('wiki-file'); run('wiki-put')"
               data-sn-catch="uploading = false; fileError = wikiUploadError($error.status)"></span>
         <div class="live-region" role="status">

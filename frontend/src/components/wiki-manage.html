@@ -3,14 +3,17 @@
          #wiki-form; a page's address is made from its title by the server and changed only here;
        - `wiki-move` (a page's id): #wiki-move, a new parent and a place, what dragging in the tree does;
        - `wiki-delete` (a page's id): #wiki-delete, which says how many pages below it go too.
-     Emits `wiki-created` (the page), `wiki-moved` (its path before and after, also of a new address) and
+       - `wiki-share` (WikiSharing): #wiki-public, which makes a page readable by everyone with its link (`/s/<id>`), copies
+         the link, and ends it.
+     Emits `wiki-shared` when that changed, `wiki-created` (the page), `wiki-moved` (its path before and after, also of a new address) and
      `wiki-deleted` (the path to show next: the page's parent) once the server took it. -->
-<template data-sn-props="{ pages: WikiNode[] }"
-          data-sn-emits="{ 'wiki-new': string; 'wiki-rename': WikiDraft; 'wiki-move': string; 'wiki-delete': string; 'wiki-created': WikiSaved; 'wiki-moved': WikiMoved; 'wiki-deleted': string }">
-  <div class="wiki-root" data-sn-state="{ form: newWikiDraft(''), plan: /** @type {WikiMove|null} */ (null), doomed: '', busy: false, manageError: '' }"
+<template data-sn-props="{ pages: WikiNode[]; space: string }"
+          data-sn-emits="{ 'wiki-new': string; 'wiki-rename': WikiDraft; 'wiki-move': string; 'wiki-delete': string; 'wiki-created': WikiSaved; 'wiki-moved': WikiMoved; 'wiki-deleted': string; 'wiki-share': WikiSharing; 'wiki-shared': null }">
+  <div class="wiki-root" data-sn-state="{ form: newWikiDraft(''), plan: /** @type {WikiMove|null} */ (null), doomed: '', sharing: /** @type {WikiSharing|null} */ (null), copied: false, busy: false, manageError: '' }"
        data-sn-on-wiki-new="form = newWikiDraft($event.detail); openDialog('wiki-form')"
        data-sn-on-wiki-rename="form = $event.detail; openDialog('wiki-form')"
        data-sn-on-wiki-move="plan = wikiMovePlan(pages, $event.detail); openDialog('wiki-move')"
+       data-sn-on-wiki-share="sharing = $event.detail; copied = false; openDialog('wiki-public')"
        data-sn-on-wiki-delete="doomed = $event.detail; openDialog('wiki-delete')">
     <slot></slot>
 
@@ -23,7 +26,7 @@
         <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
       </template>
       <form data-tm-layout="stack" data-tm-gap="md"
-            data-sn-call="wiki.saveDraft(form)"
+            data-sn-call="wiki.saveDraft(form, space)"
             data-sn-on-submit="busy = true; manageError = ''"
             data-sn-then="busy = false; closeDialog(); form.id ? emit('wiki-moved', { from: wikiNode(pages, form.id)?.path ?? '', to: $result.path ?? '' }) : emit('wiki-created', $result)"
             data-sn-catch="busy = false; manageError = form.id && $error.status === 422 ? m.wiki_addressTaken() : m.wiki_saveError()">
@@ -66,7 +69,7 @@
       </template>
       <template data-sn-if="plan">
         <form data-tm-layout="stack" data-tm-gap="md"
-              data-sn-call="wiki.move(plan, wikiNode(pages, plan.id)?.path ?? '')"
+              data-sn-call="wiki.move(plan, wikiNode(pages, plan.id)?.path ?? '', space)"
               data-sn-on-submit="busy = true; manageError = ''"
               data-sn-then="busy = false; closeDialog(); emit('wiki-moved', $result)"
               data-sn-catch="busy = false; manageError = m.wiki_moveError()">
@@ -112,12 +115,45 @@
           <button type="button" data-tm-variant="ghost" autofocus commandfor="wiki-delete" command="close" data-sn-text="m.tasks_cancel()"></button>
           <button type="button" data-tm-tone="danger" data-sn-attr="{ disabled: busy }"
                   data-sn-on-click="busy = true; manageError = ''"
-                  data-sn-call="wiki.remove(ids)"
+                  data-sn-call="wiki.remove(ids, space)"
                   data-sn-then="busy = false; closeDialog(); emit('wiki-deleted', wikiNode(pages, wikiNode(pages, doomed)?.parent_id ?? '')?.path ?? '')"
                   data-sn-catch="busy = false; manageError = m.wiki_deleteError()"
                   data-sn-text="m.wiki_deleteButton()"></button>
         </footer>
       </div>
+    </dialog>
+
+    <dialog id="wiki-public" closedby="any" aria-labelledby="wiki-public-title" data-sn-on-close="manageError = ''; busy = false; copied = false">
+      <header>
+        <h2 id="wiki-public-title" data-sn-text="m.wiki_shareTitle({ title: sharing?.title ?? '' })"></h2>
+        <button type="button" commandfor="wiki-public" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="manageError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="manageError"></div>
+      </template>
+      <template data-sn-if="sharing">
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <template data-sn-if="sharing.public">
+            <p data-sn-text="m.wiki_shareOn()"></p>
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+              <input type="text" readonly class="wiki-public-link" data-tm-grow data-sn-attr="{ value: wikiPublicUrl(sharing.id), 'aria-label': m.wiki_shareLink() }" data-sn-on-focus="$el.select()">
+              <button type="button" data-tm-icon="copy" data-sn-call="wiki.copyLink(sharing.id)" data-sn-then="copied = true" data-sn-catch="manageError = m.wiki_copyError()"
+                      data-sn-text="m.wiki_copyLink()"></button>
+            </div>
+          </template>
+          <template data-sn-else><p data-sn-text="m.wiki_shareOff()"></p></template>
+          <div class="live-region" role="status"><template data-sn-if="copied"><small data-sn-text="m.wiki_copied()"></small></template></div>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-public" command="close" data-sn-text="m.weekly_aria_close()"></button>
+            <button type="button" data-sn-attr="{ disabled: busy, 'data-tm-variant': sharing.public ? 'outline' : null }"
+                    data-sn-on-click="busy = true; manageError = ''; copied = false"
+                    data-sn-call="wiki.share(sharing.id, !sharing.public, space)"
+                    data-sn-then="busy = false; sharing = sharing && { ...sharing, public: $result }; emit('wiki-shared', null)"
+                    data-sn-catch="busy = false; manageError = m.wiki_shareError()"
+                    data-sn-text="sharing.public ? m.wiki_shareStop() : m.wiki_shareStart()"></button>
+          </footer>
+        </div>
+      </template>
     </dialog>
   </div>
 </template>

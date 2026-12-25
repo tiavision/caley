@@ -1,33 +1,52 @@
 <!-- A wiki page being edited, in the page's place: its title and its text in sinter-richtext's <rt-visual> (the text as it
      will look, or its Markdown with a preview: "Markdown" switches, and the browser keeps the choice), with Caley's
      own toolbar. "Link page" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor.
-     The draft is this component's own: a change from another tab reloads the page around it, not the draft. A save
-     goes over the revision it started from (`from`); a page changed meanwhile is a 409, and the user decides whether
-     theirs goes over it (the other one stays in the history). Leaving the page with unsaved changes is refused (not a dialog's
-     history entry, nor a search beside the page).
-     Emits `wiki-saved`, `wiki-cancel`. -->
-<template data-sn-props="{ id: string; rev: number; title: string; text: string }"
-          data-sn-emits="{ 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null }">
+     People who edit the page at the same time write in one text and see each other's cursors (wiki-editor.ts, the
+     `live` state); a save makes it a version for everyone, with what everybody typed. Without that connection the draft is
+     this component's own, and a save goes over the page it started from (`base`): what somebody else saved meanwhile
+     is put together with it (wiki.save), and only where both changed the same words the two stand in the text, for the
+     user to look at. Leaving the page with unsaved changes is refused (not a dialog's history entry, nor a search beside
+     the page).
+     `rev` is the page's current revision, `open` whether it is public.
+     Emits `wiki-saved`, `wiki-cancel` (`wiki-merged` is its own). -->
+<template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean }"
+          data-sn-emits="{ 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }">
   <form class="wiki-editor" data-tm-layout="stack" data-tm-gap="md"
-        data-sn-state="{ name: title, draft: text, from: rev, edited: false, saving: false, discarding: false, editError: '', newer: /** @type {number|null} */ (null) }"
-        data-sn-call="wiki.save(id, from, name, draft)"
-        data-sn-on-submit="saving = true; editError = ''"
-        data-sn-then="saving = false; edited = false; emit('wiki-saved', $result)"
-        data-sn-catch="saving = false; newer = wikiConflict($error); editError = newer === null ? loadErrorOr($error, m.wiki_saveError()) : ''"
+        data-sn-state="{ name: page.data.title, draft: page.data.body ?? '', base: page, saving: false, done: false, discarding: false, merged: false, found: false, editError: '',
+                         live: /** @type {LiveState} */ ({ status: 'connecting', people: [] }), cursors: /** @type {LiveCursor[]} */ ([]) }"
+        data-sn-let="{ edited: !done && (name !== base.data.title || draft !== (base.data.body ?? '')), shut: live.reason === 'gone' || live.reason === 'forbidden' }"
+        data-sn-call="wiki.save(base, name, draft, space)"
+        data-sn-on-submit="saving = true; merged = false; editError = ''"
+        data-sn-then="saving = false; done = !!$result.saved; $result.saved && emit('wiki-saved', $result.saved); $result.merged && emit('wiki-merged', $result.merged)"
+        data-sn-on-wiki-merged="merged = true; base = $event.detail.base; name = $event.detail.title; draft = $event.detail.body"
+        data-sn-catch="saving = false; editError = loadErrorOr($error, m.wiki_saveError())"
         data-sn-on-sn-navigate="edited && wikiLeaves($event) && $event.preventDefault(); edited && wikiLeaves($event) && (editError = m.draft_leave())">
-    <template data-sn-if="newer !== null">
-      <div data-tm-callout data-tm-tone="warning" role="alert" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start">
-        <span data-sn-text="m.wiki_conflict()"></span>
-        <button type="button" data-tm-size="sm" data-tm-variant="outline" data-sn-on-click="from = newer ?? from; newer = null; run('wiki-save')"
-                data-sn-text="m.wiki_saveAnyway()"></button>
-      </div>
+    <template data-sn-if="merged">
+      <div data-tm-callout data-tm-tone="warning" role="alert" data-sn-text="m.wiki_merged()"></div>
+    </template>
+    <template data-sn-if="shut">
+      <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="live.reason === 'gone' ? m.wiki_liveGone() : m.wiki_liveForbidden()"></div>
     </template>
     <template data-sn-if="editError">
       <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="editError"></div>
     </template>
+    <div class="live-region" role="status">
+      <template data-sn-if="live.status === 'away'">
+        <p data-tm-callout data-tm-tone="warning" data-sn-text="m.wiki_liveAway()"></p>
+      </template>
+      <template data-sn-if="live.people.length">
+        <p class="wiki-others"><span data-tm-icon="users" aria-hidden="true"></span> <span data-sn-text="live.people.length === 1 ? m.wiki_liveOne({ name: wikiNames(live.people, $locale) }) : m.wiki_liveMany({ names: wikiNames(live.people, $locale) })"></span></p>
+      </template>
+      <template data-sn-if="found && edited">
+        <p data-tm-callout data-sn-text="m.wiki_found()"></p>
+      </template>
+    </div>
+    <template data-sn-if="live.status === 'ended' && space && !shut">
+      <small data-tm-muted data-sn-text="m.wiki_liveNone()"></small>
+    </template>
     <label>
       <span data-sn-text="m.wiki_title()"></span>
-      <input type="text" required maxlength="200" pattern=".*\S.*" data-sn-model="name" data-sn-on-input="edited = true">
+      <input type="text" required maxlength="200" pattern=".*\S.*" data-sn-model="name">
     </label>
     <div data-tm-layout="stack" data-tm-gap="xs" id="wiki-editor" data-sn-state="{ mode: /** @type {'visual'|'markdown'} */ ('visual') }" data-sn-persist="wiki-editor">
       <div data-tm-layout="row" data-tm-gap="sm">
@@ -35,9 +54,9 @@
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image" data-sn-on-click="emit('wiki-pick-file', null)" data-sn-text="m.wiki_insertFile()"></button>
       </div>
       <!-- (a `change` without a text is a native one from a field in the editor) -->
-      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14 }"
+      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText() }"
                  data-sn-on-mode="mode = $event.detail"
-                 data-sn-on-change="typeof $event.detail === 'string' && $event.detail !== draft && (edited = true); typeof $event.detail === 'string' && (draft = $event.detail)">
+                 data-sn-on-change="typeof $event.detail === 'string' && (draft = $event.detail)">
         <div slot="toolbar" class="wiki-tools">
           <select data-rt-command="style" data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_style() }">
             <option value="p" data-sn-text="m.wiki_styleText()"></option>
@@ -62,17 +81,23 @@
         </md-doc>
       </rt-visual>
     </div>
+    <template data-sn-if="open">
+      <small data-tm-muted><span data-tm-icon="globe" aria-hidden="true"></span> <span data-sn-text="m.wiki_publicSave()"></span></small>
+    </template>
     <div class="wiki-editor-actions" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
       <template data-sn-if="discarding">
         <!-- the second step of Cancel while there are changes -->
-        <span data-sn-text="m.wiki_discard()"></span>
-        <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-on-click="edited = false; emit('wiki-cancel', null)" data-sn-text="m.wiki_discardButton()"></button>
+        <span data-sn-text="live.people.length ? m.wiki_leaveOthers() : m.wiki_discard()"></span>
+        <template data-sn-if="live.people.length">
+          <button type="button" data-tm-variant="outline" data-sn-on-click="done = true; emit('wiki-cancel', null)" data-sn-text="m.wiki_leaveButton()"></button>
+        </template>
+        <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-call="wiki.discard()"
+                data-sn-then="done = true; emit('wiki-cancel', null)"
+                data-sn-catch="editError = m.wiki_discardError()"
+                data-sn-text="live.people.length ? m.wiki_discardAll() : m.wiki_discardButton()"></button>
       </template>
-      <button type="button" data-tm-variant="ghost" data-sn-attr="{ hidden: discarding }" data-sn-on-click="edited ? (discarding = true) : emit('wiki-cancel', null)" data-sn-text="m.tasks_cancel()"></button>
-      <button type="submit" data-sn-attr="{ disabled: saving }" data-sn-text="m.tasks_save()"></button>
+      <button type="button" data-tm-variant="ghost" data-sn-attr="{ hidden: discarding }" data-sn-on-click="edited && !shut ? (discarding = true) : emit('wiki-cancel', null)" data-sn-text="m.tasks_cancel()"></button>
+      <button type="submit" data-sn-attr="{ disabled: saving || shut }" data-sn-text="m.tasks_save()"></button>
     </div>
-    <span hidden id="wiki-save" data-sn-call="wiki.save(id, from, name, draft)"
-          data-sn-then="edited = false; emit('wiki-saved', $result)"
-          data-sn-catch="newer = wikiConflict($error); editError = newer === null ? loadErrorOr($error, m.wiki_saveError()) : ''"></span>
   </form>
 </template>

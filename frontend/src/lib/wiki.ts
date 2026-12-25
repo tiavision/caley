@@ -1,9 +1,10 @@
 // The wiki page (wiki/index.html and its components, src/components/wiki-*.html): the page tree, moves, links.
 // Pure functions (sinter helpers); the requests that need a header are in src/actions/wiki.ts.
 //
-// Whose wiki a page shows is decided in one place, `wikiHref` and the page's requests: `/wiki/?path=…` is always the
-// user's own. A wiki shared with others would be one more parameter of that URL.
+// Which wiki a page shows is its URL's `space`: `/wiki/?path=…` is always the user's own, `/wiki/?space=<id>&path=…` one
+// shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
 import { m } from '@tiaforge-ui/sinter/messages';
+import type { RtText } from '@tiavision/sinter-richtext';
 import { pagePath } from './locale-path.ts';
 
 /** A page in the tree (GET …/pages/tree: parents before their children, siblings in their order). */
@@ -15,14 +16,40 @@ export interface WikiNode {
   path: string;
   depth: number;
   children: number;
+  public?: boolean | null;
 }
+
+/** A wiki the user is in: their own (`personal`), or one shared with others and what they may do there. */
+export interface WikiSpace {
+  id: string;
+  name: string;
+  personal: boolean;
+  role?: WikiRole | null;
+}
+
+export type WikiRole = 'owner' | 'editor' | 'viewer';
 
 /** A page as stored (a write's answer, or read by its id): its links to pages as `entry:<id>`. */
 export interface WikiSaved {
   id: string;
   rev: number;
   path?: string | null;
-  data: { title: string; body?: string | null };
+  parent_id?: string | null;
+  data: { title: string; slug?: string | null; body?: string | null };
+}
+
+/** What a save came to: the page as saved, or, where somebody else changed the same words meanwhile, both edits in one
+ *  text (`merged`) over the page as it is now. */
+export interface WikiOutcome {
+  saved: WikiSaved | null;
+  merged: { base: WikiSaved; title: string; body: string } | null;
+}
+
+/** The dialog that makes a page public. */
+export interface WikiSharing {
+  id: string;
+  title: string;
+  public: boolean;
 }
 
 /** An option of a select. */
@@ -54,14 +81,58 @@ export interface WikiMoved {
   to: string;
 }
 
-/** `/wiki/?path=…` in this page's language; without a path the wiki's start. `q`: the search beside it. */
-export function wikiHref(path: string | null | undefined, q?: string | null): string {
+/** `/wiki/?space=…&path=…` in this page's language; without a path the wiki's start. `q`: the search beside it. */
+export function wikiHref(path: string | null | undefined, space: string, q?: string | null): string {
   const params = new URLSearchParams();
+  if (space) params.set('space', space);
   if (path) params.set('path', path);
   if (q?.trim()) params.set('q', q);
   // a path reads as one: `travel/lisbon`, not `travel%2Flisbon`
   const query = params.toString().replaceAll('%2F', '/');
   return pagePath(`/wiki/${query ? `?${query}` : ''}`);
+}
+
+/** The wiki of the URL's `space` ('' the user's own); null when there is none, or the user is not in it. */
+export function wikiSpace(spaces: readonly WikiSpace[], space: string): WikiSpace | null {
+  return spaces.find((s) => (space ? s.id === space : s.personal)) ?? null;
+}
+
+/** Whether the user may change the pages of `space`. */
+export function wikiWritable(spaces: readonly WikiSpace[], space: string): boolean {
+  const role = wikiSpace(spaces, space)?.role;
+  return !space || role === 'owner' || role === 'editor';
+}
+
+/** A wiki's name: the user's own is "My wiki". */
+export function wikiSpaceName(s: WikiSpace | null): string {
+  return s && !s.personal ? s.name : m.wiki_mine();
+}
+
+/** What someone in a space may be. */
+export function wikiRoles(): { value: WikiRole; label: string }[] {
+  return [
+    { value: 'viewer', label: m.wiki_roleViewer() },
+    { value: 'editor', label: m.wiki_roleEditor() },
+    { value: 'owner', label: m.wiki_roleOwner() },
+  ];
+}
+
+/** Why someone could not be added, changed or removed, by the server's code. */
+export function wikiPeopleError(error: { status: number | null; body: unknown }): string {
+  const code = (error.body as { code?: string } | null)?.code;
+  if (code === 'person_not_found') return m.wiki_personNotFound();
+  if (code === 'already_member') return m.wiki_alreadyMember();
+  return code === 'last_owner' ? m.wiki_lastOwner() : m.wiki_peopleError();
+}
+
+/** The names of those who write in the page too. */
+export function wikiNames(people: readonly { name: string | null }[], locale: string): string {
+  return new Intl.ListFormat(locale).format(people.map((p) => p.name || m.wiki_somebody()));
+}
+
+/** Where everyone reads a page made public. */
+export function wikiPublicUrl(id: string): string {
+  return `${location.origin}/s/${id}`;
 }
 
 export function wikiTitle(n: { title?: string | null; slug?: string | null } | null | undefined): string {
@@ -152,7 +223,7 @@ export function wikiPathAfter(path: string, moved: WikiMoved): string {
 export function wikiLeaves(e: { from?: string | URL; to?: string | URL }): boolean {
   if (!e.from || !e.to) return true;
   const from = new URL(e.from), to = new URL(e.to);
-  return from.origin + from.pathname !== to.origin + to.pathname || from.searchParams.get('path') !== to.searchParams.get('path');
+  return from.origin + from.pathname !== to.origin + to.pathname || ['path', 'space'].some((p) => from.searchParams.get(p) !== to.searchParams.get(p));
 }
 
 export function newWikiDraft(parent: string): WikiDraft {
@@ -167,7 +238,13 @@ export function renameWikiDraft(page: { id: string; rev: number; slug: string | 
  *  (the editor's preview, before a save) leads nowhere yet. */
 export function wikiLinkHref(url: string): string | null {
   if (url.startsWith('entry:')) return null;
-  return url.startsWith('/wiki/?') ? pagePath(url) : url;
+  // (the server names the user's own wiki `home`)
+  return url.startsWith('/wiki/?') ? pagePath(url.replace('?space=home&', '?')) : url;
+}
+
+/** A link in a public page: one to a page that is not public is no link. */
+export function wikiPublicLink(url: string): string | null {
+  return url === '#missing' ? null : url;
 }
 
 /** Whether a link leaves the app (opens in a tab of its own). */
@@ -205,9 +282,47 @@ export function wikiMatches(items: readonly WikiNode[], q: string): WikiNode[] {
   });
 }
 
-/** The 409 of a save over a page changed meanwhile: the revision it has now; else null. */
-export function wikiConflict(error: { status: number | null; body: unknown } | null): number | null {
+/** The 409 of a save over a page changed meanwhile: the page as it is now; else null. */
+export function wikiConflict(error: { status: number | null; body: unknown } | null): WikiSaved | null {
   if (error?.status !== 409) return null;
-  const body = error.body as { current?: { rev?: unknown } } | null;
-  return typeof body?.current?.rev === 'number' ? body.current.rev : null;
+  const body = error.body as { current?: WikiSaved } | null;
+  return typeof body?.current?.rev === 'number' ? body.current : null;
+}
+
+/** sinter-richtext's words in the page's language, where the toolbar is not the app's own (its English ones stay without). */
+export function wikiEditorText(): Partial<RtText> {
+  return {
+    formatting: m.wiki_rtFormatting(),
+    formattingOf: (label) => m.wiki_rtFormattingOf({ label }),
+    write: m.wiki_rtWrite(),
+    preview: m.wiki_rtPreview(),
+    previewOf: (label) => m.wiki_rtPreviewOf({ label }),
+    empty: m.wiki_rtEmpty(),
+    heading: m.wiki_rtHeading(),
+    bold: m.wiki_bold(),
+    italic: m.wiki_italic(),
+    strikethrough: m.wiki_strike(),
+    quote: m.wiki_quote(),
+    code: m.wiki_code(),
+    link: m.wiki_rtLink(),
+    bulletList: m.wiki_bullets(),
+    orderedList: m.wiki_numbers(),
+    taskList: m.wiki_checklist(),
+    divider: m.wiki_divider(),
+    ctrl: m.wiki_rtCtrl(),
+    kind: m.wiki_style(),
+    paragraph: m.wiki_styleText(),
+    headingOf: (level) => m.wiki_styleHeading({ level }),
+    codeBlock: m.wiki_styleCode(),
+    markdown: m.wiki_rtMarkdown(),
+    visual: m.wiki_rtVisual(),
+    address: m.wiki_address(),
+    addressExample: m.wiki_rtAddressExample(),
+    noAddress: m.wiki_rtNoAddress(),
+    setLink: m.wiki_rtSetLink(),
+    changeLink: m.wiki_rtChangeLink(),
+    removeLink: m.wiki_rtRemoveLink(),
+    cancel: m.tasks_cancel(),
+    done: m.wiki_rtDone(),
+  };
 }

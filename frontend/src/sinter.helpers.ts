@@ -197,6 +197,14 @@ export {
   wikiFileInsert,
   wikiUploadError,
   wikiMatches,
-  wikiConflict,
+  wikiSpace,
+  wikiWritable,
+  wikiSpaceName,
+  wikiRoles,
+  wikiPeopleError,
+  wikiNames,
+  wikiPublicUrl,
+  wikiPublicLink,
+  wikiEditorText,
 } from './lib/wiki.ts';
 export * as md from '@tiaforge-ui/sinter-markdown';

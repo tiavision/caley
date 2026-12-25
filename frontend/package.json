@@ -19,12 +19,13 @@
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",
-    "@tiaforge-ui/sinter": "^0.26.0",
+    "@tiaforge-ui/sinter": "^0.26.1",
     "@tiaforge-ui/sinter-markdown": "^0.26.0",
     "@tiaforge-ui/temper": "^0.5.0",
+    "@tiavision/hazel-cms-live": "^0.2.0",
     "@tiavision/sinter-alloy": "^0.4.0",
     "@tiavision/sinter-mail": "^0.24.2",
-    "@tiavision/sinter-richtext": "^0.1.0",
+    "@tiavision/sinter-richtext": "^0.3.0",
     "openpgp": "^6.3.3"
   },
   "devDependencies": {
