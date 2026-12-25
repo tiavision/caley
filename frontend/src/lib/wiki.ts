@@ -4,6 +4,7 @@
 // Which wiki a page shows is its URL's `space`: `/wiki/?path=…` is always the user's own, `/wiki/?space=<id>&path=…` one
 // shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
 import { m } from '@tiaforge-ui/sinter/messages';
+import { text as plainText, type Root } from '@tiaforge-ui/sinter-markdown';
 import type { RtText } from '@tiavision/sinter-richtext';
 import { pagePath } from './locale-path.ts';
 
@@ -325,4 +326,99 @@ export function wikiEditorText(): Partial<RtText> {
     cancel: m.tasks_cancel(),
     done: m.wiki_rtDone(),
   };
+}
+
+// ── Checklists ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** An item of a page's checklists: its text without the lists below it, by which it is found again. */
+export interface WikiTask {
+  text: string;
+  checked: boolean;
+}
+
+/** An item ticked (or unticked) in the page as it is read, the `index`th of the page. */
+export interface WikiTick extends WikiTask {
+  index: number;
+}
+
+/** A tick as the page keeps it: shown until the page `id` is loaded at revision `rev`, the one that has it saved
+ *  (null: still being saved). */
+export interface WikiTicked extends WikiTick {
+  id: string;
+  rev: number | null;
+}
+
+interface TreeNode { type: string; checked?: boolean | null; children?: readonly TreeNode[] }
+
+function taskNodes(node: TreeNode, found: TreeNode[] = []): TreeNode[] {
+  if (node.type === 'listItem' && typeof node.checked === 'boolean') found.push(node);
+  for (const child of node.children ?? []) taskNodes(child, found);
+  return found;
+}
+
+const taskText = (item: TreeNode) => plainText((item.children ?? []).filter((c) => c.type !== 'list') as unknown as Parameters<typeof plainText>[0]);
+
+/** The checklist items of a parsed page, in the order they stand. */
+export function wikiTasks(doc: Root | null | undefined): WikiTask[] {
+  return doc ? taskNodes(doc as TreeNode).map((n) => ({ text: taskText(n), checked: !!n.checked })) : [];
+}
+
+/** Which of `tasks` is the item ticked: the one in its place, or, when the page changed meanwhile, the only one with
+ *  its text; -1 for none. */
+function taskAt(tasks: readonly WikiTask[], tick: WikiTick): number {
+  if (tasks[tick.index]?.text === tick.text) return tick.index;
+  const same = tasks.flatMap((t, i) => (t.text === tick.text ? [i] : []));
+  return same.length === 1 ? same[0]! : -1;
+}
+
+/** The checklist items of the page as read, with the ticks its revision does not have yet. */
+export function wikiTicked(tasks: readonly WikiTask[], id: string, rev: number, ticks: readonly WikiTicked[]): WikiTask[] {
+  const now = [...tasks];
+  for (const tick of ticks) {
+    if (tick.id !== id || (tick.rev !== null && rev >= tick.rev)) continue;
+    const at = taskAt(tasks, tick);
+    if (at >= 0) now[at] = { ...tasks[at]!, checked: tick.checked };
+  }
+  return now;
+}
+
+let steady: { doc: Root; text: string } | null = null;
+
+/** The parsed page to draw: the same tree again while only its ticks changed, so that a tick does not draw the text
+ *  anew under the finger that is on the next box (<wiki-checklist> sets the ticks). */
+export function wikiSteady(doc: Root | null | undefined): Root | null {
+  if (!doc) return null;
+  if (doc === steady?.doc) return doc;
+  const text = JSON.stringify(doc, (key, value) => (key === 'checked' && typeof value === 'boolean' ? '' : value));
+  if (text !== steady?.text) steady = { doc, text };
+  return steady!.doc;
+}
+
+/** The ticks with one more, being saved; an earlier one of the same item goes. */
+export function wikiTickAdded(ticks: readonly WikiTicked[], id: string, tick: WikiTick): WikiTicked[] {
+  return [...ticks.filter((t) => t.id === id && t.index !== tick.index), { ...tick, id, rev: null }];
+}
+
+/** The ticks once `tick` is saved in revision `rev`, or without it, when it could not be (null). A later tick of the
+ *  same item, still being saved, stays. */
+export function wikiTickDone(ticks: readonly WikiTicked[], tick: WikiTick, rev: number | null): WikiTicked[] {
+  const it = (t: WikiTicked) => t.rev === null && t.index === tick.index && t.checked === tick.checked;
+  return rev === null ? ticks.filter((t) => !it(t)) : ticks.map((t) => (it(t) ? { ...t, rev } : t));
+}
+
+/** A page's Markdown with one checklist item ticked, the rest of it untouched; null when the item is not in it (any
+ *  more). `parse` says which brackets are a checklist's: those in code or in the middle of a line are not. */
+export function wikiTickedText(source: string, tick: WikiTick, parse: (source: string) => Root): string | null {
+  const tasks = wikiTasks(parse(source));
+  const at = taskAt(tasks, tick);
+  if (at < 0) return null;
+  if (tasks[at]!.checked === tick.checked) return source;
+  const states = (list: readonly WikiTask[]) => list.map((t) => (t.checked ? 'x' : '-')).join('');
+  const wanted = states(tasks.map((t, i) => (i === at ? { ...t, checked: tick.checked } : t)));
+  // (each item has a pair of brackets of its own, so the item's are not among the first `at`)
+  for (const box of [...source.matchAll(/\[[ \txX]\](?=\s|$)/g)].slice(at)) {
+    const text = `${source.slice(0, box.index + 1)}${tick.checked ? 'x' : ' '}${source.slice(box.index + 2)}`;
+    if (states(wikiTasks(parse(text))) === wanted) return text;
+  }
+  return null;
 }

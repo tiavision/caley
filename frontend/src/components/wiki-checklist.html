@@ -1,0 +1,7 @@
+<!-- Around a page's text (<md-doc>, which draws a checklist's boxes disabled): its boxes can be ticked by who may write
+     (`writable`). `tasks`: the text's checklist items (wikiTasks()) as they are ticked now, which also name the boxes.
+     Emits `wiki-tick`; the page saves it, and shows it in `tasks`. The boxes are <md-doc>'s, so a script sets them
+     (wiki-checklist.ts). -->
+<template data-sn-props="{ tasks: WikiTask[]; writable: boolean }" data-sn-emits="{ 'wiki-tick': WikiTick }">
+  <div class="wiki-checklist"><slot></slot></div>
+</template>

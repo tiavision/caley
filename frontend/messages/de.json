@@ -838,6 +838,7 @@
   "wiki_restoreConflict": "Die Seite wurde inzwischen geändert. Öffne den Verlauf noch einmal.",
   "wiki_text": "Text",
   "wiki_saveError": "Die Seite konnte nicht gespeichert werden.",
+  "wiki_tickGone": "Dieser Punkt wurde inzwischen geändert und deshalb nicht abgehakt. Die Seite zeigt jetzt den aktuellen Stand.",
   "wiki_discard": "Änderungen verwerfen?",
   "wiki_discardButton": "Verwerfen",
   "wiki_linkPage": "Seite verlinken",

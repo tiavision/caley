@@ -6,7 +6,8 @@ import { setLiveEditor } from '../src/lib/wiki-live.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
-import { app } from '../src/test-components.ts';
+import { parse } from '@tiaforge-ui/sinter-markdown';
+import { app, scripts } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const API = '/wiki-api/admin/api';
@@ -57,6 +58,7 @@ async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}) 
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, locale: 'en', url, storage: memoryStorage(),
     streams: { '/api/events/stream': mockStream(), [`${API}/events`]: stream },
+    scripts: { ...app.scripts, 'wiki-checklist': scripts['wiki-checklist'] },
   });
   await r.settle();
   return { ...r, requests, stream };
@@ -330,4 +332,66 @@ test('a page moved while it is edited keeps the draft, and the save goes to its 
   expect(sent(r, 'PATCH')[0]!.body).toEqual({ data: { title: 'Lisbon', body: 'Mine' } });
   expect(shownPath(r)).toBe('home/lisbon');
   expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+});
+
+/** Lisbon with a checklist, as the server has it now: a PATCH changes it, unless `refuse` answers instead. */
+function checklist(refuse?: () => RouteResponse | null) {
+  const now = { rev: 3, body: '- [ ] Tickets\n- [x] Shoes' };
+  const data = () => ({ title: 'Lisbon', slug: 'lisbon', body: now.body });
+  const routes: Record<string, RouteResponse> = {
+    [`GET ${PAGES}/by-path`]: () => ({ ...lisbon, rev: now.rev, data: data(), md: { body: parse(now.body) } }),
+    [`GET ${PAGES}/entries/l`]: () => entry('l', { rev: now.rev, data: data() }),
+    [`PATCH ${PAGES}/entries/l`]: (call) => {
+      const other = refuse?.();
+      if (other) return other;
+      now.body = (call.body as { data: { body: string } }).data.body;
+      now.rev++;
+      return entry('l', { rev: now.rev, data: data() });
+    },
+  };
+  return { now, routes };
+}
+const boxes = (r: Shown) => [...r.root.querySelectorAll<HTMLInputElement>('.wiki-text input[type=checkbox]')];
+
+test('a checklist is ticked in the page, without the editor', async () => {
+  const { now, routes } = checklist();
+  const r = await show('/wiki/?path=travel/lisbon', routes);
+  expect(boxes(r).map((b) => [b.disabled, b.checked, b.getAttribute('aria-label')])).toEqual([[false, false, 'Tickets'], [false, true, 'Shoes']]);
+  // one right after the other
+  boxes(r)[0]!.click();
+  await r.flush();
+  const second = boxes(r)[1]!;
+  boxes(r)[1]!.click();
+  await r.settle();
+  // (not drawn anew: the finger or the keyboard on a box stays on it)
+  expect(boxes(r)[1]).toBe(second);
+  expect(now.body).toBe('- [x] Tickets\n- [ ] Shoes');
+  expect(sent(r, 'PATCH').map((c) => new Headers(c.headers).get('if-match'))).toEqual(['"3"', '"4"']);
+  expect(boxes(r).map((b) => [b.disabled, b.checked])).toEqual([[false, true], [false, false]]);
+});
+
+test('a tick over a page saved meanwhile goes into that; one that fails is taken back', async () => {
+  let answer: RouteResponse | null = conflict('x');
+  const { now, routes } = checklist(() => { const a = answer; answer = null; return a; });
+  const r = await show('/wiki/?path=travel/lisbon', routes);
+  boxes(r)[0]!.click();
+  await r.settle();
+  expect(now.body).toBe('- [x] Tickets\n- [x] Shoes');
+  answer = { status: 500, body: {} };
+  boxes(r)[0]!.click();
+  await r.settle();
+  expect(boxes(r)[0]!.checked).toBe(true);
+  expect(words(r.root.querySelector('.wiki-article [role=alert]'))).toBe(messages.en.wiki_saveError);
+  // an item that is gone
+  now.body = '- [x] Shoes';
+  boxes(r)[0]!.click();
+  await r.settle();
+  expect(words(r.root.querySelector('.wiki-article [role=alert]'))).toBe(messages.en.wiki_tickGone);
+  expect(boxes(r).map((b) => b.getAttribute('aria-label'))).toEqual(['Shoes']);
+});
+
+test('who only reads cannot tick', async () => {
+  const { routes } = checklist();
+  const r = await show('/wiki/?space=S1&path=travel/lisbon', { ...routes, [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
+  expect(boxes(r).map((b) => b.disabled)).toEqual([true, true]);
 });

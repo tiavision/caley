@@ -74,7 +74,7 @@ export interface EventRemovedEvent {
 export type { Task, TaskDraft, ListDraft } from './lib/tasks.ts';
 
 // Wiki page (wiki/, src/components/wiki-*.html).
-export type { WikiNode, WikiSaved, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing } from './lib/wiki.ts';
+export type { WikiNode, WikiSaved, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing, WikiTask, WikiTick, WikiTicked } from './lib/wiki.ts';
 export type { LiveCursor, LiveState } from '@tiavision/hazel-cms-live';
 import type { Root } from '@tiaforge-ui/sinter-markdown';
 export type { Root } from '@tiaforge-ui/sinter-markdown';

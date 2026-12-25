@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { parse } from '@tiaforge-ui/sinter-markdown';
+import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -66,4 +67,48 @@ test('leaving the page is another page, not a dialog\'s entry or a search', () =
   expect(wikiLeaves({ from, to: 'http://x/en/wiki/' })).toBe(true);
   expect(wikiLeaves({ from, to: 'http://x/en/wiki/?space=S1&path=a' })).toBe(true);
   expect(wikiLeaves({ from, to: 'http://x/en/mail/' })).toBe(true);
+});
+
+const checklist = (source: string) => wikiTasks(parse(source));
+
+test('a tick changes its own brackets only', () => {
+  const page = '# [ ] no\n\nText [ ] here, `[ ] code`.\n\n```\n- [ ] in code\n```\n\n- [ ] A [link](entry:x)\n  1. [x] below\n- plain\n\n> * [ ] quoted\r\n';
+  expect(checklist(page)).toEqual([{ text: 'A link', checked: false }, { text: 'below', checked: true }, { text: 'quoted', checked: false }]);
+  expect(wikiTickedText(page, { index: 0, text: 'A link', checked: true }, parse)).toBe(page.replace('- [ ] A', '- [x] A'));
+  expect(wikiTickedText(page, { index: 1, text: 'below', checked: false }, parse)).toBe(page.replace('[x] below', '[ ] below'));
+  expect(wikiTickedText(page, { index: 2, text: 'quoted', checked: true }, parse)).toBe(page.replace('[ ] quoted', '[x] quoted'));
+  // ticked already
+  expect(wikiTickedText(page, { index: 1, text: 'below', checked: true }, parse)).toBe(page);
+});
+
+test('a tick finds its item in a page changed meanwhile, or none', () => {
+  const page = '- [ ] new\n- [ ] a\n- [ ] twice\n- [ ] twice\n';
+  expect(wikiTickedText(page, { index: 0, text: 'a', checked: true }, parse)).toBe(page.replace('[ ] a', '[x] a'));
+  expect(wikiTickedText(page, { index: 0, text: 'gone', checked: true }, parse)).toBeNull();
+  expect(wikiTickedText(page, { index: 1, text: 'twice', checked: true }, parse)).toBeNull();
+});
+
+test('a tick is shown until the page is there with it', () => {
+  const doc = parse('- [ ] a\n- [ ] b');
+  const a = { index: 0, text: 'a', checked: true };
+  let ticks = wikiTickAdded([], 'p', a);
+  const shown = (rev: number, id = 'p') => wikiTicked(wikiTasks(doc), id, rev, ticks).map((t) => t.checked);
+  expect(shown(3)).toEqual([true, false]);
+  expect(shown(3, 'other')).toEqual([false, false]);
+  ticks = wikiTickDone(ticks, a, 4);
+  expect(shown(3)).toEqual([true, false]);
+  expect(shown(4)).toEqual([false, false]);
+  // one that could not be saved goes
+  expect(wikiTickDone(wikiTickAdded([], 'p', a), a, null)).toEqual([]);
+  // unticked again before the first was saved
+  const both = wikiTickAdded(wikiTickAdded([], 'p', a), 'p', { ...a, checked: false });
+  expect(wikiTickDone(both, a, 4)).toEqual([{ ...a, checked: false, id: 'p', rev: null }]);
+});
+
+test('a page is drawn anew when its text changed, not for a tick', () => {
+  const doc = parse('- [ ] a');
+  expect(wikiSteady(doc)).toBe(doc);
+  expect(wikiSteady(parse('- [x] a'))).toBe(doc);
+  const other = parse('- [x] b');
+  expect(wikiSteady(other)).toBe(other);
 });

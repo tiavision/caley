@@ -7,7 +7,7 @@
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
      On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
      Reading: the page's Markdown comes parsed (`md=tree`), its `entry:` links as `/wiki/?path=…`, a link to a page
-     that is gone as `#missing`; below it the pages under it and the pages that link to it.
+     that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
      Editing (`editing`: the page as stored, read when Edit is pressed: its `entry:` links follow a page wherever it is moved,
      the addresses in `current` do not, so `current` is never saved): <wiki-editor> in the page's place. A save is what everyone reads at once and is kept
      in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs; pages also move in
@@ -28,7 +28,7 @@
     <sn-event name="content" resource="recent" op="refresh"></sn-event>
   </sn-sync>
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
-        data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '' }"
+        data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
         data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? '') }">
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
@@ -185,9 +185,19 @@
                   </small>
                 </div>
                 <template data-sn-if="current.data.body?.trim()">
-                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: current.md?.body }">
+                  <template data-sn-if="tickError.text && tickError.id === current.id">
+                    <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="tickError.text"></div>
+                  </template>
+                  <!-- (one tick after the other: each is saved over the one before) -->
+                  <wiki-checklist data-sn-with="{ tasks: wikiTicked(wikiTasks(current.md?.body), current.id, current.rev, ticks), writable }"
+                                  data-sn-on-wiki-tick="tickError = { id: '', text: '' }; ticks = wikiTickAdded(ticks, current.id, $event.detail)"
+                                  data-sn-call="wiki.tick(current.id, $event.detail, inSpace)" data-sn-trigger="wiki-tick" data-sn-concurrency="queue"
+                                  data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(current)"
+                                  data-sn-catch="ticks = wikiTickDone(ticks, $event.detail, null); tickError = { id: current?.id ?? '', text: loadErrorOr($error, m.wiki_saveError()) }">
+                  <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: wikiSteady(current.md?.body) }">
                     <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                   </md-doc>
+                  </wiki-checklist>
                 </template>
                 <template data-sn-else>
                   <p data-tm-muted data-sn-text="m.wiki_emptyPage()"></p>

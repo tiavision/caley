@@ -2,8 +2,9 @@
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
 // action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts).
 import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
+import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, type WikiDraft, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, wikiTickedText, type WikiDraft, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick } from '../lib/wiki.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
@@ -62,6 +63,23 @@ export async function save(base: WikiSaved, title: string, body: string, space: 
       base = now;
       body = text.text;
       if (text.conflict) return { saved: null, merged: { base, title, body } };
+    }
+  }
+}
+
+/** Ticks a checklist item of a page that is read, not edited: a save like any other, of the page as it is stored now
+ *  (somebody who edits it live gets the tick into their text). The page, or null when the item is no longer in it. */
+export async function tick(id: string, item: WikiTick, space: string, ctx: CallContext): Promise<WikiSaved | null> {
+  for (let i = 0; ; i++) {
+    const now = await stored(id, space, ctx);
+    const text = now.data.body ?? '';
+    const body = wikiTickedText(text, item, parse);
+    if (body === null) return null;
+    if (body === text) return now;
+    try {
+      return (await ctx.request(at(page(id), space), { method: 'PATCH', headers: headers(now.rev), body: { data: { body } } })) as WikiSaved;
+    } catch (e) {
+      if (!wikiConflict(e as { status: number | null; body: unknown }) || i === 4) throw e;
     }
   }
 }

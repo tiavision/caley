@@ -838,6 +838,7 @@
   "wiki_restoreConflict": "The page was changed meanwhile. Open the history again.",
   "wiki_text": "Text",
   "wiki_saveError": "The page could not be saved.",
+  "wiki_tickGone": "This item has changed meanwhile, so it was not ticked. The page now shows it as it is.",
   "wiki_discard": "Discard your changes?",
   "wiki_discardButton": "Discard",
   "wiki_linkPage": "Link a page",
