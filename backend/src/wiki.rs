@@ -33,6 +33,9 @@ pub const BASE: &str = "/wiki-api";
 const WRITE_HEADER: HeaderName = HeaderName::from_static("x-cms-request");
 /// The largest file, in MB.
 const MAX_FILE_MB: u64 = 20;
+/// A file that no page has used for this long is deleted: not in its text, an earlier version or a text being edited.
+/// Until then someone may still be writing the page it is for.
+const UNUSED_FILE_DAYS: u32 = 1;
 const UPLOAD_PATH: &str = "/admin/api/media";
 /// The space that is the user's own wiki.
 const HOME: &str = "home";
@@ -50,6 +53,7 @@ fn config(search: &SearchMode) -> Config {
         ..Config::default()
     };
     config.media.max_size_mb = MAX_FILE_MB;
+    config.media.delete_unused_after_days = UNUSED_FILE_DAYS;
     config.search.mode = search.as_str();
     config
 }

@@ -920,3 +920,43 @@ async fn the_demo_has_pages() {
     let (_, pages) = ask(&app, BOB, "GET", &uri, None).await;
     assert_eq!(pages["items"].as_array().unwrap().len(), 2, "{pages}");
 }
+
+/// An uploaded file goes a day after the last page that used it, or when it never got into one.
+#[tokio::test]
+async fn unused_files_are_deleted_after_a_day() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let mut files = Vec::new();
+    for n in 0..3 {
+        let bytes = [PNG, &[n]].concat();
+        let (status, file) = upload(&app, ALICE, &[], &bytes).await;
+        assert_eq!(status, StatusCode::CREATED, "{file}");
+        files.push(file["url"].as_str().unwrap().to_owned());
+    }
+    new_page(&app, ALICE, "Stays", &format!("![]({})", files[0])).await;
+    let goes = format!("![]({}) ![]({})", files[0], files[1]);
+    let goes = new_page(&app, ALICE, "Goes", &goes).await;
+    let page = format!("{ENTRIES}/{}", goes["id"].as_str().unwrap());
+    let (status, _) = ask(&app, ALICE, "DELETE", &page, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    assert_eq!(state.wiki.delete_unused_media().await, 0);
+    assert_eq!(state.wiki.delete_unused_media().await, 0, "not at once");
+    let wiki = state.data_dir.join("wiki.db");
+    let wiki = SqlitePool::connect(wiki.to_str().unwrap()).await.unwrap();
+    let yesterday = "UPDATE hazel_media SET unused_since = \
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-25 hours') WHERE unused_since IS NOT NULL";
+    sqlx::query(yesterday).execute(&wiki).await.unwrap();
+    assert_eq!(state.wiki.delete_unused_media().await, 2);
+    for (file, status) in
+        files
+            .iter()
+            .zip([StatusCode::OK, StatusCode::NOT_FOUND, StatusCode::NOT_FOUND])
+    {
+        let request = Request::get(file).header("x-test-user", ALICE);
+        assert_eq!(
+            send(&app, request.body(Body::empty()).unwrap()).await.0,
+            status
+        );
+    }
+}
