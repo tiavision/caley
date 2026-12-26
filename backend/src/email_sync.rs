@@ -306,16 +306,18 @@ impl EmailSyncManager {
         // Discover + cache mailboxes
         let server_mailboxes = imap_client::list_mailboxes(&mut session).await?;
         let mut changed = false;
-        for (name, delim, subscribed) in &server_mailboxes {
+        for mailbox in &server_mailboxes {
             email_db::upsert_mailbox(
                 &self.db,
                 account_id,
-                name,
-                delim.as_deref(),
+                &mailbox.name,
+                mailbox.delimiter.as_deref(),
                 None,
-                *subscribed,
+                mailbox.subscribed,
             )
             .await?;
+            email_db::set_mailbox_special(&self.db, account_id, &mailbox.name, mailbox.special)
+                .await?;
         }
         if !server_mailboxes.is_empty() {
             changed = true;
@@ -330,10 +332,11 @@ impl EmailSyncManager {
         }
 
         // Sync each subscribed mailbox
-        for (name, _, subscribed) in &server_mailboxes {
-            if !subscribed {
+        for mailbox in &server_mailboxes {
+            if !mailbox.subscribed {
                 continue;
             }
+            let name = &mailbox.name;
             self.broadcaster.send(
                 &user_id,
                 SseMessage::SyncStarted {

@@ -9,6 +9,7 @@
               agent: /** @type {AgentConnection|null} */ (null),
               agentAccess: noAccess(),
               agentError: '',
+              logOf: /** @type {AgentConnection|null} */ (null),
               copied: false,
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
@@ -16,6 +17,8 @@
   <sn-resource name="agents" src="/agents" when="$url.tab === 'agents'"></sn-resource>
   <sn-resource name="wikis" src="wiki:/admin/api/spaces" when="$url.tab === 'agents'"></sn-resource>
   <sn-resource name="calendars" src="/calendars" when="$url.tab === 'agents'"></sn-resource>
+  <sn-resource name="mailAccounts" src="/email/accounts" when="$url.tab === 'agents'"></sn-resource>
+  <sn-resource name="agentLog" src="/agent/log?id={logOf?.id}" when="!!logOf"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
   <sn-sync src="/events/stream" heartbeat="30s">
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
@@ -190,6 +193,8 @@
                     <button type="button" data-tm-variant="secondary" data-tm-size="sm"
                             data-sn-on-click="agent = a; agentAccess = a.access; agentError = ''; openDialog('agent-dialog')"
                             data-sn-text="m.agents_edit()"></button>
+                    <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                            data-sn-on-click="logOf = a; openDialog('agent-log-dialog')" data-sn-text="m.agents_log()"></button>
                     <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
                             data-sn-delete="/agent?id={a.id}" data-sn-confirm="m.agents_disconnectConfirm({ name: a.name })"
                             data-sn-optimistic="remove(a)" data-sn-catch="agentError = m.agents_actionError()"
@@ -197,7 +202,7 @@
                   </div>
                 </div>
                 <ul data-tm-layout="stack" data-tm-gap="none">
-                  <template data-sn-for="line in accessLines(a.access, { wikis, calendars })" data-sn-key="line">
+                  <template data-sn-for="line in accessLines(a.access, { wikis, calendars, mail: mailAccounts })" data-sn-key="line">
                     <li data-sn-text="line"></li>
                   </template>
                 </ul>
@@ -269,7 +274,7 @@
               data-sn-on-submit="agentError = ''"
               data-sn-then="upsert(agents, $result); closeDialog()"
               data-sn-catch="agentError = m.agents_actionError()">
-          <agent-access data-sn-with="{ access: agentAccess, reach: { wikis, calendars } }" data-sn-on-access-change="agentAccess = $event.detail"></agent-access>
+          <agent-access data-sn-with="{ access: agentAccess, reach: { wikis, calendars, mail: mailAccounts } }" data-sn-on-access-change="agentAccess = $event.detail"></agent-access>
           <template data-sn-if="agentError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentError"></div>
           </template>
@@ -279,6 +284,28 @@
           </footer>
         </form>
       </template>
+    </dialog>
+
+    <!-- what an agent did: which tool and where, nothing of what it was about -->
+    <dialog id="agent-log-dialog" closedby="any" aria-labelledby="agent-log-title" data-sn-on-close="logOf = null">
+      <header>
+        <h2 id="agent-log-title" data-sn-text="m.agents_logTitle({ name: logOf?.name ?? '' })"></h2>
+        <button type="button" commandfor="agent-log-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <p data-tm-muted data-sn-text="m.agents_logHint()"></p>
+      <template data-sn-if="$meta.agentLog.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.agents_actionError()"></div>
+      </template>
+      <ul role="list" data-tm-layout="stack" data-tm-gap="sm">
+        <template data-sn-for="d in agentLog" data-sn-key="d.id">
+          <li data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+            <template data-sn-if="d.url"><a data-sn-attr="{ href: pagePath(d.url) }" data-sn-text="agentDid(d)"></a></template>
+            <template data-sn-else><span data-sn-text="agentDid(d)"></span></template>
+            <small data-tm-muted data-sn-text="agentDidAt(d)"></small>
+          </li>
+        </template>
+      </ul>
+      <template data-sn-if="!agentLog.length && !!$meta.agentLog.loadedAt"><p data-sn-text="m.agents_logNone()"></p></template>
     </dialog>
 
     <create-calendar-dialog></create-calendar-dialog>

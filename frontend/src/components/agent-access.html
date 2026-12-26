@@ -2,6 +2,10 @@
      Shows `access` over what the user has (`reach`) and emits `access-change` with the new one; it keeps nothing itself. -->
 <template data-sn-props="{ access: AgentAccess; reach: AgentReach }" data-sn-emits="{ 'access-change': AgentAccess }">
   <div data-tm-layout="stack" data-tm-gap="lg">
+    <label>
+      <input type="checkbox" data-sn-attr="{ checked: readsEverything(access) }" data-sn-on-change="emit('access-change', withEverything(access, $el.checked))">
+      <span data-sn-text="m.agents_everything()"></span>
+    </label>
     <template data-sn-for="a in accessAreas(access, reach)" data-sn-key="a.area">
       <fieldset data-tm-layout="stack" data-tm-gap="sm">
         <legend data-sn-text="a.name"></legend>
@@ -31,8 +35,35 @@
             </li>
           </template>
         </ul>
-        <template data-sn-if="a.area !== 'wikis' && a.rows.some((r) => r.add)"><small data-tm-muted data-sn-text="m.agents_unknownShare()"></small></template>
+        <template data-sn-if="(a.area === 'calendars' || a.area === 'task_lists') && a.rows.some((r) => r.add)"><small data-tm-muted data-sn-text="m.agents_unknownShare()"></small></template>
+        <template data-sn-if="a.area === 'mail'">
+          <p><small data-tm-muted data-sn-text="m.agents_neverMail()"></small></p>
+        </template>
+        <template data-sn-if="a.area === 'mail' && readsMail(access)">
+          <div data-tm-layout="stack" data-tm-gap="sm">
+            <label>
+              <span data-sn-text="m.agents_howFarBack()"></span>
+              <select data-sn-on-change="emit('access-change', { ...access, mail_days: Number($el.value) || null })">
+                <template data-sn-for="p in mailPeriods(access.mail_days)" data-sn-key="p.days">
+                  <option data-sn-attr="{ value: p.days, selected: p.chosen }" data-sn-text="p.name"></option>
+                </template>
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" data-sn-attr="{ checked: !!access.mail_contacts_only }" data-sn-on-change="emit('access-change', { ...access, mail_contacts_only: $el.checked })">
+              <span data-sn-text="m.agents_contactsOnly()"></span>
+            </label>
+            <p data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.agents_mailWarning()"></p>
+          </div>
+        </template>
       </fieldset>
     </template>
+    <fieldset data-tm-layout="stack" data-tm-gap="sm">
+      <legend data-sn-text="m.agents_contacts()"></legend>
+      <label>
+        <input type="checkbox" data-sn-attr="{ checked: !!access.contacts }" data-sn-on-change="emit('access-change', { ...access, contacts: $el.checked })">
+        <span data-sn-text="m.agents_allContacts()"></span>
+      </label>
+    </fieldset>
   </div>
 </template>

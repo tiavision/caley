@@ -6,6 +6,7 @@ use crate::crypto;
 pub(crate) mod folders_db;
 pub(crate) mod jmap_db;
 pub(crate) mod messages_db;
+mod readable;
 
 pub use folders_db::{
     add_image_blacklist, add_image_origin, create_virtual_folder, delete_virtual_folder,
@@ -23,6 +24,11 @@ pub use messages_db::{
     replace_message_addresses, search_messages, set_message_reply_to, set_message_size,
     suggest_addrs, uids_with_message_id, update_message_body, update_message_flags,
     upsert_message_header, upsert_message_render_body,
+};
+
+pub use readable::{
+    Readable, Wanted, contact_addresses, mailbox_title, readable_mailboxes, readable_messages,
+    set_mailbox_special,
 };
 
 // ── Account ──────────────────────────────────────────────────────────────────

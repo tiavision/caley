@@ -309,11 +309,11 @@ fn bare_message_id(id: &str) -> Option<String> {
 #[derive(TryFromMultipart, ToSchema)]
 pub struct DraftForm {
     /// the identity it is written as (must be the draft's only From); the draft goes to that identity's account
-    identity_id: String,
+    pub(crate) identity_id: String,
     /// the draft (`message/rfc822`): ASCII only, with a Message-ID that stays the same across its saves (the earlier
     /// copies of it are replaced); it may have a Bcc header
     #[schema(value_type = String, format = Binary)]
-    raw_mime: Bytes,
+    pub(crate) raw_mime: Bytes,
 }
 
 /// Where a draft was kept.

@@ -178,10 +178,18 @@ pub async fn connect_with_timeout(
         .map_err(|_| anyhow!("IMAP sign-in at {host} timed out"))?
 }
 
-/// Returns (name, delimiter, subscribed) for every mailbox on the server.
-pub async fn list_mailboxes(
-    session: &mut ImapSession,
-) -> Result<Vec<(String, Option<String>, bool)>> {
+/// A mailbox as the server lists it.
+pub struct ServerMailbox {
+    pub name: String,
+    pub delimiter: Option<String>,
+    pub subscribed: bool,
+    /// what it is for, by its special-use attribute (RFC 6154): `junk`, `trash`, or empty for anything else
+    pub special: &'static str,
+}
+
+/// Every mailbox on the server.
+pub async fn list_mailboxes(session: &mut ImapSession) -> Result<Vec<ServerMailbox>> {
+    use async_imap::types::NameAttribute;
     let mut stream = session.list(None, Some("*")).await?;
     let mut out = Vec::new();
     while let Some(item) = stream.next().await {
@@ -191,8 +199,29 @@ pub async fn list_mailboxes(
         let subscribed = !name_info
             .attributes()
             .iter()
-            .any(|a| matches!(a, async_imap::types::NameAttribute::NoSelect));
-        out.push((name, delim, subscribed));
+            .any(|a| matches!(a, NameAttribute::NoSelect));
+        let special = name_info
+            .attributes()
+            .iter()
+            .map(|a| match a {
+                NameAttribute::Junk => "junk",
+                NameAttribute::Trash => "trash",
+                NameAttribute::Extension(other)
+                    if other.eq_ignore_ascii_case("\\Spam")
+                        || other.eq_ignore_ascii_case("\\Junk") =>
+                {
+                    "junk"
+                }
+                _ => "",
+            })
+            .find(|s| !s.is_empty())
+            .unwrap_or("");
+        out.push(ServerMailbox {
+            name,
+            delimiter: delim,
+            subscribed,
+            special,
+        });
     }
     Ok(out)
 }

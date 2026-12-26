@@ -4,12 +4,13 @@
 //!   `/connect/`, where the signed-in user chooses what it may reach, and gets tokens of its own.
 //! - this module: the connections, what each may do (`Access`), and the settings page's API for them.
 //! - `mcp.rs`: what agents call, `POST /mcp`: the tools, each checked against the connection's `Access` on every call.
-//!   The wikis' are there, the calendars' and task lists' in `planner.rs`.
+//!   The wikis' are there, the calendars' and task lists' in `planner.rs`, the mail's and contacts' in `mail.rs`.
 //!
 //! The rules, for every tool: an agent only reads and adds, it never changes, sends or deletes anything. Adding is off
 //! until the user switches it on. What a tool returns was partly written by others and is handed over as data
 //! (`mcp::untrusted`), but nothing here relies on the agent respecting that: what it may do is decided by `Access`.
 
+mod mail;
 mod mcp;
 mod oauth;
 mod planner;
@@ -37,6 +38,10 @@ use crate::oidc_tokens::now;
 
 /// Requests one connection may make in a minute.
 const MAX_PER_MINUTE: u32 = 120;
+
+/// How long what an agent did is kept, and how much of it is shown.
+const LOG_DAYS: i64 = 30;
+const MAX_LOG_ROWS: usize = 500;
 
 /// What agents need besides the database: the client that fetches their descriptions, and how often each has called.
 pub struct Agents {
@@ -86,6 +91,30 @@ pub struct Access {
     /// the task lists chosen one by one
     #[serde(default)]
     pub task_lists: Vec<CollectionAccess>,
+    /// it reads every mail account of the user's, also those added later (never spam, rejects, trash or encrypted
+    /// mail, whatever is chosen: `email_db::Readable`)
+    #[serde(default)]
+    pub all_mail: bool,
+    /// the mail accounts chosen one by one
+    #[serde(default)]
+    pub mail: Vec<MailAccess>,
+    /// only the mail of the last so many days; none: all
+    #[serde(default)]
+    pub mail_days: Option<u32>,
+    /// only mail from people in the user's contacts
+    #[serde(default)]
+    pub mail_contacts_only: bool,
+    /// it reads the user's contacts
+    #[serde(default)]
+    pub contacts: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct MailAccess {
+    pub account_id: String,
+    /// whether it may also save drafts there (reading is implied); it never sends
+    #[serde(default)]
+    pub add: bool,
 }
 
 /// A calendar or a task list (one that is both is chosen as each).
@@ -121,7 +150,29 @@ pub struct WikiAccess {
 
 impl Access {
     fn is_empty(&self) -> bool {
-        !self.reads_wikis() && !self.reads_calendars() && !self.reads_tasks()
+        !self.reads_wikis()
+            && !self.reads_calendars()
+            && !self.reads_tasks()
+            && !self.reads_mail()
+            && !self.contacts
+    }
+
+    fn reads_mail(&self) -> bool {
+        self.all_mail || !self.mail.is_empty()
+    }
+
+    fn reads_account(&self, account_id: &str) -> bool {
+        self.all_mail || self.mail.iter().any(|m| m.account_id == account_id)
+    }
+
+    fn adds_drafts(&self) -> bool {
+        self.mail.iter().any(|m| m.add)
+    }
+
+    fn adds_drafts_to(&self, account_id: &str) -> bool {
+        self.mail
+            .iter()
+            .any(|m| m.add && m.account_id == account_id)
     }
 
     fn reads_wikis(&self) -> bool {
@@ -164,10 +215,10 @@ impl Access {
         self.all_wikis || self.wikis.iter().any(|w| w.space == space)
     }
 
-    /// An agent that reads what others can send the user (an invitation) adds pages to the user's own wiki only:
+    /// An agent that reads what others can send the user (a mail, an invitation) adds pages to the user's own wiki only:
     /// tricked by one, it could otherwise put what it has read where they see it.
     fn adds_to_wiki(&self, space: &str) -> bool {
-        (space == crate::wiki::HOME || !self.reads_calendars())
+        (space == crate::wiki::HOME || !(self.reads_calendars() || self.reads_mail()))
             && self.wikis.iter().any(|w| w.space == space && w.add)
     }
 
@@ -210,6 +261,18 @@ impl Access {
         };
         self.calendars = known(self.calendars, |c| c.has_events);
         self.task_lists = known(self.task_lists, |c| c.has_tasks);
+        let accounts =
+            crate::email_db::list_accounts(&state.db, user_id, &state.encryption_key).await?;
+        let mut mail: Vec<MailAccess> = Vec::new();
+        for asked in self.mail {
+            if accounts.iter().any(|a| a.account_id == asked.account_id)
+                && !mail.iter().any(|m| m.account_id == asked.account_id)
+            {
+                mail.push(asked);
+            }
+        }
+        self.mail = mail;
+        self.mail_days = self.mail_days.map(|days| days.clamp(1, 36_500));
         for i in 0..self.wikis.len() {
             self.wikis[i].add = self.adds_to_wiki(&self.wikis[i].space);
         }
@@ -276,6 +339,10 @@ async fn clear_expired(db: &Db) -> sqlx::Result<()> {
     )
     .execute(db)
     .await?;
+    sqlx::query("DELETE FROM agent_log WHERE at <= ?")
+        .bind(now - LOG_DAYS * 24 * 60 * 60)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -403,11 +470,71 @@ async fn disconnect(
     }
 }
 
+/// One thing, or several of the same kind in a row, that an agent did.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct AgentDid {
+    pub id: i64,
+    /// Unix time
+    pub at: i64,
+    /// the tool it used
+    pub tool: String,
+    /// where in Caley what it read or added is (a path); null for a list or a search
+    #[schema(required)]
+    pub url: Option<String>,
+    /// how often in a row
+    #[sqlx(default)]
+    pub times: u32,
+}
+
+/// What a connected agent did in the last 30 days, the latest first (at most 500 entries).
+#[utoipa::path(
+    get,
+    path = "/agent/log",
+    params(AgentId),
+    responses((status = 200, body = Vec<AgentDid>), (status = 401, body = ApiError))
+)]
+async fn log(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(AgentId { id }): Query<AgentId>,
+) -> Response {
+    let rows = async {
+        clear_expired(&state.db).await?;
+        sqlx::query_as::<_, AgentDid>(
+            "SELECT l.id, l.at, l.tool, l.url FROM agent_log l JOIN agent_connections c ON c.id = l.connection_id
+             WHERE c.id = ? AND c.user_id = ? ORDER BY l.id DESC LIMIT 5000",
+        )
+        .bind(&id)
+        .bind(&user.user_id)
+        .fetch_all(&state.db)
+        .await
+    };
+    let rows = match rows.await {
+        Ok(rows) => rows,
+        Err(e) => return failed(e),
+    };
+    let mut did: Vec<AgentDid> = Vec::new();
+    for row in rows {
+        if let Some(last) = did.last_mut()
+            && last.tool == row.tool
+            && last.url == row.url
+        {
+            last.times += 1;
+        } else if did.len() < MAX_LOG_ROWS {
+            did.push(AgentDid { times: 1, ..row });
+        } else {
+            break;
+        }
+    }
+    Json(did).into_response()
+}
+
 /// This module's routes for the signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list))
         .routes(routes!(update, disconnect))
+        .routes(routes!(log))
         .routes(routes!(oauth::request))
         .routes(routes!(oauth::connect))
 }

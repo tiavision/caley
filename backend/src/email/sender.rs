@@ -235,7 +235,7 @@ impl Book {
 }
 
 /// A contact's addresses (`cached_contacts.emails`: `[{ value, type_label }]`, or plain strings), lowercased.
-fn contact_emails(json: &str) -> Vec<String> {
+pub(crate) fn contact_emails(json: &str) -> Vec<String> {
     let Ok(serde_json::Value::Array(items)) = serde_json::from_str(json) else {
         return Vec::new();
     };
@@ -886,7 +886,7 @@ fn aligned(domain: &str, of: &str) -> bool {
 /// `reject`/`quarantine`; `temperror`/`permerror` are no failure); `pass` when DMARC passed for the From domain (or
 /// a parent of it) or, without a DMARC pass or failure, a DKIM signature of it passed (`header.d`, else the domain
 /// of `header.i`); `none` otherwise. None when no field is the server's, or the section does not end in `head`.
-fn auth_verdict(head: &[u8], ids: &[&str], from_domain: &str) -> Option<SenderAuth> {
+pub(crate) fn auth_verdict(head: &[u8], ids: &[&str], from_domain: &str) -> Option<SenderAuth> {
     let from_domain = ascii_domain(from_domain)?;
     let mut hop = None;
     let trusted: Vec<ArField> = ar_fields(head)?

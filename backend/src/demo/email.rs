@@ -67,8 +67,8 @@ pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
     for (i, name) in work_mailboxes.iter().enumerate() {
         sqlx::query(
             "INSERT OR IGNORE INTO cached_mailboxes
-                (account_id, name, delimiter, uidvalidity, last_synced, subscribed)
-             VALUES (?, ?, '.', ?, strftime('%s','now'), 1)",
+                (account_id, name, delimiter, uidvalidity, last_synced, subscribed, special)
+             VALUES (?, ?, '.', ?, strftime('%s','now'), 1, '')",
         )
         .bind(DEMO_WORK_ACCOUNT)
         .bind(name)
@@ -80,8 +80,8 @@ pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
     for (i, name) in personal_mailboxes.iter().enumerate() {
         sqlx::query(
             "INSERT OR IGNORE INTO cached_mailboxes
-                (account_id, name, delimiter, uidvalidity, last_synced, subscribed)
-             VALUES (?, ?, '.', ?, strftime('%s','now'), 1)",
+                (account_id, name, delimiter, uidvalidity, last_synced, subscribed, special)
+             VALUES (?, ?, '.', ?, strftime('%s','now'), 1, '')",
         )
         .bind(DEMO_PERSONAL_ACCOUNT)
         .bind(name)
@@ -89,6 +89,10 @@ pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
         .execute(pool)
         .await?;
     }
+    // (a demo database from before the column)
+    sqlx::query("UPDATE cached_mailboxes SET special = '' WHERE special IS NULL")
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

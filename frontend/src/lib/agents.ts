@@ -8,6 +8,9 @@ import { wikiSpaceName, wikiWritable, type WikiSpace } from './wiki.ts';
 /** A calendar or a task list, and whether the agent may add to it (reading is implied). */
 export interface CollectionAccess { account_id: string; href: string; add?: boolean }
 
+/** A mail account, and whether the agent may also save drafts there. */
+export interface MailAccess { account_id: string; add?: boolean }
+
 /** What an agent may reach (the server's `Access`). */
 export interface AgentAccess {
   all_wikis?: boolean;
@@ -16,16 +19,27 @@ export interface AgentAccess {
   calendars?: CollectionAccess[];
   all_task_lists?: boolean;
   task_lists?: CollectionAccess[];
+  all_mail?: boolean;
+  mail?: MailAccess[];
+  /** only the mail of the last so many days; none: all */
+  mail_days?: number | null;
+  /** only mail from people in the user's contacts */
+  mail_contacts_only?: boolean;
+  contacts?: boolean;
 }
 
 /** What the choice is made in, each by itself; a collection of events and tasks is in two of them. */
-export type AgentArea = 'wikis' | 'calendars' | 'task_lists';
+export type AgentArea = 'wikis' | 'calendars' | 'task_lists' | 'mail';
 
 /** What the user has, for `accessAreas`. */
 export interface AgentReach {
   wikis: readonly WikiSpace[];
   calendars: readonly CalendarJson[];
+  mail: readonly { account_id: string; display_name: string }[];
 }
+
+/** What an agent did (GET /api/agent/log). */
+export interface AgentDid { id: number; at: number; tool: string; url: string | null; times: number }
 
 /** An agent the user has connected (GET /api/agents). */
 export interface AgentConnection {
@@ -61,35 +75,43 @@ export interface AccessArea {
   rows: AccessRow[];
 }
 
-const ALL = { wikis: 'all_wikis', calendars: 'all_calendars', task_lists: 'all_task_lists' } as const;
+const ALL = { wikis: 'all_wikis', calendars: 'all_calendars', task_lists: 'all_task_lists', mail: 'all_mail' } as const;
+const AREAS = ['wikis', 'calendars', 'task_lists', 'mail'] as const;
 const OWN_WIKI = 'home';
+/** How far back an agent reads mail unless the user says otherwise. */
+const MAIL_DAYS = 30;
 
-type Chosen = { space: string; add?: boolean } | CollectionAccess;
+type Chosen = { space: string; add?: boolean } | CollectionAccess | MailAccess;
 
-const rowKey = (c: { space: string } | { account_id: string; href: string }): string =>
-  'space' in c ? c.space : JSON.stringify([c.account_id, c.href]);
+const rowKey = (c: { space: string } | { account_id: string; href?: string }): string =>
+  'space' in c ? c.space : c.href === undefined ? c.account_id : JSON.stringify([c.account_id, c.href]);
 
 function fromKey(area: AgentArea, key: string, add: boolean): Chosen {
   if (area === 'wikis') return { space: key, add };
+  if (area === 'mail') return { account_id: key, add };
   const [account_id, href] = JSON.parse(key) as [string, string];
   return { account_id, href, add };
 }
 
 const chosenIn = (access: AgentAccess, area: AgentArea): readonly Chosen[] => access[area] ?? [];
 
-const readsCalendars = (access: AgentAccess): boolean => !!access.all_calendars || !!access.calendars?.length;
+const readsArea = (access: AgentAccess, area: AgentArea): boolean => !!access[ALL[area]] || !!chosenIn(access, area).length;
+
+/** Whether what others send the user (a mail, an invitation) reaches it. */
+const readsOthers = (access: AgentAccess): boolean => readsArea(access, 'calendars') || readsArea(access, 'mail');
 
 /** Nothing: where the choice starts. */
 export function noAccess(): AgentAccess {
-  return { all_wikis: false, wikis: [], all_calendars: false, calendars: [], all_task_lists: false, task_lists: [] };
+  return { all_wikis: false, wikis: [], all_calendars: false, calendars: [], all_task_lists: false, task_lists: [],
+    all_mail: false, mail: [], mail_days: MAIL_DAYS, mail_contacts_only: false, contacts: false };
 }
 
 export function reachesNothing(access: AgentAccess): boolean {
-  return (['wikis', 'calendars', 'task_lists'] as const).every((area) => !access[ALL[area]] && !chosenIn(access, area).length);
+  return !access.contacts && !AREAS.some((area) => readsArea(access, area));
 }
 
 /** Everything the user has, by area, with what `access` says about it. An area without anything is left out. */
-export function accessAreas(access: AgentAccess, { wikis, calendars }: AgentReach): AccessArea[] {
+export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: AgentReach): AccessArea[] {
   const row = (area: AgentArea, key: string, name: string, addable: boolean, note: string): AccessRow => {
     const chosen = chosenIn(access, area).find((c) => rowKey(c) === key);
     return { key, name, read: !!access[ALL[area]] || !!chosen, add: addable && !!chosen?.add, addable, note };
@@ -104,7 +126,7 @@ export function accessAreas(access: AgentAccess, { wikis, calendars }: AgentReac
       rows: wikis.map((s) => {
         const writable = s.personal || wikiWritable(wikis, s.id);
         // (the server's rule too: what comes in with an invitation must not get it to write where others read)
-        const kept = !s.personal && readsCalendars(access);
+        const kept = !s.personal && readsOthers(access);
         return row('wikis', s.id, wikiSpaceName(s), writable && !kept,
           !writable ? m.agents_readOnlyWiki() : kept ? m.agents_ownWikiOnly() : s.personal ? '' : m.agents_shared());
       }),
@@ -117,14 +139,18 @@ export function accessAreas(access: AgentAccess, { wikis, calendars }: AgentReac
       area: 'task_lists', name: m.agents_taskLists(), all: !!access.all_task_lists, allLabel: m.agents_allTaskLists(),
       addLabel: m.agents_mayAddTasks(), rows: collections('task_lists', shown.filter((c) => c.has_tasks)),
     },
+    {
+      area: 'mail', name: m.agents_mail(), all: !!access.all_mail, allLabel: m.agents_allMail(), addLabel: m.agents_mayDraft(),
+      rows: mail.map((a) => row('mail', a.account_id, a.display_name, true, '')),
+    },
   ];
   return areas.filter((a) => a.rows.length);
 }
 
-/** `access` with an area's choices, and without adding to shared wikis once it reads calendars. */
+/** `access` with an area's choices, and without adding to shared wikis once it reads mail or calendars. */
 function withChosen(access: AgentAccess, area: AgentArea, chosen: readonly Chosen[], all = !!access[ALL[area]]): AgentAccess {
   const next = { ...access, [ALL[area]]: all, [area]: chosen } as AgentAccess;
-  if (!readsCalendars(next)) return next;
+  if (!readsOthers(next)) return next;
   const wikis = (next.wikis ?? []).map((w) => (w.space === OWN_WIKI ? w : { ...w, add: false }));
   return { ...next, wikis: next.all_wikis ? wikis.filter((w) => w.add) : wikis };
 }
@@ -146,17 +172,59 @@ export function withAdd(access: AgentAccess, area: AgentArea, key: string, on: b
   return withChosen(access, area, !on && access[ALL[area]] ? others : [...others, fromKey(area, key, on)]);
 }
 
+/** Whether it reads everything the user has, now and later. */
+export function readsEverything(access: AgentAccess): boolean {
+  return AREAS.every((area) => access[ALL[area]]) && !!access.contacts && !access.mail_days && !access.mail_contacts_only;
+}
+
+/** Reading everything, or nothing again; what it may add to stays as it was, where that still may be. */
+export function withEverything(access: AgentAccess, on: boolean): AgentAccess {
+  const next = AREAS.reduce((a, area) => withAll(a, area, on), access);
+  return { ...next, contacts: on, mail_days: on ? null : MAIL_DAYS, mail_contacts_only: false };
+}
+
+export const readsMail = (access: AgentAccess): boolean => readsArea(access, 'mail');
+
+/** The choices of how far back it reads mail, with the one in force. */
+export function mailPeriods(days: number | null | undefined): { days: string; name: string; chosen: boolean }[] {
+  const offered = [7, 30, 90, 365];
+  if (days && !offered.includes(days)) offered.push(days);
+  return [
+    ...offered.sort((a, b) => a - b).map((d) => ({ days: `${d}`, name: m.agents_lastDays({ days: d }), chosen: d === days })),
+    { days: '', name: m.agents_allTime(), chosen: !days },
+  ];
+}
+
 /** What an agent may do, a line per area. */
 export function accessLines(access: AgentAccess, reach: AgentReach): string[] {
   const names = (rows: AccessRow[]) => rows.map((r) => r.name).join(', ');
-  return accessAreas(access, reach).flatMap(({ name, all, rows }) => {
+  const lines = accessAreas(access, reach).flatMap(({ area, name, all, rows }) => {
     const read = rows.filter((r) => r.read);
     const add = rows.filter((r) => r.add);
     if (!read.length) return [];
     const what = [all ? m.agents_readsAll() : m.agents_reads({ names: names(read) })];
-    if (add.length) what.push(m.agents_adds({ names: names(add) }));
+    if (area === 'mail' && access.mail_days) what.push(m.agents_onlyDays({ days: access.mail_days }));
+    if (area === 'mail' && access.mail_contacts_only) what.push(m.agents_onlyContacts());
+    if (add.length) what.push(area === 'mail' ? m.agents_drafts({ names: names(add) }) : m.agents_adds({ names: names(add) }));
     return [m.agents_line({ area: name, what: what.join('; ') })];
   });
+  return access.contacts ? [...lines, m.agents_line({ area: m.agents_contacts(), what: m.agents_readsAll() })] : lines;
+}
+
+/** An entry of what an agent did, in words. */
+export function agentDid(did: AgentDid): string {
+  const what = ({
+    wiki_pages: m.agents_didWikiPages, wiki_search: m.agents_didWikiSearch, wiki_read: m.agents_didWikiRead,
+    wiki_add_page: m.agents_didWikiAdd, calendars_and_lists: m.agents_didCollections, calendar_events: m.agents_didEvents,
+    calendar_add_event: m.agents_didAddEvent, tasks_list: m.agents_didTasks, tasks_add: m.agents_didAddTask,
+    mail_accounts: m.agents_didMailAccounts, mail_search: m.agents_didMailSearch, mail_read: m.agents_didMailRead,
+    mail_draft: m.agents_didDraft, contacts_search: m.agents_didContacts,
+  } as Record<string, (() => string) | undefined>)[did.tool]?.() ?? did.tool;
+  return did.times > 1 ? m.agents_times({ what, times: did.times }) : what;
+}
+
+export function agentDidAt(did: AgentDid): string {
+  return dateFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(did.at * 1000);
 }
 
 export function agentUsed(agent: AgentConnection): string {

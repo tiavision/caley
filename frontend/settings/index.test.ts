@@ -808,7 +808,8 @@ const agent = {
 const wikis = { can_create: true, items: [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'fam', name: 'Family', personal: false, role: 'editor' }] };
 const calendars = [{ account_id: 'a', href: '/tasks/', name: 'Home', color: null, is_active: true, has_events: false, has_tasks: true, read_only: false, server_read_only: false, shared: false }];
 const agentsTab = (routes: Record<string, RouteResponse>) =>
-  show({ 'GET /api/agents': [agent], 'GET /wiki-api/admin/api/spaces': wikis, 'GET /api/calendars': calendars, ...routes }, lockedVault, false, readKey, '/settings/?tab=agents');
+  show({ 'GET /api/agents': [agent], 'GET /wiki-api/admin/api/spaces': wikis, 'GET /api/calendars': calendars,
+    'GET /api/email/accounts': { accounts: [{ account_id: 'm1', display_name: 'Work mail' }] }, ...routes }, lockedVault, false, readKey, '/settings/?tab=agents');
 
 test('AI agents: what each may do, changed in a dialog', async () => {
   const changed = { ...agent, access: { all_wikis: false, all_task_lists: true, wikis: [{ space: 'home', add: false }, { space: 'fam', add: false }] } };
@@ -830,6 +831,20 @@ test('AI agents: what each may do, changed in a dialog', async () => {
   expect(requests.calls.find((c) => c.method === 'PUT')!.body).toEqual({ id: 'a1', timezone: userTz(), access: { all_wikis: false, all_task_lists: true, wikis: [{ space: 'fam', add: false }, { space: 'home', add: false }] } });
   expect(dialog.open).toBe(false);
   expect(lines()).toEqual(['Wikis: reads My wiki, Family', 'Task lists: reads all']);
+});
+
+test('AI agents: what one did, with links to it', async () => {
+  const log = [{ id: 2, at: 1_700_000_000, tool: 'mail_read', url: '/mail/?mid=a%40b', times: 1 }, { id: 1, at: 1_700_000_000, tool: 'mail_search', url: null, times: 4 }];
+  const { root, requests, settle } = await agentsTab({ 'GET /api/agent/log': log });
+  expect(requests.calls.some((c) => c.url.includes('/log'))).toBe(false);
+  button(root, m.agents_log()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#agent-log-dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('h2')!.textContent).toBe('What Claude did');
+  expect(requests.calls.some((c) => c.url === '/api/agent/log?id=a1')).toBe(true);
+  expect(dialog.querySelector('li a')!.getAttribute('href')).toBe('/mail/?mid=a%40b');
+  expect(dialog.querySelectorAll('li')[1]!.querySelector('span')!.textContent).toBe('Searched mail (4×)');
 });
 
 test('AI agents: one is disconnected after a question; a refusal brings it back', async () => {
