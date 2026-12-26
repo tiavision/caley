@@ -483,6 +483,57 @@ test('formulas in a line and on their own, other code stays code', async () => {
   expect([...r.root.querySelectorAll('.wiki-text p > code')].map((c) => c.textContent)).toEqual(['ls']);
 });
 
+const archive = new File(['zip'], 'notes.zip', { type: 'application/zip' });
+const imported = (extra: object = {}) => ({
+  created: 2, updated: 1, unchanged: 0, media: 3, skipped: [], notes: [],
+  entries: [{ file: 'a.md', title: 'A', path: 'a', change: 'created' }, { file: 'travel/b.md', title: 'B', path: 'travel/b', change: 'created' }, { file: 'home.md', title: 'Home', path: 'home', change: 'updated' }],
+  ...extra,
+});
+async function choose(r: Shown, file: File) {
+  const input = r.root.querySelector<HTMLInputElement>('#wiki-import input[type=file]')!;
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+}
+
+test('an import says what it would do before it does it', async () => {
+  const r = await show('/wiki/?space=S1', { [`POST ${PAGES}/import`]: imported() });
+  expect(r.root.querySelector('#wiki-space-menu a[download]')?.getAttribute('href')).toBe(`${PAGES}/export?space=S1`);
+  await click(r, '#wiki-space-menu button', 'Import Markdown…');
+  const button = () => [...r.root.querySelectorAll<HTMLButtonElement>('#wiki-import footer button')].at(-1)!;
+  expect(button().disabled).toBe(true);
+  await choose(r, archive);
+  expect(sent(r, 'POST').map((c) => c.url)).toEqual([`${PAGES}/import?dry_run=true&space=S1`]);
+  expect([...r.root.querySelectorAll('.wiki-import-counts li')].map(words)).toEqual(['New pages 2', 'Replaced pages 1', 'Images and files 3']);
+  expect([...r.root.querySelectorAll('.wiki-import-files li')].map(words)).toEqual(['Home']);
+  const loads = sent(r, 'GET').filter((c) => c.url.includes('/tree')).length;
+  await click(r, '#wiki-import footer button', 'Import');
+  expect(sent(r, 'POST').at(-1)!.url).toBe(`${PAGES}/import?space=S1`);
+  expect(sent(r, 'GET').filter((c) => c.url.includes('/tree')).length).toBe(loads + 1);
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-import')!.open).toBe(false);
+});
+
+test('an import that leaves files out says which, and one that cannot be read why', async () => {
+  let answer: RouteResponse = { status: 400, body: { code: 'no_markdown', message: 'none' } };
+  const r = await show('/wiki/', { [`POST ${PAGES}/import`]: () => answer });
+  await click(r, '#wiki-space-menu button', 'Import Markdown…');
+  await choose(r, archive);
+  expect(words(r.root.querySelector('#wiki-import [role=alert]'))).toBe('There are no Markdown files (.md) in this archive.');
+  answer = imported({ skipped: [{ file: 'big.md', message: 'the file is larger than 2 MB' }] });
+  await choose(r, archive);
+  expect(r.root.querySelector('#wiki-import [role=alert]')).toBeNull();
+  await click(r, '#wiki-import footer button', 'Import');
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-import')!.open).toBe(true);
+  expect(words(r.root.querySelector('#wiki-import details li'))).toBe('big.md the file is larger than 2 MB');
+  expect(words(r.root.querySelector('#wiki-import [role=status]'))).toBe('Imported.');
+});
+
+test('who only reads can export, not import', async () => {
+  const r = await show('/wiki/?space=S1', { [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
+  expect(r.root.querySelector('#wiki-space-menu a[download]')).toBeTruthy();
+  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).not.toContain('Import Markdown…');
+});
+
 test('"Link to…" finds mails, events, contacts and tasks too, and puts in a link that names the thing itself', async () => {
   const mail = { account_id: 'a', mailbox: 'INBOX', uid: 1, message_id: '<m1@x>', subject: 'Tram tickets', from: 'Ada', sent_at: 1 };
   const r = await show('/wiki/?path=travel/lisbon', {

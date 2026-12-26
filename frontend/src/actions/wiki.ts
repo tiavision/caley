@@ -4,7 +4,7 @@
 import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, wikiTickedText, type WikiDraft, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, wikiTickedText, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick } from '../lib/wiki.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
@@ -127,6 +127,14 @@ export async function upload(file: File, space: string, ctx: CallContext): Promi
   const form = new FormData();
   form.append('file', file);
   return (await ctx.request(at(`${API}/media`, space), { method: 'POST', headers: headers(), body: form })) as WikiFile;
+}
+
+/** Reads a zip archive of Markdown files into the wiki shown; `plan`: only says what that would do. */
+export async function importPages(file: File, plan: boolean, space: string, ctx: CallContext): Promise<WikiImport> {
+  const form = new FormData();
+  form.append('file', file);
+  const url = at(`${API}/collections/pages/import`, space, plan ? { dry_run: 'true' } : {});
+  return (await ctx.request(url, { method: 'POST', headers: headers(), body: form })) as WikiImport;
 }
 
 /** Makes a space (`id` empty), or gives one another name. */

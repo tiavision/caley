@@ -85,6 +85,17 @@ async fn upload_to(
     fields: &[(&str, &str)],
     file: &[u8],
 ) -> (StatusCode, Value) {
+    let uri = format!("/wiki-api/admin/api/media{query}");
+    post_file(app, user, &uri, fields, file).await
+}
+
+async fn post_file(
+    app: &Router,
+    user: &str,
+    uri: &str,
+    fields: &[(&str, &str)],
+    file: &[u8],
+) -> (StatusCode, Value) {
     let mut body = Vec::new();
     for (name, value) in fields {
         body.extend(
@@ -95,7 +106,7 @@ async fn upload_to(
     body.extend(b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"my \xc3\xa4 dot.png\"\r\n\r\n");
     body.extend(file);
     body.extend(b"\r\n--B--\r\n");
-    let request = Request::post(format!("/wiki-api/admin/api/media{query}"))
+    let request = Request::post(uri)
         .header("x-test-user", user)
         .header("x-cms-request", "1")
         .header("content-type", "multipart/form-data; boundary=B")
@@ -448,6 +459,64 @@ async fn a_save_is_published() {
     let (_, page) = ask_at(&app, ALICE, "POST", &restore, None, page["rev"].as_i64()).await;
     published(&page);
     assert_eq!(page["data"]["body"], "one");
+}
+
+/// A wiki goes into another one as a zip archive of Markdown files, and its pages are there for readers at once.
+#[tokio::test]
+async fn a_wiki_is_exported_and_imported() {
+    const PAGES: &str = "/wiki-api/admin/api/collections/pages";
+    let state = app_state().await;
+    let app = app_as(&state);
+    let (_, dot) = upload(&app, ALICE, &[], PNG).await;
+    let trip = new_page(&app, ALICE, "Trip", "").await;
+    let body = format!(
+        "[trip](entry:{}) ![dot]({})",
+        trip["id"].as_str().unwrap(),
+        dot["url"].as_str().unwrap()
+    );
+    new_page(&app, ALICE, "Home", &body).await;
+    let (status, zip) = fetch(&app, ALICE, &format!("{PAGES}/export")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // a space's reader takes it along, but brings nothing in
+    let space = shared_space(&state, &app, "viewer").await;
+    let shared = format!("{PAGES}/import?space={space}");
+    let (status, answer) = post_file(&app, BOB, &shared, &[], &zip).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let (status, _) = fetch(&app, BOB, &format!("{PAGES}/export?space={space}")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // whatever the request says of publishing
+    let own = format!("{PAGES}/import?publish=false");
+    let plan = format!("{own}&dry_run=true");
+    let (_, answer) = post_file(&app, MALLORY, &plan, &[], &zip).await;
+    assert_eq!(answer["created"], 2, "{answer}");
+    let (_, page) = ask(&app, MALLORY, "GET", &format!("{PAGES}/tree"), None).await;
+    assert_eq!(page["items"], json!([]), "a plan writes nothing");
+    let (status, answer) = post_file(&app, MALLORY, &own, &[], &zip).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        (&answer["created"], &answer["media"]),
+        (&json!(2), &json!(1))
+    );
+    let (status, page) = ask(
+        &app,
+        MALLORY,
+        "GET",
+        &format!("{PAGES}/by-path?path=home"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let text = page["data"]["body"].as_str().unwrap();
+    assert!(text.contains("path=trip)"), "{text}");
+    let file = text.split("![dot](").nth(1).unwrap().trim_end_matches(')');
+    assert!(file.starts_with("/wiki-api/media/"), "{text}");
+    assert_eq!(
+        fetch(&app, MALLORY, file).await,
+        (StatusCode::OK, PNG.to_vec())
+    );
+    assert_eq!(fetch(&app, ALICE, file).await.0, StatusCode::NOT_FOUND);
 }
 
 #[test]
