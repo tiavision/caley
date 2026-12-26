@@ -25,6 +25,25 @@ test('a formula is drawn, in a line or on its own, with MathML for screen reader
   expect(block.querySelectorAll('mtr')).toHaveLength(2);
 });
 
+test('a fraction in a line is as large as on its own', async () => {
+  const width = (el: Element) => parseFloat(el.querySelector<HTMLElement>('.typlet-html > .f')!.style.width);
+  for (const text of ['(a+b)/c', '(a+b)/c // a comment', 'frac(a+b, c)']) {
+    expect(width(await drawn(text)), text).toBe(width(await drawn(text, true)));
+  }
+});
+
+test('a high formula in a line keeps the lines around it apart, a low one hardly changes', async () => {
+  const frame = async (text: string, block = false) =>
+    (await drawn(text, block)).querySelector<HTMLElement>('.typlet-html > .f')!.style;
+  const em = (value: string) => parseFloat(value) || 0;
+  const line = await frame('(a+b)/c');
+  const own = await frame('(a+b)/c', true);
+  expect(em(line.marginTop) + em(line.height) + em(line.marginBottom)).toBeCloseTo(em(own.height), 3);
+  expect(em(line.verticalAlign)).toBeCloseTo(em(own.verticalAlign), 3);
+  const low = await frame('x');
+  expect(em(low.marginTop) + em(low.marginBottom)).toBeLessThan(0.1);
+});
+
 test('nothing in a formula leads anywhere, loads anything or takes the page over', async () => {
   const link = await drawn('#link("https://evil.example/")[x] "<img src=x onerror=alert(1)>"');
   expect(link.querySelector('a, img, script, [href], [src]')).toBeNull();
@@ -35,6 +54,7 @@ test('nothing in a formula leads anywhere, loads anything or takes the page over
 
 test('what is wrong with a formula', async () => {
   expect(await drawFormula('x + foo', false)).toEqual({ mistake: 'unknown variable: foo' });
+  expect(await drawFormula('x $ y', false)).toEqual({ mistake: 'unexpected dollar sign' });
 });
 
 test('code between dollar signs is a formula, as written, and nothing else is', () => {
