@@ -38,6 +38,10 @@ const PAGES: &[&str] = &[
     "/settings/",
 ];
 
+/// Where an AI agent sends the user to be connected (agents/oauth.rs): a page to come back to after a sign-in, but not one
+/// to remember as the last page.
+const CONNECT: &str = "/connect/";
+
 /// `path` without its language prefix (`/de/mail/` is `/mail/`, `/de/` is `/`): a first segment of two
 /// lowercase letters, optionally with a region (`pt-BR`), followed by a `/`.
 pub fn without_locale(path: &str) -> &str {
@@ -91,7 +95,7 @@ pub async fn public_page(axum::extract::Path(id): axum::extract::Path<String>) -
 pub fn valid_next(next: &str) -> bool {
     let next_path = without_locale(next);
     !next.contains(['\\', '\r', '\n'])
-        && PAGES.iter().any(|p| next_path.starts_with(p))
+        && (PAGES.iter().any(|p| next_path.starts_with(p)) || next_path.starts_with(CONNECT))
         && !next.split(['?', '#']).next().unwrap_or("").contains("/.")
 }
 
@@ -217,6 +221,10 @@ mod tests {
         assert!(!valid_next("/mail/\\evil"));
         assert!(!valid_next("/assets/x.js"));
         assert!(valid_next("/de/mail/?uid=3"));
+        assert!(valid_next(
+            "/connect/?client_id=https%3A%2F%2Fa.example%2Fc"
+        ));
+        assert!(!is_landing_page("/de/connect/"));
         assert!(!valid_next("/de/"));
         assert!(!valid_next("/de//evil.example/mail/"));
     }

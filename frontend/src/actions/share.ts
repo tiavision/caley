@@ -1,5 +1,6 @@
 // `share` actions: src/components/share-menu.html shares a ShareItem (src/lib/share.ts) through the system share
-// sheet (touch devices with the Web Share API) or offers it as a download or as a mail attachment.
+// sheet (touch devices with the Web Share API) or offers it as a download or as a mail attachment; `copy` for the settings'
+// address for AI agents.
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { composeEmailWithAttachment, downloadFile, type ShareItem } from '../lib/share.ts';
 
@@ -41,4 +42,9 @@ export async function download(item: ShareItem, ctx: CallContext): Promise<void>
 /** Opens the mail composer with the file attached. */
 export async function email(item: ShareItem, ctx: CallContext): Promise<void> {
   composeEmailWithAttachment(item.title, item.filename, item.type, await content(item, ctx));
+}
+
+/** Puts a text on the clipboard. */
+export async function copy(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
 }

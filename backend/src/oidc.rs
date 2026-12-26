@@ -111,6 +111,8 @@ pub struct AppState {
     pub wiki: hazel_cms::Cms,
     /// draws the wiki's D2 diagrams (diagrams.rs)
     pub diagrams: Arc<crate::diagrams::Diagrams>,
+    /// the AI agents connected over MCP (agents/)
+    pub agents: Arc<crate::agents::Agents>,
 }
 
 pub struct CurrentUser {

@@ -6,8 +6,15 @@
               draftError: '',
               orderError: '',
               deleteError: '',
+              agent: /** @type {AgentConnection|null} */ (null),
+              agentAccess: noAccess(),
+              agentError: '',
+              copied: false,
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
+  <!-- the AI agents tab -->
+  <sn-resource name="agents" src="/agents" when="$url.tab === 'agents'"></sn-resource>
+  <sn-resource name="wikis" src="wiki:/admin/api/spaces" when="$url.tab === 'agents'"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
   <sn-sync src="/events/stream" heartbeat="30s">
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
@@ -19,7 +26,7 @@
     <import-dialog data-tm-density="compact">
     <div class="settings" data-tm-layout="stack" data-tm-gap="lg" data-tm-pad="sm" style="--tm-measure: 40rem">
       <!-- The tabs take the heading's place (it stays for screen readers), beside the nav toggle (settings.scss).
-           <pgp-settings> has them, and the Encryption tab; the General tab is its slot `general`. -->
+           <pgp-settings> has them, and the Encryption tab; the General tab is its slot `general`, the AI agents tab its slot `agents`. -->
       <nav-toggle></nav-toggle>
       <h2 data-tm-sr-only data-sn-text="m.settings_heading()"></h2>
       <pgp-settings>
@@ -150,6 +157,56 @@
 
         </template>
         </div>
+        <!-- The AI agents connected over MCP: the address to give to one, what each may do, and its end. They are
+             connected from the agent itself, which sends the user to /connect/. -->
+        <div slot="agents" class="settings-agents" data-tm-layout="stack" data-tm-gap="lg">
+          <div data-tm-layout="stack" data-tm-gap="sm">
+            <h3 data-sn-text="m.agents_heading()"></h3>
+            <p data-sn-text="m.agents_intro()"></p>
+            <p data-tm-muted data-sn-text="m.agents_how()"></p>
+          </div>
+          <label>
+            <span data-sn-text="m.agents_address()"></span>
+            <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+              <input type="text" readonly data-tm-grow data-sn-attr="{ value: agentAddress() }" data-sn-on-focus="$el.select()">
+              <button type="button" data-tm-variant="secondary" data-tm-icon="copy"
+                      data-sn-call="share.copy(agentAddress())" data-sn-then="copied = true" data-sn-catch="agentError = m.agents_copyError()"
+                      data-sn-text="copied ? m.agents_copied() : m.agents_copy()"></button>
+            </div>
+          </label>
+          <template data-sn-if="agentError || $meta.agents.error">
+            <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentError || m.agents_error()"></div>
+          </template>
+          <ul role="list" class="settings-agent-list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'aria-label': m.agents_heading() }">
+            <template data-sn-for="a in agents" data-sn-key="a.id">
+              <li class="settings-account" data-tm-layout="stack" data-tm-gap="sm">
+                <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                  <div data-tm-layout="stack" data-tm-gap="none">
+                    <h4 data-sn-text="a.name"></h4>
+                    <small data-tm-muted data-sn-text="a.client_host + ' · ' + agentUsed(a)"></small>
+                  </div>
+                  <div data-tm-layout="row" data-tm-gap="xs">
+                    <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                            data-sn-on-click="agent = a; agentAccess = a.access; agentError = ''; openDialog('agent-dialog')"
+                            data-sn-text="m.agents_edit()"></button>
+                    <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                            data-sn-delete="/agent?id={a.id}" data-sn-confirm="m.agents_disconnectConfirm({ name: a.name })"
+                            data-sn-optimistic="remove(a)" data-sn-catch="agentError = m.agents_actionError()"
+                            data-sn-text="m.agents_disconnect()"></button>
+                  </div>
+                </div>
+                <ul data-tm-layout="stack" data-tm-gap="none">
+                  <template data-sn-for="line in accessLines(a.access, wikis)" data-sn-key="line">
+                    <li data-sn-text="line"></li>
+                  </template>
+                </ul>
+              </li>
+            </template>
+          </ul>
+          <template data-sn-if="!agents.length && !!$meta.agents.loadedAt">
+            <p data-tm-muted data-sn-text="m.agents_none()"></p>
+          </template>
+        </div>
       </pgp-settings>
     </div>
 
@@ -195,6 +252,29 @@
           <footer>
             <button type="button" data-tm-variant="ghost" commandfor="caldav-account-dialog" command="close" data-sn-text="m.event_cancel()"></button>
             <button type="submit" data-sn-text="m.settings_submit()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+
+    <dialog id="agent-dialog" closedby="any" aria-labelledby="agent-dialog-title" data-sn-on-close="agent = null; agentError = ''">
+      <header>
+        <h2 id="agent-dialog-title" data-sn-text="m.agents_editTitle({ name: agent?.name ?? '' })"></h2>
+        <button type="button" commandfor="agent-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="agent">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-put="/agent" data-sn-body="{ id: agent.id, access: agentAccess }"
+              data-sn-on-submit="agentError = ''"
+              data-sn-then="upsert(agents, $result); closeDialog()"
+              data-sn-catch="agentError = m.agents_actionError()">
+          <agent-access data-sn-with="{ access: agentAccess, spaces: wikis }" data-sn-on-access-change="agentAccess = $event.detail"></agent-access>
+          <template data-sn-if="agentError">
+            <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentError"></div>
+          </template>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="agent-dialog" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-attr="{ disabled: reachesNothing(agentAccess) }" data-sn-text="m.tasks_save()"></button>
           </footer>
         </form>
       </template>

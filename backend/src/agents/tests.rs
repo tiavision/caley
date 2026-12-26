@@ -1,0 +1,642 @@
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::oauth::DEMO_CLIENT;
+use super::*;
+use crate::cross_user_tests::router as app_as;
+use crate::jmap::api_tests::app_state;
+
+const ALICE: &str = "alice";
+const BOB: &str = "bob";
+const VERIFIER: &str = "a-verifier-of-at-least-forty-three-characters-0";
+const ORIGIN: &str = "http://caley.test";
+const REDIRECT: &str = "http://localhost:4711/callback";
+
+struct Caley {
+    app: Router,
+    state: AppState,
+}
+
+impl Caley {
+    async fn new() -> Self {
+        let mut state = app_state().await;
+        // (for its built-in agent, which needs no network)
+        state.demo_mode = true;
+        for (user, name) in [(ALICE, "Alice"), (BOB, "Bob")] {
+            crate::db::ensure_user(&state.db, user, Some(name))
+                .await
+                .unwrap();
+        }
+        let app = app_as(&state).merge(open_routes().with_state(state.clone()));
+        Self { app, state }
+    }
+
+    async fn send(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Value) {
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let body = axum::body::to_bytes(body, 32 << 20).await.unwrap();
+        let body = serde_json::from_slice(&body)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()));
+        (parts.status, parts.headers, body)
+    }
+
+    /// A request of a signed-in user's page.
+    async fn page(
+        &self,
+        user: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "caley.test")
+            .header("x-test-user", user)
+            .header("x-cms-request", "1")
+            .header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .unwrap();
+        let (status, _, body) = self.send(request).await;
+        (status, body)
+    }
+
+    async fn new_page(&self, user: &str, space: &str, title: &str, body: &str) -> Value {
+        let path = format!("/wiki-api/admin/api/collections/pages/entries?space={space}");
+        let page = json!({ "data": { "title": title, "body": body } });
+        let (status, page) = self.page(user, "POST", &path, Some(page)).await;
+        assert_eq!(status, StatusCode::CREATED, "{page}");
+        page
+    }
+
+    async fn token(&self, form: &[(&str, &str)]) -> (StatusCode, Value) {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(form)
+            .finish();
+        let request = Request::post("/mcp/token")
+            .header("host", "caley.test")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap();
+        let (status, _, body) = self.send(request).await;
+        (status, body)
+    }
+
+    /// The code the agent gets when `user` approves it with `access`.
+    async fn approve(&self, user: &str, access: Value) -> String {
+        let (status, body) = self
+            .page(
+                user,
+                "POST",
+                "/api/agents/connect",
+                Some(json!({ "ask": ask(), "access": access })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = url::Url::parse(body["redirect"].as_str().unwrap()).unwrap();
+        assert!(url.as_str().starts_with(REDIRECT));
+        let given = |key| {
+            url.query_pairs()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.into_owned())
+                .unwrap()
+        };
+        assert_eq!(given("state"), "s&1");
+        assert_eq!(given("iss"), ORIGIN);
+        given("code")
+    }
+
+    async fn collect(&self, code: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", DEMO_CLIENT),
+            ("code", code),
+            ("code_verifier", VERIFIER),
+            ("redirect_uri", REDIRECT),
+        ])
+        .await
+    }
+
+    async fn renew(&self, refresh: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", DEMO_CLIENT),
+            ("refresh_token", refresh),
+        ])
+        .await
+    }
+
+    /// An access token of a new connection.
+    async fn connected(&self, user: &str, access: Value) -> String {
+        let code = self.approve(user, access).await;
+        let (status, tokens) = self.collect(&code).await;
+        assert_eq!(status, StatusCode::OK, "{tokens}");
+        tokens["access_token"].as_str().unwrap().to_owned()
+    }
+
+    async fn mcp(
+        &self,
+        token: &str,
+        method: &str,
+        params: Value,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let request = Request::post("/mcp")
+            .header("host", "caley.test")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-06-18")
+            .body(Body::from(message.to_string()))
+            .unwrap();
+        self.send(request).await
+    }
+
+    async fn tools(&self, token: &str) -> Vec<String> {
+        let (status, _, body) = self.mcp(token, "tools/list", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// What a tool answers, or why it does not.
+    async fn call(&self, token: &str, tool: &str, arguments: Value) -> Result<Value, String> {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let (status, _, body) = self.mcp(token, "tools/call", params).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let text = body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{body}"))
+            .to_owned();
+        if body["result"]["isError"] == json!(true) {
+            return Err(text);
+        }
+        Ok(serde_json::from_str(&text).unwrap())
+    }
+}
+
+/// What the demo's agent puts in the connect page's address.
+fn ask() -> Value {
+    use base64::Engine;
+    use sha2::Digest;
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(VERIFIER.as_bytes()));
+    json!({
+        "client_id": DEMO_CLIENT,
+        "redirect_uri": REDIRECT,
+        "response_type": "code",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "s&1",
+        "resource": "http://caley.test/mcp",
+    })
+}
+
+fn own(add: bool) -> Value {
+    json!({ "wikis": [{ "space": "home", "add": add }] })
+}
+
+/// An agent finds everything it needs from the address of `/mcp` alone.
+#[tokio::test]
+async fn an_agent_finds_its_way() {
+    let caley = Caley::new().await;
+    let get = |path: &str| {
+        Request::get(path)
+            .header("host", "caley.test")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let (status, headers, _) = caley.send(get("/mcp")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        headers["www-authenticate"],
+        "Bearer resource_metadata=\"http://caley.test/.well-known/oauth-protected-resource/mcp\""
+    );
+    let (_, headers, _) = caley.mcp("wrong", "tools/list", json!({})).await;
+    let ask = headers["www-authenticate"].to_str().unwrap();
+    assert!(ask.contains("invalid_token"), "{ask}");
+
+    let (_, _, body) = caley
+        .send(get("/.well-known/oauth-protected-resource/mcp"))
+        .await;
+    assert_eq!(body["resource"], "http://caley.test/mcp");
+    assert_eq!(body["authorization_servers"], json!([ORIGIN]));
+    let (_, _, body) = caley
+        .send(get("/.well-known/oauth-authorization-server"))
+        .await;
+    assert_eq!(body["issuer"], ORIGIN);
+    assert_eq!(body["authorization_endpoint"], "http://caley.test/connect/");
+    assert_eq!(body["token_endpoint"], "http://caley.test/mcp/token");
+}
+
+#[tokio::test]
+async fn the_connect_page_learns_who_asks() {
+    let caley = Caley::new().await;
+    let request = |ask: Value| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(
+                ask.as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(k, v)| (k, v.as_str().unwrap())),
+            )
+            .finish();
+        format!("/api/agents/request?{query}")
+    };
+    let (status, body) = caley.page(ALICE, "GET", &request(ask()), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "Demo agent");
+    assert_eq!(body["client_host"], "agent.demo.example");
+    assert_eq!(body["returns_to"], "localhost");
+    assert_eq!(body["local"], true);
+    assert_eq!(
+        body["cancel"],
+        format!("{REDIRECT}?error=access_denied&state=s%261&iss=http%3A%2F%2Fcaley.test")
+    );
+
+    for (key, value, refusal) in [
+        ("client_id", "http://agent.example/c", "client"),
+        ("client_id", "https://127.0.0.1/c", "client"),
+        ("client_id", "https://agent.example/", "client"),
+        ("redirect_uri", "https://evil.example/callback", "redirect"),
+        ("redirect_uri", "http://localhost:1/other", "redirect"),
+        ("response_type", "token", "request"),
+        ("code_challenge_method", "plain", "request"),
+        ("code_challenge", "", "request"),
+        ("resource", "https://other.example/mcp", "resource"),
+    ] {
+        let mut wrong = ask();
+        wrong[key] = json!(value);
+        let (status, body) = caley
+            .page(ALICE, "GET", &request(wrong.clone()), None)
+            .await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::BAD_REQUEST, &json!(refusal)),
+            "{key}={value}"
+        );
+        // and it is checked again when the user says yes
+        let yes = json!({ "ask": wrong, "access": own(false) });
+        let (status, _) = caley
+            .page(ALICE, "POST", "/api/agents/connect", Some(yes))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}={value}");
+    }
+    let nothing = json!({ "ask": ask(), "access": { "wikis": [{ "space": "not-hers" }] } });
+    let (status, body) = caley
+        .page(ALICE, "POST", "/api/agents/connect", Some(nothing))
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::BAD_REQUEST, &json!("nothing"))
+    );
+}
+
+#[tokio::test]
+async fn a_code_works_once_and_for_its_agent_only() {
+    let caley = Caley::new().await;
+    // the wrong verifier uses it up
+    let code = caley.approve(ALICE, own(false)).await;
+    let (status, body) = caley
+        .token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", DEMO_CLIENT),
+            ("code", &code),
+            ("code_verifier", "guessed"),
+        ])
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::BAD_REQUEST, &json!("invalid_grant"))
+    );
+    assert_eq!(caley.collect(&code).await.0, StatusCode::BAD_REQUEST);
+
+    let code = caley.approve(ALICE, own(false)).await;
+    assert_eq!(caley.collect(&code).await.0, StatusCode::OK);
+    assert_eq!(caley.collect(&code).await.0, StatusCode::BAD_REQUEST);
+
+    // too late
+    let code = caley.approve(ALICE, own(false)).await;
+    sqlx::query("UPDATE agent_codes SET expires_at = 1")
+        .execute(&caley.state.db)
+        .await
+        .unwrap();
+    assert_eq!(caley.collect(&code).await.0, StatusCode::BAD_REQUEST);
+    let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
+    assert_eq!(agents.as_array().unwrap().len(), 1, "{agents}");
+}
+
+#[tokio::test]
+async fn tokens_are_renewed_and_a_stolen_one_ends_the_connection() {
+    let caley = Caley::new().await;
+    let code = caley.approve(ALICE, own(false)).await;
+    let (_, first) = caley.collect(&code).await;
+    let first_refresh = first["refresh_token"].as_str().unwrap();
+    // a refresh token opens nothing itself
+    let (status, _, _) = caley.mcp(first_refresh, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, second) = caley.renew(first_refresh).await;
+    assert_eq!(status, StatusCode::OK);
+    let access = second["access_token"].as_str().unwrap();
+    assert_eq!(caley.tools(access).await.len(), 3);
+    // again at once: the first answer may have been lost
+    assert_eq!(caley.renew(first_refresh).await.0, StatusCode::OK);
+    // long after: somebody else has it
+    sqlx::query("UPDATE agent_tokens SET used_at = used_at - 100 WHERE used_at IS NOT NULL")
+        .execute(&caley.state.db)
+        .await
+        .unwrap();
+    assert_eq!(caley.renew(first_refresh).await.0, StatusCode::BAD_REQUEST);
+    let (status, _, _) = caley.mcp(access, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // an access token lives for an hour
+    let access = caley.connected(ALICE, own(false)).await;
+    sqlx::query("UPDATE agent_tokens SET expires_at = 1 WHERE kind = 'access'")
+        .execute(&caley.state.db)
+        .await
+        .unwrap();
+    let (status, _, _) = caley.mcp(&access, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// Both generations of the protocol: with a handshake, and without one.
+#[tokio::test]
+async fn it_speaks_mcp() {
+    let caley = Caley::new().await;
+    let token = caley.connected(ALICE, own(true)).await;
+    let hello = json!({
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" },
+    });
+    let (status, _, body) = caley.mcp(&token, "initialize", hello).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(body["result"]["serverInfo"]["name"], "caley");
+
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let message =
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta } });
+    let request = Request::post("/mcp")
+        .header("host", "caley.test")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list")
+        .body(Body::from(message.to_string()))
+        .unwrap();
+    let (status, _, body) = caley.send(request).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools = body["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 4);
+    for tool in tools {
+        let adds = tool["name"] == "wiki_add_page";
+        assert_eq!(tool["annotations"]["readOnlyHint"], !adds, "{tool}");
+        assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_reaches_only_the_wikis_chosen() {
+    let caley = Caley::new().await;
+    let cms = &caley.state.wiki;
+    let family = cms
+        .create_space("Family", ALICE, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let secret = cms
+        .create_space("Secret", ALICE, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let bobs = cms
+        .create_space("Bob's", BOB, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    caley
+        .new_page(ALICE, "home", "Diary", "kumquat at home")
+        .await;
+    let page = caley
+        .new_page(ALICE, &family, "Trip", "kumquat for all")
+        .await;
+    let hidden = caley
+        .new_page(ALICE, &secret, "Gift", "kumquat hidden")
+        .await;
+    caley.new_page(BOB, &bobs, "Bob", "kumquat of bob").await;
+
+    let token = caley
+        .connected(
+            ALICE,
+            json!({ "wikis": [{ "space": family }, { "space": bobs }] }),
+        )
+        .await;
+    assert_eq!(
+        caley.tools(&token).await,
+        ["wiki_pages", "wiki_search", "wiki_read"]
+    );
+    let wikis = caley.call(&token, "wiki_pages", json!({})).await.unwrap();
+    assert_eq!(wikis["wikis"].as_array().unwrap().len(), 1, "{wikis}");
+    assert_eq!(wikis["wikis"][0]["name"], "Family");
+    assert_eq!(wikis["wikis"][0]["you_may_add_pages"], false);
+    let pages = caley
+        .call(&token, "wiki_pages", json!({ "wiki": family }))
+        .await
+        .unwrap();
+    assert_eq!(pages["pages"][0]["title"], "Trip", "{pages}");
+    let hits = caley
+        .call(&token, "wiki_search", json!({ "query": "kumquat" }))
+        .await
+        .unwrap();
+    assert_eq!(hits["pages"].as_array().unwrap().len(), 1, "{hits}");
+    assert_eq!(
+        hits["pages"][0]["url"],
+        format!("{ORIGIN}/wiki/?space={family}&path=trip")
+    );
+    for page in ["trip", page["id"].as_str().unwrap()] {
+        let read = caley
+            .call(&token, "wiki_read", json!({ "wiki": family, "page": page }))
+            .await
+            .unwrap();
+        assert_eq!(read["text"], "kumquat for all", "{read}");
+        assert_eq!(read["next_from"], Value::Null);
+    }
+    for wiki in ["home", &secret, &bobs, "", "../x"] {
+        for (tool, arguments) in [
+            ("wiki_pages", json!({ "wiki": wiki })),
+            ("wiki_search", json!({ "wiki": wiki, "query": "kumquat" })),
+            ("wiki_read", json!({ "wiki": wiki, "page": hidden["id"] })),
+        ] {
+            let refused = caley.call(&token, tool, arguments).await.unwrap_err();
+            assert!(refused.contains("not allowed"), "{tool} {wiki}: {refused}");
+        }
+    }
+    // a page of a wiki it may not read, asked for in one it may
+    let other = json!({ "wiki": family, "page": hidden["id"] });
+    caley.call(&token, "wiki_read", other).await.unwrap_err();
+    // adding was not allowed
+    let page = json!({ "wiki": family, "title": "New", "text": "x" });
+    caley.call(&token, "wiki_add_page", page).await.unwrap_err();
+
+    // everything she is in, never Bob's
+    let token = caley.connected(ALICE, json!({ "all_wikis": true })).await;
+    let hits = caley
+        .call(&token, "wiki_search", json!({ "query": "kumquat" }))
+        .await
+        .unwrap();
+    assert_eq!(hits["pages"].as_array().unwrap().len(), 3, "{hits}");
+    caley
+        .call(&token, "wiki_pages", json!({ "wiki": bobs }))
+        .await
+        .unwrap_err();
+}
+
+#[tokio::test]
+async fn an_agent_adds_pages_where_it_may() {
+    let caley = Caley::new().await;
+    let cms = &caley.state.wiki;
+    let bobs = cms
+        .create_space("Bob's", BOB, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    cms.add_space_member(&bobs, ALICE, None, hazel_cms::SpaceRole::Viewer, BOB)
+        .await
+        .unwrap();
+    caley.new_page(ALICE, "home", "Recipes", "").await;
+    // (she only reads Bob's wiki, so no agent of hers adds to it either)
+    let access =
+        json!({ "wikis": [{ "space": "home", "add": true }, { "space": bobs, "add": true }] });
+    let token = caley.connected(ALICE, access).await;
+    let page =
+        json!({ "wiki": "home", "title": " Soup ", "text": "Boil *water*", "parent": "recipes" });
+    let added = caley.call(&token, "wiki_add_page", page).await.unwrap();
+    assert_eq!(added["path"], "recipes/soup", "{added}");
+    let read = json!({ "wiki": "home", "page": "recipes/soup" });
+    let read = caley.call(&token, "wiki_read", read).await.unwrap();
+    assert_eq!(read["text"].as_str().unwrap().trim(), "Boil *water*");
+
+    // the history says who it was
+    let id = added["id"].as_str().unwrap();
+    let revisions = format!("/wiki-api/admin/api/collections/pages/entries/{id}/revisions");
+    let (_, history) = caley.page(ALICE, "GET", &revisions, None).await;
+    assert!(
+        history.to_string().contains("Alice (via Demo agent)"),
+        "{history}"
+    );
+
+    for (page, why) in [
+        (
+            json!({ "wiki": bobs, "title": "T", "text": "x" }),
+            "not allowed",
+        ),
+        (
+            json!({ "wiki": "home", "title": " ", "text": "x" }),
+            "title",
+        ),
+        (
+            json!({ "wiki": "home", "title": "T", "text": "x", "parent": "none" }),
+            "no such",
+        ),
+        (
+            json!({ "wiki": "home", "title": "T", "text": "x", "public": true }),
+            "Wrong arguments",
+        ),
+    ] {
+        let refused = caley.call(&token, "wiki_add_page", page).await.unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_long_page_comes_in_parts() {
+    let caley = Caley::new().await;
+    let text = "äöü ".repeat(10_000);
+    caley.new_page(ALICE, "home", "Long", text.trim()).await;
+    let token = caley.connected(ALICE, own(false)).await;
+    let mut read = String::new();
+    let mut from = json!(0);
+    while !from.is_null() {
+        let page = json!({ "wiki": "home", "page": "long", "from": from });
+        let part = caley.call(&token, "wiki_read", page).await.unwrap();
+        read.push_str(part["text"].as_str().unwrap());
+        from = part["next_from"].clone();
+    }
+    assert_eq!(read.trim(), text.trim());
+}
+
+/// The settings page: what is changed there holds from the agent's next call on.
+#[tokio::test]
+async fn the_user_changes_and_ends_a_connection() {
+    let caley = Caley::new().await;
+    let token = caley.connected(ALICE, own(false)).await;
+    caley.tools(&token).await;
+    let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
+    let agent = &agents[0];
+    assert_eq!(agent["name"], "Demo agent");
+    assert_eq!(agent["access"]["wikis"][0]["space"], "home");
+    assert!(agent["last_used_at"].is_i64(), "{agent}");
+    let id = agent["id"].as_str().unwrap();
+
+    // Bob sees and changes none of it
+    let (_, bobs) = caley.page(BOB, "GET", "/api/agents", None).await;
+    assert_eq!(bobs, json!([]));
+    let change = json!({ "id": id, "access": own(true) });
+    let gone = format!("/api/agent?id={id}");
+    let (status, _) = caley
+        .page(BOB, "PUT", "/api/agent", Some(change.clone()))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = caley.page(BOB, "DELETE", &gone, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(caley.tools(&token).await.len(), 3);
+
+    let (status, _) = caley.page(ALICE, "PUT", "/api/agent", Some(change)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(caley.tools(&token).await.len(), 4);
+    let none = json!({ "id": id, "access": {} });
+    let (status, _) = caley.page(ALICE, "PUT", "/api/agent", Some(none)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = caley.page(ALICE, "DELETE", &gone, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = caley.mcp(&token, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // and nothing outlives the account
+    let token = caley.connected(ALICE, own(false)).await;
+    crate::db::delete_user(&caley.state.db, ALICE)
+        .await
+        .unwrap();
+    let (status, _, _) = caley.mcp(&token, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn too_many_calls_have_to_wait() {
+    let caley = Caley::new().await;
+    let token = caley.connected(ALICE, own(false)).await;
+    for _ in 0..MAX_PER_MINUTE {
+        caley.tools(&token).await;
+    }
+    let (status, headers, _) = caley.mcp(&token, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.contains_key("retry-after"));
+}

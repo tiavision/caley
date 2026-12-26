@@ -44,6 +44,7 @@ const A_FOLDER: &str = "alice-folder";
 const A_CRED: &str = "alice-cred";
 const A_TASK: &str = "/cal/t1.ics";
 const A_ENDPOINT: &str = "https://push.example/alice";
+const A_AGENT: &str = "alice-agent";
 const M_MAIL: &str = "mallory-mail";
 const M_CAL: &str = "mallory-cal";
 
@@ -66,6 +67,11 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
         "POST",
         "/public/diagram",
         "public pages only (wiki::tests::diagrams_of_public_pages)",
+    ),
+    (
+        "GET",
+        "/agents/request",
+        "describes the agent that asks, no user data",
     ),
     (
         "PUT",
@@ -203,6 +209,22 @@ fn cases() -> Vec<Case> {
         form(&f)
     };
     vec![
+        // ── connected AI agents ──
+        case("GET", "/api/agents", Payload::None),
+        case(
+            "PUT",
+            "/api/agent",
+            Payload::Json(
+                json!({ "id": A_AGENT, "access": { "wikis": [{ "space": "home", "add": true }] } }),
+            ),
+        ),
+        case("DELETE", format!("/api/agent?id={A_AGENT}"), Payload::None),
+        // (no such agent: nothing is connected)
+        case(
+            "POST",
+            "/api/agents/connect",
+            Payload::Json(json!({ "ask": {}, "access": { "all_wikis": true } })),
+        ),
         // ── mail accounts ──
         case("GET", "/api/email/accounts", Payload::None),
         case("POST", "/api/email/account", account_body(json!({}))),
@@ -1105,6 +1127,14 @@ async fn seed(state: &AppState) {
         "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt,
          hkdf_salt, pairing_nonce, created_at)
          VALUES ('alice-cred', ?1, 'pending', '{}', 'ALICESECRET', 'x', 'x', 'x', 'x', 0)",
+    ] {
+        sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
+    }
+    for sql in [
+        "INSERT INTO agent_connections(id, user_id, client_id, client_name, redirect_host, access, created_at)
+         VALUES ('alice-agent', ?1, 'https://agent.example/c', 'ALICESECRET', 'localhost', '{\"all_wikis\":true}', 0)",
+        "INSERT INTO agent_tokens(hash, connection_id, kind, expires_at)
+         SELECT x'01', id, 'refresh', 9999999999 FROM agent_connections WHERE user_id = ?1",
     ] {
         sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
     }

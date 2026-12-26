@@ -12,6 +12,7 @@ import { eventCalendars, newCalendarDraft, newCalendarBody } from '../src/lib/ev
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import * as ics from '../src/actions/ics.ts';
+import * as agentHelpers from '../src/lib/agents.ts';
 import page from './index.html?raw';
 import { app, scripts } from '../src/test-components.ts';
 import type { VaultView } from '../src/actions/pgp-vault.ts';
@@ -22,7 +23,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
 const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
-  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy };
+  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, ...agentHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });
@@ -121,6 +122,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     ics,
     pgpVault: pgp.ns,
     pgpKeys: { keyFile, publicKey, storedKeyFacts },
+    share: { copy: async () => {} },
   };
   const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
   await r.settle();
@@ -521,7 +523,7 @@ test('the tabs move with the arrow keys', async () => {
   tabs[0]!.focus();
   tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
   await settle();
-  expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+  expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
   expect(document.activeElement).toBe(tabs[1]);
 });
 
@@ -796,4 +798,49 @@ test('encryption tab: a key import whose openpgp is gone from the server (a depl
   dialog.querySelector('form')!.requestSubmit();
   await r.settle();
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.pgp_loadError());
+});
+
+const agent = {
+  id: 'a1', name: 'Claude', client_host: 'claude.ai', returns_to: 'localhost', created_at: 0, last_used_at: null,
+  access: { all_wikis: false, wikis: [{ space: 'home', add: true }, { space: 'fam', add: false }] },
+};
+const wikis = { can_create: true, items: [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'fam', name: 'Family', personal: false, role: 'editor' }] };
+const agentsTab = (routes: Record<string, RouteResponse>) =>
+  show({ 'GET /api/agents': [agent], 'GET /wiki-api/admin/api/spaces': wikis, ...routes }, lockedVault, false, readKey, '/settings/?tab=agents');
+
+test('AI agents: what each may do, changed in a dialog', async () => {
+  const changed = { ...agent, access: { all_wikis: false, wikis: [{ space: 'home', add: false }, { space: 'fam', add: false }] } };
+  const { root, requests, settle } = await agentsTab({ 'PUT /api/agent': changed });
+  const lines = () => [...root.querySelectorAll('.settings-agent-list li li')].map((li) => li.textContent);
+  expect(root.querySelector('.settings-agent-list h4')!.textContent).toBe('Claude');
+  expect(root.querySelector('.settings-agent-list small')!.textContent).toBe('claude.ai · Not used yet');
+  expect(lines()).toEqual(['Reads My wiki, Family', 'Adds pages to My wiki']);
+  expect(root.querySelector<HTMLInputElement>('.settings-agents input[readonly]')!.value).toBe(`${location.origin}/mcp`);
+
+  button(root, m.agents_edit()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#agent-dialog')!;
+  expect(dialog.open).toBe(true);
+  dialog.querySelector<HTMLInputElement>('[aria-label="May add pages to My wiki"]')!.click();
+  await settle();
+  button(dialog, m.tasks_save()).click();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'PUT')!.body).toEqual({ id: 'a1', access: { all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: false }] } });
+  expect(dialog.open).toBe(false);
+  expect(lines()).toEqual(['Reads My wiki, Family']);
+});
+
+test('AI agents: one is disconnected after a question; a refusal brings it back', async () => {
+  const { root, requests, settle } = await agentsTab({ 'DELETE /api/agent': { status: 500, body: 'no' } });
+  const names = () => [...root.querySelectorAll('.settings-agent-list h4')].map((h) => h.textContent);
+  confirmAnswer = false;
+  button(root, m.agents_disconnect()).click();
+  await settle();
+  expect(requests.calls.some((c) => c.method === 'DELETE')).toBe(false);
+  confirmAnswer = true;
+  button(root, m.agents_disconnect()).click();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'DELETE')!.url).toBe('/api/agent?id=a1');
+  expect(names()).toEqual(['Claude']);
+  expect(root.querySelector('.settings-agents [role=alert]')!.textContent).toBe(m.agents_actionError());
 });

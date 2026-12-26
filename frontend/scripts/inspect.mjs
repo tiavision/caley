@@ -13,7 +13,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const base = (process.env.INSPECT_BASE ?? 'http://localhost:3000').replace(/\/$/, '');
-const APP_PAGES = ['/calendar/', '/tasks/', '/wiki/', '/wiki/?path=travel/lisbon-in-spring', '/contacts/', '/search/', '/settings/', '/mail/'];
+// the page an AI agent sends the user to, asked by the demo's own agent (backend/src/agents/oauth.rs)
+const CONNECT = `/connect/?${new URLSearchParams({ client_id: 'https://agent.demo.example/client.json', redirect_uri: 'http://localhost/callback', response_type: 'code', code_challenge: 'A'.repeat(43), code_challenge_method: 'S256' })}`;
+const APP_PAGES = ['/calendar/', '/tasks/', '/wiki/', '/wiki/?path=travel/lisbon-in-spring', '/contacts/', '/search/', '/settings/', '/settings/?tab=agents', CONNECT, '/mail/'];
 
 const args = process.argv.slice(2);
 // temper-inspect's options that take a value (`--sheet /tmp/x`); the others (`--no-overlays`) are switches.

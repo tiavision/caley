@@ -102,3 +102,6 @@ export interface WikiFile {
   alt: string;
   url: string;
 }
+
+// AI agents (connect/, settings/, src/components/agent-access.html).
+export type { AgentAccess, AgentConnection } from './lib/agents.ts';
