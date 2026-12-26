@@ -835,7 +835,7 @@
   "wiki_addressTaken": "This address cannot be used here. Another page beside this one may have it.",
   "wiki_create": "Create",
   "wiki_deleteTitle": "Delete “{title}”?",
-  "wiki_deleteText": "The page and its history are gone for good. Links to it lead nowhere afterwards.",
+  "wiki_deleteText": "The page and its history are gone for good. Links to it lead nowhere afterwards. Its images and files are deleted about a day later, unless another page or an earlier version of one uses them.",
   "wiki_deleteBelowOne": "The page below it is deleted too.",
   "wiki_deleteBelow": "The {count} pages below it are deleted too.",
   "wiki_deleteButton": "Delete",
