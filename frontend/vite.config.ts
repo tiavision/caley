@@ -48,6 +48,8 @@ export default defineConfig({
     },
   },
   build: {
+    // Typlet's smallest fonts would be data: URLs, which the CSP (default-src 'self') does not load.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
     rollupOptions: {
       input: {
         index: resolve(root, 'index.html'),

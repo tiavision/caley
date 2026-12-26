@@ -143,7 +143,7 @@
           <template data-sn-else data-sn-if="current">
             <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
             <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== $url.path && $meta.current.loading ? 'true' : null }"
-                 data-sn-let="{ text: wikiSteady(current.md?.body), inColor: wikiHasCode(text) ? code.colored(text) : null }">
+                 data-sn-let="{ text: wikiFormulas(wikiSteady(current.md?.body)), inColor: wikiHasCode(text) ? code.colored(text) : null }">
               <wiki-top data-sn-with="{ page: current.id }"></wiki-top>
               <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
               <div class="wiki-toolbar">
@@ -216,7 +216,12 @@
                   <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                     <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                     <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value }"></wiki-diagram></template>
-                    <template data-sn-else><pre><slot></slot></pre></template>
+                    <template data-sn-else>
+                      <template data-sn-if="wikiIsFormula($slot.node)"><figure><wiki-formula data-sn-with="{ text: $slot.node.value, block: true }"></wiki-formula></figure></template>
+                      <template data-sn-else><pre><slot></slot></pre></template>
+                    </template>
+                    <template slot="inlineCode" data-sn-if="wikiIsInlineFormula($slot.node)"><wiki-formula data-sn-with="{ text: $slot.node.value }"></wiki-formula></template>
+                    <template data-sn-else><code data-sn-text="$slot.node.value"></code></template>
                   </md-doc>
                   </wiki-checklist>
                 </template>

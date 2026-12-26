@@ -469,3 +469,16 @@ test('a mermaid block is a diagram, other code stays code', async () => {
   expect(r.root.querySelector('.wiki-diagram pre code')!.textContent).toBe('flowchart LR\n  A --> B');
   expect([...r.root.querySelectorAll('.wiki-text > pre code')].map((c) => c.textContent)).toEqual(['const b']);
 });
+
+test('formulas in a line and on their own, other code stays code', async () => {
+  const body = { type: 'root', children: [
+    { type: 'paragraph', children: [{ type: 'text', value: 'Area $' }, { type: 'inlineCode', value: 'a^2' }, { type: 'text', value: '$, ' }, { type: 'inlineCode', value: 'ls' }] },
+    { type: 'code', lang: 'math', meta: null, value: 'a/b' },
+  ] };
+  const r = await show('/wiki/?path=travel/lisbon', { [`GET ${PAGES}/by-path`]: { ...lisbon, md: { body } } });
+  // (its script is left out here: the text holds the place)
+  expect([...r.root.querySelectorAll('.wiki-text .wiki-formula code')].map((c) => c.textContent)).toEqual(['a^2', 'a/b']);
+  expect(r.root.querySelectorAll('.wiki-text .wiki-formula-block')).toHaveLength(1);
+  expect(r.root.querySelector('.wiki-text p')!.textContent).not.toContain('$');
+  expect([...r.root.querySelectorAll('.wiki-text p > code')].map((c) => c.textContent)).toEqual(['ls']);
+});

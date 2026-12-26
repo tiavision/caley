@@ -859,6 +859,8 @@
   "wiki_diagramMistake": "Dieses Diagramm kann nicht gezeichnet werden: {mistake}",
   "wiki_diagramMistakeAt": "Dieses Diagramm kann nicht gezeichnet werden. Zeile {line}: {mistake}",
   "wiki_diagramError": "Das Diagramm konnte nicht geladen werden.",
+  "wiki_formulaMistake": "Diese Formel kann nicht gezeichnet werden: {mistake}",
+  "wiki_formulaError": "Die Formel konnte nicht geladen werden.",
   "wiki_bold": "Fett",
   "wiki_italic": "Kursiv",
   "wiki_strike": "Durchgestrichen",
