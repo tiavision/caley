@@ -2959,6 +2959,76 @@
         }
       }
     },
+    "/event/locate": {
+      "get": {
+        "summary": "The caller's event with this UID; in several calendars, the one in a calendar that is shown. Of a recurring event\nthe occurrence on `on`, else its next one (else the last).",
+        "operationId": "locate_event",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "description": "the event's UID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "the day of the occurrence meant, `YYYY-MM-DD`, for a recurring event",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: the server's)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an empty `uid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no event of the caller's has this UID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
     "/events": {
       "get": {
         "operationId": "list_events",
@@ -3940,6 +4010,15 @@
             }
           },
           {
+            "name": "uid",
+            "in": "query",
+            "description": "only the task of this UID, open or done (`completed` is implied), in every active task list: what a link to a\ntask names (not with `list`, `smart` or `mid`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "tz",
             "in": "query",
             "description": "the viewer's IANA timezone (default, also for an unknown one: UTC)",
@@ -3963,7 +4042,7 @@
             }
           },
           "400": {
-            "description": "two of `list`, `smart` and `mid` together",
+            "description": "two of `list`, `smart`, `mid` and `uid` together",
             "content": {
               "application/json": {
                 "schema": {

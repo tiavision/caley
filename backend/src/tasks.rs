@@ -494,6 +494,10 @@ pub(crate) struct TasksQuery {
     /// (`completed` is implied), in every active task list (not with `list` or `smart`)
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     mid: Option<String>,
+    /// only the task of this UID, open or done (`completed` is implied), in every active task list: what a link to a
+    /// task names (not with `list`, `smart` or `mid`)
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    uid: Option<String>,
     /// the viewer's IANA timezone (default, also for an unknown one: UTC)
     #[serde(default, deserialize_with = "crate::calendar::viewer_tz")]
     #[param(value_type = Option<String>)]
@@ -552,7 +556,7 @@ fn by_completion(a: &TaskRow, b: &TaskRow) -> std::cmp::Ordering {
     params(TasksQuery),
     responses(
         (status = 200, body = Vec<Task>),
-        (status = 400, body = ApiError, description = "two of `list`, `smart` and `mid` together"),
+        (status = 400, body = ApiError, description = "two of `list`, `smart`, `mid` and `uid` together"),
         (status = 404, body = ApiError, description = "`list` is none of the caller's task lists")
     )
 )]
@@ -564,19 +568,29 @@ pub async fn list_tasks(
         smart,
         completed,
         mid,
+        uid,
         tz,
     }): Query<TasksQuery>,
 ) -> Response {
     let mid = mid.as_deref().map(bare_message_id);
-    if [list.is_some(), smart.is_some(), mid.is_some()]
-        .iter()
-        .filter(|x| **x)
-        .count()
+    if [
+        list.is_some(),
+        smart.is_some(),
+        mid.is_some(),
+        uid.is_some(),
+    ]
+    .iter()
+    .filter(|x| **x)
+    .count()
         > 1
     {
-        return bad_request("two of `list`, `smart` and `mid` together");
+        return bad_request("two of `list`, `smart`, `mid` and `uid` together");
     }
-    let completed = if mid.is_some() { Some(true) } else { completed };
+    let completed = if mid.is_some() || uid.is_some() {
+        Some(true)
+    } else {
+        completed
+    };
     let viewer = Viewer::new(tz);
     let (rows, lists) = match visible_tasks(&state, &user.user_id).await {
         Ok(r) => r,
@@ -597,6 +611,7 @@ pub async fn list_tasks(
                 && mid
                     .as_deref()
                     .is_none_or(|m| r.mail_mid.as_deref() == Some(m))
+                && uid.as_deref().is_none_or(|u| r.uid == u)
         })
         .partition(|r| !r.status().is_done());
     let tz = viewer.tz;

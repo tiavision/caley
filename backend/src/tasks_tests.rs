@@ -122,6 +122,7 @@ async fn list(state: &AppState, smart: Option<SmartList>, list: Option<String>) 
                 smart,
                 completed: None,
                 mid: None,
+                uid: None,
                 tz: Some(chrono_tz::UTC),
             }),
         )
@@ -626,6 +627,7 @@ async fn smart_lists() {
                 smart: None,
                 completed: Some(true),
                 mid: None,
+                uid: None,
                 tz: None,
             }),
         )
@@ -644,6 +646,7 @@ async fn smart_lists() {
             smart: None,
             completed: None,
             mid: None,
+            uid: None,
             tz: None,
         }),
     )
@@ -1329,6 +1332,7 @@ async fn by_mid(state: &AppState, mid: &str) -> Value {
                 smart: None,
                 completed: None,
                 mid: Some(mid.into()),
+                uid: None,
                 tz: Some(chrono_tz::UTC),
             }),
         )
@@ -1414,6 +1418,7 @@ async fn tasks_from_a_mail_and_the_from_mail_list() {
             smart: Some(SmartList::Mail),
             completed: None,
             mid: Some("bob@example.org".into()),
+            uid: None,
             tz: None,
         }),
     )
@@ -1768,4 +1773,37 @@ async fn a_task_changed_twice_while_moved_stays_where_it_was() {
         .unwrap()
         .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_task_by_its_uid_open_or_done() {
+    let (state, account) = demo_state().await;
+    put(&state, &account, "a", &["SUMMARY:Open"]).await;
+    put(
+        &state,
+        &account,
+        "b",
+        &[
+            "SUMMARY:Done",
+            "STATUS:COMPLETED",
+            "COMPLETED:20261130T100000Z",
+        ],
+    )
+    .await;
+    for (uid, found) in [("a", vec!["Open"]), ("b", vec!["Done"]), ("x", vec![])] {
+        let query = |smart| {
+            Query(TasksQuery {
+                list: None,
+                smart,
+                completed: None,
+                mid: None,
+                uid: Some(uid.into()),
+                tz: None,
+            })
+        };
+        let resp = list_tasks(State(state.clone()), user(), query(None)).await;
+        assert_eq!(summaries(&json(resp).await), found);
+        let resp = list_tasks(State(state.clone()), user(), query(Some(SmartList::Mail))).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
 }

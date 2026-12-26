@@ -2,18 +2,22 @@
      src/lib/tasks.ts) from the events its content emits:
        - `task-new` (TaskDraft): emit('task-new', newTaskDraft(…));
        - `task-edit` (Task): from <task-row> and the board's cards.
+     `uid`: a link to a task by its UID (the Tasks page's URL, src/lib/wiki-links.ts): the page goes to its list, in place of the
+     link, and the form opens with it; `linkedTask` stays empty when there is none.
      `lists`: the task lists (taskLists(calendars)). The parent select offers the open tasks of the draft's list
      (`parentTasks`, loaded while the form is open). An edit posts only the fields changed (taskBody(): an unchanged
      due time sent back would move its zone to the viewer's); a rule the select does not offer is shown as it is and
      kept unless another is chosen. A task of a read-only list (`draft.readOnly`, Task.read_only) is shown in a disabled
      fieldset with only a Close button. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
      accepted it. Leaving the page while the form has been edited is refused (event-form's `edited`). -->
-<template data-sn-props="{ lists: readonly CalendarJson[] }"
+<template data-sn-props="{ lists: readonly CalendarJson[]; uid?: string | null }"
           data-sn-emits="{ 'task-new': TaskDraft; 'task-edit': Task; 'task-saved': Task; 'task-deleted': TaskDraft }">
   <div class="task-form-root" data-sn-state="{ draft: /** @type {TaskDraft|null} */ (null), formError: '', edited: false, saving: false }"
        data-sn-on-task-new="draft = structuredClone($event.detail); openDialog('task-form')"
        data-sn-on-task-edit="draft = editTaskDraft($event.detail); openDialog('task-form')">
     <sn-resource name="parentTasks" when="draft && draft.list" src="/tasks?list={draft?.list}&tz={userTz()}"></sn-resource>
+    <sn-resource name="linkedTask" when="uid" src="/tasks?uid={uid}&tz={userTz()}"
+                 then="$result[0] && navigate(tasksHref(taskListKey($result[0])), { replace: true }); $result[0] && (draft = editTaskDraft($result[0])); $result[0] && openDialog('task-form')"></sn-resource>
     <slot></slot>
     <dialog id="task-form" closedby="any" style="--tm-dialog-width: 34rem"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"

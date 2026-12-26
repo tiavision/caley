@@ -16,6 +16,7 @@ use crate::oidc::{AppState, CurrentUser};
 
 pub(crate) mod events;
 pub(crate) mod import;
+pub(crate) mod locate;
 
 pub(super) const NEUTRAL_DOT_COLOR: &str = "var(--tm-text-muted)";
 
@@ -934,6 +935,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(import)
         .routes(preview)
         .routes(routes!(events::save_event, events::delete_event))
+        .routes(routes!(locate::locate_event))
         .routes(routes!(import::get_event_ics))
         .routes(routes!(import::get_message_events))
         .routes(routes!(import::get_thread_events))

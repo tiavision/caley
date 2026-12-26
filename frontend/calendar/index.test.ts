@@ -1,3 +1,4 @@
+import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -57,6 +58,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   });
   const stream = mockStream();
   const actions = {
+    wikiNote,
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
@@ -744,4 +746,58 @@ test('the week is ready without tasks: switched off, or failed', async () => {
   expect(off.root.querySelector('.week')!.hasAttribute('data-ready')).toBe(true);
   const failed = await show({ 'GET /api/tasks/days': { status: 500, body: 'no' } });
   expect(failed.root.querySelector('.week')!.hasAttribute('data-ready')).toBe(true);
+});
+
+test('a link to an event by its UID goes to its week and opens it; one that is gone says so', async () => {
+  const far = event('far', 'Workshop', '2027-03-03');
+  const routes: Record<string, RouteResponse> = { 'GET /api/event/locate': (call) => (call.url.includes('uid=far') ? far : { status: 404, body: { error: 'no such event' } }) };
+  const r = await show(routes, memoryStorage(), '/calendar/?uid=far&on=2027-03-03');
+  expect(r.requests.calls.find((c) => c.path === '/api/event/locate')!.url).toContain('uid=far&on=2027-03-03&tz=');
+  // (render() records the navigation, which leads to the page with `event`)
+  expect(r.navigations.concat(r.url()).some((u) => u.includes('event=2027-03-03%7Cacc%7C'))).toBe(true);
+  expect(r.requests.calls.some((c) => c.path === '/api/events' && c.url.includes('start=2027-03-01'))).toBe(true);
+  const gone = await show(routes, memoryStorage(), '/calendar/?uid=gone');
+  expect(gone.root.querySelector('.cal [role=alert]')!.textContent).toBe(messages.en.cal_linkNotFound);
+});
+
+test('an event\'s "Meeting notes" makes a wiki page with its day and a link to it', async () => {
+  const API = '/wiki-api/admin/api';
+  const { root, settle, requests, navigations } = await show({
+    [`GET ${API}/spaces`]: { items: [{ id: 'home', name: '', personal: true, role: 'owner' }] },
+    [`GET ${API}/collections/pages/tree`]: { items: [] },
+    [`POST ${API}/collections/pages/entries`]: { id: 'n', rev: 1, path: 'lunch', data: { title: 'x' } },
+  });
+  root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.event-notes')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#wiki-note')!;
+  expect(dialog.open).toBe(true);
+  expect(root.querySelector<HTMLDialogElement>('#event-detail')!.open).toBe(false);
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  const { data } = requests.calls.find((c) => c.method === 'POST' && c.url.startsWith(API))!.body as { data: { title: string; body: string } };
+  expect(data.title).toBe('Lunch, November 11, 2026');
+  expect(data.body).toContain('[Lunch](/calendar/?uid=l1)');
+  expect(navigations.at(-1)).toMatch(/\/wiki\/\?path=lunch&edit=1$/);
+});
+
+test('meeting notes made before: the dialog says the title is taken and stays open', async () => {
+  const API = '/wiki-api/admin/api';
+  const { root, settle, navigations } = await show({
+    [`GET ${API}/spaces`]: { items: [{ id: 'home', name: '', personal: true, role: 'owner' }] },
+    [`GET ${API}/collections/pages/tree`]: { items: [] },
+    [`POST ${API}/collections/pages/entries`]: { status: 422, body: { code: 'validation_failed', message: '1 field is invalid' } },
+  });
+  root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.event-notes')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#wiki-note')!;
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('[role=alert]')!.textContent).toBe(messages.en.wiki_noteTaken);
+  expect(dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
+  expect(navigations).toEqual([]);
 });

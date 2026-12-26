@@ -60,6 +60,11 @@
   <sn-resource name="openDay" when="eventParamDay($url.event) && !isOpenEvent(detail, $url.event)"
                src="/events?start={eventParamDay($url.event)}&end={eventParamDay($url.event)}&tz={userTz()}"
                then="detail = eventByParam($result, $url.event) ?? detail"></sn-resource>
+  <!-- a link to an event by its UID (?uid=, `on` the day of a recurring one's occurrence; from a wiki page, src/lib/wiki-links.ts):
+       the page goes to its day and opens it, `event` in place of the link. Not found: a note. -->
+  <sn-resource name="located" when="$url.uid" src="/event/locate?uid={$url.uid}&on={$url.on}&tz={userTz()}"
+               then="detail = $result; weekStart = mondayOf(eventDay($result)); gridMonth = monthOf(eventDay($result));
+                     navigate(eventHref($result), { replace: true })"></sn-resource>
   <sn-resource name="dayList" when="$url.day && !hasDay(nearDays, $url.day)"
                src="/events?start={$url.day}&end={$url.day}&tz={userTz()}"></sn-resource>
   <sn-resource name="pickerGrid" when="pickerAt" src="/calendar?month={pickerAt}&tz={userTz()}"></sn-resource>
@@ -98,6 +103,7 @@
                    src="/tasks/days?start={taskRange(view, weekStart, gridMonth).start}&end={taskRange(view, weekStart, gridMonth).end}&tz={userTz()}"></sn-resource>
       <!-- an .ics file dropped on the calendar (from the desktop), or one the app was opened with (`launch-file`,
            src/islands/launch.ts), opens the import, into the remembered calendar -->
+      <wiki-note>
       <import-dialog data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar); refresh(weekDays, monthDays, nearDays)">
       <event-form data-sn-on-event-saved="refresh(weekDays, monthDays, nearDays)"
                   data-sn-on-event-deleted="refresh(weekDays, monthDays, nearDays)">
@@ -196,6 +202,7 @@
                refuses it. Done tasks stay where they are.
                The drop starts one of the two saves (run(); a data-sn-when on the component's own action did not hold in
                the built page). -->
+          <template data-sn-if="$url.uid && $meta.located.error"><p role="alert" data-tm-tone="danger" data-sn-text="$meta.located.error.status === 404 ? m.cal_linkNotFound() : m.cal_linkError()"></p></template>
           <template data-sn-if="moveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_moveError()"></p></template>
           <template data-sn-if="taskMoveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskMoveError()"></p></template>
           <template data-sn-if="taskSaveError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
@@ -405,6 +412,7 @@
                        data-sn-on-event-open="detail = $event.detail; $url.event = eventParam($event.detail)"></thread-dialog>
       </event-form>
       </import-dialog>
+      </wiki-note>
     </div>
   </main>
   <script type="module" src="/src/main/calendar.ts"></script>

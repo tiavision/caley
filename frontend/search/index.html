@@ -17,6 +17,7 @@
                then="detail = eventByParam($result, $url.event) ?? detail"></sn-resource>
   <main data-tm-gutter data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
         data-sn-on-calendar-chosen="defaultCal = $event.detail">
+    <wiki-note>
     <event-form data-tm-density="compact"
                 data-sn-on-event-saved="refresh(results)" data-sn-on-event-deleted="refresh(results)">
       <div data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm">
@@ -101,6 +102,7 @@
                     data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
       <event-detail data-sn-with="{ event: detail, deletable: true }"></event-detail>
     </event-form>
+    </wiki-note>
   </main>
   <script type="module" src="/src/main/search.ts"></script>
 </app-layout>

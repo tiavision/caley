@@ -121,7 +121,11 @@
   small { overflow-wrap: anywhere; }
 }
 
-.wiki-pick { max-block-size: 50vh; overflow-y: auto; }
+.wiki-pick {
+  max-block-size: 50vh;
+  overflow-y: auto;
+  h3 { margin-block-end: var(--tm-space-xs); }
+}
 
 // ── A page ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -182,6 +186,12 @@
 .wiki-text {
   max-inline-size: none;
   overflow-wrap: anywhere;
+  // a link to a mail, an event, a contact or a task: its icon stays with the first word at the end of a line
+  a[data-tm-icon] {
+    position: relative;
+    padding-inline-start: 1.5em;
+    &::before { position: absolute; inset-inline-start: 0; inset-block-start: 0.1em; margin: 0; }
+  }
   // a link to a page that is gone
   a[href='#missing'] { color: var(--tm-danger); text-decoration-style: dashed; }
   // one to a page that is not public

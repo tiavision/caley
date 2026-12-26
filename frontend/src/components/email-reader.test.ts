@@ -2,6 +2,7 @@
 // on /mail/view/: the reader of /mail/ without the list. A link whose text is not where it goes asks before it opens; the
 // sender's findings stand in one warning under the sender; a Reply-To on the sender's domain is a plain line; an
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
+import * as wikiNote from '../actions/wiki-note.ts';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
@@ -70,6 +71,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   });
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
   const actions = {
+    wikiNote,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
@@ -472,4 +474,47 @@ test('Ctrl+S (Cmd+S) downloads the open message as .eml, once however long it is
   expect([pressSave(reader, {}), pressSave(reader, { ctrlKey: true, shiftKey: true }), saves]).toEqual([false, false, 2]);
   await reply(root, settle);
   expect([pressSave(root.querySelector('#email-compose textarea, #email-compose input')!), pressSave(reader), saves]).toEqual([false, false, 2]);
+});
+
+// ── A wiki page from this mail (<wiki-note>, src/lib/wiki-links.ts) ──
+
+const WIKI = '/wiki-api/admin/api';
+const wikiRoutes: Record<string, RouteResponse> = {
+  [`GET ${WIKI}/spaces`]: { items: [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'S1', name: 'Family', personal: false, role: 'editor' }, { id: 'S2', name: 'Read', personal: false, role: 'viewer' }] },
+  [`GET ${WIKI}/collections/pages/tree`]: { items: [{ id: 'w', title: 'Work', path: 'work', slug: 'work', parent_id: null, depth: 1, children: 0 }] },
+  [`POST ${WIKI}/collections/pages/entries`]: { id: 'n', rev: 1, path: 'work/numbers', data: { title: 'x' } },
+};
+const makePage = async (r: { root: HTMLElement; settle: () => Promise<void> }) => {
+  [...r.root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === m.wiki_noteMake())!.click();
+  await r.settle();
+  return r.root.querySelector<HTMLDialogElement>('#wiki-note')!;
+};
+
+test('"Make a wiki page" makes a page with a link back, where it is told to, and opens it in the editor', async () => {
+  const r = await show(message({ subject: 'Quarterly numbers' }), wikiRoutes);
+  const dialog = await makePage(r);
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector<HTMLInputElement>('input[type=text]')!.value).toBe('Quarterly numbers');
+  const [wiki, above] = dialog.querySelectorAll('select');
+  expect([...wiki!.options].map((o) => o.textContent)).toEqual([m.wiki_mine(), 'Family']);
+  wiki!.value = 'S1';
+  wiki!.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  above!.value = 'w';
+  above!.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  dialog.querySelector('form')!.requestSubmit();
+  await r.settle();
+  const post = r.requests.calls.find((c) => c.method === 'POST' && c.url.startsWith(WIKI))!;
+  expect(post.url).toContain('?space=S1');
+  const body = post.body as { parent_id: string; data: { title: string; body: string } };
+  expect([body.parent_id, body.data.title]).toEqual(['w', 'Quarterly numbers']);
+  expect(body.data.body).toContain('[Quarterly numbers](/mail/?mid=15%40x)');
+  expect(r.navigations.at(-1)).toMatch(/\/wiki\/\?space=S1&path=work\/numbers&edit=1$/);
+});
+
+test('a page from an encrypted mail: the form says the wiki stores it unencrypted, and takes no text unasked', async () => {
+  const dialog = await makePage(await show(message({ subject: 'Salary review', is_encrypted: true }), wikiRoutes));
+  expect(dialog.querySelector('[role=note]')!.textContent).toBe(m.wiki_noteEncrypted());
+  expect(dialog.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked ?? false).toBe(false);
 });

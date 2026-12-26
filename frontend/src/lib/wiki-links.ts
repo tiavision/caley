@@ -1,0 +1,215 @@
+// The wiki and the rest of Caley: links from a page to mails, events, contacts and tasks (the editor's "Link to…",
+// <wiki-insert>), and pages made from a mail or an event (<wiki-note>). Pure helpers.
+//
+// A link names the thing by an id that is its own (a mail's Message-ID, the others' UIDs), never by the account or
+// mailbox it is in: it goes on working when the thing moves, says nothing of the user's accounts to those who read a
+// shared page, and opens for each of them who has the thing too. The page it leads to finds it (`/mail/?mid=`,
+// `/calendar/?uid=`, `/contacts/?uid=`, `/tasks/?uid=`) or says that it is not there.
+import { m } from '@tiaforge-ui/sinter/messages';
+import type { ContactJson, EventJson } from '../types/calendar.ts';
+import { eventDateLong, eventDay } from './events.ts';
+import { formatEventTimes } from './format.ts';
+import type { Message } from './MailTypes.ts';
+import { mailMid } from './mail-tasks.ts';
+import { formatDate } from './mailUtils.ts';
+import type { Task } from './tasks.ts';
+import { wikiHref, wikiSpace, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
+
+const escaped = (text: string) => text
+  .replace(/[\\`*_[\]<>~|]|&(?=#?\w+;)/g, '\\$&')
+  // what begins a list, a heading or a line under one
+  .replace(/^([ \t]*)([-+=#])/gm, '$1\\$2')
+  .replace(/^([ \t]*\d+)([.)])/gm, '$1\\$2');
+
+const WEB_ADDRESS = /(https?:\/\/[^\s<>"\\`]*[^\s<>"\\`.,;:!?)\]}'*_])/;
+
+/** Text as Markdown that reads as exactly that text, whoever wrote it. Web addresses become links to what they say. */
+export function wikiMdText(text: string): string {
+  return text.split(WEB_ADDRESS).map((part, i) => (i % 2 ? `<${part}>` : escaped(part))).join('');
+}
+
+/** A value in a link's address, with what would end the address in Markdown. */
+const inUrl = (value: string) => encodeURIComponent(value).replace(/[!'()*~_]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+const mdLink = (label: string, url: string) => `[${escaped(oneLine(label))}](${url})`;
+
+/** The link to a mail; none without a Message-ID. */
+export function wikiMailUrl(msg: { message_id: string | null }): string | null {
+  const mid = mailMid(msg);
+  return mid ? `/mail/?mid=${inUrl(mid)}` : null;
+}
+
+/** The link to an event; `on`: to this occurrence of a recurring one (else it opens at the next). */
+export function wikiEventUrl(ev: EventJson, on = false): string {
+  return `/calendar/?uid=${inUrl(ev.uid)}${on && ev.is_recurring ? `&on=${eventDay(ev)}` : ''}`;
+}
+
+/** The part of the app a link leads to (its icon stands beside it); null for any other link. */
+export function wikiLinkKind(url: string): WikiFinds['kind'] | null {
+  return (/^\/(mail|calendar|contacts|tasks)\/\?/.exec(url)?.[1] ?? null) as WikiFinds['kind'] | null;
+}
+
+// ── The editor's "Link to…" ────────────────────────────────────────────────────────────────────────────────
+
+/** Something found that a link can go to; `link`: its Markdown. */
+export interface WikiFind {
+  id: string;
+  label: string;
+  detail: string;
+  link: string;
+}
+
+export interface WikiFinds {
+  kind: 'mail' | 'calendar' | 'contacts' | 'tasks';
+  title: string;
+  items: WikiFind[];
+}
+
+/** Whether `q` is enough to search mails, events, contacts and tasks with. */
+export function wikiSearches(q: string): boolean {
+  return q.trim().length > 1;
+}
+
+const PER_KIND = 5;
+
+const holds = (words: readonly string[], ...texts: string[]) => {
+  const text = texts.join(' ').toLocaleLowerCase();
+  return words.every((w) => text.includes(w));
+};
+
+/** The first of `items` per id, as many as are shown. */
+function some<T>(items: readonly T[] | null | undefined, find: (item: T) => WikiFind | null): WikiFind[] {
+  const found = new Map<string, WikiFind>();
+  for (const item of items ?? []) {
+    const f = find(item);
+    if (f && !found.has(f.id)) found.set(f.id, f);
+    if (found.size === PER_KIND) break;
+  }
+  return [...found.values()];
+}
+
+/** What `q` finds outside the wiki, by kind. Mails and events come searched by the server; contacts and tasks whole. */
+export function wikiFinds(q: string, mails: readonly Message[], events: readonly EventJson[], contacts: readonly ContactJson[],
+  tasks: readonly Task[], locale: string): WikiFinds[] {
+  if (!wikiSearches(q)) return [];
+  const words = q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const all: WikiFinds[] = [
+    { kind: 'mail', title: m.nav_mail(), items: some(mails, (msg) => {
+      const url = wikiMailUrl(msg), label = msg.subject?.trim() || m.mail_noSubject();
+      return url && { id: url, label, detail: [msg.from, formatDate(msg.sent_at)].filter(Boolean).join(' · '), link: mdLink(label, url) };
+    }) },
+    { kind: 'calendar', title: m.nav_calendar(), items: some(events, (ev) => {
+      const url = wikiEventUrl(ev), label = ev.summary.trim() || m.wiki_untitled();
+      return { id: url, label, detail: ev.is_recurring ? m.event_repeats() : eventDateLong(ev.dtstart, locale), link: mdLink(label, url) };
+    }) },
+    { kind: 'contacts', title: m.nav_contacts(), items: some(contacts, (c) => {
+      const mail = c.emails[0]?.value ?? '', label = c.fn_name.trim() || mail;
+      if (!label || !holds(words, c.fn_name, c.org, ...c.emails.map((e) => e.value))) return null;
+      const url = `/contacts/?uid=${inUrl(c.uid)}`;
+      return { id: url, label, detail: mail || c.org, link: mdLink(label, url) };
+    }) },
+    { kind: 'tasks', title: m.nav_tasks(), items: some(tasks, (t) => {
+      if (!holds(words, t.summary, t.list_name)) return null;
+      const url = `/tasks/?uid=${inUrl(t.uid)}`, label = t.summary.trim() || m.wiki_untitled();
+      return { id: url, label, detail: t.list_name, link: mdLink(label, url) };
+    }) },
+  ];
+  return all.filter((g) => g.items.length);
+}
+
+// ── What a link opens ──────────────────────────────────────────────────────────────────────────────────────
+
+/** The contact shown: the one the page's own `?contact=` names, or a link's `?uid=`. */
+export function contactShown<T extends { uid: string }>(contacts: readonly T[], param: string | null | undefined,
+  uid: string | null | undefined, paramOf: (c: T) => string): T | undefined {
+  if (param) return contacts.find((c) => paramOf(c) === param);
+  return uid ? contacts.find((c) => c.uid === uid) : undefined;
+}
+
+// ── Pages made from a mail or an event ─────────────────────────────────────────────────────────────────────
+
+/** A page to be made (<wiki-note>). */
+export interface WikiNote {
+  kind: 'mail' | 'event';
+  title: string;
+  /** Markdown: what it is about, with the link back */
+  head: string;
+  /** the mail's text, quoted, when it can be taken over; '' for none */
+  quote: string;
+  /** the mail was encrypted: the form says the wiki is not */
+  encrypted: boolean;
+}
+
+/** Where a kind of page was made last: the wiki ('' the user's own), and the page above it. */
+export interface WikiNotePlace {
+  space: string;
+  parent: string;
+}
+
+/** Lines `Name: value`, one under the other in one paragraph. */
+const facts = (rows: readonly (readonly [string, string])[]) =>
+  rows.filter(([, value]) => value).map(([name, value]) => `**${name}:** ${value}`).join('\\\n');
+
+const MAX_QUOTE = 100_000;
+
+/** A mail's text as a quote. */
+function quoted(text: string): string {
+  const cut = text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE)}…` : text;
+  const lines = cut.replace(/\r\n?/g, '\n').trim().split('\n').map((l) => l.replace(/[\u200b\ufeff]/g, '').trim());
+  const kept = lines.filter((l, i) => l || lines[i - 1]);
+  return kept.map((l, i) => (l ? `> ${wikiMdText(l)}${kept[i + 1] ? '\\' : ''}` : '>')).join('\n');
+}
+
+/** The page of a mail: its subject as the title; whom it is from, when, the link to it, its text. */
+export function mailNote(msg: { message_id: string | null }, mail: { subject: string; from: string; date: string; encrypted: boolean }, text: string): WikiNote {
+  const subject = oneLine(mail.subject) || m.mail_noSubject(), url = wikiMailUrl(msg);
+  return {
+    kind: 'mail', title: subject.slice(0, 200), encrypted: mail.encrypted, quote: text.trim() ? quoted(text) : '',
+    head: facts([
+      [m.wiki_noteFrom(), wikiMdText(oneLine(mail.from))],
+      [m.wiki_noteDate(), wikiMdText(mail.date)],
+      [m.wiki_noteMail(), url ? mdLink(subject, url) : ''],
+    ]),
+  };
+}
+
+/** The page for a meeting's notes: the event and its day as the title; when, where and with whom, the link to it. */
+export function eventNote(ev: EventJson, locale: string): WikiNote {
+  const summary = oneLine(ev.summary) || m.wiki_untitled(), day = eventDateLong(ev.dtstart, locale);
+  const people = ev.attendees.map((a) => a.cn || a.email).filter(Boolean).join(', ');
+  return {
+    kind: 'event', title: `${summary.slice(0, 160)}, ${day}`, encrypted: false, quote: '',
+    head: `${facts([
+      [m.event_time(), wikiMdText(formatEventTimes(ev).localText)],
+      [m.event_location(), wikiMdText(oneLine(ev.location))],
+      [m.event_attendees(), wikiMdText(oneLine(people))],
+      [m.wiki_noteEvent(), mdLink(summary, wikiEventUrl(ev, true))],
+    ])}\n\n## ${m.wiki_noteNotes()}`,
+  };
+}
+
+/** The Markdown of the page. */
+export function noteBody(note: WikiNote, withQuote: boolean): string {
+  return `${note.head}\n\n${withQuote && note.quote ? `${note.quote}\n\n` : ''}`;
+}
+
+/** The wikis a page can be made in. */
+export function noteSpaces(spaces: readonly WikiSpace[]): WikiSpace[] {
+  return spaces.filter((s) => s.personal || wikiWritable(spaces, s.id));
+}
+
+/** The wiki remembered, while the user may still write there; else their own (''). */
+export function noteSpace(spaces: readonly WikiSpace[], space: string): string {
+  return space && wikiSpace(noteSpaces(spaces), space) ? space : '';
+}
+
+/** The page above remembered, while it is still there; else the top level (''). */
+export function noteParent(pages: readonly WikiNode[], parent: string): string {
+  return pages.some((p) => p.id === parent) ? parent : '';
+}
+
+/** A page just made, open in the editor. */
+export function wikiEditHref(path: string, space: string): string {
+  return `${wikiHref(path, space)}&edit=1`;
+}

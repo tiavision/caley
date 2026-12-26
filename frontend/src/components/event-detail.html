@@ -7,11 +7,12 @@
      Events, from inside the dialog (handle them on an ancestor):
        - `event-edit` {event, scope: 'series'|'this_instance'}: the edit button (src/components/event-form.html);
        - `event-threads` {email: SourceEmailJson, event}: the threads button (src/components/thread-dialog.html);
+       - `wiki-note` (WikiNote): "Meeting notes", a wiki page made from the event (src/components/wiki-note.html, around it);
        - `event-deleted` (EventJson): after the server deleted the event or the occurrence (the dialog closes).
      An event of a read-only calendar (`event.read_only`) has neither the edit nor the delete button.
      Shortcut: e = edit (data-shortcut on the edit button). Uses <share-menu>, so the page must not have another one. -->
 <template data-sn-props="{ event: EventJson | null; threads?: boolean; deletable?: boolean }"
-          data-sn-emits="{ 'event-edit': { event: EventJson; scope: 'series' | 'this_instance' }; 'event-threads': { email: SourceEmailJson; event: EventJson }; 'event-deleted': EventJson }">
+          data-sn-emits="{ 'event-edit': { event: EventJson; scope: 'series' | 'this_instance' }; 'event-threads': { email: SourceEmailJson; event: EventJson }; 'event-deleted': EventJson; 'wiki-note': WikiNote }">
   <dialog id="event-detail" closedby="any" data-sn-state="{ deleteError: '' }"
           data-sn-on-close="elementIn($el, '#event-edit-choice')?.hidePopover(); elementIn($el, '#event-delete-choice')?.hidePopover(); deleteError = ''">
     <sn-resource name="eventEmails" when="threads && event"
@@ -23,6 +24,11 @@
           <button type="button" data-tm-variant="ghost" data-tm-icon="list-tree" data-tm-tooltip
                   data-sn-attr="{'aria-label': m.mail_threads()}"
                   data-sn-on-click="closeDialog(); emit('event-threads', { email: eventEmails[0], event })"></button>
+        </template>
+        <template data-sn-if="event">
+          <button type="button" class="event-notes" data-tm-variant="ghost" data-tm-icon="notebook-pen" data-tm-tooltip
+                  data-sn-attr="{'aria-label': m.wiki_noteMeeting()}"
+                  data-sn-on-click="closeDialog(); emit('wiki-note', eventNote(event, $locale))"></button>
         </template>
         <share-menu data-sn-with="{ item: event ? eventShare(event) : null }"></share-menu>
         <!-- (an event of a read-only calendar is shown, not edited) -->

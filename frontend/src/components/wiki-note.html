@@ -1,0 +1,77 @@
+<!-- "Make a wiki page" from a mail and "Meeting notes" from an event: the dialog #wiki-note. It wraps the part of the page
+     that opens it and takes the page to be made (WikiNote, src/lib/wiki-links.ts) from its content's `wiki-note` event
+     (<email-reader>, <event-detail>). It asks for the title, the wiki (when the user may write in more than one), the page above and
+     whether the mail's text goes in too, makes the page and opens it in the wiki's editor.
+     The place chosen is remembered per kind (`places`): meeting notes gather under one page.
+     An encrypted mail: a note that the wiki keeps the page unencrypted, and its text only when asked for. -->
+<template data-sn-emits="{ 'wiki-note': WikiNote }">
+  <div class="wiki-note-root" data-sn-state="{ note: /** @type {WikiNote|null} */ (null), title: '', withText: false, making: false, noteError: '' }"
+       data-sn-on-wiki-note="note = $event.detail; title = $event.detail.title; withText = !!$event.detail.quote && !$event.detail.encrypted; openDialog('wiki-note')">
+  <div class="wiki-note-root" data-sn-state="{ places: /** @type {Record<string, WikiNotePlace>} */ ({}) }" data-sn-persist="wiki-note"
+       data-sn-let="{ place: places[note?.kind ?? ''] ?? { space: '', parent: '' }, into: noteSpace(noteWikis, place.space), above: noteParent(notePages, place.parent) }">
+    <sn-resource name="noteWikis" when="note" src="wiki:/admin/api/spaces"></sn-resource>
+    <sn-resource name="notePages" when="note && $meta.noteWikis.loadedAt" src="wiki:/admin/api/collections/pages/tree?space={into || null}"></sn-resource>
+    <slot></slot>
+    <dialog id="wiki-note" closedby="any" aria-labelledby="wiki-note-title" data-sn-on-close="note = null; noteError = ''; making = false">
+      <header>
+        <h2 id="wiki-note-title" data-sn-text="note?.kind === 'event' ? m.wiki_noteMeeting() : m.wiki_noteMake()"></h2>
+        <button type="button" commandfor="wiki-note" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="noteError">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="noteError"></div>
+      </template>
+      <template data-sn-if="note">
+        <!-- (the page made takes the dialog's history entry, so Back leads to the mail or event; the dialog goes with this
+             page: closed here, it would go Back itself and undo the way there, src/lib/dialog-history.ts) -->
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="wikiNote.create({ title, body: noteBody(note, withText), parent: above }, into)"
+              data-sn-on-submit="making = true; noteError = ''"
+              data-sn-then="navigate(wikiEditHref($result.path ?? '', into), { replace: true })"
+              data-sn-catch="making = false; noteError = $error.status === 422 ? m.wiki_noteTaken() : m.wiki_saveError()">
+          <template data-sn-if="note.encrypted">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.wiki_noteEncrypted()"></div>
+          </template>
+          <label>
+            <span data-sn-text="m.wiki_title()"></span>
+            <input type="text" required maxlength="200" pattern=".*\S.*" autofocus data-sn-model="title">
+          </label>
+          <template data-sn-if="noteSpaces(noteWikis).length > 1">
+            <label>
+              <span data-sn-text="m.nav_wiki()"></span>
+              <select data-sn-on-change="places = { ...places, [note?.kind ?? '']: { space: $el.value, parent: '' } }">
+                <template data-sn-for="s in noteSpaces(noteWikis)" data-sn-key="s.id">
+                  <option data-sn-attr="{ value: s.personal ? '' : s.id, selected: (s.personal ? '' : s.id) === into }" data-sn-text="wikiSpaceName(s)"></option>
+                </template>
+              </select>
+              <template data-sn-if="into"><small data-tm-muted data-sn-text="m.wiki_noteShared()"></small></template>
+            </label>
+          </template>
+          <label>
+            <span data-sn-text="m.wiki_parent()"></span>
+            <select data-sn-on-change="places = { ...places, [note?.kind ?? '']: { space: into, parent: $el.value } }">
+              <template data-sn-for="c in wikiParents(notePages, '')" data-sn-key="c.value">
+                <option data-sn-attr="{ value: c.value, selected: c.value === above }" data-sn-text="c.label"></option>
+              </template>
+            </select>
+          </label>
+          <template data-sn-if="note.quote">
+            <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+              <input type="checkbox" data-sn-model="withText">
+              <span data-sn-text="m.wiki_noteText()"></span>
+            </label>
+          </template>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-note" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-attr="{ disabled: making || !$meta.notePages.loadedAt, 'aria-busy': making ? 'true' : null }" data-sn-text="m.wiki_create()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+  </div>
+  </div>
+</template>
+
+<!-- The roots only hold the dialog's state and handlers: they take no part in the layout. -->
+<style>
+  :scope.wiki-note-root, .wiki-note-root { display: contents; }
+</style>

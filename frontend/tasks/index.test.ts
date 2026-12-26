@@ -358,3 +358,13 @@ test('from a smart list, new tasks go to the task list shown last', async () => 
   await r.settle();
   expect(r.root.querySelector<HTMLInputElement>('.tasks-quick input')!.placeholder).toBe('Add a task to Home…');
 });
+
+test('a link to a task by its UID shows its list and opens it; one that is gone says so', async () => {
+  const routes: Record<string, RouteResponse> = { 'GET /api/tasks': (call) => (call.url.includes('uid=gone') ? [] : [report]) };
+  const r = await show(`/tasks/?uid=${report.uid}`, routes);
+  const dialog = r.root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect([dialog.open, dialog.querySelector<HTMLInputElement>('input[type=text]')!.value]).toEqual([true, report.summary]);
+  expect(r.navigations.concat(r.url()).some((u) => u.includes('list=acc%7C%2Fcal%2Fwork%2F'))).toBe(true);
+  const gone = await show('/tasks/?uid=gone', routes);
+  expect(gone.root.querySelector('.tasks-content [role=alert]')!.textContent).toBe(messages.en.tasks_linkNotFound);
+});
