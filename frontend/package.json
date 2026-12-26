@@ -19,8 +19,8 @@
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",
-    "@tiaforge-ui/sinter": "^0.26.1",
-    "@tiaforge-ui/sinter-markdown": "^0.26.1",
+    "@tiaforge-ui/sinter": "^0.26.2",
+    "@tiaforge-ui/sinter-markdown": "^0.26.2",
     "@tiaforge-ui/temper": "^0.5.0",
     "@tiavision/hazel-cms-live": "^0.3.1",
     "@tiavision/sinter-alloy": "^0.4.0",
