@@ -268,6 +268,19 @@ export function wikiFileInsert(file: { url: string; filename: string; alt: strin
     : { text: `[${linkText(file.filename)}](${file.url})`, block: false };
 }
 
+/** An uploaded image `width` pixels wide, or as wide as it is if that is less (hazel-cms's /img, which takes the widths of
+ *  its own steps); null for an image from elsewhere, which is not resized. */
+export function wikiImage(url: string, width: 384 | 960 | 1440 | 1920): string | null {
+  return url.startsWith('/wiki-api/media/') ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
+}
+
+/** Whether the image at `url` stands in a link of the text: it leads where the link does, not to its original. */
+export function wikiImageLinked(doc: Root | null | undefined, url: string): boolean {
+  const within = (n: { type: string; url?: string; children?: readonly unknown[] }, linked: boolean): boolean =>
+    n.type === 'image' ? linked && n.url === url : (n.children ?? []).some((c) => within(c as typeof n, linked || n.type === 'link'));
+  return !!doc && within(doc, false);
+}
+
 /** Why a file was not taken, by the answer's status. */
 export function wikiUploadError(status: number | null): string {
   if (status === 413) return m.wiki_fileTooLarge();

@@ -198,6 +198,8 @@ export {
   wikiSteady,
   wikiHasCode,
   wikiIsDiagram,
+  wikiImage,
+  wikiImageLinked,
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,
