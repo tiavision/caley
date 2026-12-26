@@ -3,10 +3,6 @@
 // struck through and muted.
 
 .cal-tasks-toggle[aria-pressed='true'] { color: var(--tm-accent); }
-// A narrow toolbar (calendar.scss): the toggle's icon alone (its aria-label names it), so the range keeps its room.
-@container (width < 31rem) {
-  .cal-tasks-toggle > span { display: none; }
-}
 
 .cal-task {
   --task-tone: var(--tm-accent);

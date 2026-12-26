@@ -78,7 +78,7 @@ test('remembers the collapsed rail across page loads', async () => {
 });
 
 test('the bell turns notifications on; the notifier runs except on the mail page', async () => {
-  const { root, settle } = await show('/search/');
+  const { root, settle } = await show('/contacts/');
   const bell = root.querySelector<HTMLButtonElement>('button[data-tm-icon="bell"]')!;
   expect(bell.getAttribute('aria-pressed')).toBe('false');
   expect(live.size).toBe(0);

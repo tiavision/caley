@@ -10,7 +10,7 @@
      chip dragged to another day (<alloy-drop>: its event and its day, MovingChip), moveError: its save failed; movingTask: the task
      row dragged (MovingTask); dropDay: the day either was dropped on; taskMoveError / taskSaveError: its move or tick failed. step: which way the last move went (1 forward,
      -1 back, 0 none yet: stepTo()), so the new week or month slides in from that side (calendar.scss).
-     Shortcuts: c new event, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
+     Shortcuts: c new event, / search, t today, n/p next/previous week or month (data-shortcut on those buttons, e edit in
      <event-detail>); Shift+N/P four weeks or three months (key filters below, farStep()), swipes (swipeStep()):
      days in the week view, months in the month view. -->
 <app-layout data-sn-with="{ here: '/calendar/' }"
@@ -118,7 +118,7 @@
           <!-- One line at every width (the calendar needs the height): menu and range (the page's heading, it opens the
                month picker) on the left; the view switch and the pager ‹ Today › at the right edge, where a thumb
                reaches them and a longer or shorter range does not move them. A narrow toolbar (calendar.scss) turns the
-               week/month switch into a menu showing the current view. -->
+               week/month switch into a menu showing the current view, with the Tasks toggle in it. -->
           <div class="cal-toolbar" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
             <nav-toggle></nav-toggle>
             <!-- the heading opens a calendar (<alloy-day>): a day picked goes to its week (week view, the week filled) or
@@ -135,7 +135,11 @@
               <button slot="button" type="button" class="cal-range" data-tm-variant="ghost" data-sn-on-click="step = 0"><template data-sn-if="view === 'month'"><span class="cal-long" data-sn-text="monthLabel(gridMonth, $locale)"></span><span class="cal-short" data-sn-text="monthLabel(gridMonth, $locale, 'short')"></span></template><template data-sn-else><span data-sn-text="weekRangeText(weekStart, $locale, today)"></span></template></button>
             </alloy-day>
             <div class="cal-view-controls" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-              <!-- Tasks on the calendar, on or off (remembered: showTasks) -->
+              <!-- the search over the calendars' events: a page of its own, reached from here only (it searches nothing else) -->
+              <a role="button" href="/search/" class="cal-search" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="search" data-shortcut="/"
+                 data-sn-attr="{'aria-label': m.search_title(), title: m.search_title()}"><span data-sn-text="m.search_submit()"></span></a>
+              <!-- Tasks on the calendar, on or off (remembered: showTasks); a narrow toolbar has it in the view menu instead,
+                   where the search takes its place -->
               <button type="button" class="cal-tasks-toggle" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="list-checks"
                       data-sn-attr="{'aria-pressed': showTasks ? 'true' : 'false', 'aria-label': m.cal_tasks(), title: m.cal_tasksShow()}"
                       data-sn-on-click="tasksToggled = true; showTasks = !showTasks"><span data-sn-text="m.cal_tasks()"></span></button>
@@ -154,6 +158,11 @@
                 <button type="button" role="menuitemradio" data-sn-attr="{'aria-checked': view === 'month' ? 'true' : 'false'}"
                         popovertarget="cal-view-menu" popovertargetaction="hide" data-sn-on-click="view = 'month'">
                   <span data-tm-icon="check" aria-hidden="true" data-sn-class="{unchecked: view !== 'month'}"></span><span data-sn-text="m.cal_view_month()"></span>
+                </button>
+                <hr>
+                <button type="button" role="menuitemcheckbox" data-sn-attr="{'aria-checked': showTasks ? 'true' : 'false'}"
+                        popovertarget="cal-view-menu" popovertargetaction="hide" data-sn-on-click="tasksToggled = true; showTasks = !showTasks">
+                  <span data-tm-icon="check" aria-hidden="true" data-sn-class="{unchecked: !showTasks}"></span><span data-sn-text="m.cal_tasksShow()"></span>
                 </button>
               </div>
               <!-- Back, now, forward: one control. -->

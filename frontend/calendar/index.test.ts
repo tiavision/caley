@@ -541,6 +541,22 @@ test('the Tasks toggle hides the tasks and stops loading them; it is remembered 
   expect(second.root.querySelectorAll('.cal-task')).toHaveLength(4);
 });
 
+test('the view menu of a narrow toolbar has the Tasks toggle too', async () => {
+  const { root, settle } = await show(tasksRoute());
+  const item = root.querySelector<HTMLButtonElement>('#cal-view-menu [role="menuitemcheckbox"]')!;
+  expect(item.getAttribute('aria-checked')).toBe('true');
+  item.click();
+  await settle();
+  expect(item.getAttribute('aria-checked')).toBe('false');
+  expect(root.querySelectorAll('.cal-task')).toHaveLength(0);
+});
+
+test('the toolbar leads to the calendar search, which the rail does not list', async () => {
+  const { root } = await show();
+  expect(root.querySelector('.cal-toolbar a[href="/search/"]')!.getAttribute('aria-label')).toBe('Search calendar');
+  expect(root.querySelector('nav[data-tm-rail] a[href="/search/"]')).toBeNull();
+});
+
 test('ticking a task completes it (PATCH /task/status) and reloads the days; unticking opens it again', async () => {
   const { root, settle, requests } = await show({ ...tasksRoute(), 'PATCH /api/task/status': (call) => ({ ...report, status: bodyOf(call.body).status }) });
   const box = todayRows(root)[1]!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
