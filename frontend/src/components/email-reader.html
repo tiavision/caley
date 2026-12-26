@@ -22,13 +22,14 @@
      Slots for what is the page's: `back` (before the subject: /mail/'s overlay back button), `popout` (after the
      controls: /mail/'s pop-out button), `idle` (the text while no message is shown; "Select a message" by default). /mail/view/ fills only `idle`.
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
-     Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does). -->
+     Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does), Ctrl+S / Cmd+S download as .eml. -->
 <template data-sn-props="{ open: MessageRef | null; defaultCal: string; taskList?: string }"
           data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
-       risky: the attachment #email-file-check asks about -->
+       risky: the attachment #email-file-check asks about; rawHeaders: what #email-headers shows (null: could not be
+       read), headersCopied / headersCopyError: its Copy button's outcome -->
   <div class="reader-root" data-sn-import="@tiavision/sinter-mail" data-sn-preload="openpgp"
-       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '', risky: /** @type {RiskyFile|null} */ (null) }"
+       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '', risky: /** @type {RiskyFile|null} */ (null), rawHeaders: /** @type {string|null} */ (null), headersCopied: false, headersCopyError: false }"
        data-sn-on-media="media = $event.detail">
     <!-- One switch per message: the reader keeps the last message read in full (busy) until the open one's body is in
          (shownMessages), instead of emptying for the message and again for its body. -->
@@ -138,6 +139,18 @@
                       <span data-tm-icon="check" aria-hidden="true" data-sn-class="{unchecked: viewMode !== 'text'}"></span><span data-sn-text="m.mail_viewAsText()"></span>
                     </button>
                   </template>
+                  <button type="button" role="menuitem" data-tm-icon="scroll-text"
+                          data-sn-on-click="closePopover()"
+                          data-sn-call="mail.headers(msg)"
+                          data-sn-then="rawHeaders = $result; openDialog('email-headers')"
+                          data-sn-catch="rawHeaders = null; openDialog('email-headers')"
+                          data-sn-text="m.mail_showHeaders()"></button>
+                  <!-- the whole message as the server has it (.eml); the browser's own save would keep Caley's page -->
+                  <a role="menuitem" data-tm-icon="download" data-shortcut="mod-s" aria-keyshortcuts="Control+S Meta+S"
+                     data-sn-attr="{ href: rawMessageUrl(msg), download: emlFilename(msg.subject) }"
+                     data-sn-on-click="closePopover()">
+                    <span data-sn-text="m.mail_downloadEmail()"></span><kbd aria-hidden="true" data-sn-text="saveKeys()"></kbd>
+                  </a>
                   <hr>
                   <template data-sn-if="archive">
                     <button type="button" role="menuitem" data-tm-icon="archive" data-shortcut="e" aria-keyshortcuts="E"
@@ -548,6 +561,34 @@
           </footer>
         </div>
       </template>
+    </dialog>
+    <!-- The message's header fields as they were received (mail.headers), of an encrypted one the outer ones. -->
+    <dialog id="email-headers" class="headers-dialog" closedby="any" aria-labelledby="email-headers-title"
+            data-sn-on-close="headersCopied = false; headersCopyError = false">
+      <header>
+        <h2 id="email-headers-title" data-sn-text="m.mail_headersTitle()"></h2>
+        <button type="button" commandfor="email-headers" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="rawHeaders !== null">
+        <pre class="raw-headers" dir="ltr" tabindex="0" role="region" aria-labelledby="email-headers-title" data-sn-text="rawHeaders"></pre>
+      </template>
+      <template data-sn-else>
+        <p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.mail_headersError()"></p>
+      </template>
+      <template data-sn-if="headersCopyError">
+        <p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.mail_headersCopyError()"></p>
+      </template>
+      <div class="live-region" role="status"><template data-sn-if="headersCopied"><small data-sn-text="m.mail_headersCopied()"></small></template></div>
+      <footer>
+        <template data-sn-if="rawHeaders !== null">
+          <button type="button" data-tm-variant="outline" data-tm-icon="copy"
+                  data-sn-call="mail.copyText(rawHeaders)"
+                  data-sn-then="headersCopied = true; headersCopyError = false"
+                  data-sn-catch="headersCopied = false; headersCopyError = true"
+                  data-sn-text="m.mail_headersCopy()"></button>
+        </template>
+        <button type="button" commandfor="email-headers" command="close" data-sn-text="m.mail_close()"></button>
+      </footer>
     </dialog>
     <!-- A risky attachment (mail.fileRisk): what its kind can do, Cancel first; the download link goes on. -->
     <dialog id="email-file-check" class="file-check" closedby="any" aria-labelledby="email-file-check-title">

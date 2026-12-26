@@ -11,7 +11,7 @@ import { cidReferencesFromHtml, htmlToPlainText, withInlineImages } from '../lib
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
 import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
 import {
-  addressText, checkedSender, messageBadges, protectedSubject, quotable, readerParts, replyAddresses, replyAllAddresses, senderDiffers, type ReaderPart,
+  addressText, checkedSender, messageBadges, protectedSubject, headerText, quotable, readerParts, replyAddresses, replyAllAddresses, senderDiffers, type ReaderPart,
 } from '../lib/mail-reader.ts';
 import * as mail from '@tiavision/sinter-mail';
 import type { FileRisk, LinkCheck, ImageType, Message as MimeMessage, MimeOptions, Ref } from '@tiavision/sinter-mail';
@@ -226,7 +226,7 @@ interface Source { url: string; raw: Uint8Array; holes: Hole[]; etag: string }
 
 const OMIT = 64 * 1024;
 
-async function source(msg: Message, whole: boolean): Promise<Source> {
+async function source(msg: MessageRef, whole: boolean): Promise<Source> {
   const url = messageUrl('message/raw', msg);
   const res = await apiFetch(whole ? url : `${url}&omit=${OMIT}`);
   if (!res.ok) throw new Error(`${res.status}`);
@@ -419,6 +419,20 @@ export async function body(ref: MessageRef, ctx: CallContext): Promise<ReaderBod
     if (e instanceof Error && /^\d+$/.test(e.message)) return { ...blank(msg), error: m.mail_bodyError() };
     throw e;
   }
+}
+
+/**
+ * The header fields of a message as they were received (folded lines and all), from the source its body was read
+ * from, else fetched cut: a cut leaves out attachments' bodies only. An encrypted message's are the outer ones.
+ */
+export async function headers(ref: MessageRef): Promise<string> {
+  const src = current?.key === messageKey(ref) ? current.src : await source(ref, false);
+  return headerText(src.raw);
+}
+
+/** Puts a text on the clipboard. */
+export async function copyText(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
 }
 
 /** Asks to verify the signature of the open message (a `pending` body): the reader then reloads its body, read whole. */

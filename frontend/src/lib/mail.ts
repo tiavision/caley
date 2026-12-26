@@ -537,6 +537,14 @@ export function pageKey(e: KeyboardEvent): boolean {
 }
 
 /**
+ * The key the reader takes from this press (Escape closes, the others scroll), null when it is not one or belongs to
+ * a field or an open dialog: the reader's own dialogs are inside it, and close on Escape and scroll themselves.
+ */
+export function readerKey(e: KeyboardEvent): string | null {
+  return ['Escape', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key) && pageKey(e) ? e.key : null;
+}
+
+/**
  * The mail page's `list-step` event (j/k: the next or previous message), for the layout's key filters to dispatch
  * at `.mail-page`: they are on `<body>`, so they see every key, and its handler is in the page's scope.
  */
@@ -618,6 +626,23 @@ export function shownAttachments(msg: Message | null, encrypted: boolean): (Atta
 
 export function attachmentUrl(msg: MessageRef, filename: string): string {
   return `/api/email/attachment?account_id=${encodeURIComponent(msg.account_id)}&mailbox=${encodeURIComponent(msg.mailbox)}&uid=${msg.uid}&filename=${encodeURIComponent(filename)}`;
+}
+
+/** The message's whole source, attachments included (`/api/email/message/raw`), to save as a file. */
+export function rawMessageUrl(msg: MessageRef): string {
+  return `/api/email/message/raw?account_id=${encodeURIComponent(msg.account_id)}&mailbox=${encodeURIComponent(msg.mailbox)}&uid=${msg.uid}`;
+}
+
+/** The file name a saved message gets: its subject (as the server lists it, an encrypted one's outer subject), without
+ * what file systems refuse, at most 100 characters. */
+export function emlFilename(subject: string | null): string {
+  const name = [...(subject ?? '').replace(/[\p{Cc}\\/:*?"<>|]+/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 100).join('').replace(/^[. ]+|[. ]+$/g, '');
+  return `${name || 'message'}.eml`;
+}
+
+/** The keys that save the open message, as the menu shows them. */
+export function saveKeys(): string {
+  return /mac/i.test(navigator.platform) ? '⌘S' : m.mail_saveKeys();
 }
 
 export function attachmentCount(n: number): string {

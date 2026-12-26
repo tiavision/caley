@@ -64,10 +64,8 @@
       <div class="mail-layout standalone" data-tm-density="compact" data-tm-grow>
         <section class="message-detail standalone" data-tm-layout="stack" data-tm-gap="none" tabindex="-1" autofocus
                  data-sn-attr="{'aria-label': m.nav_mail()}"
-                 data-sn-on-keydown-pageup="$el.scrollTo({top: scrollTopFor($event.key, $el)})"
-                 data-sn-on-keydown-pagedown="$el.scrollTo({top: scrollTopFor($event.key, $el)})"
-                 data-sn-on-keydown-home="$el.scrollTo({top: scrollTopFor($event.key, $el)})"
-                 data-sn-on-keydown-end="$el.scrollTo({top: scrollTopFor($event.key, $el)})">
+                 data-sn-on-keydown="readerKey($event) && readerKey($event) !== 'Escape' && $event.preventDefault();
+                                     readerKey($event) && readerKey($event) !== 'Escape' && $el.scrollTo({top: scrollTopFor($event.key, $el)})">
           <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
             <p slot="idle" class="detail-status" data-tm-muted data-sn-text="m.mail_messageUnavailable()"></p>
           </email-reader>

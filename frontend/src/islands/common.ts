@@ -17,7 +17,8 @@ export function clickShortcut(e: KeyboardEvent): void {
     shortcutMatches(el.dataset.shortcut ?? '', e) && (dialog || !el.closest('dialog')) && enabled(el) && shown(el));
   if (!control) return;
   e.preventDefault();
-  control.click();
+  // a held Ctrl+S repeats: one download, not one per repeat (the browser's own save stays off all the same)
+  if (!(e.repeat && control.dataset.shortcut?.startsWith('mod-'))) control.click();
 }
 
 function enabled(el: HTMLElement): boolean {
