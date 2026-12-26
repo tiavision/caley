@@ -28,7 +28,8 @@
     "@tiavision/sinter-richtext": "^0.3.0",
     "mermaid": "^13.0.0",
     "openpgp": "^6.3.3",
-    "refractor": "^5.0.0"
+    "refractor": "^5.0.0",
+    "typlet": "^0.2.0"
   },
   "devDependencies": {
     "@tiaforge-ui/temper-inspect": "^0.5.0",

@@ -77,10 +77,15 @@
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="quote" data-tm-icon="quote" data-sn-attr="{ 'aria-label': m.wiki_quote(), title: m.wiki_quote() }"></button>
           <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="divider" data-tm-icon="minus" data-sn-attr="{ 'aria-label': m.wiki_divider(), title: m.wiki_divider() }"></button>
         </div>
-        <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: md.parse(draft) }">
+        <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: wikiFormulas(md.parse(draft)) }">
           <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
           <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value }"></wiki-diagram></template>
-          <template data-sn-else><pre><slot></slot></pre></template>
+          <template data-sn-else>
+            <template data-sn-if="wikiIsFormula($slot.node)"><figure><wiki-formula data-sn-with="{ text: $slot.node.value, block: true }"></wiki-formula></figure></template>
+            <template data-sn-else><pre><slot></slot></pre></template>
+          </template>
+          <template slot="inlineCode" data-sn-if="wikiIsInlineFormula($slot.node)"><wiki-formula data-sn-with="{ text: $slot.node.value }"></wiki-formula></template>
+          <template data-sn-else><code data-sn-text="$slot.node.value"></code></template>
         </md-doc>
       </rt-visual>
     </div>
