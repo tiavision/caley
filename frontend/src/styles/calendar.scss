@@ -47,11 +47,17 @@
 // The menu of the narrow toolbar, below, stands in for the switch; the short month name for the long one.
 .cal-view-menu, .cal-short { display: none; }
 
+// A tablet, or a small window beside the open rail: search and Tasks are icons alone (their aria-label names them), so
+// the range keeps its room.
+@container (width < 48rem) {
+  .cal-search > span, .cal-tasks-toggle > span { display: none; }
+}
 // A toolbar too narrow for the segmented switch (a phone held upright; it is the toolbar's own width that counts, so a
-// phone held sideways, with the rail as a drawer, keeps it): the switch becomes a menu showing the current view.
+// phone held sideways, with the rail as a drawer, keeps it): the switch becomes a menu showing the current view,
+// and the Tasks toggle moves into it, so the search beside it takes no more room than the toggle did.
 @container (width < 31rem) {
   .cal-toolbar, .cal-view-controls { gap: var(--tm-space-xs); }
-  .cal-view-switch { display: none; }
+  .cal-view-switch, .cal-tasks-toggle { display: none; }
   .cal-view-menu { display: inline-flex; }
   // No ▾ on the range: there is no room, and a tap on the heading still opens the month picker.
   .cal-range::after { display: none; }

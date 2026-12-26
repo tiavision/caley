@@ -1,9 +1,10 @@
 <!doctype html>
-<!-- The search is the URL: ?q=&start=&end=&cal=… (`cal` repeated: the checked calendars, none for every calendar).
+<!-- The calendar's search, opened from its toolbar (no item of its own in the rail: Calendar is marked there).
+     The search is the URL: ?q=&start=&end=&cal=… (`cal` repeated: the checked calendars, none for every calendar).
      q: the search box (the URL's q once submitted); detail: the event <event-detail> shows, open while the URL's
      `event` names it (eventParam()).
      <event-form> wraps the page content that opens it. -->
-<app-layout data-sn-with="{ here: '/search/', title: 'Caley - Search' }"
+<app-layout data-sn-with="{ here: '/calendar/', title: 'Caley - Calendar search' }"
             data-sn-state="{
               q: $url.q ?? '',
               detail: /** @type {EventJson|null} */ (null),
@@ -23,6 +24,8 @@
       <div data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm">
         <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
           <nav-toggle></nav-toggle>
+          <a role="button" href="/calendar/" data-tm-variant="ghost" data-tm-icon="arrow-left"
+             data-sn-attr="{'aria-label': m.search_back(), title: m.search_back()}"></a>
           <!-- The field and its button are one unit (temper's data-tm-join).
                Submitting puts the words into the URL, which loads the search; the same words again reload it.
                The period and the calendars below write their URL parameters when changed: they apply at once. -->

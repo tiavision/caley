@@ -179,3 +179,9 @@ test('no results says so', async () => {
   await search(root, settle, 'nothing');
   expect(root.querySelector('main p[data-tm-muted]')!.textContent).toBe('No events found.');
 });
+
+test('belongs to the calendar: marked there in the rail, with a way back', async () => {
+  const { root } = await show();
+  expect(root.querySelector('nav[data-tm-rail] a[aria-current="page"]')!.getAttribute('href')).toBe('/calendar/');
+  expect(root.querySelector('main a[href="/calendar/"]')!.getAttribute('aria-label')).toBe('Back to calendar');
+});
