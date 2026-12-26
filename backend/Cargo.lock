@@ -1040,6 +1040,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2048,8 +2057,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31039e8f1fb21dbabd7abf30d1c50838b1fe7fb3a9757d725291c6c03392b24a"
+source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
 dependencies = [
  "axum",
  "figment",
@@ -2070,8 +2078,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-core"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "306be7eb1b80ec52015fd5a9f61f498dcee0a9bf32d348b9f7429f58450046e2"
+source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
 dependencies = [
  "jsonschema",
  "pulldown-cmark",
@@ -2088,8 +2095,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-http"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5649950138388ceb0886556fd8f35f46403e1849640daed03347f2b53cf275d"
+source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
 dependencies = [
  "async-trait",
  "axum",
@@ -2114,6 +2120,7 @@ dependencies = [
  "serde_urlencoded",
  "sha2 0.10.9",
  "similar",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -2121,13 +2128,13 @@ dependencies = [
  "tracing",
  "utoipa",
  "yrs",
+ "zip",
 ]
 
 [[package]]
 name = "hazel-cms-images"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16aeb027567ba3603b2debc4537b4917991e1b34cdd289f7342aa021a5f81437"
+source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2142,8 +2149,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-store"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "845f5060e0572bc1c769b0353539581d9c6dbbce07b1b9265e501b841b7ef096"
+source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3134,6 +3140,18 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
 
 [[package]]
 name = "no_std_io2"
@@ -5261,6 +5279,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5692,6 +5723,12 @@ dependencies = [
  "sha1 0.10.7",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typenum"
@@ -6501,6 +6538,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "zip"
+version = "9.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+dependencies = [
+ "constant_time_eq",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.4",
+ "indexmap 2.15.0",
+ "libc",
+ "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]

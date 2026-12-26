@@ -53,6 +53,18 @@ export interface WikiSharing {
   public: boolean;
 }
 
+/** What an import did, or would do (POST …/pages/import). */
+export interface WikiImport {
+  created: number;
+  updated: number;
+  unchanged: number;
+  media: number;
+  entries: { file: string; title: string; path?: string | null; change: 'created' | 'updated' | 'unchanged' }[];
+  /** files left out, and why (hazel-cms's words, in English) */
+  skipped: { file: string; message: string }[];
+  notes: { file: string; message: string }[];
+}
+
 /** An option of a select. */
 export interface WikiChoice {
   value: string;
@@ -129,6 +141,38 @@ export function wikiPeopleError(error: { status: number | null; body: unknown })
 /** The names of those who write in the page too. */
 export function wikiNames(people: readonly { name: string | null }[], locale: string): string {
   return new Intl.ListFormat(locale).format(people.map((p) => p.name || m.wiki_somebody()));
+}
+
+/** The import dialog's work on one archive (`null`: none chosen yet), which it looks at first. */
+export function wikiImportOf(archive: File | null | undefined): {
+  archive: File | null; plan: WikiImport | null; reading: boolean; importing: boolean; done: boolean; error: string;
+} {
+  return { archive: archive ?? null, plan: null, reading: !!archive, importing: false, done: false, error: '' };
+}
+
+/** The wiki as a zip archive of Markdown files. */
+export function wikiExportUrl(space: string): string {
+  return `/wiki-api/admin/api/collections/pages/export${space ? `?space=${encodeURIComponent(space)}` : ''}`;
+}
+
+/** What an import comes to, in numbers; the new pages always, the rest where there is any. */
+export function wikiImportCounts(plan: WikiImport): { label: string; value: number }[] {
+  const rows = [
+    { label: m.wiki_importNew(), value: plan.created },
+    { label: m.wiki_importUpdated(), value: plan.updated },
+    { label: m.wiki_importUnchanged(), value: plan.unchanged },
+    { label: m.wiki_importMedia(), value: plan.media },
+  ];
+  return rows.filter((r, i) => i === 0 || r.value > 0);
+}
+
+/** Why an archive could not be imported, or (`plan`) looked at. */
+export function wikiImportError(error: { status: number | null; body: unknown }, plan: boolean): string {
+  const code = (error.body as { code?: string } | null)?.code;
+  if (code === 'not_an_archive') return m.wiki_importNoArchive();
+  if (code === 'no_markdown') return m.wiki_importNoPages();
+  if (error.status === 413) return m.wiki_importTooLarge();
+  return plan ? m.wiki_importPlanError() : m.wiki_importError();
 }
 
 /** Where everyone reads a page made public. */

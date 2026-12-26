@@ -90,6 +90,7 @@ pub fn router(cms: &Cms) -> Router {
     cms.router()
         .layer(middleware::from_fn_with_state(cms.router(), publish_saves))
         .layer(middleware::from_fn(no_shared_uploads))
+        .layer(middleware::from_fn(publish_imports))
 }
 
 /// The signed-in user of Caley's session: an author of their own pages, never more (no shared collections, users,
@@ -150,6 +151,26 @@ async fn no_shared_uploads(mut request: Request, next: Next) -> Response {
                 Ok(uri) => *request.uri_mut() = uri,
                 Err(_) => return StatusCode::BAD_REQUEST.into_response(),
             }
+        }
+    }
+    next.run(request).await
+}
+
+/// An import publishes what it reads, as every save does (`publish_saves`), whatever the request says.
+async fn publish_imports(mut request: Request, next: Next) -> Response {
+    if request.method() == Method::POST
+        && request.uri().path().ends_with("/collections/pages/import")
+    {
+        let path = request.uri().path();
+        let query = request.uri().query().unwrap_or_default();
+        let rest: String = query
+            .split('&')
+            .filter(|p| !p.is_empty() && p.split('=').next() != Some("publish"))
+            .map(|p| format!("&{p}"))
+            .collect();
+        match format!("{path}?publish=true{rest}").parse() {
+            Ok(uri) => *request.uri_mut() = uri,
+            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     }
     next.run(request).await

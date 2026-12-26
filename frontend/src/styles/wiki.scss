@@ -168,6 +168,14 @@
 }
 .wiki-role { inline-size: auto; }
 
+// What an import would do.
+.wiki-import-counts { list-style: none; padding: 0; }
+.wiki-import-files {
+  max-block-size: 25vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .wiki-crumbs {
   min-inline-size: 0;
 

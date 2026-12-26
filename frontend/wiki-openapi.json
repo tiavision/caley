@@ -3716,6 +3716,119 @@
         }
       }
     },
+    "/admin/api/collections/pages/export": {
+      "get": {
+        "operationId": "exportPages",
+        "summary": "What is published of Wiki as a zip archive of Markdown files",
+        "description": "One file per entry, its fields as YAML front matter, with the images and other files they use under `media/`. Links between them are relative links between the files. `import` reads it again.",
+        "tags": [
+          "Wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The archive",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/pages/import": {
+      "post": {
+        "operationId": "importPages",
+        "summary": "Import Markdown files into Wiki",
+        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "tags": [
+          "Wiki"
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "`true` says what the import would do, and writes nothing.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` publishes what is imported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`not_an_archive`, `no_markdown`, or not a form with a `file`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "description": "The archive is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/collections/pages/entries/{id}/publish": {
       "post": {
         "operationId": "publishPages",
@@ -4945,6 +5058,147 @@
           }
         }
       }
+    },
+    "/admin/api/spaces/{space}/collections/pages/export": {
+      "get": {
+        "operationId": "exportPagesInSpace",
+        "summary": "What is published of Wiki as a zip archive of Markdown files, in a space",
+        "description": "One file per entry, its fields as YAML front matter, with the images and other files they use under `media/`. Links between them are relative links between the files. `import` reads it again.",
+        "tags": [
+          "Wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The archive",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/pages/import": {
+      "post": {
+        "operationId": "importPagesInSpace",
+        "summary": "Import Markdown files into Wiki, in a space",
+        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "tags": [
+          "Wiki"
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "`true` says what the import would do, and writes nothing.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` publishes what is imported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`not_an_archive`, `no_markdown`, or not a form with a `file`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "description": "The archive is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/admin/api/spaces/{space}/collections/pages/entries/{id}/publish": {
       "post": {
@@ -6578,6 +6832,123 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "ImportBody": {
+        "type": "object",
+        "description": "What an import did, or with `dry_run` would do.",
+        "required": [
+          "created",
+          "updated",
+          "unchanged",
+          "media",
+          "entries",
+          "skipped",
+          "notes"
+        ],
+        "properties": {
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "media": {
+            "type": "integer",
+            "description": "Images and other files that were stored.",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportedEntryBody"
+            },
+            "description": "Every entry that was read, parents first."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportProblemBody"
+            },
+            "description": "Files that were not imported, and why."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportProblemBody"
+            },
+            "description": "What else is worth knowing: links to files that are missing, front matter that is not a field."
+          }
+        }
+      },
+      "ImportChangeName": {
+        "type": "string",
+        "enum": [
+          "created",
+          "updated",
+          "unchanged"
+        ]
+      },
+      "ImportProblemBody": {
+        "type": "object",
+        "required": [
+          "file",
+          "message"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportUpload": {
+        "type": "object",
+        "description": "The multipart form of an import.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "A zip archive of Markdown files: one that `…/export` made, or a folder of notes such as an Obsidian vault."
+          }
+        }
+      },
+      "ImportedEntryBody": {
+        "type": "object",
+        "required": [
+          "file",
+          "title",
+          "change"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file in the archive; a folder, which gets a page of its own when it has no `index.md`, ends in `/`."
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page's path."
+          },
+          "change": {
+            "$ref": "#/components/schemas/ImportChangeName"
           }
         }
       },
