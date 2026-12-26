@@ -1,33 +1,66 @@
-<!-- What <wiki-editor> puts in at its cursor: a link to another page (#wiki-link, `wiki-pick-page`: the pages by title,
-     kept by the page's id, so it goes on working when the page moves) or a file (#wiki-file, `wiki-pick-file`: one from the
+<!-- What <wiki-editor> puts in at its cursor: a link (#wiki-link, `wiki-pick-page`) to another page (the pages by title,
+     kept by the page's id, so it goes on working when the page moves) or, once something is typed, to a mail, an event, a contact
+     or a task that it finds (src/lib/wiki-links.ts: kept by its own id, so it opens for whoever has it too), or a file (#wiki-file, `wiki-pick-file`: one from the
      device, or one uploaded before; an image is shown, a PDF linked). The editor holds the cursor while a dialog is open, and the dialog's
      closing gives it back. -->
 <template data-sn-props="{ pages: WikiNode[]; space: string }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
-  <div class="wiki-root" data-sn-state="{ find: '', picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
-       data-sn-on-wiki-pick-page="find = ''; openDialog('wiki-link')"
+  <div class="wiki-root" data-sn-state="{ find: '', linking: false, picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
+       data-sn-on-wiki-pick-page="find = ''; linking = true; openDialog('wiki-link')"
        data-sn-on-wiki-pick-file="picking = true; openDialog('wiki-file')">
     <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60&space={space || null}"></sn-resource>
+    <sn-resource name="findMails" when="linking && wikiSearches(find)" src="/email/search?q={find}&limit=12"></sn-resource>
+    <sn-resource name="findEvents" when="linking && wikiSearches(find)" src="/search?q={find}"></sn-resource>
+    <sn-resource name="findContacts" when="linking && wikiSearches(find)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
+    <sn-resource name="findTasks" when="linking && wikiSearches(find)" src="/tasks?completed=true&tz={userTz()}"></sn-resource>
     <slot></slot>
     <span hidden id="wiki-put" data-sn-call="wiki.insert(put.text, put.block)"></span>
 
-    <dialog id="wiki-link" closedby="any" aria-labelledby="wiki-link-title">
+    <dialog id="wiki-link" closedby="any" aria-labelledby="wiki-link-title" data-sn-on-close="linking = false">
       <header>
-        <h2 id="wiki-link-title" data-sn-text="m.wiki_linkPage()"></h2>
+        <h2 id="wiki-link-title" data-sn-text="m.wiki_linkTo()"></h2>
         <button type="button" commandfor="wiki-link" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
       </header>
-      <div data-tm-layout="stack" data-tm-gap="sm">
-        <input type="search" autofocus data-sn-model="find" data-sn-attr="{ placeholder: m.wiki_findPage(), 'aria-label': m.wiki_findPage() }">
-        <ul data-tm-list class="wiki-pick" data-sn-attr="{ 'aria-label': m.wiki_pages() }">
-          <template data-sn-for="n in wikiMatches(pages, find)" data-sn-key="n.id">
-            <li>
-              <button type="button" data-tm-variant="item" class="wiki-hit" data-sn-on-click="put = { text: wikiPageLink(n), block: false }; closeDialog(); run('wiki-put')">
-                <span data-sn-text="wikiTitle(n)"></span>
-                <small data-tm-muted data-sn-text="n.path"></small>
-              </button>
-            </li>
+      <div data-tm-layout="stack" data-tm-gap="sm"
+           data-sn-let="{ matches: wikiMatches(pages, find), found: wikiFinds(find, findMails, findEvents, findContacts, findTasks, $locale),
+                          searching: wikiSearches(find) && ($meta.findMails.loading || $meta.findEvents.loading || $meta.findContacts.loading || $meta.findTasks.loading) }">
+        <input type="search" autofocus data-sn-model="find" data-sn-model-debounce="200" data-sn-attr="{ placeholder: m.wiki_findAny(), 'aria-label': m.wiki_findAny() }">
+        <div class="wiki-pick" data-tm-layout="stack" data-tm-gap="sm">
+          <template data-sn-if="matches.length">
+            <section aria-labelledby="wiki-found-pages">
+              <h3 id="wiki-found-pages" data-tm-caption data-sn-text="m.wiki_pages()"></h3>
+              <ul data-tm-list>
+                <template data-sn-for="n in matches" data-sn-key="n.id">
+                  <li>
+                    <button type="button" data-tm-variant="item" class="wiki-hit" data-sn-on-click="put = { text: wikiPageLink(n), block: false }; closeDialog(); run('wiki-put')">
+                      <span data-sn-text="wikiTitle(n)"></span>
+                      <small data-tm-muted data-sn-text="n.path"></small>
+                    </button>
+                  </li>
+                </template>
+              </ul>
+            </section>
           </template>
-        </ul>
-        <template data-sn-if="!wikiMatches(pages, find).length"><p data-tm-muted data-sn-text="m.wiki_noResults()"></p></template>
+          <template data-sn-for="g in found" data-sn-key="g.kind">
+            <section data-sn-attr="{ 'aria-labelledby': 'wiki-found-' + g.kind }">
+              <h3 data-tm-caption data-sn-attr="{ id: 'wiki-found-' + g.kind }" data-sn-text="g.title"></h3>
+              <ul data-tm-list>
+                <template data-sn-for="f in g.items" data-sn-key="f.id">
+                  <li>
+                    <button type="button" data-tm-variant="item" class="wiki-hit" data-sn-on-click="put = { text: f.link, block: false }; closeDialog(); run('wiki-put')">
+                      <span data-sn-text="f.label"></span>
+                      <small data-tm-muted data-sn-text="f.detail"></small>
+                    </button>
+                  </li>
+                </template>
+              </ul>
+            </section>
+          </template>
+        </div>
+        <template data-sn-if="found.length && space"><small data-tm-muted data-sn-text="m.wiki_linkShared()"></small></template>
+        <div class="live-region" role="status">
+          <template data-sn-if="searching"><span data-tm-muted data-sn-text="m.wiki_linkSearching()"></span></template>
+          <template data-sn-else data-sn-if="!matches.length && !found.length"><span data-tm-muted data-sn-text="m.wiki_linkNone()"></span></template>
+        </div>
       </div>
     </dialog>
 

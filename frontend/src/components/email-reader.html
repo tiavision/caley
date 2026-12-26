@@ -12,6 +12,7 @@
        `mail-removed` (MessageRef): moved or deleted, the reader closes;
        `decrypt`: decrypt again a message whose content was dropped;
        `task-new` (TaskDraft): "Make a task", a task linked to this mail (<task-form>; src/lib/mail-tasks.ts);
+       `wiki-note` (WikiNote): "Make a wiki page", with a link to this mail and its text (<wiki-note>; src/lib/wiki-links.ts);
        `mail-link` (LinkInfo): a link of a text body that asks before it opens (ReaderBody.linkChecks; <email-link-check>
        around the reader takes it; an HTML body's links are reported by sinter-mail's <mail-body> itself).
      What it warns of (src/lib/mail-checks.ts), for received messages only: the sender (the server's Message.sender and
@@ -24,7 +25,7 @@
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
      Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does), Ctrl+S / Cmd+S download as .eml. -->
 <template data-sn-props="{ open: MessageRef | null; defaultCal: string; taskList?: string }"
-          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft }">
+          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft; 'wiki-note': WikiNote }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
        risky: the attachment #email-file-check asks about; rawHeaders: what #email-headers shows (null: could not be
        read), headersCopied / headersCopyError: its Copy button's outcome -->
@@ -114,6 +115,15 @@
                             encrypted: encrypted,
                           }, lists, taskList ?? '', pageOrigin()))"
                           data-sn-text="m.mail_makeTask()"></button>
+                  <!-- (decrypted text only when a reply may quote it too: a good signature binds the sender) -->
+                  <button type="button" role="menuitem" data-tm-icon="notebook-pen"
+                          data-sn-on-click="closePopover(); emit('wiki-note', mailNote(msg, {
+                            subject: b?.subject || msg.subject || '',
+                            from: sent ? (msg.from || '') : (b?.sender || msg.from || ''),
+                            date: messageDateTime(msg.sent_at),
+                            encrypted: encrypted,
+                          }, b?.quotable ? b.text : ''))"
+                          data-sn-text="m.wiki_noteMake()"></button>
                   <hr>
                   <button type="button" role="menuitem" data-tm-icon="mail"
                           data-sn-attr="{'data-shortcut': msg.is_read ? 'shift-u' : 'shift-i', 'aria-keyshortcuts': msg.is_read ? 'Shift+U' : 'Shift+I'}"

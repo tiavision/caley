@@ -1,0 +1,83 @@
+import { expect, test } from 'vitest';
+import { parse, text, type Root } from '@tiaforge-ui/sinter-markdown';
+import type { EventJson } from '../types/calendar.ts';
+import type { Message } from './MailTypes.ts';
+import type { Task } from './tasks.ts';
+import { eventNote, mailNote, noteBody, noteParent, noteSpace, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
+import { wikiLinkHref, wikiPublicLink, type WikiNode, type WikiSpace } from './wiki.ts';
+
+const event = (over: Partial<EventJson> = {}): EventJson => ({
+  account_id: 'secret-account', uid: 'ev(1)_x@host', time_range: '14:00-15:00', summary: 'Plan *all*', color: '', dtstart: '2026-12-28T14:00:00', dtend: '2026-12-28T15:00:00',
+  start_date: '2026-12-28', end_date: '2026-12-28', is_all_day: false, tz: '', location: 'Room [2]', description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/',
+  master_dtstart: '', recurrence_id: '', recurrence_tz: '', alarms: [], attendees: [{ cn: 'Ada', email: 'ada@x.example', partstat: 'ACCEPTED' }, { cn: '', email: 'bob@x.example', partstat: 'ACCEPTED' }],
+  read_only: false, ...over,
+} as EventJson);
+
+type Node = { type: string; url?: string; children?: Node[] };
+const nodes = (doc: Root, type: string) => {
+  const found: Node[] = [];
+  const walk = (n: Node) => { if (n.type === type) found.push(n); n.children?.forEach(walk); };
+  walk(doc as unknown as Node);
+  return found;
+};
+
+test('text from a mail reads as it was written, whatever Markdown it holds', () => {
+  for (const s of ['# no heading', '- no list', '+ a', '1. one', '2) two', '> x', '*a* _b_ `c` ~~d~~ ![i](http://x)', '<b>x</b> &amp; &copy;', '===', '---', 'a | b', '[x]: y', 'back\\slash', '$`a/b`$']) {
+    const doc = parse(wikiMdText(s));
+    expect(text(doc), s).toBe(s);
+    expect((doc as unknown as Node).children!.map((n) => n.type), s).toEqual(['paragraph']);
+  }
+  const doc = parse(wikiMdText('See https://x.example/a_b?c=*d*, (https://y.example/z).'));
+  expect(nodes(doc, 'link').map((n) => n.url)).toEqual(['https://x.example/a_b?c=*d', 'https://y.example/z']);
+});
+
+test('links name the thing itself, not the account', () => {
+  expect(wikiMailUrl({ message_id: '<a(b)@x.example>' })).toBe('/mail/?mid=a%28b%29%40x.example');
+  expect(wikiMailUrl({ message_id: null })).toBeNull();
+  expect(wikiEventUrl(event())).toBe('/calendar/?uid=ev%281%29%5Fx%40host');
+  expect(wikiEventUrl(event({ is_recurring: true }), true)).toBe('/calendar/?uid=ev%281%29%5Fx%40host&on=2026-12-28');
+  expect(wikiLinkKind('/tasks/?uid=x')).toBe('tasks');
+  expect(wikiLinkKind('/wiki/?path=x')).toBeNull();
+  expect(wikiLinkKind('https://x.example/mail/?mid=x')).toBeNull();
+  expect(wikiLinkHref('/mail/?mid=x')).toBe('/mail/?mid=x');
+  expect(wikiPublicLink('/mail/?mid=x')).toBeNull();
+  expect(wikiPublicLink('https://x.example/')).toBe('https://x.example/');
+});
+
+test('what the search finds, by kind, one per thing', () => {
+  const mail = { message_id: '<m@x>', subject: 'Trip https://x.example/_a_ [1]', from: 'Ada', sent_at: 1 } as Message;
+  const task = { uid: 't', summary: 'Book the trip', list_name: 'Home' } as Task;
+  const found = wikiFinds('trip', [mail, mail, { ...mail, message_id: null }], [event()], [], [task, { ...task, uid: 'u', summary: 'Other' }], 'en');
+  expect(found.map((g) => [g.kind, g.items.length])).toEqual([['mail', 1], ['calendar', 1], ['tasks', 1]]);
+  const doc = parse(found[0]!.items[0]!.link);
+  expect(nodes(doc, 'link').map((n) => n.url)).toEqual(['/mail/?mid=m%40x']);
+  expect(text(doc)).toBe(mail.subject);
+  expect(wikiFinds('t', [mail], [], [], [], 'en')).toEqual([]);
+});
+
+test('meeting notes start with the day, the place, the people and the link', () => {
+  const note = eventNote(event(), 'en');
+  expect(note.title).toBe('Plan *all*, December 28, 2026');
+  const doc = parse(noteBody(note, true));
+  expect((doc as unknown as Node).children!.map((n) => n.type)).toEqual(['paragraph', 'heading']);
+  const read = text(doc);
+  for (const part of ['Room [2]', 'Ada, bob@x.example', 'Plan *all*']) expect(read).toContain(part);
+  expect(nodes(doc, 'link').map((n) => n.url)).toContain('/calendar/?uid=ev%281%29%5Fx%40host');
+});
+
+test('a mail\'s page quotes its text only when asked', () => {
+  const note = mailNote({ message_id: 'm@x' }, { subject: ' Hi\n there ', from: 'Ada <ada@x.example>', date: 'today', encrypted: true }, 'Dear all,\r\n- one\r\n\r\n\r\n> old\r\n');
+  expect(note.title).toBe('Hi there');
+  expect(noteBody(note, false)).not.toContain('Dear');
+  const quote = (parse(noteBody(note, true)) as unknown as Node).children![1]!;
+  expect(quote.type).toBe('blockquote');
+  expect(quote.children!.map((n) => n.type)).toEqual(['paragraph', 'paragraph']);
+  expect(text(parse(noteBody(note, true)))).toContain('- one');
+});
+
+test('the place remembered counts while it is there and may be written to', () => {
+  const spaces: WikiSpace[] = [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'S', name: 'S', personal: false, role: 'editor' }, { id: 'V', name: 'V', personal: false, role: 'viewer' }];
+  expect([noteSpace(spaces, 'S'), noteSpace(spaces, 'V'), noteSpace(spaces, 'gone'), noteSpace(spaces, '')]).toEqual(['S', '', '', '']);
+  expect(noteParent([{ id: 'p' } as WikiNode], 'p')).toBe('p');
+  expect(noteParent([], 'p')).toBe('');
+});

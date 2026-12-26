@@ -68,6 +68,16 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // A link to a mail by its Message-ID (?mid=): its 404 (no such message) is the page's note, not a failed
         // page, and its `then` moves the page to the message: the browser's to load.
         embed = embed.skip(format!("{dir}mail/index.html:located"));
+        // A link to an event or a task by its UID (?uid=): the same.
+        embed = embed.skip(format!("{dir}calendar/index.html:located"));
+        // (the task's is <task-form>'s, which the mail pages have too)
+        for page in [
+            "tasks/index.html",
+            "mail/index.html",
+            "mail/view/index.html",
+        ] {
+            embed = embed.skip(format!("{dir}{page}:linkedTask"));
+        }
         // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
         // helper), which only the browser knows.
         embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));

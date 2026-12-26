@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- The detail dialog shows the contact the URL's `contact` names (contactParam(); looked up in `contacts`, so it
      follows server events): Back closes it, a reload opens it again (<dialog-shown>).
+     A link's `uid` (from a wiki page, src/lib/wiki-links.ts) opens the contact with that UID, in whichever address book it is.
      draft: the form dialog's ContactDraft (src/lib/contacts.ts); hiddenBooks: addressbookKey()s filtered out.
      Shortcuts: c = new contact, e = edit the open contact (data-shortcut on those buttons).
      `contact-saved` {detail: the contact}: the form saved it, the detail dialog shows it. -->
@@ -32,6 +33,7 @@
         data-sn-on-launch-file="launchedVcard($event, addressbooks) && (draft = launchedVcard($event, addressbooks) ?? draft); launchedVcard($event, addressbooks) && (formError = ''); launchedVcard($event, addressbooks) && openDialog('contact-form')">
     <div data-tm-density="compact"
          data-sn-let="{
+           open: contactShown(contacts, $url.contact, $url.uid, contactParam),
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
            nBooks: addressbooks.filter(ab => !hiddenBooks.includes(addressbookKey(ab))).length,
            types: {
@@ -71,6 +73,9 @@
           </template>
         </div>
 
+        <template data-sn-if="$url.uid && !open && !!$meta.contacts.loadedAt && !$meta.contacts.loading">
+          <div data-tm-callout data-tm-tone="warning" role="alert" data-sn-text="m.contacts_linkNotFound()"></div>
+        </template>
         <template data-sn-if="$meta.contacts.error && !contacts.length">
           <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.contacts_loadError()"></div>
         </template>
@@ -132,10 +137,10 @@
               commandfor="contact-form" command="show-modal"
               data-sn-on-click="draft = newDraft(addressbooks); formError = ''"></button>
 
-      <dialog-shown data-sn-with="{ dialog: 'contact-detail', open: !!$url.contact && contacts.some(x => contactParam(x) === $url.contact) }"
-                    data-sn-on-dialog-dismiss="$url.contact = null"></dialog-shown>
+      <dialog-shown data-sn-with="{ dialog: 'contact-detail', open: !!open }"
+                    data-sn-on-dialog-dismiss="$url.contact = null; $url.uid = null"></dialog-shown>
       <dialog id="contact-detail" closedby="any"
-              data-sn-let="{ c: contacts.find(x => contactParam(x) === $url.contact) }">
+              data-sn-let="{ c: open }">
         <header>
           <h2 data-sn-text="c?.fn_name || ''"></h2>
           <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">

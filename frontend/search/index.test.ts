@@ -1,3 +1,4 @@
+import * as wikiNote from '../src/actions/wiki-note.ts';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { messages } from '../src/test-messages.ts';
@@ -38,6 +39,7 @@ async function show(routes: Record<string, RouteResponse> = {}, url?: string) {
     ...routes,
   });
   const actions = {
+    wikiNote,
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
@@ -74,31 +76,33 @@ test('searches every calendar in one request, newest first', async () => {
 });
 
 test('the calendar menu and the period narrow the search, at once when one is shown', async () => {
-  const { root, settle, flush, requests, url, navigations } = await show();
+  const { root, settle, flush, requests, url } = await show();
   const boxes = root.querySelectorAll<HTMLInputElement>('#search-calendars input[type=checkbox]');
   expect([...boxes].map((b) => b.checked)).toEqual([false, false, false]);
   boxes[0]!.click();
   await flush();
   expect(root.querySelector('button[popovertarget=search-calendars]')!.textContent).toBe('Calendars (1/3)');
   // the period: two days picked in <alloy-range>'s calendar (it opens on today's month) go into the URL with
-  // navigate(), which render() records (and the reload test below shows a URL with a period)
+  // navigate(), which the page follows in place
+  // (<alloy-range> adds them to the browser's own URL, which render() leaves alone)
+  history.replaceState(null, '', new URL(url()).pathname + new URL(url()).search);
   const ym = new Date().toISOString().slice(0, 7);
   root.querySelector<HTMLButtonElement>('.alloy-range button[aria-haspopup]')!.click();
   await flush();
   root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-16"]`)!.click();
   root.querySelector<HTMLButtonElement>(`.alloy-range [data-al-day="${ym}-10"]`)!.click();
   await settle();
-  const period = new URL(navigations.at(-1)!).searchParams;
+  const period = new URL(url()).searchParams;
   expect([period.get('start'), period.get('end')]).toEqual([`${ym}-10`, `${ym}-16`]);
   expect(requests.calls.filter((c) => c.path === '/api/search')).toHaveLength(0); // no words yet: no search
   await search(root, settle, 'dinner');
-  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner&cal=acc%00%2Fcal%2Fwork%2F');
+  expect(requests.calls.at(-1)!.url).toBe(`/api/search?q=dinner&start=${ym}-10&end=${ym}-16&cal=acc%00%2Fcal%2Fwork%2F`);
   expect(titles(root)).toEqual(['Standup']);
   expect(new URL(url()).searchParams.getAll('cal')).toEqual(['acc\0/cal/work/']);
   boxes[0]!.click(); // none checked again: every calendar, at once
   await settle();
-  expect(requests.calls.at(-1)!.url).toBe('/api/search?q=dinner');
-  expect(Object.fromEntries(new URL(url()).searchParams)).toEqual({ q: 'dinner' });
+  expect(requests.calls.at(-1)!.url).toBe(`/api/search?q=dinner&start=${ym}-10&end=${ym}-16`);
+  expect(Object.fromEntries(new URL(url()).searchParams)).toEqual({ q: 'dinner', start: `${ym}-10`, end: `${ym}-16` });
 });
 
 test('a reload shows the search in the URL again, its period and calendars', async () => {

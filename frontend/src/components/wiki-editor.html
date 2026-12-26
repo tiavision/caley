@@ -1,6 +1,6 @@
 <!-- A wiki page being edited, in the page's place: its title and its text in sinter-richtext's <rt-visual> (the text as it
      will look, or its Markdown with a preview: "Markdown" switches, and the browser keeps the choice), with Caley's
-     own toolbar. "Link page" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor.
+     own toolbar. "Link to…" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor.
      People who edit the page at the same time write in one text and see each other's cursors (wiki-editor.ts, the
      `live` state); a save makes it a version for everyone, with what everybody typed. Without that connection the draft is
      this component's own, and a save goes over the page it started from (`base`): what somebody else saved meanwhile
@@ -50,7 +50,7 @@
     </label>
     <div data-tm-layout="stack" data-tm-gap="xs" id="wiki-editor" data-sn-state="{ mode: /** @type {'visual'|'markdown'} */ ('visual') }" data-sn-persist="wiki-editor">
       <div data-tm-layout="row" data-tm-gap="sm">
-        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link" data-sn-on-click="emit('wiki-pick-page', null)" data-sn-text="m.wiki_linkPage()"></button>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link" data-sn-on-click="emit('wiki-pick-page', null)" data-sn-text="m.wiki_linkTo()"></button>
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image" data-sn-on-click="emit('wiki-pick-file', null)" data-sn-text="m.wiki_insertFile()"></button>
       </div>
       <!-- (a `change` without a text is a native one from a field in the editor) -->
