@@ -20,8 +20,8 @@ pub use calendar_db::{
     get_event_href, get_push_subscription, get_raw_events, get_user_and_calendar_from_push_token,
     has_cached_calendar, has_cached_event, is_calendar_read_only, list_caldav_accounts,
     remove_stale_calendars, rename_cached_calendar, replace_calendar_events,
-    set_calendar_read_only, set_server_read_only, upsert_cached_calendar, upsert_cached_event_raw,
-    upsert_caldav_account, upsert_push_subscription,
+    set_calendar_read_only, set_calendar_shared, set_server_read_only, upsert_cached_calendar,
+    upsert_cached_event_raw, upsert_caldav_account, upsert_push_subscription,
 };
 pub use contact_db::{
     CachedAddressbook, CachedContact, ContactListRow, apply_incremental_contact_sync,

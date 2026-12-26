@@ -1,33 +1,38 @@
 <!-- What an AI agent may reach: the choice on the page where it is connected (connect/index.html) and in the settings.
-     Shows `access` over the user's wikis (`spaces`) and emits `access-change` with the new one; it keeps nothing itself. -->
-<template data-sn-props="{ access: AgentAccess; spaces: WikiSpace[] }" data-sn-emits="{ 'access-change': AgentAccess }">
-  <fieldset data-tm-layout="stack" data-tm-gap="sm">
-    <legend data-sn-text="m.agents_wikis()"></legend>
-    <label>
-      <input type="checkbox" data-sn-attr="{ checked: !!access.all_wikis }" data-sn-on-change="emit('access-change', withAllWikis(access, $el.checked))">
-      <span data-sn-text="m.agents_allWikis()"></span>
-    </label>
-    <ul role="list" class="agent-wikis" data-tm-layout="stack" data-tm-gap="sm">
-      <template data-sn-for="w in wikiAccess(access, spaces)" data-sn-key="w.space">
-        <li data-tm-layout="stack" data-tm-gap="xs">
-          <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-            <label data-tm-grow>
-              <input type="checkbox" data-sn-attr="{ checked: w.read, disabled: !!access.all_wikis, 'aria-label': m.agents_mayRead({ name: w.name }) }"
-                     data-sn-on-change="emit('access-change', withWikiRead(access, w.space, $el.checked))">
-              <span data-sn-text="w.name"></span>
-            </label>
-            <template data-sn-if="w.writable">
-              <label>
-                <input type="checkbox" role="switch" data-sn-attr="{ checked: w.add, 'aria-label': m.agents_mayAddTo({ name: w.name }) }"
-                       data-sn-on-change="emit('access-change', withWikiAdd(access, w.space, $el.checked))">
-                <span aria-hidden="true" data-sn-text="m.agents_mayAdd()"></span>
-              </label>
-            </template>
-            <template data-sn-else><small data-tm-muted data-sn-text="m.agents_readOnlyWiki()"></small></template>
-          </div>
-          <template data-sn-if="w.shared && w.add"><small data-tm-muted data-sn-text="m.agents_shared()"></small></template>
-        </li>
-      </template>
-    </ul>
-  </fieldset>
+     Shows `access` over what the user has (`reach`) and emits `access-change` with the new one; it keeps nothing itself. -->
+<template data-sn-props="{ access: AgentAccess; reach: AgentReach }" data-sn-emits="{ 'access-change': AgentAccess }">
+  <div data-tm-layout="stack" data-tm-gap="lg">
+    <template data-sn-for="a in accessAreas(access, reach)" data-sn-key="a.area">
+      <fieldset data-tm-layout="stack" data-tm-gap="sm">
+        <legend data-sn-text="a.name"></legend>
+        <label>
+          <input type="checkbox" data-sn-attr="{ checked: a.all }" data-sn-on-change="emit('access-change', withAll(access, a.area, $el.checked))">
+          <span data-sn-text="a.allLabel"></span>
+        </label>
+        <ul role="list" class="agent-wikis" data-tm-layout="stack" data-tm-gap="sm">
+          <template data-sn-for="r in a.rows" data-sn-key="r.key">
+            <li data-tm-layout="stack" data-tm-gap="xs">
+              <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                <label data-tm-grow>
+                  <input type="checkbox" data-sn-attr="{ checked: r.read, disabled: a.all, 'aria-label': m.agents_mayRead({ name: r.name }) }"
+                         data-sn-on-change="emit('access-change', withRead(access, a.area, r.key, $el.checked))">
+                  <span data-sn-text="r.name"></span>
+                </label>
+                <template data-sn-if="r.addable">
+                  <label>
+                    <input type="checkbox" role="switch" data-sn-attr="{ checked: r.add, 'aria-label': m.agents_mayAddTo({ name: r.name }) }"
+                           data-sn-on-change="emit('access-change', withAdd(access, a.area, r.key, $el.checked))">
+                    <span aria-hidden="true" data-sn-text="a.addLabel"></span>
+                  </label>
+                </template>
+              </div>
+              <!-- why it cannot add, or who sees it when it does -->
+              <template data-sn-if="r.note && (r.add || !r.addable && r.read)"><small data-tm-muted data-sn-text="r.note"></small></template>
+            </li>
+          </template>
+        </ul>
+        <template data-sn-if="a.area !== 'wikis' && a.rows.some((r) => r.add)"><small data-tm-muted data-sn-text="m.agents_unknownShare()"></small></template>
+      </fieldset>
+    </template>
+  </div>
 </template>

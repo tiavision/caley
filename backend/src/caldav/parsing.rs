@@ -701,6 +701,8 @@ pub(crate) fn failed_propstat(xml: &str) -> Option<String> {
 
 const CALDAV_NS: &str = "urn:ietf:params:xml:ns:caldav";
 const DAV_NS: &str = "DAV:";
+const CALENDARSERVER_NS: &str = "http://calendarserver.org/ns/";
+const OWNCLOUD_NS: &str = "http://owncloud.org/ns";
 
 /// What one propstat of a calendar home's PROPFIND says; taken over only when its status is 2xx.
 struct CollectionPropStat {
@@ -712,7 +714,107 @@ struct CollectionPropStat {
     any_comp: bool,
     /// `Some(grants a write privilege)` when a `current-user-privilege-set` was given
     writable: Option<bool>,
+    sharing: Sharing,
     ok: bool,
+}
+
+/// What a propstat says of who else has the collection. Servers tell it in different ways, or not at all.
+#[derive(Default)]
+struct Sharing {
+    /// resourcetype `shared` (CalendarServer, Nextcloud): somebody else's, shared with the user
+    shared: bool,
+    /// resourcetype `shared-owner`: the user's; some servers put it on every calendar of theirs
+    shared_owner: bool,
+    /// `Some(names anyone but the owner)` when an `invite` was given (DAV, CalendarServer's, ownCloud's)
+    invited: Option<bool>,
+    /// DAV:owner (RFC 3744) and DAV:current-user-principal (RFC 5397)
+    owner: Option<String>,
+    user: Option<String>,
+    /// the property being read, whose hrefs are not the collection's
+    within: Option<People>,
+    /// within a DAV:sharee: whether it is the owner itself
+    sharee_is_owner: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum People {
+    Owner,
+    User,
+    Invite,
+}
+
+impl Sharing {
+    fn start(&mut self, ns: &quick_xml::name::ResolveResult, local: &str) {
+        let known = [DAV_NS, CALENDARSERVER_NS, OWNCLOUD_NS]
+            .iter()
+            .any(|n| *ns == quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(n)));
+        if !known {
+            return;
+        }
+        match (self.within, local) {
+            (None, "owner") => self.within = Some(People::Owner),
+            (None, "current-user-principal") => self.within = Some(People::User),
+            (None, "invite") => {
+                self.within = Some(People::Invite);
+                self.invited.get_or_insert(false);
+            }
+            (Some(People::Owner), "href") => self.owner = Some(String::new()),
+            (Some(People::User), "href") => self.user = Some(String::new()),
+            // (CalendarServer's and ownCloud's; the owner is their `organizer`)
+            (Some(People::Invite), "user") => self.invited = Some(true),
+            (Some(People::Invite), "sharee") => self.sharee_is_owner = false,
+            (Some(People::Invite), "shared-owner") => self.sharee_is_owner = true,
+            _ => {}
+        }
+    }
+
+    fn href_text(&mut self, text: &str) {
+        match self.within {
+            Some(People::Owner) => self.owner.get_or_insert_default().push_str(text),
+            Some(People::User) => self.user.get_or_insert_default().push_str(text),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, local: &str) {
+        match local {
+            "sharee" if self.within == Some(People::Invite) && !self.sharee_is_owner => {
+                self.invited = Some(true);
+            }
+            "owner" | "current-user-principal" | "invite" => self.within = None,
+            _ => {}
+        }
+    }
+
+    /// Takes over what another (2xx) propstat of the same collection says.
+    fn add(&mut self, other: Sharing) {
+        self.shared |= other.shared;
+        self.shared_owner |= other.shared_owner;
+        self.invited = match (self.invited, other.invited) {
+            (Some(a), Some(b)) => Some(a || b),
+            (a, b) => a.or(b),
+        };
+        self.owner = self.owner.take().or(other.owner);
+        self.user = self.user.take().or(other.user);
+    }
+
+    /// Whether anybody else has the collection too, as far as the server says.
+    fn with_others(&self, base_url: &str) -> bool {
+        let principal = |href: &Option<String>| {
+            let href = href.as_deref().map(str::trim).filter(|h| !h.is_empty())?;
+            let url = resolve_url(base_url, href);
+            let url = percent_encoding::percent_decode_str(url.trim_end_matches('/'))
+                .decode_utf8_lossy()
+                .into_owned();
+            Some(url)
+        };
+        let others = match (principal(&self.owner), principal(&self.user)) {
+            (Some(owner), Some(user)) => owner != user,
+            _ => false,
+        };
+        // (`shared-owner` alone does not say whether it is shared with anyone: taken as yes)
+        others || self.shared || self.invited.unwrap_or(self.shared_owner)
+    }
 }
 
 impl CollectionPropStat {
@@ -723,6 +825,7 @@ impl CollectionPropStat {
             tasks: false,
             any_comp: false,
             writable: None,
+            sharing: Sharing::default(),
             ok: true,
         }
     }
@@ -751,6 +854,8 @@ impl CollectionPropStat {
                 self.calendar.get_or_insert(false);
             }
             "calendar" if caldav && in_resourcetype => self.calendar = Some(true),
+            "shared" if in_resourcetype => self.sharing.shared = true,
+            "shared-owner" if in_resourcetype => self.sharing.shared_owner = true,
             "comp" if caldav => {
                 let name = e
                     .try_get_attribute("name")
@@ -772,7 +877,7 @@ impl CollectionPropStat {
 /// `calendar` is no calendar (the home itself, a schedule inbox/outbox, a subscription, a folder); a response
 /// without a resourcetype is kept. `has_events`/`has_tasks` come from the component set (VEVENT/VTODO; a set
 /// of VJOURNAL alone is neither); no set (or an empty one) is both. `read_only` when a `current-user-privilege-set`
-/// (2xx) grants neither `write`, `write-content` nor `all`; none given (Radicale): writable.
+/// (2xx) grants neither `write`, `write-content` nor `all`; none given (Radicale): writable. `shared`: `Sharing`.
 pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<Vec<Calendar>> {
     let mut reader = quick_xml::NsReader::from_str(xml);
 
@@ -791,6 +896,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
     let mut in_resourcetype = false;
     let mut in_privileges = false;
     let mut read_only = false;
+    let mut sharing = Sharing::default();
     let mut status = String::new();
     let mut buf = Vec::new();
 
@@ -798,12 +904,17 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
         match reader.read_resolved_event_into(&mut buf)? {
             (ns, XmlEvent::Empty(e)) => {
                 let local = e.local_name();
-                propstat.element(&ns, local.into_inner(), &e, in_resourcetype, in_privileges);
+                let local = local.into_inner();
+                propstat.element(&ns, local, &e, in_resourcetype, in_privileges);
+                propstat.sharing.start(&ns, local);
+                propstat.sharing.end(local);
             }
             (ns, XmlEvent::Start(e)) => {
                 let local = e.local_name();
                 let local = local.into_inner();
                 propstat.element(&ns, local, &e, in_resourcetype, in_privileges);
+                let others = propstat.sharing.within.is_some();
+                propstat.sharing.start(&ns, local);
                 match local {
                     "response" => {
                         current_href = None;
@@ -812,6 +923,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                         is_calendar = None;
                         components = None;
                         read_only = false;
+                        sharing = Sharing::default();
                         propstat = CollectionPropStat::new();
                     }
                     "propstat" => propstat = CollectionPropStat::new(),
@@ -823,7 +935,9 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                     "current-user-privilege-set" => in_privileges = true,
                     "href" => {
                         in_href = true;
-                        current_href = Some(String::new());
+                        if !others {
+                            current_href = Some(String::new());
+                        }
                     }
                     "displayname" => {
                         in_displayname = true;
@@ -838,7 +952,9 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
             }
             (_, XmlEvent::Text(e)) => {
                 let text = e.xml10_content();
-                if in_href {
+                if in_href && propstat.sharing.within.is_some() {
+                    propstat.sharing.href_text(&text);
+                } else if in_href {
                     current_href.get_or_insert_default().push_str(&text);
                 } else if in_displayname {
                     current_displayname.get_or_insert_default().push_str(&text);
@@ -850,7 +966,9 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
             }
             (_, XmlEvent::GeneralRef(r)) => {
                 let text = resolve_ref(&r);
-                if in_href {
+                if in_href && propstat.sharing.within.is_some() {
+                    propstat.sharing.href_text(&text);
+                } else if in_href {
                     current_href.get_or_insert_default().push_str(&text);
                 } else if in_displayname {
                     current_displayname.get_or_insert_default().push_str(&text);
@@ -861,6 +979,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
             (_, XmlEvent::End(e)) => {
                 let local = e.local_name();
                 let local = local.into_inner();
+                propstat.sharing.end(local);
                 match local {
                     "href" => in_href = false,
                     "displayname" => in_displayname = false,
@@ -887,6 +1006,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                             if propstat.writable == Some(false) {
                                 read_only = true;
                             }
+                            sharing.add(std::mem::take(&mut propstat.sharing));
                         }
                         propstat = CollectionPropStat::new();
                     }
@@ -927,6 +1047,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                                 has_events,
                                 has_tasks,
                                 read_only,
+                                shared: sharing.with_others(base_url),
                             });
                         }
                     }
@@ -936,6 +1057,7 @@ pub(super) fn parse_all_calendars(xml: &str, base_url: &str) -> anyhow::Result<V
                     is_calendar = None;
                     components = None;
                     read_only = false;
+                    sharing = Sharing::default();
                 }
             }
             (_, XmlEvent::Eof) => break,
@@ -3038,6 +3160,66 @@ mod collection_tests {
         let cals = parse_all_calendars(xml, base).unwrap();
         assert_eq!(cals[0].name, "Personal");
         assert_eq!(cals[0].color.as_deref(), Some("#0082c9"));
+    }
+
+    /// Who else has a collection: servers tell it by its owner, its invites or its resourcetype, or not at all.
+    #[test]
+    fn shared_with_others() {
+        const ME: &str = "<d:current-user-principal><d:href>/principals/me%40example/</d:href></d:current-user-principal>";
+        let shared = |resourcetype: &str, props: &str| {
+            let xml = format!(
+                r#"<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:oc="http://owncloud.org/ns">
+<d:response><d:href>/dav/one/</d:href>
+ <d:propstat><d:prop>{props}<d:resourcetype><d:collection/><cal:calendar/>{resourcetype}</d:resourcetype><d:displayname>One</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ <d:propstat><d:prop><d:invite/><cs:invite/><oc:invite><oc:user/></oc:invite></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
+</d:response></d:multistatus>"#
+            );
+            let cals = parse_all_calendars(&xml, "https://dav.example/dav/").unwrap();
+            // (the hrefs of people are not the collection's)
+            assert_eq!(cals.len(), 1, "{props}");
+            assert_eq!(cals[0].href, "https://dav.example/dav/one/", "{props}");
+            assert_eq!(cals[0].name, "One");
+            cals[0].shared
+        };
+        let owner = |href: &str| format!("{ME}<d:owner><d:href>{href}</d:href></d:owner>");
+        // nothing said
+        assert!(!shared("", ""));
+        assert!(!shared("", ME));
+        // the owner
+        assert!(!shared("", &owner("/principals/me@example")));
+        assert!(!shared(
+            "",
+            &owner("https://dav.example/principals/me%40example/")
+        ));
+        assert!(!shared("", &format!("{ME}<d:owner/>")));
+        assert!(shared("", &owner("/principals/group/")));
+        // the resourcetype
+        assert!(shared("<cs:shared/>", ""));
+        assert!(shared("<cs:shared-owner/>", ""));
+        // the invites: sabre's servers say `shared-owner` of every calendar
+        assert!(!shared("<cs:shared-owner/>", "<cs:invite/>"));
+        let organizer = "<cs:invite><cs:organizer><d:href>/principals/me%40example/</d:href></cs:organizer></cs:invite>";
+        assert!(!shared("<cs:shared-owner/>", organizer));
+        assert!(!shared("", "<oc:invite/>"));
+        for user in [
+            "<oc:invite><oc:user><d:href>principal:principals/users/bob</d:href><oc:access><oc:read/></oc:access></oc:user></oc:invite>",
+            "<cs:invite><cs:user><d:href>mailto:bob@example.org</d:href></cs:user></cs:invite>",
+        ] {
+            assert!(shared("", user), "{user}");
+        }
+        let sharee = |href: &str, access: &str| {
+            format!(
+                "<d:sharee><d:href>{href}</d:href><d:share-access><d:{access}/></d:share-access></d:sharee>"
+            )
+        };
+        let me = sharee("/principals/me/", "shared-owner");
+        let bob = sharee("mailto:bob@example.org", "read");
+        assert!(!shared(
+            "<cs:shared-owner/>",
+            &format!("<d:invite>{me}</d:invite>")
+        ));
+        assert!(shared("", &format!("<d:invite>{me}{bob}</d:invite>")));
+        assert!(shared("", &format!("<d:invite>{bob}{me}</d:invite>")));
     }
 
     /// Radicale: the default namespace is DAV:, the CalDAV prefix `C`, prop names unprefixed.

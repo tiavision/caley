@@ -640,3 +640,429 @@ async fn too_many_calls_have_to_wait() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key("retry-after"));
 }
+
+/// A CalDAV account of `user`'s with an event "Dentist" and a task "Buy milk" today in each collection.
+async fn collections_of(caley: &Caley, user: &str, hrefs: &[&str]) -> String {
+    use crate::db;
+    let state = &caley.state;
+    let account = db::upsert_caldav_account(
+        &state.db,
+        user,
+        None,
+        None,
+        &db::UserSettings {
+            caldav_base_url: "http://127.0.0.1:1/".into(),
+            caldav_username: "u".into(),
+            caldav_password: "p".into(),
+        },
+        &state.encryption_key,
+    )
+    .await
+    .unwrap();
+    let today = chrono::Utc::now().format("%Y%m%d");
+    let both = crate::caldav::Components::BOTH;
+    for href in hrefs {
+        let name = href.trim_matches('/');
+        db::upsert_cached_calendar(&state.db, &account, href, name, None, both)
+            .await
+            .unwrap();
+        let id = db::CalDavAccountId::internal(&account);
+        let event = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev-{user}-{name}\r\nDTSTAMP:{today}T000000Z\r\n\
+             DTSTART:{today}T100000Z\r\nDTEND:{today}T110000Z\r\nSUMMARY:Dentist {name}\u{202e}\r\n\
+             DESCRIPTION:Bring\\nthe card\r\nATTENDEE;CN=Bob:mailto:bob@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let mode = crate::search::SearchMode::Default;
+        db::upsert_cached_event_raw(
+            &state.db,
+            id,
+            href,
+            &format!("{href}e.ics"),
+            "v1",
+            &event,
+            &mode,
+        )
+        .await
+        .unwrap();
+        let task = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t-{user}-{name}\r\nDTSTAMP:{today}T000000Z\r\n\
+             SUMMARY:Buy milk {name}\r\nDUE;VALUE=DATE:{today}\r\nPRIORITY:1\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        );
+        db::task_db::upsert_cached_task(&state.db, id, href, &format!("{href}t.ics"), "v1", &task)
+            .await
+            .unwrap();
+    }
+    account
+}
+
+fn texts<'a>(list: &'a Value, key: &str) -> Vec<&'a str> {
+    let mut texts: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v[key].as_str().unwrap())
+        .collect();
+    texts.sort_unstable();
+    texts
+}
+
+#[tokio::test]
+async fn an_agent_reads_only_the_calendars_and_lists_chosen() {
+    let caley = Caley::new().await;
+    let hers = collections_of(&caley, ALICE, &["/work/", "/private/", "/hidden/"]).await;
+    let bobs = collections_of(&caley, BOB, &["/bob/"]).await;
+    crate::db::deactivate_calendar(
+        &caley.state.db,
+        crate::db::CalDavAccountId::internal(&hers),
+        "/hidden/",
+        &caley.state.encryption_key,
+    )
+    .await
+    .unwrap();
+    let one = |account: &str, href: &str| json!({ "account_id": account, "href": href });
+
+    // calendars alone: no tasks, no wikis
+    let access =
+        json!({ "calendars": [one(&hers, "/work/"), one(&bobs, "/bob/"), one(&hers, "/none/")] });
+    let token = caley.connected(ALICE, access).await;
+    assert_eq!(
+        caley.tools(&token).await,
+        ["calendars_and_lists", "calendar_events"]
+    );
+    let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
+    assert_eq!(
+        agents[0]["access"]["calendars"].as_array().unwrap().len(),
+        1,
+        "{agents}"
+    );
+    let found = caley
+        .call(&token, "calendars_and_lists", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(texts(&found["calendars"], "name"), ["work"]);
+    assert_eq!(found["calendars"][0]["you_may_add"], false);
+    assert_eq!(found["task_lists"], json!([]));
+    // (neither the account nor the server's address)
+    assert!(!found.to_string().contains(&hers), "{found}");
+    let events = caley
+        .call(&token, "calendar_events", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        texts(&events["events"], "title"),
+        ["Dentist work"],
+        "{events}"
+    );
+    let event = &events["events"][0];
+    assert_eq!(event["time"], "10:00-11:00");
+    assert_eq!(event["notes"], "Bring\nthe card");
+    assert_eq!(event["guests"], json!(["Bob <bob@example.org>"]));
+    assert_eq!(
+        event["url"],
+        format!("{ORIGIN}/calendar/?uid=ev-alice-work")
+    );
+    for tool in [
+        "tasks_list",
+        "tasks_add",
+        "calendar_add_event",
+        "wiki_pages",
+    ] {
+        caley.call(&token, tool, json!({})).await.unwrap_err();
+    }
+
+    // everything, but not what she has switched off, nor Bob's
+    let access = json!({ "all_calendars": true, "all_task_lists": true });
+    let token = caley.connected(ALICE, access).await;
+    assert_eq!(
+        caley.tools(&token).await,
+        ["calendars_and_lists", "calendar_events", "tasks_list"]
+    );
+    let events = caley
+        .call(&token, "calendar_events", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        texts(&events["events"], "title"),
+        ["Dentist private", "Dentist work"]
+    );
+    let tasks = caley.call(&token, "tasks_list", json!({})).await.unwrap();
+    assert_eq!(
+        texts(&tasks["tasks"], "title"),
+        ["Buy milk private", "Buy milk work"]
+    );
+    assert_eq!(tasks["tasks"][0]["priority"], "high");
+    let done = caley
+        .call(&token, "tasks_list", json!({ "completed": true }))
+        .await
+        .unwrap();
+    assert_eq!(done["tasks"], json!([]));
+
+    let id = event["calendar"].as_str().unwrap();
+    let work = caley
+        .call(&token, "tasks_list", json!({ "list": id }))
+        .await
+        .unwrap();
+    assert_eq!(texts(&work["tasks"], "title"), ["Buy milk work"]);
+    for wrong in [
+        json!({ "calendar": "0000" }),
+        json!({ "start": "tomorrow" }),
+        json!({ "start": "2026-01-02", "end": "2026-01-01" }),
+        json!({ "start": "2026-01-01", "end": "2027-01-02" }),
+        json!({ "start": "9999-12-31" }),
+    ] {
+        caley
+            .call(&token, "calendar_events", wrong)
+            .await
+            .unwrap_err();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_adds_events_and_tasks_only_where_nobody_else_looks() {
+    let caley = Caley::new().await;
+    let hers = collections_of(&caley, ALICE, &["/work/", "/family/", "/feed/", "/other/"]).await;
+    let db = &caley.state.db;
+    crate::db::set_calendar_shared(db, &hers, "/family/", true)
+        .await
+        .unwrap();
+    crate::db::set_server_read_only(db, &hers, "/feed/", true)
+        .await
+        .unwrap();
+    let all: Vec<Value> = ["/work/", "/family/", "/feed/"]
+        .iter()
+        .map(|href| json!({ "account_id": hers, "href": href, "add": true }))
+        .collect();
+    let access = json!({ "calendars": all, "all_task_lists": true, "task_lists": all });
+    // (where she connects it says what "today at 9" is)
+    let yes = json!({ "ask": ask(), "access": access, "timezone": "Europe/Berlin" });
+    let (_, body) = caley
+        .page(ALICE, "POST", "/api/agents/connect", Some(yes))
+        .await;
+    let url = url::Url::parse(body["redirect"].as_str().unwrap()).unwrap();
+    let code = url
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    let (_, tokens) = caley.collect(&code).await;
+    let token = tokens["access_token"].as_str().unwrap();
+
+    let found = caley
+        .call(token, "calendars_and_lists", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(found["timezone"], "Europe/Berlin");
+    let id = |list: &str, name: &str| {
+        let list = found[list].as_array().unwrap().iter();
+        let c = list.into_iter().find(|c| c["name"] == name).unwrap();
+        (
+            c["id"].as_str().unwrap().to_owned(),
+            c["you_may_add"] == json!(true),
+        )
+    };
+    let (work, may) = id("calendars", "work");
+    assert!(may);
+    for (list, name) in [
+        ("calendars", "family"),
+        ("calendars", "feed"),
+        ("task_lists", "family"),
+        ("task_lists", "feed"),
+        ("task_lists", "other"),
+    ] {
+        let (id, may) = id(list, name);
+        assert!(!may, "{list} {name}");
+        let (tool, key) = if list == "calendars" {
+            ("calendar_add_event", "calendar")
+        } else {
+            ("tasks_add", "list")
+        };
+        let mut given = json!({ "title": "T", key: id });
+        if list == "calendars" {
+            given["date"] = json!("2026-03-02");
+        }
+        let refused = caley.call(token, tool, given).await.unwrap_err();
+        assert!(refused.contains("not allowed"), "{refused}");
+    }
+
+    let event = json!({
+        "calendar": work, "title": "Yoga\r\nATTENDEE:mailto:x@evil.example", "date": "2026-03-02",
+        "start_time": "9:00", "end_time": "10:00", "location": "Studio",
+        "notes": "Mat\r\nATTENDEE:mailto:x@evil.example\nEND:VEVENT",
+        "repeat": "weekly", "repeat_until": "2026-03-31", "reminder_minutes": 15,
+    });
+    let added = caley
+        .call(token, "calendar_add_event", event)
+        .await
+        .unwrap();
+    assert!(
+        added["url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{ORIGIN}/calendar/?uid=")),
+        "{added}"
+    );
+    let raw: String =
+        sqlx::query_scalar("SELECT raw_ical FROM cached_events WHERE summary LIKE 'Yoga%'")
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert!(
+        raw.contains("DTSTART;TZID=Europe/Berlin:20260302T090000"),
+        "{raw}"
+    );
+    assert!(raw.contains("FREQ=WEEKLY"), "{raw}");
+    assert!(
+        raw.contains("TRIGGER:-PT15M") && raw.contains("ACTION:DISPLAY"),
+        "{raw}"
+    );
+    // nobody is invited, whatever is in the texts
+    assert!(
+        !raw.lines()
+            .any(|l| l.starts_with("ATTENDEE") || l.starts_with("ORGANIZER")),
+        "{raw}"
+    );
+    assert_eq!(
+        raw.lines().filter(|l| *l == "END:VEVENT").count(),
+        1,
+        "{raw}"
+    );
+    let march = json!({ "start": "2026-03-01", "end": "2026-04-30", "calendar": work });
+    let march = caley.call(token, "calendar_events", march).await.unwrap();
+    assert_eq!(march["events"].as_array().unwrap().len(), 5, "{march}");
+    assert_eq!(march["events"][0]["time"], "09:00-10:00");
+    assert_eq!(march["events"][4]["date"], "2026-03-30");
+
+    let (list, _) = id("task_lists", "work");
+    let task = json!({
+        "list": list, "title": "Water the plants", "notes": "All", "due": "2026-03-03", "due_time": "18:30",
+        "priority": "low", "repeat": "daily",
+    });
+    let added = caley.call(token, "tasks_add", task).await.unwrap();
+    assert!(
+        added["url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{ORIGIN}/tasks/?uid="))
+    );
+    let tasks = caley
+        .call(token, "tasks_list", json!({ "list": list }))
+        .await
+        .unwrap();
+    let task = &tasks["tasks"][0];
+    assert_eq!(
+        (
+            &task["title"],
+            &task["due"],
+            &task["priority"],
+            &task["repeats"]
+        ),
+        (
+            &json!("Water the plants"),
+            &json!("2026-03-03 18:30"),
+            &json!("low"),
+            &json!(true)
+        ),
+        "{tasks}"
+    );
+
+    for (tool, wrong) in [
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-02-30" }),
+        ),
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-03-02", "start_time": "9:00" }),
+        ),
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-03-02", "end_date": "2026-03-01" }),
+        ),
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-03-02", "guests": ["x@y.example"] }),
+        ),
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-03-02", "timezone": "Mars/Base" }),
+        ),
+        (
+            "calendar_add_event",
+            json!({ "calendar": work, "title": "T", "date": "2026-03-02", "repeat": "secondly" }),
+        ),
+        (
+            "tasks_add",
+            json!({ "list": list, "title": "T", "due_time": "10:00" }),
+        ),
+        ("tasks_add", json!({ "list": list, "title": " " })),
+        (
+            "tasks_add",
+            json!({ "list": list, "title": "T", "href": "/work/t.ics" }),
+        ),
+    ] {
+        caley
+            .call(token, tool, wrong.clone())
+            .await
+            .expect_err(&wrong.to_string());
+    }
+
+    // shared with others meanwhile: no more
+    crate::db::set_calendar_shared(db, &hers, "/work/", true)
+        .await
+        .unwrap();
+    let event = json!({ "calendar": work, "title": "T", "date": "2026-03-02" });
+    let refused = caley
+        .call(token, "calendar_add_event", event)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("other people"), "{refused}");
+}
+
+/// What it reads in invitations could trick it, so it must not write where others read.
+#[tokio::test]
+async fn an_agent_that_reads_calendars_adds_pages_only_to_the_users_own_wiki() {
+    let caley = Caley::new().await;
+    collections_of(&caley, ALICE, &["/work/"]).await;
+    let family = caley
+        .state
+        .wiki
+        .create_space("Family", ALICE, None)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let access = json!({
+        "wikis": [{ "space": "home", "add": true }, { "space": family, "add": true }], "all_calendars": true,
+    });
+    let token = caley.connected(ALICE, access).await;
+    let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
+    assert_eq!(
+        agents[0]["access"]["wikis"],
+        json!([{ "space": "home", "add": true }, { "space": family, "add": false }])
+    );
+    let page = |wiki: &str| json!({ "wiki": wiki, "title": "T", "text": "x" });
+    caley
+        .call(&token, "wiki_add_page", page("home"))
+        .await
+        .unwrap();
+    caley
+        .call(&token, "wiki_add_page", page(&family))
+        .await
+        .unwrap_err();
+    // and also if it were stored so
+    sqlx::query("UPDATE agent_connections SET access = ?")
+        .bind(
+            json!({ "wikis": [{ "space": family, "add": true }], "all_calendars": true })
+                .to_string(),
+        )
+        .execute(&caley.state.db)
+        .await
+        .unwrap();
+    assert!(
+        !caley
+            .tools(&token)
+            .await
+            .contains(&"wiki_add_page".to_owned())
+    );
+}

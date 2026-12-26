@@ -30,6 +30,8 @@ pub struct CachedCalendar {
     pub server_read_only: bool,
     /// the user made it read-only in Caley (`read_only_calendars`)
     pub user_read_only: bool,
+    /// others have it too, as far as its server says
+    pub shared: bool,
 }
 
 impl CachedCalendar {
@@ -241,6 +243,25 @@ pub async fn set_server_read_only(
     .bind(account_id)
     .bind(href)
     .bind(read_only)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Stores whether others have the collection too, as discovery found; true when that changed.
+pub async fn set_calendar_shared(
+    pool: &SqlitePool,
+    account_id: &str,
+    href: &str,
+    shared: bool,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE cached_calendars SET shared = ? WHERE account_id = ? AND href = ? AND shared != ?",
+    )
+    .bind(shared)
+    .bind(account_id)
+    .bind(href)
+    .bind(shared)
     .execute(pool)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -469,7 +490,8 @@ pub async fn get_cached_calendars(
         "SELECT c.account_id, c.href, c.name, c.color, c.has_events != 0 AS has_events, c.has_tasks != 0 AS has_tasks,
                 c.server_read_only != 0 AS server_read_only,
                 EXISTS(SELECT 1 FROM read_only_calendars r WHERE r.account_id = c.account_id AND r.calendar_href = c.href)
-                    AS user_read_only
+                    AS user_read_only,
+                c.shared != 0 AS shared
          FROM cached_calendars c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
          WHERE ca.user_id = ?

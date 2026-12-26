@@ -248,6 +248,9 @@ impl SyncManager {
                             cal.read_only,
                         )
                         .await?;
+                        privileges_changed |=
+                            db::set_calendar_shared(&self.db, &account_id, &cal.href, cal.shared)
+                                .await?;
                     }
                     db::remove_stale_calendars(
                         &self.db,
@@ -268,6 +271,7 @@ impl SyncManager {
                             has_events: c.has_events,
                             has_tasks: c.has_tasks,
                             server_read_only: c.read_only,
+                            shared: c.shared,
                             // (only the hrefs are read below)
                             user_read_only: false,
                             account_id: account_id.clone(),

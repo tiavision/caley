@@ -4880,6 +4880,28 @@
               "$ref": "#/components/schemas/WikiAccess"
             },
             "description": "the wikis chosen one by one"
+          },
+          "all_calendars": {
+            "type": "boolean",
+            "description": "it reads every calendar of the user's that is switched on, also those added later"
+          },
+          "calendars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionAccess"
+            },
+            "description": "the calendars chosen one by one"
+          },
+          "all_task_lists": {
+            "type": "boolean",
+            "description": "it reads every task list of the user's that is switched on, also those added later"
+          },
+          "task_lists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionAccess"
+            },
+            "description": "the task lists chosen one by one"
           }
         }
       },
@@ -5266,6 +5288,13 @@
           },
           "access": {
             "$ref": "#/components/schemas/Access"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the browser's timezone (IANA), for what \"today\" means to the agent"
           }
         }
       },
@@ -5371,6 +5400,13 @@
           },
           "access": {
             "$ref": "#/components/schemas/Access"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the browser's timezone (IANA), for what \"today\" means to the agent; left out: as it was"
           }
         }
       },
@@ -5805,7 +5841,8 @@
           "has_events",
           "has_tasks",
           "read_only",
-          "server_read_only"
+          "server_read_only",
+          "shared"
         ],
         "properties": {
           "account_id": {
@@ -5841,6 +5878,30 @@
           "server_read_only": {
             "type": "boolean",
             "description": "the server grants no write privilege on it (`current-user-privilege-set`): the user cannot make it writable"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "others have it too, as far as the server says (somebody else owns it, or people are invited to it)"
+          }
+        }
+      },
+      "CollectionAccess": {
+        "type": "object",
+        "description": "A calendar or a task list (one that is both is chosen as each).",
+        "required": [
+          "account_id",
+          "href"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "add": {
+            "type": "boolean",
+            "description": "whether it may also add events or tasks (reading is implied)"
           }
         }
       },

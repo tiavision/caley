@@ -13,11 +13,15 @@ const ask = {
 const asking = { name: 'Claude Code', client_host: 'claude.ai', returns_to: 'localhost', local: true, cancel: 'http://localhost:4711/callback?error=access_denied' };
 const wikis = { can_create: true, items: [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'fam', name: 'Family', personal: false, role: 'editor' }] };
 
+const calendar = { account_id: 'acc', color: null, is_active: true, has_events: true, has_tasks: false, read_only: false, server_read_only: false, shared: false };
+const calendars = [{ ...calendar, href: '/work/', name: 'Work' }, { ...calendar, href: '/club/', name: 'Club', shared: true }];
+
 async function show(routes: Record<string, RouteResponse> = {}) {
   const requests = mockRequests({
     'GET /api/user': { display_name: 'Ada' },
     'GET /api/agents/request': asking,
     'GET /wiki-api/admin/api/spaces': wikis,
+    'GET /api/calendars': calendars,
     ...routes,
   });
   const r = await render(page, { ...app, messages, requests, helpers, locale: 'en', url: `/connect/?${new URLSearchParams(ask)}`, storage: memoryStorage() });
@@ -39,12 +43,21 @@ test('the user sees who asks, chooses, and goes back to the agent', async () => 
 
   box(r.root, 'May read Family').click();
   await r.settle();
-  box(r.root, 'May add pages to My wiki').click();
+  box(r.root, 'May add to My wiki').click();
   await r.settle();
+  box(r.root, 'May add to Work').click();
+  await r.settle();
+  // others have the club's, and what it reads in a calendar must not get into the family's wiki
+  expect(box(r.root, 'May add to Club')).toBeNull();
+  expect(box(r.root, 'May add to Family')).toBeNull();
+  expect(r.root.textContent).toContain(messages.en.agents_ownWikiOnly);
   submit(r.root).click();
   await r.settle();
   expect(r.requests.calls.find((c) => c.method === 'POST')!.body).toEqual({
-    ask, access: { all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: true }] },
+    ask, timezone: helpers.userTz(), access: {
+      all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: true }],
+      all_calendars: false, calendars: [{ account_id: 'acc', href: '/work/', add: true }], all_task_lists: false, task_lists: [],
+    },
   });
   expect(r.navigations).toEqual(['http://localhost:4711/callback?code=c']);
 });

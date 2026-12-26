@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{Access, clear_expired, failed, refused};
+use super::{Access, clear_expired, failed, known_zone, refused};
 use crate::api::ApiError;
 use crate::oidc::{AppState, CurrentUser};
 use crate::oidc_tokens::now;
@@ -331,6 +331,9 @@ pub(super) struct AgentConnect {
     /// the connect page's own address parameters
     ask: AgentAsk,
     access: Access,
+    /// the browser's timezone (IANA), for what "today" means to the agent
+    #[serde(default)]
+    timezone: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -354,7 +357,11 @@ pub(super) async fn connect(
     State(state): State<AppState>,
     RequestOrigin(origin): RequestOrigin,
     user: CurrentUser,
-    Json(AgentConnect { ask, access }): Json<AgentConnect>,
+    Json(AgentConnect {
+        ask,
+        access,
+        timezone,
+    }): Json<AgentConnect>,
 ) -> Response {
     let client = match check(&state, &origin, &ask).await {
         Ok(client) => client,
@@ -367,8 +374,8 @@ pub(super) async fn connect(
     };
     let code = secret();
     let stored = sqlx::query(
-        "INSERT INTO agent_codes (hash, user_id, client_id, client_name, redirect_uri, challenge, access, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agent_codes (hash, user_id, client_id, client_name, redirect_uri, challenge, access, expires_at, timezone)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(hash(&code))
     .bind(&user.user_id)
@@ -378,6 +385,7 @@ pub(super) async fn connect(
     .bind(&ask.code_challenge)
     .bind(json!(access).to_string())
     .bind(now() + CODE_SECONDS)
+    .bind(known_zone(timezone))
     .execute(&state.db)
     .await;
     match stored {
@@ -474,6 +482,7 @@ struct CodeRow {
     challenge: String,
     access: String,
     expires_at: i64,
+    timezone: Option<String>,
 }
 
 /// The connection the user approved is made when the agent comes with the code: one it never collects leaves nothing.
@@ -483,7 +492,7 @@ async fn collect(state: &AppState, request: &TokenRequest) -> Result<(String, St
     // (used up also when it turns out below that the wrong one came with it)
     let code: Option<CodeRow> = sqlx::query_as(
         "DELETE FROM agent_codes WHERE hash = ?
-         RETURNING user_id, client_id, client_name, redirect_uri, challenge, access, expires_at",
+         RETURNING user_id, client_id, client_name, redirect_uri, challenge, access, expires_at, timezone",
     )
     .bind(hash(&request.code))
     .fetch_optional(&mut *tx)
@@ -503,8 +512,8 @@ async fn collect(state: &AppState, request: &TokenRequest) -> Result<(String, St
     }
     let id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
-        "INSERT INTO agent_connections (id, user_id, client_id, client_name, redirect_host, access, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agent_connections (id, user_id, client_id, client_name, redirect_host, access, created_at, timezone)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&code.user_id)
@@ -513,6 +522,7 @@ async fn collect(state: &AppState, request: &TokenRequest) -> Result<(String, St
     .bind(host_of(&code.redirect_uri))
     .bind(&code.access)
     .bind(now())
+    .bind(&code.timezone)
     .execute(&mut *tx)
     .await?;
     let tokens = give(&mut tx, &id).await?;

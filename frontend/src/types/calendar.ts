@@ -92,6 +92,8 @@ export interface CalendarJson {
   read_only: boolean;
   /** the server grants no write privilege: the user cannot make it writable */
   server_read_only: boolean;
+  /** others have it too, as far as its server says */
+  shared?: boolean;
 }
 
 export interface MonthDayJson {
