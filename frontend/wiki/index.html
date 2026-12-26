@@ -4,6 +4,7 @@
      The URL holds what is shown: `path` (a page's path in the tree, `travel/lisbon`; none: the wiki's start, the pages
      changed last) and `q` (the search, whose results stand in the tree's place). `space`: a wiki shared with others,
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
+     downloads the wiki as a zip archive of Markdown files and reads one (<wiki-import>), and
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
      A bar between the two sets the tree's width (`sideW`, kept in the browser). On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
      Reading: the page's Markdown comes parsed (`md=tree`), its `entry:` links as `/wiki/?path=…`, a link to a page
@@ -31,6 +32,7 @@
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
         data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? '') }">
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
+    <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
     <wiki-manage data-sn-with="{ pages: wikiPages, space: inSpace }" data-sn-on-wiki-shared="refresh(current, wikiPages)"
@@ -56,6 +58,13 @@
                    data-sn-on-click="closePopover()" data-sn-text="wikiSpaceName(s)"></a>
               </template>
               <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-space-edit', null)" data-sn-text="m.wiki_spaceNewItem()"></button>
+              <template data-sn-if="here">
+                <hr>
+                <a download data-tm-icon="download" data-sn-attr="{ href: wikiExportUrl(inSpace) }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_exportItem()"></a>
+              </template>
+              <template data-sn-if="here && writable">
+                <button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button>
+              </template>
               <template data-sn-if="here && !here.personal">
                 <hr>
                 <button type="button" data-tm-icon="users" data-sn-on-click="closePopover(); here && emit('wiki-people', here)" data-sn-text="m.wiki_peopleItem()"></button>
@@ -265,6 +274,7 @@
     </wiki-manage>
     </wiki-history>
     </wiki-insert>
+    </wiki-import>
     </wiki-spaces>
   </main>
   <script type="module" src="/src/main/wiki.ts"></script>

@@ -216,6 +216,9 @@ export {
   wikiPeopleError,
   wikiNames,
   wikiPublicUrl,
+  wikiExportUrl,
+  wikiImportCounts, wikiImportOf,
+  wikiImportError,
   wikiPublicLink,
   wikiEditorText,
 } from './lib/wiki.ts';
