@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as mail from '@tiavision/sinter-mail';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { body, open, wipe } from './mail.ts';
+import { body, headers, open, wipe } from './mail.ts';
 import type { Message } from '../lib/mail.ts';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -129,4 +129,18 @@ test('what the reader warns of: a misleading From, a text link that asks first, 
 test('an ordinary message: no misleading From, no link that asks', async () => {
   const b = await body({ account_id: 'work', mailbox: 'INBOX', uid: 13 }, ctx());
   expect([b.fromSuspicious, b.linkChecks]).toEqual([false, {}]);
+});
+
+test('the raw headers: from the source the body was read from, else fetched cut; folded lines kept, nothing of the body', async () => {
+  source = () => Uint8Array.from(Buffer.concat([
+    Buffer.from('Received: from a\r\n\tby b\r\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\r\nX-Old: Gr'), Buffer.from([0xfc]), Buffer.from('n\r\n\r\nBody: no\r\n\r\nmore'),
+  ]));
+  const want = 'Received: from a\n\tby b\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\nX-Old: Grün';
+  const ref = { account_id: 'work', mailbox: 'INBOX', uid: 21 };
+  expect(await headers(ref)).toBe(want);
+  expect(calls).toEqual(['/api/email/message/raw?account_id=work&mailbox=INBOX&uid=21&omit=65536']);
+  await body(ref, ctx());
+  const before = calls.length;
+  expect(await headers(ref)).toBe(want);
+  expect(calls.length).toBe(before);
 });
