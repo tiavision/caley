@@ -189,6 +189,10 @@
   .md-table { overflow-x: auto; }
 }
 
+// an image in a text; one uploaded opens its original
+.wiki-picture { display: block; }
+.wiki-image { display: block; inline-size: fit-content; cursor: zoom-in; }
+
 .wiki-related {
   padding-block-start: var(--tm-space-md);
   border-block-start: 1px solid var(--tm-border);

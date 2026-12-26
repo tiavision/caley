@@ -860,6 +860,7 @@
   "wiki_fileTooLarge": "Die Datei ist größer als 20 MB.",
   "wiki_fileType": "Nur Bilder (PNG, JPEG, GIF, WebP, AVIF) und PDFs können eingefügt werden.",
   "wiki_files": "Früher hochgeladene Dateien",
+  "wiki_imageOriginal": "Originalbild öffnen",
   "wiki_style": "Textart",
   "wiki_styleText": "Text",
   "wiki_styleHeading": "Überschrift {level}",

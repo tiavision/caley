@@ -1,0 +1,14 @@
+<!-- The picture of <wiki-image>. The sizes are chosen by the screen's density alone, not with `srcset` widths: those would
+     need the original's width, which the text does not have, to show a small image at its own size. -->
+<template data-sn-props="{ url: string; alt: string; title: string | null }">
+  <span class="wiki-picture" data-sn-state="{ failed: '' }">
+    <template data-sn-if="wikiImage(url, 960) && failed !== url">
+      <picture>
+        <source media="(min-width: 30.01rem) and (min-resolution: 1.51dppx)" data-sn-attr="{ srcset: wikiImage(url, 1920) }">
+        <source media="(min-resolution: 1.01dppx)" data-sn-attr="{ srcset: wikiImage(url, 1440) }">
+        <img data-sn-attr="{ src: wikiImage(url, 960), alt, title }" data-sn-on-error="failed = url">
+      </picture>
+    </template>
+    <template data-sn-else><img data-sn-attr="{ src: url, alt, title, srcset: null }"></template>
+  </span>
+</template>

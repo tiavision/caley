@@ -61,7 +61,7 @@
               <li>
                 <button type="button" data-tm-variant="ghost" data-sn-attr="{ title: f.filename }"
                         data-sn-on-click="put = wikiFileInsert(f); closeDialog(); run('wiki-put')">
-                  <template data-sn-if="f.mime_type.startsWith('image/')"><img loading="lazy" alt="" data-sn-attr="{ src: f.url }"></template>
+                  <template data-sn-if="f.mime_type.startsWith('image/')"><img loading="lazy" alt="" data-sn-attr="{ src: (f.kind && wikiImage(f.url, 384)) || f.url, srcset: null }"></template>
                   <template data-sn-else><span class="wiki-file-icon" data-tm-icon="file-text" aria-hidden="true"></span></template>
                   <small data-tm-truncate data-sn-text="f.filename"></small>
                 </button>

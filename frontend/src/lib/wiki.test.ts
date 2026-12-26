@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -51,6 +51,13 @@ test('what goes in at the cursor', () => {
   const file = { url: '/wiki-api/media/1/x.png', filename: 'x.png', alt: '', mime_type: 'image/png' };
   expect(wikiFileInsert(file)).toEqual({ text: '![x](/wiki-api/media/1/x.png)', block: true });
   expect(wikiFileInsert({ ...file, filename: 'x.pdf', mime_type: 'application/pdf' })).toEqual({ text: '[x.pdf](/wiki-api/media/1/x.png)', block: false });
+});
+
+test('an uploaded image is asked for in a size, one from elsewhere is not', () => {
+  expect(wikiImage('/wiki-api/media/1/a%20b.jpg', 960)).toBe('/wiki-api/img?url=%2Fwiki-api%2Fmedia%2F1%2Fa%2520b.jpg&w=960');
+  expect(wikiImage('https://example.com/wiki-api/media/1/a.jpg', 960)).toBeNull();
+  const doc = parse('![a](/a.jpg)\n\n- [**![b](/b.jpg)**](https://example.com/)');
+  expect(['/a.jpg', '/b.jpg', '/c.jpg'].map((u) => wikiImageLinked(doc, u))).toEqual([false, true, false]);
 });
 
 test('only a stale revision is a conflict', () => {
