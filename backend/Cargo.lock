@@ -911,7 +911,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
 dependencies = [
  "chrono",
- "phf",
+ "phf 0.12.1",
 ]
 
 [[package]]
@@ -1432,6 +1432,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "deunicode"
+version = "1.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abd57806937c9cc163efc8ea3910e00a62e2aeb0b8119f1793a978088f8f6b04"
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1576,6 +1582,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
 ]
 
 [[package]]
@@ -2057,7 +2072,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
+source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
 dependencies = [
  "axum",
  "figment",
@@ -2078,8 +2093,10 @@ dependencies = [
 [[package]]
 name = "hazel-cms-core"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
+source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
 dependencies = [
+ "deunicode",
+ "emojis",
  "jsonschema",
  "pulldown-cmark",
  "rust-stemmers",
@@ -2095,7 +2112,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-http"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
+source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
 dependencies = [
  "async-trait",
  "axum",
@@ -2134,7 +2151,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-images"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
+source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2149,7 +2166,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-store"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=a1892bac123a8faf45b643e481ff813f12e8f120#a1892bac123a8faf45b643e481ff813f12e8f120"
+source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3550,7 +3567,16 @@ version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
 dependencies = [
- "phf_shared",
+ "phf_shared 0.12.1",
+]
+
+[[package]]
+name = "phf"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
+dependencies = [
+ "phf_shared 0.13.1",
 ]
 
 [[package]]
@@ -3558,6 +3584,15 @@ name = "phf_shared"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
 ]

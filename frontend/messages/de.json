@@ -835,7 +835,7 @@
   "wiki_addressTaken": "Diese Adresse geht hier nicht. Vielleicht hat sie schon eine Seite daneben.",
   "wiki_create": "Anlegen",
   "wiki_deleteTitle": "„{title}“ löschen?",
-  "wiki_deleteText": "Die Seite und ihr Verlauf sind endgültig weg. Links auf sie führen danach ins Leere.",
+  "wiki_deleteText": "Die Seite und ihr Verlauf sind endgültig weg. Links auf sie führen danach ins Leere. Ihre Bilder und Dateien werden etwa einen Tag später gelöscht, außer wenn eine andere Seite oder eine frühere Version davon sie verwendet.",
   "wiki_deleteBelowOne": "Ihre Unterseite wird mitgelöscht.",
   "wiki_deleteBelow": "Ihre {count} Unterseiten werden mitgelöscht.",
   "wiki_deleteButton": "Löschen",
