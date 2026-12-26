@@ -488,13 +488,18 @@ impl CalDavClient {
         home_set_url: &str,
     ) -> anyhow::Result<Vec<Calendar>> {
         let body = r#"<?xml version="1.0" encoding="utf-8"?>
-<propfind xmlns="DAV:" xmlns:APPLE="http://apple.com/ns/ical/" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<propfind xmlns="DAV:" xmlns:APPLE="http://apple.com/ns/ical/" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:CS="http://calendarserver.org/ns/" xmlns:OC="http://owncloud.org/ns">
   <prop>
     <resourcetype/>
     <displayname/>
     <APPLE:calendar-color/>
     <C:supported-calendar-component-set/>
     <current-user-privilege-set/>
+    <owner/>
+    <current-user-principal/>
+    <invite/>
+    <CS:invite/>
+    <OC:invite/>
   </prop>
 </propfind>"#;
 

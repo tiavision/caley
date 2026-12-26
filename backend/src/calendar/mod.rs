@@ -51,6 +51,8 @@ pub struct CalendarJson {
     pub read_only: bool,
     /// the server grants no write privilege on it (`current-user-privilege-set`): the user cannot make it writable
     pub server_read_only: bool,
+    /// others have it too, as far as the server says (somebody else owns it, or people are invited to it)
+    pub shared: bool,
 }
 
 impl CalendarJson {
@@ -59,6 +61,7 @@ impl CalendarJson {
         CalendarJson {
             read_only: c.read_only(),
             server_read_only: c.server_read_only,
+            shared: c.shared,
             is_active,
             account_id: c.account_id,
             href: c.href,
@@ -552,41 +555,24 @@ pub async fn list_calendars(State(state): State<AppState>, user: CurrentUser) ->
     Json(result).into_response()
 }
 
-#[utoipa::path(
-    get,
-    path = "/events",
-    params(EventsQuery),
-    responses(
-        (status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>),
-        (status = 400, body = crate::api::ApiError, description = "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows")
-    )
-)]
-pub async fn list_events(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Query(EventsQuery {
-        start,
-        end,
-        tz: viewer_tz,
-    }): Query<EventsQuery>,
-) -> Response {
-    let today = viewer_today(viewer_tz);
-    let weekday = today.weekday().num_days_from_monday();
-    let week_start = today - chrono::TimeDelta::days(weekday as i64);
-    let start = start.unwrap_or(week_start);
-    let end = end.unwrap_or(week_start + chrono::TimeDelta::days(6));
-    // each day is an entry of the answer, so the range is bounded before anything is read
-    if end < start || (end - start).num_days() >= MAX_DAYS {
-        return bad_request("`end` must be from `start` to 366 days after it");
-    }
+/// The events on the days `start` to `end` (at most [`MAX_DAYS`], which the caller checks) in the user's active
+/// calendars that `reads` takes, in no order, each with the first and the last day it is on.
+pub(crate) async fn events_between(
+    state: &AppState,
+    user_id: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+    viewer_tz: Option<chrono_tz::Tz>,
+    reads: impl Fn(&db::CachedCalendar) -> bool,
+) -> Result<Vec<(NaiveDate, NaiveDate, EventJson)>, Response> {
     // Source-tz date columns and source-tz expansion can differ from the
     // viewer-local bucket date by up to a day (real-world offsets < ±14h),
     // so fetch and expand with one day of slack on both sides.
     let (Some(fetch_start), Some(fetch_end)) = (start.pred_opt(), end.succ_opt()) else {
-        return bad_request("dates out of range");
+        return Err(bad_request("dates out of range"));
     };
 
-    let calendars = db::get_cached_calendars(&state.db, &user.user_id)
+    let calendars = db::get_cached_calendars(&state.db, user_id)
         .await
         .unwrap_or_default();
     let color_map: HashMap<String, String> = calendars
@@ -605,7 +591,7 @@ pub async fn list_events(
             db::get_deactivated_calendars(&state.db, &c.account_id, &state.encryption_key)
                 .await
                 .unwrap_or_default();
-        if !deactivated.contains(&c.href) {
+        if !deactivated.contains(&c.href) && reads(c) {
             active_hrefs.push((c.account_id.clone(), c.href.clone()));
         }
     }
@@ -638,15 +624,45 @@ pub async fn list_events(
     })
     .await;
     let Ok(mut all_events) = expanded else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response());
     };
 
-    mark_read_only(
-        &state,
-        &user.user_id,
-        all_events.iter_mut().map(|(_, _, ev)| ev),
+    mark_read_only(state, user_id, all_events.iter_mut().map(|(_, _, ev)| ev)).await;
+    Ok(all_events)
+}
+
+#[utoipa::path(
+    get,
+    path = "/events",
+    params(EventsQuery),
+    responses(
+        (status = 200, description = "one entry per day from `start` to `end`", body = Vec<DayEventsJson>),
+        (status = 400, body = crate::api::ApiError, description = "`end` before `start`, more than 366 days, or a day at the edge of the dates the server knows")
     )
-    .await;
+)]
+pub async fn list_events(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(EventsQuery {
+        start,
+        end,
+        tz: viewer_tz,
+    }): Query<EventsQuery>,
+) -> Response {
+    let today = viewer_today(viewer_tz);
+    let weekday = today.weekday().num_days_from_monday();
+    let week_start = today - chrono::TimeDelta::days(weekday as i64);
+    let start = start.unwrap_or(week_start);
+    let end = end.unwrap_or(week_start + chrono::TimeDelta::days(6));
+    // each day is an entry of the answer, so the range is bounded before anything is read
+    if end < start || (end - start).num_days() >= MAX_DAYS {
+        return bad_request("`end` must be from `start` to 366 days after it");
+    }
+    let all_events =
+        match events_between(&state, &user.user_id, start, end, viewer_tz, |_| true).await {
+            Ok(events) => events,
+            Err(r) => return r,
+        };
     let num_days = (end - start).num_days() + 1;
     let days: Vec<DayEventsJson> = (0..num_days)
         .map(|i| {

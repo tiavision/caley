@@ -23,6 +23,12 @@ pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
         .execute(pool)
         .await?;
     }
+    // (shared with others: an AI agent adds nothing to it)
+    sqlx::query("UPDATE cached_calendars SET shared = 1 WHERE account_id = ? AND href = ?")
+        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(DEMO_FAMILY_CAL)
+        .execute(pool)
+        .await?;
     // events only, the server grants no write privilege on it
     sqlx::query(
         "INSERT OR IGNORE INTO cached_calendars

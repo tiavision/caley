@@ -288,8 +288,9 @@ AI assistants that speak MCP (the Model Context Protocol) can read and add to wh
 claude mcp add --transport http caley https://calendar.example.com/mcp
 ```
 
-The agent opens a page of Caley where you, signed in as always, choose what it may reach: all wikis or some of them, and whether it may add pages. It never changes or deletes anything. You can change or end this in the settings; a connection that is not used for 90 days ends by itself.
+The agent opens a page of Caley where you, signed in as always, choose what it may reach: all or some of your wikis, calendars and task lists, and where it may add pages, events or tasks. It never changes, sends or deletes anything. You can change or end this in the settings; a connection that is not used for 90 days ends by itself.
 
+- An agent adds events and tasks only to calendars and lists that nobody else has, and events without guests, so what it has read stays with you. An agent that reads calendars adds pages only to your own wiki. Caley learns from the CalDAV server which calendars are shared (their owner, their invitations); a server that says nothing of it leaves that to you when you allow adding.
 - Give the agent the address you open Caley at yourself. The addresses it is sent to are built from the request, as for OIDC (`TRUSTED_PROXIES`).
 - Agents are not registered: each names a web address where it describes itself, for Claude `claude.ai`, which Caley fetches when you connect it. The server needs access to it.
 - An agent on your computer reaches Caley as your browser does. One that runs elsewhere, such as Claude on the web, needs Caley to be reachable from the internet. If your proxy asks for a sign-in of its own, except the paths the agent calls itself, which Caley protects with the agent's tokens; the page where you approve it (`/connect/`) stays behind the proxy's sign-in. With Caddy:

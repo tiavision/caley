@@ -656,6 +656,96 @@ pub async fn save_event(
     }
 }
 
+/// A new event as an AI agent gives it (`agents/planner.rs`): without guests, so no server invites anybody.
+pub(crate) struct NewEvent<'a> {
+    pub summary: &'a str,
+    pub description: &'a str,
+    pub location: &'a str,
+    /// `YYYY-MM-DD`
+    pub date: &'a str,
+    pub end_date: Option<&'a str>,
+    /// `HH:MM`; none: all day
+    pub start_time: Option<&'a str>,
+    pub end_time: Option<&'a str>,
+    pub tz: chrono_tz::Tz,
+    pub recurrence: Option<RecurrenceInfo>,
+    pub alarm_minutes_before: Option<u32>,
+}
+
+/// Adds an event to the user's calendar, always as a new object, and answers its UID.
+pub(crate) async fn add_event(
+    state: &AppState,
+    user: &CurrentUser,
+    account_id: &str,
+    calendar_href: &str,
+    event: NewEvent<'_>,
+) -> Result<String, Response> {
+    let refused = |why: &'static str| (StatusCode::BAD_REQUEST, why).into_response();
+    let is_all_day = event.start_time.is_none();
+    check_event_span(
+        event.date,
+        event.end_date,
+        event.start_time,
+        event.end_time,
+        is_all_day,
+    )
+    .map_err(refused)?;
+    if event
+        .recurrence
+        .as_ref()
+        .is_some_and(|r| !recurrence_is_valid(r))
+    {
+        return Err(refused("Invalid recurrence"));
+    }
+    let alarms: Vec<Alarm> = event
+        .alarm_minutes_before
+        .and_then(|m| parse_alarm_from_fields("before-start", &m.to_string(), "1", "", ""))
+        .into_iter()
+        .collect();
+    let (account, client) = require_account_client(state, user, account_id).await?;
+    require_writable(state, account.id(), calendar_href).await?;
+    let uid = generate_new_uid();
+    let href = crate::caldav::new_event_href(calendar_href, &uid);
+    let ical = generate_ical_event(
+        &uid,
+        event.summary,
+        event.description,
+        event.location,
+        event.date,
+        event.end_date,
+        event.start_time,
+        event.end_time,
+        event.tz.name(),
+        is_all_day,
+        None,
+        event.recurrence.as_ref(),
+        &alarms,
+        &[],
+    );
+    let etag = client
+        .put_event(&href, &ical, Precondition::New)
+        .await
+        .map_err(|e| {
+            eprintln!("Failed to add event: {e}");
+            write_error("Failed to save event", &e)
+        })?;
+    optimistic_upsert(
+        state,
+        &user.user_id,
+        account.id(),
+        calendar_href,
+        &href,
+        etag.as_deref(),
+        &ical,
+        &uid,
+    )
+    .await;
+    state
+        .sync_manager
+        .trigger(&user.user_id, SyncTrigger::Incremental);
+    Ok(uid)
+}
+
 #[utoipa::path(
     delete,
     path = "/event",
@@ -1070,6 +1160,7 @@ pub async fn create_calendar_handler(
             has_tasks: components.tasks,
             read_only: false,
             server_read_only: false,
+            shared: false,
         })
         .into_response(),
         Err(r) => r,

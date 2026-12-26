@@ -12,6 +12,8 @@ pub struct Calendar {
     pub has_tasks: bool,
     /// its `current-user-privilege-set` grants neither `write`, `write-content` nor `all` (none given: writable)
     pub read_only: bool,
+    /// others have it too, as far as the server says (its owner is somebody else, or people are invited to it)
+    pub shared: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

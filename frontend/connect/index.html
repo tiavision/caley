@@ -11,6 +11,7 @@
     <!-- (loads the agent's description from its site: embed.rs leaves it to the browser) -->
     <sn-resource name="asking" src="/agents/request?client_id={$url.client_id}&redirect_uri={$url.redirect_uri}&response_type={$url.response_type}&code_challenge={$url.code_challenge}&code_challenge_method={$url.code_challenge_method}&state={$url.state}&resource={$url.resource}"></sn-resource>
     <sn-resource name="wikis" src="wiki:/admin/api/spaces"></sn-resource>
+    <sn-resource name="calendars" src="/calendars"></sn-resource>
     <main data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 34rem">
       <template data-sn-if="asking">
         <article data-tm-layout="stack" data-tm-gap="lg">
@@ -24,14 +25,14 @@
           </template>
           <form data-tm-layout="stack" data-tm-gap="lg"
                 data-sn-post="/agents/connect"
-                data-sn-body="{ access, ask: { client_id: $url.client_id ?? '', redirect_uri: $url.redirect_uri ?? '', response_type: $url.response_type ?? '',
+                data-sn-body="{ access, timezone: userTz(), ask: { client_id: $url.client_id ?? '', redirect_uri: $url.redirect_uri ?? '', response_type: $url.response_type ?? '',
                                                code_challenge: $url.code_challenge ?? '', code_challenge_method: $url.code_challenge_method ?? '',
                                                state: $url.state, resource: $url.resource } }"
                 data-sn-on-submit="connectError = ''; going = true"
                 data-sn-then="navigate($result.redirect)"
                 data-sn-catch="going = false; connectError = m.agents_actionError()">
             <p data-sn-text="m.connect_choose() + ' ' + m.connect_never()"></p>
-            <agent-access data-sn-with="{ access, spaces: wikis }" data-sn-on-access-change="access = $event.detail"></agent-access>
+            <agent-access data-sn-with="{ access, reach: { wikis, calendars } }" data-sn-on-access-change="access = $event.detail"></agent-access>
             <p data-tm-callout role="note" data-sn-text="m.connect_warning()"></p>
             <template data-sn-if="connectError">
               <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="connectError"></div>

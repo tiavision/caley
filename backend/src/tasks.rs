@@ -652,6 +652,35 @@ pub async fn list_tasks(
     Json(tasks).into_response()
 }
 
+/// The tasks of the user's active lists that `reads` takes (account, href): the open ones by date, or the completed
+/// ones, the latest first.
+pub(crate) async fn tasks_of(
+    state: &AppState,
+    user_id: &str,
+    tz: chrono_tz::Tz,
+    completed: bool,
+    reads: impl Fn(&str, &str) -> bool,
+) -> anyhow::Result<Vec<Task>> {
+    let viewer = Viewer::new(Some(tz));
+    let (mut rows, lists) = visible_tasks(state, user_id).await?;
+    rows.retain(|r| {
+        reads(&r.account_id, &r.calendar_href)
+            && match r.status() {
+                TaskStatus::Completed => completed,
+                status => !completed && !status.is_done(),
+            }
+    });
+    if completed {
+        rows.sort_by(by_completion);
+    } else {
+        rows.sort_by(|a, b| by_date(a, b, tz));
+    }
+    Ok(rows
+        .iter()
+        .map(|r| task_json(r, list_of(&lists, r), viewer))
+        .collect())
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct TaskDaysQuery {
@@ -1026,12 +1055,12 @@ pub(crate) struct TzQuery {
     /// the viewer's IANA timezone, for the dates in the answer (default, also for an unknown one: UTC)
     #[serde(default, deserialize_with = "crate::calendar::viewer_tz")]
     #[param(value_type = Option<String>)]
-    tz: Option<chrono_tz::Tz>,
+    pub(crate) tz: Option<chrono_tz::Tz>,
 }
 
 /// A task to create (no `href`) or change (`href`). Fields left out stay as they are (a new task: unset); `null`
 /// removes a field that may be removed.
-#[derive(Deserialize, ToSchema)]
+#[derive(Default, Deserialize, ToSchema)]
 pub struct TaskBody {
     pub account_id: String,
     /// the list: required to create; to change, another list of the same account moves the task there

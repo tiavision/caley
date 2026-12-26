@@ -778,6 +778,7 @@ dependencies = [
  "mail-parser",
  "openidconnect",
  "p256",
+ "percent-encoding",
  "quick-xml",
  "rand 0.10.5",
  "reqwest 0.13.5",

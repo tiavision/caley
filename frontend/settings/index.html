@@ -15,6 +15,7 @@
   <!-- the AI agents tab -->
   <sn-resource name="agents" src="/agents" when="$url.tab === 'agents'"></sn-resource>
   <sn-resource name="wikis" src="wiki:/admin/api/spaces" when="$url.tab === 'agents'"></sn-resource>
+  <sn-resource name="calendars" src="/calendars" when="$url.tab === 'agents'"></sn-resource>
   <!-- The page's server events (shares the rail's connection). -->
   <sn-sync src="/events/stream" heartbeat="30s">
     <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
@@ -196,7 +197,7 @@
                   </div>
                 </div>
                 <ul data-tm-layout="stack" data-tm-gap="none">
-                  <template data-sn-for="line in accessLines(a.access, wikis)" data-sn-key="line">
+                  <template data-sn-for="line in accessLines(a.access, { wikis, calendars })" data-sn-key="line">
                     <li data-sn-text="line"></li>
                   </template>
                 </ul>
@@ -264,11 +265,11 @@
       </header>
       <template data-sn-if="agent">
         <form data-tm-layout="stack" data-tm-gap="md"
-              data-sn-put="/agent" data-sn-body="{ id: agent.id, access: agentAccess }"
+              data-sn-put="/agent" data-sn-body="{ id: agent.id, access: agentAccess, timezone: userTz() }"
               data-sn-on-submit="agentError = ''"
               data-sn-then="upsert(agents, $result); closeDialog()"
               data-sn-catch="agentError = m.agents_actionError()">
-          <agent-access data-sn-with="{ access: agentAccess, spaces: wikis }" data-sn-on-access-change="agentAccess = $event.detail"></agent-access>
+          <agent-access data-sn-with="{ access: agentAccess, reach: { wikis, calendars } }" data-sn-on-access-change="agentAccess = $event.detail"></agent-access>
           <template data-sn-if="agentError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentError"></div>
           </template>
