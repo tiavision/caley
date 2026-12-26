@@ -11,5 +11,7 @@ export * as pgpVault from './actions/pgp-vault.ts';
 export * as pgpKeys from './actions/pgp-keys.ts';
 // The wiki page: its writes, and what goes in at the editor's cursor.
 export * as wiki from './actions/wiki.ts';
+// a wiki page made from a mail or an event
+export * as wikiNote from './actions/wiki-note.ts';
 // Mail pages: reading (MIME, OpenPGP), compose and send, bulk actions.
 export * as mail from './actions/mail.ts';

@@ -545,6 +545,9 @@ fn cases() -> Vec<Case> {
         case("GET", "/api/tasks?smart=mail", Payload::None),
         // Alice's task links to her mail <1@alice>
         case("GET", "/api/tasks?mid=1%40alice", Payload::None),
+        // … and her task and her event, by their UIDs
+        case("GET", "/api/tasks?uid=t1", Payload::None),
+        case("GET", "/api/event/locate?uid=ev1", Payload::None),
         case(
             "GET",
             "/api/email/locate?mid=%3C1%40alice%3E",

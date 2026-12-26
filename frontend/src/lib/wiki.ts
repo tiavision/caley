@@ -279,17 +279,22 @@ export function renameWikiDraft(page: { id: string; rev: number; slug: string | 
   return { id: page.id, rev: page.rev, title: page.data.title, slug: page.slug ?? '', parent: page.parent_id ?? '' };
 }
 
-/** A link's address in a page's text: a page of the wiki in this page's language, any other as it is. An `entry:` link
+/** A link to a mail, an event, a contact or a task (src/lib/wiki-links.ts). */
+const APP_LINK = /^\/(?:mail|calendar|contacts|tasks)\/\?/;
+
+/** A link's address in a page's text: a page of the wiki, or another of Caley's, in this page's language, any other as it is. An `entry:` link
  *  (the editor's preview, before a save) leads nowhere yet. */
 export function wikiLinkHref(url: string): string | null {
   if (url.startsWith('entry:')) return null;
   // (the server names the user's own wiki `home`)
-  return url.startsWith('/wiki/?') ? pagePath(url.replace('?space=home&', '?')) : url;
+  if (url.startsWith('/wiki/?')) return pagePath(url.replace('?space=home&', '?'));
+  return APP_LINK.test(url) ? pagePath(url) : url;
 }
 
-/** A link in a public page: one to a page that is not public is no link. */
+/** A link in a public page: one to a page that is not public is no link, nor one to a mail, an event, a contact or a task,
+ *  which only its owner can open. */
 export function wikiPublicLink(url: string): string | null {
-  return url === '#missing' ? null : url;
+  return url === '#missing' || APP_LINK.test(url) ? null : url;
 }
 
 /** Whether a link leaves the app (opens in a tab of its own). */

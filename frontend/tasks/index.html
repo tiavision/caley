@@ -5,6 +5,7 @@
      The URL holds what is shown: `list` (a smart list's name or a list's key `account_id|href`; none: the list shown
      last, `last`, else Today) and
      `view` (list | board; none: the view last used for that list, `views`, persisted with `showDone` as `tasks`).
+     `uid`: a link to a task by its UID (from a wiki page, src/lib/wiki-links.ts): its list is shown, the task in the form.
      List view: rows (<task-row>) with subtasks under their parents; smart lists grouped by date (Overdue, Today,
      Coming up, No date), a task list in its manual order (<alloy-sortable>, PUT /tasks/order), its done tasks after
      "Show completed"; a quick-add field at the end (a title, into the list shown, else the first writable list; due today
@@ -52,7 +53,7 @@
          data-sn-on-list-saved="refresh(calendars, tasks, openTasks)"
          data-sn-on-list-deleted="into = into === listKey($event.detail) ? '' : into; last = 'today'; navigate(tasksHref('today'), { replace: true })">
       <task-list-dialog>
-      <task-form data-sn-with="{ lists: writable }"
+      <task-form data-sn-with="{ lists: writable, uid: $url.uid }"
                  data-sn-on-task-saved="taskError = ''; refresh(tasks, openTasks)"
                  data-sn-on-task-deleted="refresh(tasks, openTasks)">
         <!-- The lists (wide screens; phones pick one from the select in the toolbar). -->
@@ -135,6 +136,9 @@
             </div>
           </div>
 
+          <template data-sn-if="$url.uid && !!$meta.linkedTask.loadedAt && !linkedTask.length">
+            <div data-tm-callout data-tm-tone="warning" role="alert" data-sn-text="m.tasks_linkNotFound()"></div>
+          </template>
           <template data-sn-if="taskError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="taskError"></div>
           </template>

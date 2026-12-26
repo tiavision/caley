@@ -899,6 +899,38 @@ pub async fn get_event_etag(
     .await?)
 }
 
+/// A cached copy of an event ([`events_with_uid`]).
+#[derive(sqlx::FromRow)]
+pub struct EventCopy {
+    pub account_id: String,
+    pub calendar_href: String,
+    pub color: Option<String>,
+    /// the day of the (first) occurrence, as cached
+    pub dtstart: Option<String>,
+    pub is_recurring: bool,
+    pub raw_ical: String,
+}
+
+/// The user's cached copies of the event `uid`, one per calendar that has it, in the accounts' order.
+pub async fn events_with_uid(
+    pool: &SqlitePool,
+    user_id: &str,
+    uid: &str,
+) -> anyhow::Result<Vec<EventCopy>> {
+    Ok(sqlx::query_as(
+        "SELECT e.account_id, e.calendar_href, c.color, e.dtstart, e.is_recurring, e.raw_ical
+         FROM caldav_accounts ca
+         JOIN cached_calendars c ON c.account_id = ca.account_id
+         JOIN cached_events e ON e.account_id = c.account_id AND e.calendar_href = c.href AND e.uid = ?
+         WHERE ca.user_id = ?
+         ORDER BY ca.sort_order, ca.account_id, c.href",
+    )
+    .bind(uid)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Whether `calendar_href` has the event `uid` cached (keyed as `get_event_href`, with or without an
 /// href): importing a file with that UID into the calendar replaces it.
 pub async fn has_cached_event(

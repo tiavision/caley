@@ -316,6 +316,11 @@ export function eventParam(ev: EventJson): string {
   return `${eventDay(ev)}|${ev.account_id}|${ev.calendar_href}|${ev.uid}|${ev.dtstart}`;
 }
 
+/** The calendar page at an open event, in place of a link to it (`?uid=`). */
+export function eventHref(ev: EventJson): string {
+  return `?${new URLSearchParams({ event: eventParam(ev) })}`;
+}
+
 /** The day a URL's `event` parameter (eventParam()) names, or '' (a hand-written one). */
 export function eventParamDay(param: string | undefined): string {
   const day = (param ?? '').slice(0, 10);

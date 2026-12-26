@@ -533,3 +533,25 @@ test('who only reads can export, not import', async () => {
   expect(r.root.querySelector('#wiki-space-menu a[download]')).toBeTruthy();
   expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).not.toContain('Import Markdown…');
 });
+
+test('"Link to…" finds mails, events, contacts and tasks too, and puts in a link that names the thing itself', async () => {
+  const mail = { account_id: 'a', mailbox: 'INBOX', uid: 1, message_id: '<m1@x>', subject: 'Tram tickets', from: 'Ada', sent_at: 1 };
+  const r = await show('/wiki/?path=travel/lisbon', {
+    'GET /api/email/search': { messages: [mail], has_more: false }, 'GET /api/search': [], 'GET /api/tasks': [],
+    'GET /api/contacts': { addressbooks: [], contacts: [{ account_id: 'a', addressbook_href: '/ab/', uid: 'c1', fn_name: 'Tram Office', emails: [], phones: [], addresses: [], org: '', has_photo: false, photo_rev: null }] },
+  });
+  await click(r, '.wiki-toolbar button', 'Edit');
+  await click(r, '.wiki-editor button', messages.en.wiki_linkTo);
+  expect(r.requests.calls.some((c) => c.path === '/api/email/search')).toBe(false);
+  type(r.root.querySelector('#wiki-link input'), 'tram');
+  await expect.poll(async () => { await r.settle(); return [...r.root.querySelectorAll('#wiki-link section')].map((s) => words(s.querySelector('h3')) + ': ' + words(s.querySelector('.wiki-hit span'))); })
+    .toEqual(['Mail: Tram tickets', 'Contacts: Tram Office']);
+  await click(r, '#wiki-link .wiki-hit');
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-link')!.open).toBe(false);
+});
+
+test('a page just made opens in the editor, once', async () => {
+  const r = await show('/wiki/?path=travel/lisbon&edit=1');
+  expect(r.root.querySelector('.wiki-editor')).toBeTruthy();
+  expect(new URL(r.url()).searchParams.has('edit')).toBe(false);
+});

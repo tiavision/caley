@@ -308,3 +308,14 @@ test('placeholder cards until the contacts arrive; a failed load says so', async
   expect(failed.root.querySelector('[role=alert]')!.textContent).toBe('Failed to load contacts.');
   expect(failed.root.querySelectorAll('.contact-placeholder')).toHaveLength(0);
 });
+
+test('a link to a contact by its UID opens it, closing it clears the URL; one that is gone says so', async () => {
+  const r = await show({}, undefined, '/contacts/?uid=2');
+  const dialog = r.root.querySelector<HTMLDialogElement>('#contact-detail')!;
+  expect([dialog.open, dialog.querySelector('h2')!.textContent]).toEqual([true, 'Alan Turing']);
+  dialog.close();
+  await r.settle();
+  expect(new URL(r.url()).searchParams.has('uid')).toBe(false);
+  const gone = await show({}, undefined, '/contacts/?uid=99');
+  expect(gone.root.querySelector('main [role=alert]')!.textContent).toBe(messages.en.contacts_linkNotFound);
+});

@@ -1,3 +1,4 @@
+import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -79,6 +80,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   });
   const stream = mockStream();
   const actions = {
+    wikiNote,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },

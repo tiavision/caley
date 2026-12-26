@@ -2,7 +2,8 @@
 <!-- The user's own wiki (hazel-cms embedded in the backend, backend/src/wiki.rs; its API is `wiki:` in apis.ts): the
      tree of pages beside the page shown.
      The URL holds what is shown: `path` (a page's path in the tree, `travel/lisbon`; none: the wiki's start, the pages
-     changed last) and `q` (the search, whose results stand in the tree's place). `space`: a wiki shared with others,
+     changed last) and `q` (the search, whose results stand in the tree's place). `edit`: a page just made from a mail or an event
+     (<wiki-note> on their pages) opens in the editor (#wiki-edit), which takes the parameter out. `space`: a wiki shared with others,
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
      downloads the wiki as a zip archive of Markdown files and reads one (<wiki-import>), and
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
@@ -18,7 +19,8 @@
   <!-- (a space the user is not in is a 404: embed.rs gives an empty list then, and the page says so) -->
   <sn-resource name="wikiPages" src="wiki:/admin/api/collections/pages/tree?space={$url.space}"></sn-resource>
   <!-- (its 404 is the page's note: embed.rs leaves it to the browser) -->
-  <sn-resource name="current" when="$url.path" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"></sn-resource>
+  <sn-resource name="current" when="$url.path" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"
+               then="$url.edit && run('wiki-edit')"></sn-resource>
   <sn-resource name="linkedFrom" when="$url.path && current" src="wiki:/admin/api/collections/pages/entries/{current?.id}/backlinks?space={$url.space}"></sn-resource>
   <sn-resource name="recent" when="!$url.path" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
   <sn-resource name="hits" when="$url.q" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
@@ -31,6 +33,8 @@
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
         data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? '') }">
+    <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length)" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
+          data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
@@ -223,7 +227,7 @@
                                   data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(current)"
                                   data-sn-catch="ticks = wikiTickDone(ticks, $event.detail, null); tickError = { id: current?.id ?? '', text: loadErrorOr($error, m.wiki_saveError()) }">
                   <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
-                    <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
+                    <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), 'data-tm-icon': { mail: 'mail', calendar: 'calendar', contacts: 'users', tasks: 'list-checks' }[wikiLinkKind($slot.node.url) ?? ''], title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                     <span slot="image"><wiki-image data-sn-with="{ node: $slot.node, doc: text }"></wiki-image></span>
                     <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value }"></wiki-diagram></template>
                     <template data-sn-else>
