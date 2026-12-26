@@ -319,7 +319,8 @@
   // (one too wide even so, a long timeline, is drawn smaller: the drawing's own width is 100 %)
   min-inline-size: 0;
 }
-.wiki-diagram-drawing > svg { display: block; block-size: auto; margin-inline: auto; }
+.wiki-diagram-drawing > :is(svg, img) { display: block; block-size: auto; margin-inline: auto; }
+.wiki-diagram-drawing > img { max-inline-size: 100%; }
 .wiki-diagram-wait { visibility: hidden; }
 .wiki-diagram-note { color: var(--tm-danger); overflow-wrap: anywhere; }
 

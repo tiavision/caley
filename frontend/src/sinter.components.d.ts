@@ -58,7 +58,7 @@ declare module '*/wiki-checklist.html' {
 declare module '*/wiki-diagram.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `src/components/wiki-diagram.ts`: props, events, refs and state as `wiki-diagram.html` declares them */
-  export class WikiDiagramComponent extends Base<{ text: string }, {}, {  }, { shown: string; mistake: string; line: number }> {}
+  export class WikiDiagramComponent extends Base<{ text: string, lang?: string | null, page?: string | null }, {}, {  }, { shown: string; mistake: string; line: number }> {}
 }
 declare module '*/wiki-editor.html' {
   type WikiOutcome = import('./sinter.types').WikiOutcome;

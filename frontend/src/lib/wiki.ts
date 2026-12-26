@@ -456,8 +456,8 @@ export function wikiSteady(doc: Root | null | undefined): Root | null {
   return steady!.doc;
 }
 
-/** Whether a code block is a Mermaid diagram, drawn (<wiki-diagram>) and not shown as code. */
-export const wikiIsDiagram = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'mermaid';
+/** Whether a code block is a diagram (Mermaid or D2), drawn (<wiki-diagram>) and not shown as code. */
+export const wikiIsDiagram = (node: { lang?: string | null }): boolean => ['mermaid', 'd2'].includes(node.lang?.toLowerCase() ?? '');
 
 /** Whether a code block is a formula (```math), drawn (<wiki-formula>) and not shown as code. */
 export const wikiIsFormula = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'math';

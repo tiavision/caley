@@ -788,6 +788,38 @@ async fn the_only_owner_hands_a_space_over_first() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// A visitor has the diagrams of public pages drawn, and no text of their own.
+#[tokio::test]
+async fn diagrams_of_public_pages() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let text = "```d2\na -> b\n```\n\n- ```D2\n  c -> d\n  ```\n\n```\ne -> f\n```";
+    let page = new_page(&app, ALICE, "Diagrams", text).await;
+    let id = page["id"].as_str().unwrap();
+    let has = |id: &str, text: &str| {
+        let (cms, id, text) = (state.wiki.clone(), id.to_owned(), text.to_owned());
+        async move { public_page_has_code(&cms, &id, "d2", &text).await }
+    };
+    assert!(!has(id, "a -> b").await);
+    let share = format!("{ENTRIES}/{id}/share");
+    assert_eq!(
+        ask(&app, ALICE, "POST", &share, None).await.0,
+        StatusCode::OK
+    );
+    assert!(has(id, "a -> b").await);
+    assert!(has(id, "c -> d").await);
+    for (page, text) in [
+        (id, "a -> c"),
+        (id, "e -> f"),
+        (id, ""),
+        ("", "a -> b"),
+        ("../../admin/api/me", "a -> b"),
+        ("nothere", "a -> b"),
+    ] {
+        assert!(!has(page, text).await, "{page} {text}");
+    }
+}
+
 /// A page made public is read by anyone, with the files it uses, and nothing around it is.
 #[tokio::test]
 async fn a_public_page_is_open_and_nothing_else() {

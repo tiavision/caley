@@ -48,6 +48,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
     .unwrap();
     AppState {
         wiki,
+        diagrams: Arc::new(crate::diagrams::Diagrams::new(None)),
         sync_manager: crate::sync::SyncManager::new(
             db.clone(),
             key,

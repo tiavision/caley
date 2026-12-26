@@ -34,6 +34,24 @@ jobs:
       # openapi_spec_is_current among them: frontend/openapi.json is the routes' spec
       - run: cargo test --locked
 
+  # the program that draws the wiki's D2 diagrams
+  d2:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/d2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/d2/go.mod
+          cache-dependency-path: backend/d2/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet .
+      - run: go test .
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

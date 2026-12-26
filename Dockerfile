@@ -12,6 +12,15 @@ RUN cargo build --release --target x86_64-unknown-linux-musl
 RUN target/x86_64-unknown-linux-musl/release/caley --openapi > /app/openapi.json \
     && target/x86_64-unknown-linux-musl/release/caley --wiki-openapi > /app/wiki-openapi.json
 
+# The program that draws the wiki's D2 diagrams (backend/d2, backend/src/diagrams.rs)
+FROM golang:1.27-bookworm AS d2-build
+
+WORKDIR /app/d2
+COPY backend/d2/go.mod backend/d2/go.sum ./
+RUN go mod download
+COPY backend/d2/*.go ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /caley-d2 .
+
 FROM node:26-bookworm AS frontend-build
 
 WORKDIR /app/frontend
@@ -25,6 +34,7 @@ RUN npm run build
 FROM scratch
 
 COPY --from=backend-build /app/backend/target/x86_64-unknown-linux-musl/release/caley /caley
+COPY --from=d2-build /caley-d2 /caley-d2
 COPY --from=frontend-build /app/frontend/dist /static
 
 ENV STATIC_DIR=/static
