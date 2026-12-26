@@ -1,0 +1,10 @@
+<!-- A formula of a page (in <md-doc>'s slots, where a page is read or previewed): a ```math block (`block`), or one in a
+     line, $`a^2`$ (wikiFormulas()). Its script (wiki-formula.ts) draws it into .wiki-formula-drawing; one with a mistake
+     shows as the Typst it is, with what is wrong. While Typlet loads, the Typst holds the place unseen. Spans only: it
+     stands inside a paragraph, and with no space between its elements, which would show before a comma. -->
+<template data-sn-props="{ text: string; block?: boolean }">
+  <span class="wiki-formula" data-sn-class="{ 'wiki-formula-block': block }" data-sn-state="{ shown: /** @type {'wait'|'drawing'|'mistake'|'failed'} */ ('wait'), mistake: '' }"><span class="wiki-formula-drawing" data-sn-attr="{ hidden: shown !== 'drawing' }"></span
+    ><template data-sn-if="shown !== 'drawing'"><code data-sn-class="{ 'wiki-formula-wait': shown === 'wait' }" data-sn-text="text"></code></template
+    ><template data-sn-if="shown === 'mistake' || shown === 'failed'"> <small class="wiki-formula-note" data-sn-text="shown === 'failed' ? m.wiki_formulaError() : m.wiki_formulaMistake({ mistake })"></small></template
+  ></span>
+</template>

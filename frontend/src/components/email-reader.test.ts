@@ -14,6 +14,7 @@ import { app } from '../test-components.ts';
 import type { ComposeKeys, Message, SenderFacts } from '../lib/mail.ts';
 import type { Task } from '../lib/tasks.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
+import '../islands/common.ts';           // the data-shortcut keys
 
 const facts = (extra: Partial<SenderFacts> = {}): SenderFacts => ({ known: 'contact', impersonates: null, resembles: null, auth: null, ...extra });
 const message = (extra: Partial<Message> = {}): Message => ({
@@ -41,8 +42,10 @@ let bodyExtra: object = {};
 const noKeys = (): ComposeKeys => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false });
 let keysOf = noKeys;
 let unlocks = 0;
+let rawHeaders = () => '';
+let copied: string[] = [];
 
-beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; keysOf = noKeys; unlocks = 0; configure({ confirm: () => true }); });
+beforeEach(() => { html = ''; text = 'body'; bodyExtra = {}; keysOf = noKeys; unlocks = 0; rawHeaders = () => ''; copied = []; configure({ confirm: () => true }); });
 afterEach(() => configure({ confirm: null as never }));
 
 const calendars = [
@@ -82,7 +85,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
           forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
         };
       },
-      wipe: () => {}, verify: () => {}, openPart: () => {}, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
+      wipe: () => {}, headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
       forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },
@@ -414,4 +417,59 @@ test('own keys this browser vouches for, or no own key at all: no note', async (
   await reply(root, settle);
   expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(true);
   expect(composeNote(root)).toBeNull();
+});
+
+// ── The raw headers ───────────────────────────────────────────────────────────────────────────────────────────────
+
+const showHeaders = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>('.reader [role="menuitem"]')].find((b) => b.textContent === m.mail_showHeaders())!;
+
+test('"Show headers" shows the message\'s raw headers as text and copies them', async () => {
+  rawHeaders = () => 'Received: from a\n\tby b\nSubject: <b>Hello</b>';
+  const { root, settle } = await show(message());
+  const dialog = root.querySelector<HTMLDialogElement>('#email-headers')!;
+  expect(dialog.open).toBe(false);
+  showHeaders(root).click();
+  await settle();
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('pre')!.textContent).toBe(rawHeaders());
+  dialog.querySelector<HTMLButtonElement>('footer [data-tm-icon="copy"]')!.click();
+  await settle();
+  expect(copied).toEqual([rawHeaders()]);
+  expect(dialog.querySelector('[role="status"]')!.textContent).toBe(m.mail_headersCopied());
+});
+
+test('headers that cannot be loaded are said so, with nothing to copy', async () => {
+  rawHeaders = () => { throw new Error('404'); };
+  const { root, settle } = await show(message());
+  showHeaders(root).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-headers')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('[role="alert"]')!.textContent).toBe(m.mail_headersError());
+  expect(dialog.querySelector('pre')).toBeNull();
+  expect(dialog.querySelector('footer [data-tm-icon="copy"]')).toBeNull();
+});
+
+// ── Ctrl+S saves the message ──────────────────────────────────────────────────────────────────────────────────────
+
+const pressSave = (on: Element, init: KeyboardEventInit = { ctrlKey: true }) => {
+  const ev = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true, ...init });
+  on.dispatchEvent(ev);
+  return ev.defaultPrevented;
+};
+
+test('Ctrl+S (Cmd+S) downloads the open message as .eml, once however long it is held; not from a dialog or a field', async () => {
+  const { root, settle } = await show(message({ subject: 'Re: Q3 / "plan"' }), contacts);
+  const link = root.querySelector<HTMLAnchorElement>('a[data-shortcut="mod-s"]')!;
+  expect(link.getAttribute('href')).toBe('/api/email/message/raw?account_id=work&mailbox=INBOX&uid=15');
+  expect(link.download).toBe('Re Q3 plan.eml');
+  let saves = 0;
+  link.addEventListener('click', (e) => { saves++; e.preventDefault(); });
+  const reader = root.querySelector('.reader')!;
+  expect([pressSave(reader), saves]).toEqual([true, 1]);
+  expect([pressSave(reader, { metaKey: true }), saves]).toEqual([true, 2]);
+  expect([pressSave(reader, { ctrlKey: true, repeat: true }), saves]).toEqual([true, 2]);
+  expect([pressSave(reader, {}), pressSave(reader, { ctrlKey: true, shiftKey: true }), saves]).toEqual([false, false, 2]);
+  await reply(root, settle);
+  expect([pressSave(root.querySelector('#email-compose textarea, #email-compose input')!), pressSave(reader), saves]).toEqual([false, false, 2]);
 });

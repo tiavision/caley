@@ -615,13 +615,14 @@
         </section>
 
         <!-- ── Reader, or the bulk menu for marked rows ─────────────────────────── -->
-        <!-- Escape: clears the marks (the bulk menu shows here) or closes the overlay. -->
+        <!-- Escape: clears the marks (the bulk menu shows here) or closes the overlay.
+             Keys pressed in a dialog (the reader's are inside this section) are the dialog's: a plain handler, since a
+             key filter would cancel them. -->
         <section slot="end" class="message-detail" data-tm-layout="stack" data-tm-gap="none" tabindex="-1"
-                 data-sn-on-keydown-escape="bulk.messages.length > 0 && (sel = bulkBack(sel)); bulk.messages.length === 0 && emit('reader-back')"
-                 data-sn-on-keydown-pageup="!bulk.messages.length && emit('reader-scroll', $event)"
-                 data-sn-on-keydown-pagedown="!bulk.messages.length && emit('reader-scroll', $event)"
-                 data-sn-on-keydown-home="!bulk.messages.length && emit('reader-scroll', $event)"
-                 data-sn-on-keydown-end="!bulk.messages.length && emit('reader-scroll', $event)"
+                 data-sn-on-keydown="readerKey($event) && $event.preventDefault();
+                                     readerKey($event) === 'Escape' && bulk.messages.length > 0 && (sel = bulkBack(sel));
+                                     readerKey($event) === 'Escape' && bulk.messages.length === 0 && emit('reader-back');
+                                     readerKey($event) && readerKey($event) !== 'Escape' && !bulk.messages.length && emit('reader-scroll', $event)"
                  data-sn-on-reader-scroll="readerScroller($el)?.scrollTo({top: scrollTopFor($event.detail.key, readerScroller($el))})"
                  data-sn-class="{'is-open': bulk.messages.length > 0 && (!sel.selecting || sel.more) || !!open}"
                  data-sn-attr="{'aria-label': m.nav_mail()}">

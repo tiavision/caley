@@ -140,3 +140,27 @@ export function replyAllAddresses(msg: MimeMessage): string[] | null {
   if (msg.summary.encrypted === 'none') return null;
   return [...(msg.sources.to === 'protected' ? usable(msg.headers.to) : []), ...(msg.sources.cc === 'protected' ? usable(msg.headers.cc) : [])];
 }
+
+/**
+ * A raw message's header block as text: everything before its first empty line, line breaks as LF, nothing else
+ * decoded or unfolded. Header bytes are ASCII or UTF-8 (RFC 6532); others are read as windows-1252, as old senders
+ * wrote them.
+ */
+export function headerText(raw: Uint8Array): string {
+  const LF = 10, CR = 13;
+  let end = raw.length;
+  for (let start = 0; start < raw.length;) {
+    const lf = raw.indexOf(LF, start);
+    const stop = lf < 0 ? raw.length : lf;
+    if (stop === start || (stop === start + 1 && raw[start] === CR)) { end = start; break; }
+    start = stop + 1;
+  }
+  const block = raw.subarray(0, end);
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(block);
+  } catch {
+    text = new TextDecoder('windows-1252').decode(block);
+  }
+  return text.replace(/\r\n?/g, '\n').trimEnd();
+}

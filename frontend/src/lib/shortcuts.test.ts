@@ -30,6 +30,13 @@ describe('shortcutMatches', () => {
     expect(shortcutMatches('ctrl-enter', key('Enter', { ctrlKey: true }))).toBe(true);
     expect(shortcutMatches('ctrl-enter', key('Enter'))).toBe(false);
   });
+  test('mod is Ctrl or Cmd, not both, without Shift or Alt', () => {
+    expect(shortcutMatches('mod-s', key('s', { ctrlKey: true }))).toBe(true);
+    expect(shortcutMatches('mod-s', key('s', { metaKey: true }))).toBe(true);
+    expect(shortcutMatches('mod-s', key('s', { ctrlKey: true, metaKey: true }))).toBe(false);
+    expect(shortcutMatches('mod-s', key('S', { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(shortcutMatches('mod-s', key('s'))).toBe(false);
+  });
 });
 
 test('typingTarget: fields and contenteditable take the keys, buttons do not', () => {

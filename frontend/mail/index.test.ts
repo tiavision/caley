@@ -96,6 +96,8 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
         };
       },
       openPart: (_ref: unknown, step: string) => { openedParts.push(step); },
+      headers: async () => '',
+      copyText: async () => {},
       verify: () => {},
       wipe: () => {},
       // a message opened from the list: Back to it (src/lib/history-back.ts; the tests have no history to go back in)
@@ -1482,4 +1484,27 @@ test('a message of the Drafts folder is edited, not replied to', async () => {
   expect(root.querySelector<HTMLInputElement>('#compose-to')!.value).toBe('Bob <bob@x>');
   expect(root.querySelector<HTMLInputElement>('#compose-bcc')).toBeNull();   // Cc/Bcc collapsed in this mock draft
   expect(root.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('Plans');
+});
+
+test('Escape, Home and End in a dialog of the reader are the dialog\'s, not the message\'s behind it', async () => {
+  const { root, settle } = await show();
+  rows(root)[1].click();
+  await settle();
+  const press = (on: Element, key: string) => {
+    const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    on.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  const isOpen = () => root.querySelector('.message-detail')!.classList.contains('is-open');
+  [...root.querySelectorAll<HTMLButtonElement>('.reader [role="menuitem"]')].find((b) => b.textContent === m.mail_showHeaders())!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-headers')!;
+  expect(dialog.open).toBe(true);
+  expect(['Escape', 'Home', 'End', 'PageDown'].map((k) => press(dialog.querySelector('pre')!, k))).toEqual([false, false, false, false]);
+  await settle();
+  expect(isOpen()).toBe(true);
+  dialog.close();
+  await settle();
+  expect(press(root.querySelector('.reader')!, 'Home')).toBe(true);
+  expect(press(root.querySelector('.reader')!, 'Escape')).toBe(true);
 });

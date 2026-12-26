@@ -745,6 +745,24 @@ button.mail-attachment-chip {
   list-style: disc;
 }
 
+// A link among a menu's buttons (the reader's "Download email") takes their text size.
+a[role='menuitem'] {
+  font-size: var(--tm-control-font);
+}
+
+// The raw headers (#email-headers in src/components/email-reader.html): long lines wrap anywhere, the text scrolls.
+.headers-dialog {
+  --tm-dialog-width: 52rem;
+}
+
+.raw-headers {
+  max-block-size: 60dvh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--tm-text-xs);
+}
+
 .compose-dialog {
   --tm-dialog-width: 44rem;
   block-size: clamp(320px, 60dvh, 560px);

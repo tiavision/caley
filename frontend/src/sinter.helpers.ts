@@ -125,7 +125,7 @@ export {
   toggled, refOf, isRef, urlRef, filterActive, markRange, neighbor, archiveMailbox, moveTargets, bulkOf,
   withFlag, flagBody, moveBody, bulkFlagsBody, bulkMoveBody, bulkBody, inTrash, emptyTrashDays, validTrashDays,
   junkMailbox, inJunk, isDraft, spamBody,
-  isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, attachmentCount, pgpBadgeLabel, isIconBadge,
+  isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, rawMessageUrl, emlFilename, saveKeys, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,
   recipientHits, senderHits, senderLabel, canSign, canEncrypt, signs, waitingKeys, missingKeys, vaultUnlockNeeded, unvouchedNote, replyDraft, forwardDraft, newAccount, editAccount, discovered, accountBody, accountUi, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, jmapRedirectUri,
   identityBody, folderDraft, folderBody, subscribed, canPreviewAttachment, folderKind, htmlAddsValue,
@@ -133,7 +133,7 @@ export {
   // page state (src/lib/mail.ts "Page state") and the keys without a control of their own
   bodyOf, readerOn, noReader, inMailbox, noSelection, unmarked, cleared, selecting, allMarked, bulkBack, openedAt, rowClick, opensRow, afterBulk,
   noSearch, searchActive, addableSender, senderAdded, listStatus, noView, noDrag, dragOf, canDrop, mailboxOfKey, markedRead, sharedDraft,
-  pageKey, listStep, readerScroller, scrollTopFor, siblingRow,
+  pageKey, readerKey, listStep, readerScroller, scrollTopFor, siblingRow,
   // the page's URL (src/lib/mail.ts "The mail page's URL")
   urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch,
 } from './lib/mail.ts';
@@ -200,6 +200,9 @@ export {
   wikiIsDiagram,
   wikiImage,
   wikiImageLinked,
+  wikiIsFormula,
+  wikiIsInlineFormula,
+  wikiFormulas,
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,

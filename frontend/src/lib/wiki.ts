@@ -410,10 +410,45 @@ export function wikiSteady(doc: Root | null | undefined): Root | null {
 /** Whether a code block is a Mermaid diagram, drawn (<wiki-diagram>) and not shown as code. */
 export const wikiIsDiagram = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'mermaid';
 
+/** Whether a code block is a formula (```math), drawn (<wiki-formula>) and not shown as code. */
+export const wikiIsFormula = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'math';
+
+/** Whether code in a line is a formula, as `wikiFormulas` marked it. */
+export const wikiIsInlineFormula = (node: object): boolean => 'formula' in node;
+
+const withFormulas = new WeakMap<Root, Root>();
+
+/** The parsed text with the formulas in its lines: `code` between two dollar signs ($`a^2`$, GitLab's notation) is marked
+ *  as one, without the dollar signs. In code, unlike between dollar signs alone, Markdown leaves a formula's `_`, `*`
+ *  and `\` as they are, and a price is no formula. The same tree for the same text, itself when it has none. */
+export function wikiFormulas(doc: Root | null | undefined): Root | null {
+  if (!doc) return null;
+  let made = withFormulas.get(doc);
+  if (!made) withFormulas.set(doc, made = markFormulas(doc as FormulaNode) as Root);
+  return made;
+}
+
+interface FormulaNode { type: string; value?: string; formula?: true; children?: readonly FormulaNode[] }
+
+function markFormulas(node: FormulaNode): FormulaNode {
+  if (!node.children) return node;
+  const children = node.children.map(markFormulas);
+  let changed = children.some((c, i) => c !== node.children![i]);
+  for (let i = 1; i < children.length - 1; i++) {
+    const [before, code, after] = [children[i - 1]!, children[i]!, children[i + 1]!];
+    if (code.type !== 'inlineCode' || before.type !== 'text' || after.type !== 'text' || !before.value?.endsWith('$') || !after.value?.startsWith('$')) continue;
+    children[i - 1] = { ...before, value: before.value.slice(0, -1) };
+    children[i] = { ...code, formula: true };
+    children[i + 1] = { ...after, value: after.value.slice(1) };
+    changed = true;
+  }
+  return changed ? { ...node, children: children.filter((c) => c.type !== 'text' || c.value) } : node;
+}
+
 /** Whether a text has a code block in a named language, wherever it stands: only then are the colours loaded. */
 export function wikiHasCode(doc: Root | null | undefined): boolean {
   const within = (n: { type: string; lang?: string | null; children?: readonly unknown[] }): boolean =>
-    n.type === 'code' ? !!n.lang && !wikiIsDiagram(n) : (n.children ?? []).some((c) => within(c as typeof n));
+    n.type === 'code' ? !!n.lang && !wikiIsDiagram(n) && !wikiIsFormula(n) : (n.children ?? []).some((c) => within(c as typeof n));
   return !!doc && within(doc);
 }
 

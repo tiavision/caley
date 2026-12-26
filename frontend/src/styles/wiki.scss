@@ -304,3 +304,16 @@
 .wiki-diagram-drawing > svg { display: block; block-size: auto; margin-inline: auto; }
 .wiki-diagram-wait { visibility: hidden; }
 .wiki-diagram-note { color: var(--tm-danger); overflow-wrap: anywhere; }
+
+// ── Formulas (<wiki-formula>) ──────────────────────────────────────────────────────────────────────────────
+
+.wiki-formula-block {
+  display: block;
+  min-inline-size: 0;
+  // (one too wide scrolls)
+  > .wiki-formula-drawing { display: block; overflow-x: auto; overflow-y: hidden; &[hidden] { display: none; } }
+  .typlet-display { margin: 0; }
+  > code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+.wiki-formula-wait { visibility: hidden; }
+.wiki-formula-note { color: var(--tm-danger); overflow-wrap: anywhere; }
