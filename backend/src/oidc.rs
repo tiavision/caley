@@ -109,6 +109,8 @@ pub struct AppState {
     pub oidc_scopes: Vec<String>,
     /// the personal wikis (wiki.rs)
     pub wiki: hazel_cms::Cms,
+    /// draws the wiki's D2 diagrams (diagrams.rs)
+    pub diagrams: Arc<crate::diagrams::Diagrams>,
 }
 
 pub struct CurrentUser {

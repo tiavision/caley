@@ -48,7 +48,7 @@
               <md-doc data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                 <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
                 <span slot="image"><wiki-image data-sn-with="{ node: $slot.node, doc: text }"></wiki-image></span>
-                <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value }"></wiki-diagram></template>
+                <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang }"></wiki-diagram></template>
                 <template data-sn-else>
                   <template data-sn-if="wikiIsFormula($slot.node)"><figure><wiki-formula data-sn-with="{ text: $slot.node.value, block: true }"></wiki-formula></figure></template>
                   <template data-sn-else><pre><slot></slot></pre></template>

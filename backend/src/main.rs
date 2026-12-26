@@ -9,6 +9,7 @@ mod cross_user_tests;
 mod crypto;
 mod db;
 mod demo;
+mod diagrams;
 mod display_text;
 mod email;
 mod email_autodiscover;
@@ -103,6 +104,10 @@ struct Cli {
         default_value = "https://www.openstreetmap.org/search?query={q}"
     )]
     map_url: String,
+
+    /// The program that draws the wiki's D2 diagrams (backend/d2); `caley-d2` beside this one by default
+    #[arg(long, env = "D2_PATH")]
+    d2_path: Option<PathBuf>,
     /// Reverse proxies (IPs or CIDRs, comma-separated) whose `Forwarded` / `X-Forwarded-Proto` /
     /// `X-Forwarded-Host` headers give the URL a request was made to (public_origin.rs).
     #[arg(long, env = "TRUSTED_PROXIES", value_delimiter = ',')]
@@ -338,6 +343,7 @@ async fn main() -> anyhow::Result<()> {
             &args.trusted_proxies,
         )?),
         wiki: wiki.clone(),
+        diagrams: Arc::new(diagrams::Diagrams::new(args.d2_path)),
     };
 
     if args.demo_mode {

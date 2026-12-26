@@ -55,6 +55,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
 | `SEARCH_MODE` | Full-text strategy: `default`, `trigram`, or a Snowball algorithm name such as `English` or `German`. Changing it rebuilds FTS indexes on startup. Default: `default`. | No |
+| `D2_PATH` | The program that draws the wiki's D2 diagrams. Default: `caley-d2` beside the `caley` program, where the Docker image has it. | No |
 | `MAP_URL` | Fallback map URL template. Use `{q}` for the URL-encoded query. Default: `https://www.openstreetmap.org/search?query={q}`. | No |
 | `WEBAUTHN_EXTRA_ORIGINS` | Additional allowed WebAuthn origins. | No |
 | `TRUSTED_PROXIES` | Reverse proxies (IPs or CIDRs, comma-separated, e.g. `10.0.0.1,172.16.0.0/12`) whose `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are trusted. Default: none. | No |

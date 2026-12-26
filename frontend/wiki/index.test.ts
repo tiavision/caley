@@ -461,12 +461,11 @@ test('code in a named language is coloured in the page', async () => {
   expect(plain.querySelector('span')).toBeNull();
 });
 
-test('a mermaid block is a diagram, other code stays code', async () => {
-  const body = { type: 'root', children: [{ type: 'code', lang: 'mermaid', meta: null, value: 'flowchart LR\n  A --> B' }, { type: 'code', lang: null, meta: null, value: 'const b' }] };
+test('a mermaid or d2 block is a diagram, other code stays code', async () => {
+  const body = { type: 'root', children: [{ type: 'code', lang: 'mermaid', meta: null, value: 'flowchart LR\n  A --> B' }, { type: 'code', lang: 'd2', meta: null, value: 'a -> b' }, { type: 'code', lang: null, meta: null, value: 'const b' }] };
   const r = await show('/wiki/?path=travel/lisbon', { [`GET ${PAGES}/by-path`]: { ...lisbon, md: { body } } });
   // (its script is left out here: the text holds the place)
-  expect(r.root.querySelectorAll('.wiki-text .wiki-diagram')).toHaveLength(1);
-  expect(r.root.querySelector('.wiki-diagram pre code')!.textContent).toBe('flowchart LR\n  A --> B');
+  expect([...r.root.querySelectorAll('.wiki-text .wiki-diagram pre code')].map((c) => c.textContent)).toEqual(['flowchart LR\n  A --> B', 'a -> b']);
   expect([...r.root.querySelectorAll('.wiki-text > pre code')].map((c) => c.textContent)).toEqual(['const b']);
 });
 

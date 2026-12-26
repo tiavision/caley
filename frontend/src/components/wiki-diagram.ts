@@ -1,5 +1,6 @@
 // The script of <wiki-diagram>: draws the diagram, and again when its text changes (the editor's preview), the page
-// gets wider or narrower, or the system goes from light to dark.
+// gets wider or narrower, or the system goes from light to dark. Mermaid draws in the browser, D2 on the server.
+import { drawD2 } from '../lib/d2.ts';
 import { drawDiagram } from '../lib/diagram.ts';
 import { WikiDiagramComponent } from './wiki-diagram.html';
 
@@ -7,13 +8,16 @@ let count = 0;
 
 export class WikiDiagram extends WikiDiagramComponent {
   #id = `wiki-diagram-${++count}`;
-  #resized = new ResizeObserver(() => { if (this.root.clientWidth !== this.#width) this.#soon(); });
+  #resized = new ResizeObserver(() => { if (!this.#d2 && this.root.clientWidth !== this.#width) this.#soon(); });
   #dark = matchMedia('(prefers-color-scheme: dark)');
   #width = 0;
   #text: string | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** The latest drawing asked for: an earlier one that ends after it is dropped. */
   #latest = 0;
+
+  // (the server's drawing is the same at any width)
+  get #d2() { return this.props.lang?.toLowerCase() === 'd2'; }
 
   connected() {
     this.#resized.observe(this.root);
@@ -43,10 +47,12 @@ export class WikiDiagram extends WikiDiagramComponent {
     this.#text = this.props.text;
     this.#width = this.root.clientWidth;
     try {
-      const drawn = await drawDiagram(this.#text, { id: this.#id, dark: this.#dark.matches, width: this.#width, fontFamily: getComputedStyle(this.root).fontFamily });
+      const drawn = this.#d2
+        ? await drawD2(this.#text, { dark: this.#dark.matches, page: this.props.page ?? undefined })
+        : await drawDiagram(this.#text, { id: this.#id, dark: this.#dark.matches, width: this.#width, fontFamily: getComputedStyle(this.root).fontFamily });
       if (turn !== this.#latest) return;
-      if ('svg' in drawn) {
-        this.root.querySelector('.wiki-diagram-drawing')!.replaceChildren(drawn.svg);
+      if (!('mistake' in drawn)) {
+        this.root.querySelector('.wiki-diagram-drawing')!.replaceChildren('svg' in drawn ? drawn.svg : drawn.image);
         this.state.shown = 'drawing';
       } else {
         this.state.mistake = drawn.mistake;

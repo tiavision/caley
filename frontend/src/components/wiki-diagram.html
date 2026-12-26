@@ -1,7 +1,7 @@
-<!-- A ```mermaid block of a page as its diagram (in <md-doc>'s `code` slot, where a page is read or previewed). Its script
+<!-- A ```mermaid or ```d2 block (`lang`) of a page as its diagram (in <md-doc>'s `code` slot, where a page is read or previewed). Its script
      (wiki-diagram.ts) draws it into .wiki-diagram-drawing; a text with a mistake shows as the code it is, with what
-     is wrong. While mermaid loads, the code holds the place unseen. -->
-<template data-sn-props="{ text: string }">
+     is wrong. Until it is drawn, the code holds the place unseen. `page`: the public page it stands in, if it is one. -->
+<template data-sn-props="{ text: string, lang?: string | null, page?: string | null }">
   <div class="wiki-diagram" data-sn-state="{ shown: /** @type {'wait'|'drawing'|'mistake'|'failed'} */ ('wait'), mistake: '', line: 0 }">
     <div class="wiki-diagram-drawing" data-sn-attr="{ hidden: shown !== 'drawing' }"></div>
     <template data-sn-if="shown !== 'drawing'">

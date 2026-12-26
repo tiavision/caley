@@ -294,6 +294,41 @@ pub fn open_to_visitors(method: &Method, path: &str) -> bool {
             || path.strip_prefix("/api/v1/pages/").is_some_and(one))
 }
 
+/// Whether the page `id` is public and has a code block in `lang` that says exactly `text`: what a visitor may have
+/// drawn (diagrams.rs). Asked as a visitor, so hazel-cms decides what is public.
+pub async fn public_page_has_code(cms: &Cms, id: &str, lang: &str, text: &str) -> bool {
+    fn has(node: &serde_json::Value, lang: &str, text: &str) -> bool {
+        node["type"] == "code"
+            && node["value"] == text
+            && node["lang"]
+                .as_str()
+                .is_some_and(|l| l.eq_ignore_ascii_case(lang))
+            || node["children"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|n| has(n, lang, text)))
+    }
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if id.is_empty() || !id.bytes().all(plain) {
+        return false;
+    }
+    let Ok(request) = Request::get(format!("/api/v1/pages/{id}?md=tree")).body(Body::empty())
+    else {
+        return false;
+    };
+    let response = match cms.router().oneshot(request).await {
+        Ok(response) => response,
+        Err(e) => match e {},
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    let Ok(bytes) = axum::body::to_bytes(response.into_body(), MAX_PAGE_BYTES).await else {
+        return false;
+    };
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .is_ok_and(|page| has(&page["md"]["body"], lang, text))
+}
+
 /// Why a user's wiki was not deleted.
 pub enum NotDeleted {
     /// Others are in a space that only this user owns: it goes to one of them, or is deleted, first.

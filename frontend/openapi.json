@@ -735,6 +735,53 @@
         }
       }
     },
+    "/diagram": {
+      "post": {
+        "summary": "Draws a D2 diagram.",
+        "operationId": "draw",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagramText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Drawing"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`too_large`: more than 64 KiB of text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`: the program that draws is missing or broken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/email/account": {
       "put": {
         "summary": "Adds (no `account_id`) or updates a mail account; PUT is the same. A JMAP account is saved only once its server\nhas answered its session with the account's sign-in; one that signs in at the server (`oauth`) and is to be\nauthorized is saved when the server's sign-in comes back (`authorize`).",
@@ -3597,6 +3644,63 @@
         }
       }
     },
+    "/public/diagram": {
+      "post": {
+        "summary": "Draws a D2 diagram of a public wiki page, for anyone.",
+        "operationId": "draw_public",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicDiagram"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Drawing"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no public page has this diagram",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`too_large`: more than 64 KiB of text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`unavailable`: the program that draws is missing or broken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/push/webhook": {
       "post": {
         "summary": "Webhook endpoint for WebDAV-Push notifications.\nValidates the per-calendar token, then triggers an incremental sync.",
@@ -5628,6 +5732,22 @@
           }
         }
       },
+      "DiagramText": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the diagram, in D2"
+          },
+          "dark": {
+            "type": "boolean",
+            "description": "drawn for a dark page"
+          }
+        }
+      },
       "DraftFields": {
         "type": "object",
         "description": "A draft's fields that only its source has.",
@@ -5694,6 +5814,34 @@
           "message_id": {
             "type": "string",
             "description": "the draft's Message-ID (bare)"
+          }
+        }
+      },
+      "Drawing": {
+        "type": "object",
+        "description": "A diagram drawn, or what is wrong with its text: one of `svg` and `mistake`.",
+        "properties": {
+          "svg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "mistake": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "in D2's words (English)",
+            "default": null
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "the mistake's line, from 1; 0 when it is in no one line",
+            "default": 0,
+            "minimum": 0
           }
         }
       },
@@ -6883,6 +7031,27 @@
           "imap",
           "jmap"
         ]
+      },
+      "PublicDiagram": {
+        "type": "object",
+        "required": [
+          "page",
+          "text"
+        ],
+        "properties": {
+          "page": {
+            "type": "string",
+            "description": "the public page it stands in"
+          },
+          "text": {
+            "type": "string",
+            "description": "the diagram's text, as the page has it"
+          },
+          "dark": {
+            "type": "boolean",
+            "description": "drawn for a dark page"
+          }
+        }
       },
       "ReadOnlyCalendarForm": {
         "type": "object",

@@ -107,6 +107,7 @@ pub fn private() -> OpenApiRouter<AppState> {
         .merge(crate::jmap::oauth::routes())
         .merge(crate::pgp::routes())
         .merge(crate::notifications::routes())
+        .merge(crate::diagrams::routes())
 }
 
 /// The routes anyone may call, relative to `/api`.
@@ -114,6 +115,7 @@ pub fn public() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(crate::sse::public_routes())
         .merge(crate::oidc::public_routes())
+        .merge(crate::diagrams::public_routes())
 }
 
 /// The spec of every route under `/api` (`caley --openapi` prints it).
