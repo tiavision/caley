@@ -3,6 +3,7 @@ import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } f
 import * as helpers from '../src/sinter.helpers.ts';
 import * as wiki from '../src/actions/wiki.ts';
 import { setLiveEditor } from '../src/lib/wiki-live.ts';
+import { wikiEditorText } from '../src/lib/wiki.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
@@ -158,6 +159,15 @@ test('an edit is saved over the revision it started from', async () => {
   expect(patch!.body).toEqual({ data: { title: 'Lisbon', body: 'Tram 28' } });
   expect(new Headers(patch!.headers).get('if-match')).toBe('"3"');
   expect(r.root.querySelector('.wiki-editor')).toBeNull();
+});
+
+test('the text has a button for a table, and its menus speak the page\'s language', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  await click(r, '.wiki-toolbar button', 'Edit');
+  expect(r.root.querySelector('[data-rt-command=table]')!.getAttribute('aria-label')).toBe(messages.en.wiki_rtTable);
+  const text = wikiEditorText();
+  expect(Object.entries(text).filter(([k, v]) => /column|row|cell|table/i.test(k) && !(typeof v === 'function' ? (v as (...a: unknown[]) => string)('Alice', 3) : v))).toEqual([]);
+  expect(text.writingInColumn!('Alice')).toContain('Alice');
 });
 
 test('the text edited is the stored one, whose links follow a moved page', async () => {
