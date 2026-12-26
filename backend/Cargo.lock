@@ -2071,8 +2071,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c51608b4d24ef3aaec2b1e9edf9773677724f9dd6e838684d852bb160385ac0"
 dependencies = [
  "axum",
  "figment",
@@ -2092,8 +2093,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a3b5c2bc36dee90842edb0fe10fd3bc4c867fb556e1b4f5ba19eb987b06ff8f"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2111,8 +2113,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95e1b658cee7c6758491bbd9dde058e00b12ee40724534a36cf180230157ab73"
 dependencies = [
  "async-trait",
  "axum",
@@ -2150,8 +2153,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc27d7435d7cd2cbda35647438a8fe910af3f0213e22dae8295ea44cc8bf0ece"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2165,8 +2169,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ea97ffc88417355e26df9813ea403fc23fe7008b8977e7df91ef45c021032a6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3293,7 +3298,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.21.7",
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
  "http",

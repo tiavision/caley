@@ -62,6 +62,6 @@ utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
 utoipa-axum = "0.3"
 axum-extra = { version = "0.12", default-features = false, features = ["query", "form"] }
 axum_typed_multipart = { version = "0.18", default-features = false }
-hazel-cms = { git = "https://github.com/tiavision/hazel-cms", rev = "842115a374f6e0a6a42baeba5c0d474943b4fa85", default-features = false }
-hazel-cms-store = { git = "https://github.com/tiavision/hazel-cms", rev = "842115a374f6e0a6a42baeba5c0d474943b4fa85", default-features = false }
+hazel-cms = { version = "0.4", default-features = false }
+hazel-cms-store = { version = "0.4", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
