@@ -1008,7 +1008,7 @@ pub async fn list_thread_messages(
     Ok(rows.iter().map(row_to_message).collect())
 }
 
-fn row_to_message(r: &sqlx::sqlite::SqliteRow) -> MessageRow {
+pub(super) fn row_to_message(r: &sqlx::sqlite::SqliteRow) -> MessageRow {
     MessageRow {
         uid: r.get(0),
         account_id: r.get(1),

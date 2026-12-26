@@ -23,6 +23,7 @@ pub(crate) mod messages;
 pub(crate) mod send;
 pub(crate) mod sender;
 pub(crate) mod source;
+pub(crate) mod visible;
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
 

@@ -22,6 +22,7 @@ async function show(routes: Record<string, RouteResponse> = {}) {
     'GET /api/agents/request': asking,
     'GET /wiki-api/admin/api/spaces': wikis,
     'GET /api/calendars': calendars,
+    'GET /api/email/accounts': { accounts: [{ account_id: 'm1', display_name: 'Work mail' }] },
     ...routes,
   });
   const r = await render(page, { ...app, messages, requests, helpers, locale: 'en', url: `/connect/?${new URLSearchParams(ask)}`, storage: memoryStorage() });
@@ -47,6 +48,14 @@ test('the user sees who asks, chooses, and goes back to the agent', async () => 
   await r.settle();
   box(r.root, 'May add to Work').click();
   await r.settle();
+  box(r.root, 'May add to Work mail').click();
+  await r.settle();
+  const period = r.root.querySelector('select')!;
+  expect(period.value).toBe('30');
+  period.value = '7';
+  period.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  expect(r.root.textContent).toContain(messages.en.agents_mailWarning);
   // others have the club's, and what it reads in a calendar must not get into the family's wiki
   expect(box(r.root, 'May add to Club')).toBeNull();
   expect(box(r.root, 'May add to Family')).toBeNull();
@@ -57,9 +66,22 @@ test('the user sees who asks, chooses, and goes back to the agent', async () => 
     ask, timezone: helpers.userTz(), access: {
       all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: true }],
       all_calendars: false, calendars: [{ account_id: 'acc', href: '/work/', add: true }], all_task_lists: false, task_lists: [],
+      all_mail: false, mail: [{ account_id: 'm1', add: true }], mail_days: 7, mail_contacts_only: false, contacts: false,
     },
   });
   expect(r.navigations).toEqual(['http://localhost:4711/callback?code=c']);
+});
+
+test('everything at once, which is reading only', async () => {
+  const r = await show({ 'POST /api/agents/connect': { redirect: 'http://localhost:4711/callback?code=c' } });
+  r.root.querySelector<HTMLInputElement>('agent-access input, form input')!.click();
+  await r.settle();
+  submit(r.root).click();
+  await r.settle();
+  expect(r.requests.calls.find((c) => c.method === 'POST')!.body).toMatchObject({ access: {
+    all_wikis: true, wikis: [], all_calendars: true, calendars: [], all_task_lists: true, task_lists: [], all_mail: true, mail: [],
+    mail_days: null, mail_contacts_only: false, contacts: true,
+  } });
 });
 
 test('an agent that cannot be checked is not connected', async () => {

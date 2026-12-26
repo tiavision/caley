@@ -142,6 +142,45 @@
         }
       }
     },
+    "/agent/log": {
+      "get": {
+        "summary": "What a connected agent did in the last 30 days, the latest first (at most 500 entries).",
+        "operationId": "log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentDid"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents": {
       "get": {
         "summary": "The user's connected agents, the newest first.",
@@ -4902,6 +4941,34 @@
               "$ref": "#/components/schemas/CollectionAccess"
             },
             "description": "the task lists chosen one by one"
+          },
+          "all_mail": {
+            "type": "boolean",
+            "description": "it reads every mail account of the user's, also those added later (never spam, rejects, trash or encrypted\nmail, whatever is chosen: `email_db::Readable`)"
+          },
+          "mail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MailAccess"
+            },
+            "description": "the mail accounts chosen one by one"
+          },
+          "mail_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "only the mail of the last so many days; none: all",
+            "minimum": 0
+          },
+          "mail_contacts_only": {
+            "type": "boolean",
+            "description": "only mail from people in the user's contacts"
+          },
+          "contacts": {
+            "type": "boolean",
+            "description": "it reads the user's contacts"
           }
         }
       },
@@ -5352,6 +5419,45 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "AgentDid": {
+        "type": "object",
+        "description": "One thing, or several of the same kind in a row, that an agent did.",
+        "required": [
+          "id",
+          "at",
+          "tool",
+          "url",
+          "times"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time"
+          },
+          "tool": {
+            "type": "string",
+            "description": "the tool it used"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "where in Caley what it read or added is (a path); null for a list or a search"
+          },
+          "times": {
+            "type": "integer",
+            "format": "int32",
+            "description": "how often in a row",
+            "minimum": 0
           }
         }
       },
@@ -7036,6 +7142,21 @@
           "path": {
             "type": "string",
             "description": "the page's path, with its language prefix (`/de/mail/`)"
+          }
+        }
+      },
+      "MailAccess": {
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "add": {
+            "type": "boolean",
+            "description": "whether it may also save drafts there (reading is implied); it never sends"
           }
         }
       },

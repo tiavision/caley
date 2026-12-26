@@ -375,7 +375,7 @@ async fn load_raw_eml(
 
 /// The start of a message's cached source, enough for its header section (`imap_client::single_sender_mailbox`
 /// checks that the section ends in it): decompressed only that far.
-pub(super) async fn load_eml_head(
+pub(crate) async fn load_eml_head(
     data_dir: &std::path::Path,
     account: email_db::MailAccountId<'_>,
     mailbox: &str,

@@ -160,13 +160,13 @@ pub(super) fn takes_additions(collection: &CachedCalendar) -> bool {
 }
 
 /// What names a collection to the agent: its address would tell the user's server and account.
-fn id_of(account_id: &str, href: &str) -> String {
+pub(super) fn id_of(account_id: &str, href: &str) -> String {
     let hash = Sha256::digest(format!("{account_id}\0{href}"));
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Somebody's text without what is only there to hide or reorder some of it.
-fn plain(text: &str, max: usize) -> String {
+pub(super) fn plain(text: &str, max: usize) -> String {
     let lines: Vec<_> = text.lines().map(crate::display_text::clean).collect();
     let text = lines.join("\n");
     match text.char_indices().nth(max) {
@@ -175,7 +175,7 @@ fn plain(text: &str, max: usize) -> String {
     }
 }
 
-fn a_day(text: &str) -> Result<NaiveDate, NoResult> {
+pub(super) fn a_day(text: &str) -> Result<NaiveDate, NoResult> {
     match NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d") {
         Ok(day) if (1900..=2200).contains(&chrono::Datelike::year(&day)) => Ok(day),
         _ => say(format!("`{text}` is no date: write it as YYYY-MM-DD.")),
@@ -219,7 +219,7 @@ fn a_zone(caller: &Caller, asked: Option<&str>) -> Result<chrono_tz::Tz, NoResul
 }
 
 /// Why Caley's own code did not take something, for the agent.
-async fn refusal(response: Response) -> NoResult {
+pub(super) async fn refusal(response: Response) -> NoResult {
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 64 << 10)
         .await
@@ -232,7 +232,7 @@ async fn refusal(response: Response) -> NoResult {
     }
 }
 
-fn user_of(caller: &Caller) -> CurrentUser {
+pub(super) fn user_of(caller: &Caller) -> CurrentUser {
     CurrentUser {
         user_id: caller.user.clone(),
         display_name: None,
@@ -250,7 +250,7 @@ impl Tools {
             "calendar_add_event" => self.calendar_add_event(caller, arguments(given)?).await,
             "tasks_list" => self.tasks_list(caller, arguments(given)?).await,
             "tasks_add" => self.tasks_add(caller, arguments(given)?).await,
-            _ => say("There is no such tool."),
+            _ => self.mail(caller, tool, given).await,
         }
     }
 
@@ -597,7 +597,7 @@ fn task_url(caller: &Caller, uid: &str) -> String {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Nothing {}
+pub(super) struct Nothing {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

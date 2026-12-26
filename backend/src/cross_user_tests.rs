@@ -219,6 +219,7 @@ fn cases() -> Vec<Case> {
             ),
         ),
         case("DELETE", format!("/api/agent?id={A_AGENT}"), Payload::None),
+        case("GET", format!("/api/agent/log?id={A_AGENT}"), Payload::None),
         // (no such agent: nothing is connected)
         case(
             "POST",
@@ -1133,6 +1134,8 @@ async fn seed(state: &AppState) {
     for sql in [
         "INSERT INTO agent_connections(id, user_id, client_id, client_name, redirect_host, access, created_at)
          VALUES ('alice-agent', ?1, 'https://agent.example/c', 'ALICESECRET', 'localhost', '{\"all_wikis\":true}', 0)",
+        "INSERT INTO agent_log(connection_id, at, tool, url)
+         SELECT id, 9999999999, 'mail_read', '/mail/?mid=ALICESECRET' FROM agent_connections WHERE user_id = ?1",
         "INSERT INTO agent_tokens(hash, connection_id, kind, expires_at)
          SELECT x'01', id, 'refresh', 9999999999 FROM agent_connections WHERE user_id = ?1",
     ] {

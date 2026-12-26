@@ -21,6 +21,10 @@ quick-xml = "0.42"
 rand = "0.10"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 rrule = "0.14"
+scraper = { version = "0.29", default-features = false }
+# (what scraper parses with and into, its versions)
+ego-tree = "0.11"
+html5ever = "0.40"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

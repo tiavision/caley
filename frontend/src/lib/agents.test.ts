@@ -1,7 +1,7 @@
 import '../test-messages.ts';
 import { expect, test } from 'vitest';
 import type { CalendarJson } from '../types/calendar.ts';
-import { accessAreas, accessLines, agentAskError, noAccess, reachesNothing, withAdd, withAll, withRead, type AgentAccess } from './agents.ts';
+import { accessAreas, accessLines, agentAskError, agentDid, mailPeriods, noAccess, reachesNothing, readsEverything, withAdd, withAll, withEverything, withRead, type AgentAccess } from './agents.ts';
 import type { WikiSpace } from './wiki.ts';
 
 const spaces: WikiSpace[] = [
@@ -17,7 +17,8 @@ const calendars: CalendarJson[] = [
   { ...collection, href: '/birthdays/', name: 'Birthdays', has_tasks: false, read_only: true },
   { ...collection, href: '/hidden/', name: 'Hidden', is_active: false },
 ];
-const reach = { wikis: spaces, calendars };
+const mail = [{ account_id: 'm1', display_name: 'Work mail' }, { account_id: 'm2', display_name: 'Home mail' }];
+const reach = { wikis: spaces, calendars, mail };
 const area = (access: AgentAccess, name: string) => accessAreas(access, reach).find((a) => a.area === name)!;
 
 test('adding is reading too, and nothing is allowed by itself', () => {
@@ -51,7 +52,7 @@ test('calendars and task lists: it adds only where nobody else looks', () => {
     calendars: [{ account_id: 'a|b', href: '/work/', add: true }], task_lists: [{ account_id: 'a|b', href: '/family/', add: false }],
   });
   expect(accessLines(access, reach)).toEqual(['Calendars: reads Work; adds to Work', 'Task lists: reads Family plans']);
-  expect(accessAreas(noAccess(), { wikis: spaces, calendars: [] }).map((a) => a.area)).toEqual(['wikis']);
+  expect(accessAreas(noAccess(), { wikis: spaces, calendars: [], mail: [] }).map((a) => a.area)).toEqual(['wikis']);
 });
 
 test('one that reads calendars adds pages to the own wiki only', () => {
@@ -62,6 +63,32 @@ test('one that reads calendars adds pages to the own wiki only', () => {
   expect(withAll(withAll(both, 'wikis', true), 'calendars', true).wikis).toEqual([{ space: 'home', add: true }]);
   // tasks are the user's own words
   expect(withAll(both, 'task_lists', true).wikis).toEqual(both.wikis);
+});
+
+test('mail: some accounts, the last 30 days unless said otherwise, and only the own wiki', () => {
+  const both = withAdd(withAdd(noAccess(), 'wikis', 'fam', true), 'wikis', 'home', true);
+  const access = withAdd(withRead(both, 'mail', 'm2', true), 'mail', 'm1', true);
+  expect(access).toMatchObject({ mail: [{ account_id: 'm2', add: false }, { account_id: 'm1', add: true }], mail_days: 30 });
+  expect(access.wikis).toEqual([{ space: 'fam', add: false }, { space: 'home', add: true }]);
+  expect(accessLines({ ...access, wikis: [], mail_contacts_only: true, contacts: true }, reach)).toEqual([
+    'Mail: reads Work mail, Home mail; only the last 30 days; only from contacts; saves drafts in Work mail', 'Contacts: reads all',
+  ]);
+  const chosen = (days: number | null | undefined) => mailPeriods(days).filter((p) => p.chosen).map((p) => p.days);
+  expect([chosen(30), chosen(14), chosen(null), chosen(undefined)]).toEqual([['30'], ['14'], [''], ['']]);
+});
+
+test('everything is reading everything; adding is chosen by itself', () => {
+  const all = withEverything(withAdd(noAccess(), 'wikis', 'home', true), true);
+  expect(all).toMatchObject({ all_wikis: true, all_calendars: true, all_task_lists: true, all_mail: true, contacts: true, mail_days: null });
+  expect(readsEverything(all)).toBe(true);
+  expect(accessLines(all, reach).filter((l) => l.includes('adds') || l.includes('drafts'))).toEqual(['Wikis: reads all; adds to My wiki']);
+  expect(readsEverything({ ...all, mail_days: 30 })).toBe(false);
+  expect(reachesNothing(withEverything(withEverything(noAccess(), true), false))).toBe(true);
+});
+
+test('what an agent did, in words', () => {
+  const did = { id: 1, at: 0, tool: 'mail_read', url: null, times: 1 };
+  expect([agentDid(did), agentDid({ ...did, times: 3 }), agentDid({ ...did, tool: 'new_tool' })]).toEqual(['Read a mail', 'Read a mail (3×)', 'new_tool']);
 });
 
 test('why an agent cannot be connected', () => {

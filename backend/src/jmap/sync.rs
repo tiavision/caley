@@ -248,6 +248,12 @@ impl EmailSyncManager {
                 mb.is_subscribed,
             )
             .await?;
+            let special = mb
+                .role
+                .as_deref()
+                .filter(|r| matches!(*r, "junk" | "trash"));
+            email_db::set_mailbox_special(&self.db, account_id, name, special.unwrap_or_default())
+                .await?;
         }
         self.broadcaster.send(
             user_id,

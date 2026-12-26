@@ -231,4 +231,4 @@ export {
 export * as code from './lib/code-colors.ts';
 export * as md from '@tiaforge-ui/sinter-markdown';
 // AI agents (connect/, the settings page's tab, src/components/agent-access.html).
-export { noAccess, reachesNothing, accessAreas, withAll, withRead, withAdd, accessLines, agentAskError, agentUsed, agentAddress } from './lib/agents.ts';
+export { noAccess, reachesNothing, accessAreas, withAll, withRead, withAdd, withEverything, readsEverything, readsMail, mailPeriods, accessLines, agentDid, agentDidAt, agentAskError, agentUsed, agentAddress } from './lib/agents.ts';
