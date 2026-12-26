@@ -205,6 +205,8 @@
   // one to a page that is not public
   a:not([href]) { color: inherit; text-decoration: none; }
   .md-table { overflow-x: auto; }
+  // an empty row is as high as one with a line of text
+  .md-table :is(td, th)::after { content: '\200b'; }
 }
 
 // an image in a text; one uploaded opens its original
@@ -242,6 +244,8 @@
 .wiki-editor {
   // sinter-richtext's text takes the app's link colour
   --rt-link: var(--tm-accent);
+  --rt-accent: var(--tm-accent);
+  --rt-surface: var(--tm-surface);
 
   // "Markdown" and "Show as text", the two ways of one switch, at the same place: the end of the bar's first line
   // (sinter-richtext puts the second one above its Markdown editor)
@@ -263,14 +267,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   select { inline-size: auto; }
+  // one line beside the pages from 1200px on; a finger gets the whole width
+  @media (pointer: fine) { button { inline-size: 1.75rem; padding-inline: 0; } }
 }
 
 // in reach below a long text
 .wiki-editor-actions {
   position: sticky;
   inset-block-end: 0;
+  // above the bar a phone has while one writes in a table
+  .wiki-editor:has([data-rt-editor] .cells:popover-open) & { inset-block-end: calc(3.6rem + env(safe-area-inset-bottom, 0px)); }
   padding-block: var(--tm-space-sm);
   background: var(--tm-surface);
   // (phones: the page is on the ground, not on a card)

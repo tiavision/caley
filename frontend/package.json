@@ -25,7 +25,7 @@
     "@tiavision/hazel-cms-live": "^0.3.1",
     "@tiavision/sinter-alloy": "^0.4.0",
     "@tiavision/sinter-mail": "^0.24.2",
-    "@tiavision/sinter-richtext": "^0.3.0",
+    "@tiavision/sinter-richtext": "^0.4.0",
     "mermaid": "^13.0.0",
     "openpgp": "^6.3.3",
     "refractor": "^5.0.0",

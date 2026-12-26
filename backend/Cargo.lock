@@ -2072,7 +2072,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
+source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
 dependencies = [
  "axum",
  "figment",
@@ -2093,7 +2093,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-core"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
+source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2112,7 +2112,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-http"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
+source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
 dependencies = [
  "async-trait",
  "axum",
@@ -2151,7 +2151,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-images"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
+source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2166,7 +2166,7 @@ dependencies = [
 [[package]]
 name = "hazel-cms-store"
 version = "0.3.1"
-source = "git+https://github.com/tiavision/hazel-cms?rev=f351807070d7d9b494d99be1c45e20544973e1bb#f351807070d7d9b494d99be1c45e20544973e1bb"
+source = "git+https://github.com/tiavision/hazel-cms?rev=842115a374f6e0a6a42baeba5c0d474943b4fa85#842115a374f6e0a6a42baeba5c0d474943b4fa85"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
