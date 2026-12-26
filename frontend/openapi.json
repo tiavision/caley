@@ -50,6 +50,267 @@
         }
       }
     },
+    "/agent": {
+      "put": {
+        "summary": "Changes what a connected agent may reach, from its next call on.",
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`nothing`: no access left; end the connection instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Ends a connection: its tokens stop working at once.",
+        "operationId": "disconnect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "ended"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents": {
+      "get": {
+        "summary": "The user's connected agents, the newest first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentConnection"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/connect": {
+      "post": {
+        "summary": "Connects the agent with the access chosen.",
+        "operationId": "connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConnected"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "as `GET /agents/request`, or `nothing`: no access was chosen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/request": {
+      "get": {
+        "summary": "Who asks to be connected, for the connect page.",
+        "operationId": "request",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "response_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`client` (its description is not one), `client_unreachable`, `redirect` (not where it may go back to), `resource` (another server is meant), `request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/config": {
       "get": {
         "summary": "Public endpoint so the login page can decide what to offer: OIDC, the demo's sign-in.",
@@ -4605,6 +4866,23 @@
           }
         }
       },
+      "Access": {
+        "type": "object",
+        "description": "What an agent may reach. A field missing in a stored one is \"no\".",
+        "properties": {
+          "all_wikis": {
+            "type": "boolean",
+            "description": "it reads every wiki the user is in, also those they join later"
+          },
+          "wikis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WikiAccess"
+            },
+            "description": "the wikis chosen one by one"
+          }
+        }
+      },
       "Account": {
         "type": "object",
         "description": "A mail account, IMAP or JMAP (its password is never sent).",
@@ -4939,6 +5217,160 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "AgentAsk": {
+        "type": "object",
+        "description": "What an agent puts in the address of the connect page.",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "response_type": {
+            "type": "string"
+          },
+          "code_challenge": {
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AgentConnect": {
+        "type": "object",
+        "required": [
+          "ask",
+          "access"
+        ],
+        "properties": {
+          "ask": {
+            "$ref": "#/components/schemas/AgentAsk",
+            "description": "the connect page's own address parameters"
+          },
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          }
+        }
+      },
+      "AgentConnected": {
+        "type": "object",
+        "required": [
+          "redirect"
+        ],
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "where the browser goes now: back to the agent"
+          }
+        }
+      },
+      "AgentConnection": {
+        "type": "object",
+        "description": "An agent the user has connected.",
+        "required": [
+          "id",
+          "name",
+          "client_host",
+          "returns_to",
+          "access",
+          "created_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "what the agent calls itself"
+          },
+          "client_host": {
+            "type": "string",
+            "description": "the site that says so"
+          },
+          "returns_to": {
+            "type": "string",
+            "description": "where its sign-in went back to; `localhost` for a program on the user's computer"
+          },
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "AgentRequest": {
+        "type": "object",
+        "description": "The agent that asks to be connected.",
+        "required": [
+          "name",
+          "client_host",
+          "returns_to",
+          "local",
+          "cancel"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "what it calls itself"
+          },
+          "client_host": {
+            "type": "string",
+            "description": "the site that says so"
+          },
+          "returns_to": {
+            "type": "string",
+            "description": "where the sign-in goes back to"
+          },
+          "local": {
+            "type": "boolean",
+            "description": "it goes back to a program on this computer, which could be any"
+          },
+          "cancel": {
+            "type": "string",
+            "description": "where to go when the user says no"
+          }
+        }
+      },
+      "AgentUpdate": {
+        "type": "object",
+        "required": [
+          "id",
+          "access"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "access": {
+            "$ref": "#/components/schemas/Access"
           }
         }
       },
@@ -8587,6 +9019,22 @@
           "cred_id": {
             "type": "string",
             "description": "the credential ID, base64url without padding"
+          }
+        }
+      },
+      "WikiAccess": {
+        "type": "object",
+        "required": [
+          "space"
+        ],
+        "properties": {
+          "space": {
+            "type": "string",
+            "description": "the wiki's space; `home` is the user's own"
+          },
+          "add": {
+            "type": "boolean",
+            "description": "whether it may also add pages (reading is implied)"
           }
         }
       }

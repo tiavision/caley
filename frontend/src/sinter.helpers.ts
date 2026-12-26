@@ -230,3 +230,5 @@ export {
 // code's colours, loaded with refractor when a text has code (a let that calls it is undefined until then)
 export * as code from './lib/code-colors.ts';
 export * as md from '@tiaforge-ui/sinter-markdown';
+// AI agents (connect/, the settings page's tab, src/components/agent-access.html).
+export { noAccess, reachesNothing, wikiAccess, withAllWikis, withWikiRead, withWikiAdd, accessLines, agentAskError, agentUsed, agentAddress } from './lib/agents.ts';

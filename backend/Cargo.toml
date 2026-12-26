@@ -65,3 +65,4 @@ axum_typed_multipart = { version = "0.18", default-features = false }
 hazel-cms = { version = "0.4", default-features = false }
 hazel-cms-store = { version = "0.4", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }

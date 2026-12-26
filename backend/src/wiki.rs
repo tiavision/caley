@@ -38,7 +38,7 @@ const MAX_FILE_MB: u64 = 20;
 const UNUSED_FILE_DAYS: u32 = 1;
 const UPLOAD_PATH: &str = "/admin/api/media";
 /// The space that is the user's own wiki.
-const HOME: &str = "home";
+pub const HOME: &str = "home";
 /// The largest answer to a save: a page's text, with what JSON makes of it.
 const MAX_PAGE_BYTES: usize = 32 << 20;
 
@@ -103,9 +103,13 @@ struct SessionIdentity {
     users: SqlitePool,
 }
 
-/// The user a request made in this process acts for (the demo's pages); no request from outside can carry it.
+/// The user a request made in this process acts for (the demo's pages, a connected agent), and the name its changes
+/// are kept under; no request from outside can carry it.
 #[derive(Clone)]
-struct ActingFor(String);
+struct ActingFor {
+    user: String,
+    name: Option<String>,
+}
 
 fn author(id: String, name: Option<String>) -> Principal {
     Principal {
@@ -118,8 +122,8 @@ fn author(id: String, name: Option<String>) -> Principal {
 #[async_trait::async_trait]
 impl Identity for SessionIdentity {
     async fn principal(&self, parts: &axum::http::request::Parts) -> Option<Principal> {
-        if let Some(ActingFor(user)) = parts.extensions.get() {
-            return Some(author(user.clone(), None));
+        if let Some(ActingFor { user, name }) = parts.extensions.get() {
+            return Some(author(user.clone(), name.clone()));
         }
         let session = parts.extensions.get::<Session>()?;
         let id = session.get::<String>("user_id").await.ok().flatten()?;
@@ -346,7 +350,33 @@ pub async fn delete_user(cms: &Cms, user_id: &str) -> Result<(), NotDeleted> {
     }
 }
 
-/// A request to the wiki's API in this process, as `user`: the answer's JSON.
+/// A request to the wiki's API in this process, as `user`, whose changes are kept under `name`: the status and the
+/// answer's JSON (null without one).
+pub async fn ask_as(
+    cms: &Cms,
+    user: &str,
+    name: Option<&str>,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> anyhow::Result<(StatusCode, serde_json::Value)> {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(WRITE_HEADER, "1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(ActingFor {
+            user: user.to_owned(),
+            name: name.map(str::to_owned),
+        })
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
+    let response = router(cms).oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), MAX_PAGE_BYTES).await?;
+    Ok((status, serde_json::from_slice(&bytes).unwrap_or_default()))
+}
+
+/// `ask_as`, for what must succeed.
 async fn call_as(
     cms: &Cms,
     user: &str,
@@ -354,22 +384,35 @@ async fn call_as(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> anyhow::Result<serde_json::Value> {
-    let request = Request::builder()
-        .method(method)
-        .uri(path)
-        .header(WRITE_HEADER, "1")
-        .header(header::CONTENT_TYPE, "application/json")
-        .extension(ActingFor(user.to_owned()))
-        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
-    let response = router(cms).oneshot(request).await?;
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 16 << 20).await?;
-    anyhow::ensure!(
-        status.is_success(),
-        "{path}: {status} {}",
-        String::from_utf8_lossy(&bytes)
-    );
-    Ok(serde_json::from_slice(&bytes)?)
+    let (status, answer) = ask_as(cms, user, None, method, path, body).await?;
+    anyhow::ensure!(status.is_success(), "{path}: {status} {answer}");
+    Ok(answer)
+}
+
+/// A wiki of the user's: their own, or a shared one they are in.
+pub struct Wiki {
+    /// `home` is the user's own
+    pub space: String,
+    /// empty for the user's own
+    pub name: String,
+    pub writable: bool,
+}
+
+/// The user's wikis, their own first.
+pub async fn wikis_of(cms: &Cms, user: &str) -> anyhow::Result<Vec<Wiki>> {
+    let own = Wiki {
+        space: HOME.to_owned(),
+        name: String::new(),
+        writable: true,
+    };
+    let shared = cms.spaces_of(user).await?;
+    Ok(std::iter::once(own)
+        .chain(shared.into_iter().map(|(space, role)| Wiki {
+            space: space.id,
+            name: space.name,
+            writable: !matches!(role, SpaceRole::Viewer),
+        }))
+        .collect())
 }
 
 /// The demo user's pages, while they have none.

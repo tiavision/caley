@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <app-head data-sn-with="{ title: 'Caley - ' + m.connect_title() }"></app-head>
+  </head>
+  <!-- An AI agent sends the user here to be connected (backend/src/agents/oauth.rs has the whole way): its request is
+       the page's address. The user, signed in as on every page, sees who asks and chooses what it may reach; then the
+       browser goes back to the agent. What the agent calls itself is its own word, so its site is shown with it. -->
+  <body data-sn-state="{ access: noAccess(), connectError: '', going: false }">
+    <sn-resource name="user" src="/user"></sn-resource>
+    <!-- (loads the agent's description from its site: embed.rs leaves it to the browser) -->
+    <sn-resource name="asking" src="/agents/request?client_id={$url.client_id}&redirect_uri={$url.redirect_uri}&response_type={$url.response_type}&code_challenge={$url.code_challenge}&code_challenge_method={$url.code_challenge_method}&state={$url.state}&resource={$url.resource}"></sn-resource>
+    <sn-resource name="wikis" src="wiki:/admin/api/spaces"></sn-resource>
+    <main data-tm-layout="center" data-tm-pad="lg" style="--tm-measure: 34rem">
+      <template data-sn-if="asking">
+        <article data-tm-layout="stack" data-tm-gap="lg">
+          <div data-tm-layout="stack" data-tm-gap="xs">
+            <h1 data-sn-text="m.connect_heading({ name: asking.name })"></h1>
+            <p data-tm-muted data-sn-text="m.connect_who({ host: asking.client_host })"></p>
+            <template data-sn-if="!asking.local"><p data-tm-muted data-sn-text="m.connect_goesTo({ host: asking.returns_to })"></p></template>
+          </div>
+          <template data-sn-if="asking.local">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.connect_local({ name: asking.name })"></div>
+          </template>
+          <form data-tm-layout="stack" data-tm-gap="lg"
+                data-sn-post="/agents/connect"
+                data-sn-body="{ access, ask: { client_id: $url.client_id ?? '', redirect_uri: $url.redirect_uri ?? '', response_type: $url.response_type ?? '',
+                                               code_challenge: $url.code_challenge ?? '', code_challenge_method: $url.code_challenge_method ?? '',
+                                               state: $url.state, resource: $url.resource } }"
+                data-sn-on-submit="connectError = ''; going = true"
+                data-sn-then="navigate($result.redirect)"
+                data-sn-catch="going = false; connectError = m.agents_actionError()">
+            <p data-sn-text="m.connect_choose() + ' ' + m.connect_never()"></p>
+            <agent-access data-sn-with="{ access, spaces: wikis }" data-sn-on-access-change="access = $event.detail"></agent-access>
+            <p data-tm-callout role="note" data-sn-text="m.connect_warning()"></p>
+            <template data-sn-if="connectError">
+              <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="connectError"></div>
+            </template>
+            <footer data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
+              <a role="button" data-tm-variant="ghost" data-sn-attr="{ href: asking.cancel }" data-sn-text="m.connect_no()"></a>
+              <button type="submit" data-sn-attr="{ disabled: going || reachesNothing(access) }" data-sn-text="m.connect_yes()"></button>
+            </footer>
+          </form>
+          <template data-sn-if="user?.display_name"><small data-tm-muted data-sn-text="m.connect_signedInAs({ name: user.display_name })"></small></template>
+        </article>
+      </template>
+      <template data-sn-else data-sn-if="$meta.asking.error">
+        <article data-tm-layout="stack" data-tm-gap="md">
+          <h1 data-sn-text="m.connect_errorHeading()"></h1>
+          <p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentAskError($meta.asking.error, $url.client_id)"></p>
+        </article>
+      </template>
+      <template data-sn-else>
+        <progress data-sn-attr="{ 'aria-label': m.nav_loading() }"></progress>
+      </template>
+      <div class="live-region" role="status"><template data-sn-if="going"><p data-tm-muted data-sn-text="m.connect_going()"></p></template></div>
+    </main>
+    <script type="module" src="/src/main/connect.ts"></script>
+  </body>
+</html>

@@ -95,6 +95,8 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
                 }
             });
         }
+        // Who asks to be connected: fetched from the agent's own site, and a refusal is the page's to show.
+        embed = embed.skip(format!("{dir}connect/index.html:asking"));
         // A public wiki page: its 404 (not public any more) is its note too.
         embed = embed.skip(format!("{dir}s/index.html:open"));
         // A wiki page by its path: its 404 (moved, deleted) is the page's note, not a failed page.

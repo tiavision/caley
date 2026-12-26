@@ -1,0 +1,56 @@
+import { expect, test } from 'vitest';
+import { render, mockRequests, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
+import * as helpers from '../src/sinter.helpers.ts';
+import { messages } from '../src/test-messages.ts';
+import page from './index.html?raw';
+import { app } from '../src/test-components.ts';
+import '../src/test-dom.ts';
+
+const ask = {
+  client_id: 'https://claude.ai/client.json', redirect_uri: 'http://localhost:4711/callback', response_type: 'code',
+  code_challenge: 'abc', code_challenge_method: 'S256', state: 's&1', resource: 'http://localhost:3000/mcp',
+};
+const asking = { name: 'Claude Code', client_host: 'claude.ai', returns_to: 'localhost', local: true, cancel: 'http://localhost:4711/callback?error=access_denied' };
+const wikis = { can_create: true, items: [{ id: 'home', name: '', personal: true, role: 'owner' }, { id: 'fam', name: 'Family', personal: false, role: 'editor' }] };
+
+async function show(routes: Record<string, RouteResponse> = {}) {
+  const requests = mockRequests({
+    'GET /api/user': { display_name: 'Ada' },
+    'GET /api/agents/request': asking,
+    'GET /wiki-api/admin/api/spaces': wikis,
+    ...routes,
+  });
+  const r = await render(page, { ...app, messages, requests, helpers, locale: 'en', url: `/connect/?${new URLSearchParams(ask)}`, storage: memoryStorage() });
+  await r.settle();
+  return { ...r, requests };
+}
+const box = (root: HTMLElement, label: string) => root.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+const submit = (root: HTMLElement) => root.querySelector<HTMLButtonElement>('button[type=submit]')!;
+
+test('the user sees who asks, chooses, and goes back to the agent', async () => {
+  const r = await show({ 'POST /api/agents/connect': { redirect: 'http://localhost:4711/callback?code=c' } });
+  expect(r.root.querySelector('h1')!.textContent).toBe('Connect Claude Code to Caley?');
+  expect(r.root.textContent).toContain('It says it is from claude.ai.');
+  expect(r.root.querySelector('[data-tm-tone=warning]')!.textContent).toContain('any program here');
+  expect(r.root.querySelector('a[role=button]')!.getAttribute('href')).toBe(asking.cancel);
+  // nothing is chosen for the user, and nothing chosen is nothing to connect
+  expect([...r.root.querySelectorAll<HTMLInputElement>('input')].some((i) => i.checked)).toBe(false);
+  expect(submit(r.root).disabled).toBe(true);
+
+  box(r.root, 'May read Family').click();
+  await r.settle();
+  box(r.root, 'May add pages to My wiki').click();
+  await r.settle();
+  submit(r.root).click();
+  await r.settle();
+  expect(r.requests.calls.find((c) => c.method === 'POST')!.body).toEqual({
+    ask, access: { all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: true }] },
+  });
+  expect(r.navigations).toEqual(['http://localhost:4711/callback?code=c']);
+});
+
+test('an agent that cannot be checked is not connected', async () => {
+  const r = await show({ 'GET /api/agents/request': { status: 400, body: { error: 'redirect' } } });
+  expect(r.root.querySelector('[role=alert]')!.textContent).toBe(messages.en.connect_errorRedirect);
+  expect(r.root.querySelector('form')).toBeNull();
+});

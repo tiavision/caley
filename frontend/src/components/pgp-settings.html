@@ -1,9 +1,9 @@
-<!-- The settings page's tabs: General (the content it wraps) and Encryption, this component's own: the synced OpenPGP
+<!-- The settings page's tabs: General and AI agents (the content it wraps) and Encryption, this component's own: the synced OpenPGP
      private-key vault (passkeys with PRF, devices, keys, identities) and senders' public keys (trusted, or found in mail
      and waiting to be accepted).
-       <pgp-settings><div slot="general">…the General tab…</div></pgp-settings>
+       <pgp-settings><div slot="general">…the General tab…</div><div slot="agents">…the AI agents tab…</div></pgp-settings>
      It holds the tabs, not the other way round: <alloy-tabs> renders its panels in a list, where there can be neither
-     resources nor dialogs with an id, so both are here, around the tabs. The open tab is in the URL (?tab=encryption;
+     resources nor dialogs with an id, so both are here, around the tabs. The open tab is in the URL (?tab=encryption, ?tab=agents;
      none: General); a pick replaces the entry's URL, so Back leaves the page. The resources (`vault`, `publicKeys`) load
      once the Encryption tab was open and are kept (`seen`: `when` empties a resource while it is false, so it must not
      follow the open tab). All crypto and WebAuthn runs in src/actions/pgp-vault.ts and pgp-keys.ts; `vault` is their
@@ -42,10 +42,13 @@
       <sn-event name="vault_changed" resource="vault" op="refresh"></sn-event>
       <sn-event name="vault_changed" resource="publicKeys" op="refresh"></sn-event>
     </sn-sync>
-    <alloy-tabs data-sn-with="{ items: ['general', 'encryption'], label: m.settings_heading(), value: $url.tab,
-                                nameOf: (t) => t === 'encryption' ? m.pgp_tabEncryption() : m.settings_tabGeneral() }"
-                data-sn-on-pick="seen = true; navigate(pagePath($event.detail === 'encryption' ? '/settings/?tab=encryption' : '/settings/'), { replace: true })">
-      <template slot="panel" data-sn-if="$slot.key === 'general'"><slot name="general"></slot></template>
+    <alloy-tabs data-sn-with="{ items: ['general', 'encryption', 'agents'], label: m.settings_heading(), value: $url.tab,
+                                nameOf: (t) => t === 'encryption' ? m.pgp_tabEncryption() : t === 'agents' ? m.agents_tab() : m.settings_tabGeneral() }"
+                data-sn-on-pick="seen = seen || $event.detail === 'encryption' || $url.tab === 'encryption'; navigate(pagePath($event.detail === 'general' ? '/settings/' : '/settings/?tab=' + $event.detail), { replace: true })">
+      <template slot="panel" data-sn-if="$slot.key !== 'encryption'">
+        <template data-sn-if="$slot.key === 'agents'"><slot name="agents"></slot></template>
+        <template data-sn-else><slot name="general"></slot></template>
+      </template>
       <template data-sn-else>
         <div class="settings-encryption" data-tm-layout="stack" data-tm-gap="lg">
           <template data-sn-if="vault">

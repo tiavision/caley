@@ -1,3 +1,4 @@
+mod agents;
 mod api;
 mod caldav;
 mod calendar;
@@ -344,6 +345,7 @@ async fn main() -> anyhow::Result<()> {
         )?),
         wiki: wiki.clone(),
         diagrams: Arc::new(diagrams::Diagrams::new(args.d2_path)),
+        agents: Arc::new(agents::Agents::new()?),
     };
 
     if args.demo_mode {
@@ -452,6 +454,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let public = Router::new()
         .nest("/api", api::public().split_for_parts().0)
         .with_state(state.clone());
+    // What AI agents call, with tokens of their own instead of a session (agents/)
+    let agents = agents::open_routes().with_state(state.clone());
 
     // Shared private routes (both auth modes)
     let shared_private: Router<oidc::AppState> =
@@ -497,7 +501,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         .merge(public)
         .merge(private)
         .layer(sessions)
-        .layer(session_layer);
+        .layer(session_layer)
+        .merge(agents);
 
     // Every response compressed (br, zstd, gzip or deflate, as the browser accepts), except what
     // tower-http's default predicate leaves alone: event streams (compressing them would hold events

@@ -35,6 +35,7 @@ export function apis<T, W>(openapi: T, wiki: W) {
         'GET /calendars': { key: 'account_id,href' },
         'GET /pgp/keys': { key: 'fingerprint' },
         'GET /tasks': { key: 'key' },
+        'GET /agents': { key: 'id' },
       },
     },
     wiki: {
