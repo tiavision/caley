@@ -36,6 +36,7 @@
     <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length)" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
           data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
+    <wiki-agents>
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
@@ -72,6 +73,9 @@
               <template data-sn-if="here && !here.personal">
                 <hr>
                 <button type="button" data-tm-icon="users" data-sn-on-click="closePopover(); here && emit('wiki-people', here)" data-sn-text="m.wiki_peopleItem()"></button>
+              </template>
+              <template data-sn-if="here">
+                <button type="button" data-tm-icon="bot" data-sn-on-click="closePopover(); here && emit('wiki-agents', here)" data-sn-text="m.agents_wikiItem()"></button>
               </template>
               <template data-sn-if="here && !here.personal && here.role === 'owner'">
                 <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); here && emit('wiki-space-edit', here)" data-sn-text="m.wiki_spaceRenameItem()"></button>
@@ -279,6 +283,7 @@
     </wiki-history>
     </wiki-insert>
     </wiki-import>
+    </wiki-agents>
     </wiki-spaces>
   </main>
   <script type="module" src="/src/main/wiki.ts"></script>

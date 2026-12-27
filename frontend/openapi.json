@@ -9217,6 +9217,10 @@
           "add": {
             "type": "boolean",
             "description": "whether it may also add pages (reading is implied)"
+          },
+          "on_purpose": {
+            "type": "boolean",
+            "description": "the user lets it add to this shared wiki although it reads more than wikis, having been told what that risks;\nwithout it, `add` counts for nothing there"
           }
         }
       }
