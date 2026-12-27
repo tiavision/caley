@@ -1,7 +1,7 @@
 import '../test-messages.ts';
 import { expect, test } from 'vitest';
 import type { CalendarJson } from '../types/calendar.ts';
-import { accessAreas, accessLines, agentAskError, agentDid, mailPeriods, noAccess, reachesNothing, readsEverything, withAdd, withAll, withEverything, withRead, type AgentAccess } from './agents.ts';
+import { accessAreas, accessLines, agentAskError, agentDid, mailPeriods, noAccess, reachesNothing, readsEverything, withAdd, withAll, withContacts, withEverything, withRead, type AgentAccess } from './agents.ts';
 import type { WikiSpace } from './wiki.ts';
 
 const spaces: WikiSpace[] = [
@@ -55,14 +55,17 @@ test('calendars and task lists: it adds only where nobody else looks', () => {
   expect(accessAreas(noAccess(), { wikis: spaces, calendars: [], mail: [] }).map((a) => a.area)).toEqual(['wikis']);
 });
 
-test('one that reads calendars adds pages to the own wiki only', () => {
+test('one that reads more than wikis adds pages to the own wiki only', () => {
   const both = withAdd(withAdd(noAccess(), 'wikis', 'fam', true), 'wikis', 'home', true);
   const reads = withAll(both, 'calendars', true);
   expect(reads.wikis).toEqual([{ space: 'fam', add: false }, { space: 'home', add: true }]);
   expect(area(reads, 'wikis').rows.map((w) => w.addable)).toEqual([true, false, false]);
   expect(withAll(withAll(both, 'wikis', true), 'calendars', true).wikis).toEqual([{ space: 'home', add: true }]);
-  // tasks are the user's own words
-  expect(withAll(both, 'task_lists', true).wikis).toEqual(both.wikis);
+  expect(withAll(both, 'task_lists', true).wikis).toEqual(reads.wikis);
+  expect(withContacts(both, true).wikis).toEqual(reads.wikis);
+  expect(area(withContacts(both, true), 'wikis').rows.map((w) => w.addable)).toEqual([true, false, false]);
+  expect(withContacts(both, false).wikis).toEqual(both.wikis);
+  expect(withAll(both, 'wikis', true).wikis).toEqual(both.wikis);
 });
 
 test('mail: some accounts, the last 30 days unless said otherwise, and only the own wiki', () => {

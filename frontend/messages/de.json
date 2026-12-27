@@ -1064,7 +1064,7 @@
   "agents_mayAddTasks": "Hinzufügen",
   "agents_readOnly": "Schreibgeschützt",
   "agents_sharedReadOnly": "Diese haben auch andere, deshalb kann er hier nichts hinzufügen",
-  "agents_ownWikiOnly": "Er liest deine Mails oder Kalender, deshalb kann er keine Seiten hinzufügen, die andere sehen",
+  "agents_ownWikiOnly": "Er liest mehr als Wikis, deshalb kann er keine Seiten hinzufügen, die andere sehen",
   "agents_unknownShare": "Nicht jeder Server sagt Caley, was geteilt ist. Erlaube das Hinzufügen nur dort, wo sonst niemand hineinschaut.",
   "agents_mail": "E-Mail",
   "agents_allMail": "Alle meine E-Mail-Konten, auch später hinzukommende",

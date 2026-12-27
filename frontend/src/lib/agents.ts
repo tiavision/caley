@@ -97,8 +97,8 @@ const chosenIn = (access: AgentAccess, area: AgentArea): readonly Chosen[] => ac
 
 const readsArea = (access: AgentAccess, area: AgentArea): boolean => !!access[ALL[area]] || !!chosenIn(access, area).length;
 
-/** Whether what others send the user (a mail, an invitation) reaches it. */
-const readsOthers = (access: AgentAccess): boolean => readsArea(access, 'calendars') || readsArea(access, 'mail');
+/** Whether it reads more than wikis. */
+const readsMore = (access: AgentAccess): boolean => !!access.contacts || AREAS.some((area) => area !== 'wikis' && readsArea(access, area));
 
 /** Nothing: where the choice starts. */
 export function noAccess(): AgentAccess {
@@ -125,10 +125,10 @@ export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: Age
       area: 'wikis', name: m.agents_wikis(), all: !!access.all_wikis, allLabel: m.agents_allWikis(), addLabel: m.agents_mayAdd(),
       rows: wikis.map((s) => {
         const writable = s.personal || wikiWritable(wikis, s.id);
-        // (the server's rule too: what comes in with an invitation must not get it to write where others read)
-        const kept = !s.personal && readsOthers(access);
-        return row('wikis', s.id, wikiSpaceName(s), writable && !kept,
-          !writable ? m.agents_readOnlyWiki() : kept ? m.agents_ownWikiOnly() : s.personal ? '' : m.agents_shared());
+        // (the server's rule too: tricked by what somebody wrote, it must not put what it reads where others see it)
+        const ownOnly = !s.personal && readsMore(access);
+        return row('wikis', s.id, wikiSpaceName(s), writable && !ownOnly,
+          !writable ? m.agents_readOnlyWiki() : ownOnly ? m.agents_ownWikiOnly() : s.personal ? '' : m.agents_shared());
       }),
     },
     {
@@ -147,12 +147,20 @@ export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: Age
   return areas.filter((a) => a.rows.length);
 }
 
-/** `access` with an area's choices, and without adding to shared wikis once it reads mail or calendars. */
+/** `access` without adding to shared wikis, once it reads more than wikis. */
+function kept(access: AgentAccess): AgentAccess {
+  if (!readsMore(access)) return access;
+  const wikis = (access.wikis ?? []).map((w) => (w.space === OWN_WIKI ? w : { ...w, add: false }));
+  return { ...access, wikis: access.all_wikis ? wikis.filter((w) => w.add) : wikis };
+}
+
+/** `access` with an area's choices. */
 function withChosen(access: AgentAccess, area: AgentArea, chosen: readonly Chosen[], all = !!access[ALL[area]]): AgentAccess {
-  const next = { ...access, [ALL[area]]: all, [area]: chosen } as AgentAccess;
-  if (!readsOthers(next)) return next;
-  const wikis = (next.wikis ?? []).map((w) => (w.space === OWN_WIKI ? w : { ...w, add: false }));
-  return { ...next, wikis: next.all_wikis ? wikis.filter((w) => w.add) : wikis };
+  return kept({ ...access, [ALL[area]]: all, [area]: chosen } as AgentAccess);
+}
+
+export function withContacts(access: AgentAccess, on: boolean): AgentAccess {
+  return kept({ ...access, contacts: on });
 }
 
 /** All of an area or only those chosen. The ones it may add to stay so; the others are to be chosen again. */

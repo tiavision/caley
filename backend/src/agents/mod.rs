@@ -215,10 +215,15 @@ impl Access {
         self.all_wikis || self.wikis.iter().any(|w| w.space == space)
     }
 
-    /// An agent that reads what others can send the user (a mail, an invitation) adds pages to the user's own wiki only:
-    /// tricked by one, it could otherwise put what it has read where they see it.
+    /// An agent that reads more than wikis (mail, calendars, task lists, contacts) adds pages to the user's own wiki
+    /// only: tricked by a mail, an invitation or somebody's page, it could otherwise put what it has read where others
+    /// see it.
     fn adds_to_wiki(&self, space: &str) -> bool {
-        (space == crate::wiki::HOME || !(self.reads_calendars() || self.reads_mail()))
+        (space == crate::wiki::HOME
+            || !(self.reads_calendars()
+                || self.reads_tasks()
+                || self.reads_mail()
+                || self.contacts))
             && self.wikis.iter().any(|w| w.space == space && w.add)
     }
 

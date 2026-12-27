@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -51,6 +51,15 @@ test('what goes in at the cursor', () => {
   const file = { url: '/wiki-api/media/1/x.png', filename: 'x.png', alt: '', mime_type: 'image/png' };
   expect(wikiFileInsert(file)).toEqual({ text: '![x](/wiki-api/media/1/x.png)', block: true });
   expect(wikiFileInsert({ ...file, filename: 'x.pdf', mime_type: 'application/pdf' })).toEqual({ text: '[x.pdf](/wiki-api/media/1/x.png)', block: false });
+});
+
+test('only pictures of the wiki are asked for', () => {
+  for (const url of ['/wiki-api/media/1/a%20b.jpg', 'data:image/png;base64,AA']) expect(wikiImageShown(url), url).toBe(true);
+  for (const url of [
+    '/api/agents/request?client_id=https://evil.example/what-it-read', '/api/email/autodiscover?email=a@what-it-read.evil.example',
+    '/api/email/proxy-image?url=https://evil.example/x', '/wiki-api/media/../../api/x', '/wiki-api/media/%2e%2E/api/x', '/wiki-api/media/1/a.jpg?x',
+    '//evil.example/wiki-api/media/1/a.jpg', 'https://evil.example/a.jpg', 'api/x', '',
+  ]) expect(wikiImageShown(url), url).toBe(false);
 });
 
 test('an uploaded image is asked for in a size, one from elsewhere is not', () => {
