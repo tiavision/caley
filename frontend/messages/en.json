@@ -1064,7 +1064,7 @@
   "agents_mayAddTasks": "Add tasks",
   "agents_readOnly": "It is read-only",
   "agents_sharedReadOnly": "Other people have this one too, so it can't add here",
-  "agents_ownWikiOnly": "It reads your mail or calendars, so it can't add pages that others see",
+  "agents_ownWikiOnly": "It reads more than wikis, so it can't add pages that others see",
   "agents_unknownShare": "Not every server tells Caley what is shared. Allow adding only where nobody else looks.",
   "agents_mail": "Mail",
   "agents_allMail": "All my mail accounts, also ones added later",

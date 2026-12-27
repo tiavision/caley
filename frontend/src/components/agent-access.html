@@ -61,7 +61,7 @@
     <fieldset data-tm-layout="stack" data-tm-gap="sm">
       <legend data-sn-text="m.agents_contacts()"></legend>
       <label>
-        <input type="checkbox" data-sn-attr="{ checked: !!access.contacts }" data-sn-on-change="emit('access-change', { ...access, contacts: $el.checked })">
+        <input type="checkbox" data-sn-attr="{ checked: !!access.contacts }" data-sn-on-change="emit('access-change', withContacts(access, $el.checked))">
         <span data-sn-text="m.agents_allContacts()"></span>
       </label>
     </fieldset>

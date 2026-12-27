@@ -1075,6 +1075,23 @@ async fn an_agent_that_reads_calendars_adds_pages_only_to_the_users_own_wiki() {
         .call(&token, "wiki_add_page", page(&family))
         .await
         .unwrap_err();
+    // nor one that reads tasks or contacts; one that reads only wikis does
+    for (more, adds) in [
+        (json!({ "all_task_lists": true }), false),
+        (json!({ "contacts": true }), false),
+        (json!({ "all_wikis": true }), true),
+    ] {
+        let mut access = json!({ "wikis": [{ "space": family, "add": true }] });
+        access
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let token = caley.connected(ALICE, access).await;
+        let title = format!("Added {adds}");
+        let page = json!({ "wiki": family, "title": title, "text": "x" });
+        let added = caley.call(&token, "wiki_add_page", page).await;
+        assert_eq!(added.is_ok(), adds, "{more}: {added:?}");
+    }
     // and also if it were stored so
     sqlx::query("UPDATE agent_connections SET access = ?")
         .bind(
