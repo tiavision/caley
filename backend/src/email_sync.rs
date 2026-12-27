@@ -707,7 +707,7 @@ impl EmailSyncManager {
             .as_deref()
             .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
             .map(|addrs| self.search_mode.normalize_text(&addrs.join(" ")));
-        let mut tx = self.db.begin().await?;
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         email_db::upsert_message_header(
             &mut *tx,
             account_id,
@@ -816,7 +816,7 @@ impl EmailSyncManager {
 
         // Commit all DB writes for the chunk in a single transaction (one fsync
         // instead of dozens), then yield so concurrent calendar syncs can write.
-        let mut tx = self.db.begin().await?;
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         for m in &prepared {
             email_db::update_message_body(
                 &mut *tx,

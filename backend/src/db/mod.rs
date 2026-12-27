@@ -163,7 +163,7 @@ pub async fn upsert_settings(
 }
 
 pub async fn clear_user_cache(pool: &SqlitePool, user_id: &str) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(
         "DELETE FROM cached_calendars
          WHERE account_id IN (SELECT account_id FROM caldav_accounts WHERE user_id = ?)",

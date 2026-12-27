@@ -120,7 +120,11 @@ impl SqliteStore {
 #[async_trait]
 impl SessionStore for SqliteStore {
     async fn create(&self, record: &mut Record) -> session_store::Result<()> {
-        let mut tx = self.pool.begin().await.map_err(backend_err)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend_err)?;
         while !Self::try_create(&mut tx, record).await? {
             record.id = Id::default();
         }

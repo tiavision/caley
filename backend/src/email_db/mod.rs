@@ -270,7 +270,7 @@ pub async fn set_account_authserv_id(
 
 pub async fn delete_account(pool: &SqlitePool, account: MailAccountId<'_>) -> Result<()> {
     let account_id = account.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM cached_messages WHERE account_id = ?")
         .bind(account_id)
         .execute(&mut *tx)
@@ -303,7 +303,7 @@ pub async fn delete_account(pool: &SqlitePool, account: MailAccountId<'_>) -> Re
 /// Drops an account's cached mail (not its files: the caller removes them), for an account now on another server.
 pub async fn reset_account_cache(pool: &SqlitePool, account: MailAccountId<'_>) -> Result<()> {
     let account_id = account.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     for sql in [
         "DELETE FROM cached_attachments WHERE account_id = ?",
         "DELETE FROM cached_messages WHERE account_id = ?",
@@ -392,7 +392,7 @@ pub async fn upsert_identity(
     is_default: bool,
 ) -> Result<()> {
     let account_id = account.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if is_default {
         sqlx::query(
             "UPDATE email_identities SET is_default = 0 WHERE user_id = ? AND identity_id != ?",

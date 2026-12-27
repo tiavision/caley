@@ -156,7 +156,7 @@ pub async fn store_trusted_public_key(
     source: &str,
     replace: bool,
 ) -> anyhow::Result<TrustedKey> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if !is_own {
         if replace {
             delete_other_keys(&mut tx, user_id, fingerprint, email).await?;
@@ -220,7 +220,7 @@ pub async fn trust_pgp_public_key(
     fingerprint: &str,
     replace: bool,
 ) -> anyhow::Result<TrustedKey> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let key: Option<(String, i64)> = sqlx::query_as(
         "SELECT email, is_own FROM pgp_public_keys WHERE user_id = ? AND fingerprint = ?",
     )

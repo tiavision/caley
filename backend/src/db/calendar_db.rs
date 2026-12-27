@@ -528,7 +528,7 @@ pub async fn remove_stale_calendars(
     fresh_hrefs: &HashSet<String>,
     key: &[u8; 32],
 ) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     let placeholders = fresh_hrefs
         .iter()
@@ -634,7 +634,7 @@ pub async fn delete_calendar_cache(
     calendar_href: &str,
     key: &[u8; 32],
 ) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     sqlx::query("DELETE FROM push_subscriptions WHERE account_id = ? AND calendar_href = ?")
         .bind(account_id)

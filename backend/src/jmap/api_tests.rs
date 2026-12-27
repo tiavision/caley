@@ -576,3 +576,29 @@ async fn reporting_spam_without_a_junk_mailbox_fails_and_changes_nothing() {
     assert_eq!(e.mailbox_ids, [inbox].into_iter().collect());
     assert!(e.keywords.is_empty());
 }
+
+/// A mail that arrives while another connection writes waits for it, also on a connection that has not written
+/// mail yet: its transaction takes the write lock first (`BEGIN IMMEDIATE`). Begun deferred, preparing its INSERT
+/// opened the search index, a read that made the INSERT fail at once with SQLITE_BUSY ("database is locked"), and
+/// the sync skipped the mail.
+#[tokio::test]
+async fn a_mail_waits_for_another_writer() {
+    let fake = FakeJmap::start().await;
+    let (state, id) = synced(&fake).await;
+    let other = state.db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let store = tokio::spawn({
+        let (state, id) = (state.clone(), id.clone());
+        async move {
+            let raw = mail("Hello", "a@example.org");
+            let h = crate::imap_client::header_from_bytes(1, raw.as_ref(), &[], Some(1));
+            state
+                .email_sync_manager
+                .store_header(&id, USER, "INBOX", &h, false)
+                .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    other.commit().await.unwrap();
+    store.await.unwrap().unwrap();
+    assert_eq!(cached_uid(&state, &id, "INBOX").await, 1);
+}

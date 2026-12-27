@@ -501,7 +501,7 @@ pub async fn delete_credential(
     )
 )]
 pub async fn reset_vault(State(state): State<AppState>, user: CurrentUser) -> impl IntoResponse {
-    let mut tx = match state.db.begin().await {
+    let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
         Ok(tx) => tx,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response(),
     };
@@ -806,7 +806,7 @@ pub async fn initialize_vault(
     {
         return (StatusCode::BAD_REQUEST, "invalid device credential").into_response();
     }
-    let mut tx = match state.db.begin().await {
+    let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
         Ok(tx) => tx,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response(),
     };
@@ -944,7 +944,7 @@ pub async fn update_vault(
     user: CurrentUser,
     Json(body): Json<UpdateVaultBody>,
 ) -> impl IntoResponse {
-    let mut tx = match state.db.begin().await {
+    let mut tx = match state.db.begin_with("BEGIN IMMEDIATE").await {
         Ok(tx) => tx,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response(),
     };

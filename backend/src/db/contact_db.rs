@@ -72,7 +72,7 @@ pub async fn remove_stale_addressbooks(
     account_id: &str,
     fresh_hrefs: &HashSet<String>,
 ) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if !fresh_hrefs.is_empty() {
         let placeholders = fresh_hrefs
             .iter()
@@ -305,7 +305,7 @@ pub async fn apply_incremental_contact_sync(
     stored_ctag: Option<&str>,
 ) -> anyhow::Result<ContactSyncApplyResult> {
     use crate::carddav::parse_server_vcard;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     let mut changed_result: Vec<ContactRef> = Vec::new();
     for (href, etag, raw_vcard) in changed {
@@ -419,7 +419,7 @@ pub async fn replace_addressbook_contacts(
     new_token: Option<&str>,
 ) -> anyhow::Result<()> {
     use crate::carddav::parse_server_vcard;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     sqlx::query("DELETE FROM cached_contacts WHERE account_id = ? AND addressbook_href = ?")
         .bind(account_id)

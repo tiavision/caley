@@ -68,7 +68,7 @@ pub async fn create_virtual_folder(
     only_flagged: bool,
     only_attachments: bool,
 ) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(
         "INSERT INTO virtual_folders (folder_id, user_id, display_name, only_flagged, only_attachments, sort_order)
          VALUES (?1, ?2, ?3, ?4, ?5,
@@ -105,7 +105,7 @@ pub async fn update_virtual_folder(
     only_flagged: bool,
     only_attachments: bool,
 ) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let rows = sqlx::query(
         "UPDATE virtual_folders SET display_name = ?, only_flagged = ?, only_attachments = ? WHERE folder_id = ? AND user_id = ?",
     )
@@ -142,7 +142,7 @@ pub async fn delete_virtual_folder(
     folder_id: &str,
     user_id: &str,
 ) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let rows = sqlx::query("DELETE FROM virtual_folders WHERE folder_id = ? AND user_id = ?")
         .bind(folder_id)
         .bind(user_id)
@@ -183,7 +183,7 @@ pub async fn is_origin_whitelisted(pool: &SqlitePool, user_id: &str, origin: &st
 
 /// Allows an origin's images; it leaves the ignore list (an origin is on one list at most).
 pub async fn add_image_origin(pool: &SqlitePool, user_id: &str, origin: &str) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM email_image_blacklist WHERE user_id = ? AND origin = ?")
         .bind(user_id)
         .bind(origin)
@@ -220,7 +220,7 @@ pub async fn get_image_blacklist(pool: &SqlitePool, user_id: &str) -> Result<Vec
 
 /// Ignores an origin's images; it leaves the allow list (an origin is on one list at most).
 pub async fn add_image_blacklist(pool: &SqlitePool, user_id: &str, origin: &str) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM email_image_whitelist WHERE user_id = ? AND origin = ?")
         .bind(user_id)
         .bind(origin)
