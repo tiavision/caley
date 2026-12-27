@@ -8,13 +8,17 @@ import { wikiSpaceName, wikiWritable, type WikiSpace } from './wiki.ts';
 /** A calendar or a task list, and whether the agent may add to it (reading is implied). */
 export interface CollectionAccess { account_id: string; href: string; add?: boolean }
 
+/** A wiki, and whether the agent may add pages. `on_purpose`: to a shared one although it reads more than wikis, which
+ *  the user chose with the warning before them. */
+export interface WikiAccess { space: string; add?: boolean; on_purpose?: boolean }
+
 /** A mail account, and whether the agent may also save drafts there. */
 export interface MailAccess { account_id: string; add?: boolean }
 
 /** What an agent may reach (the server's `Access`). */
 export interface AgentAccess {
   all_wikis?: boolean;
-  wikis?: { space: string; add?: boolean }[];
+  wikis?: WikiAccess[];
   all_calendars?: boolean;
   calendars?: CollectionAccess[];
   all_task_lists?: boolean;
@@ -63,6 +67,8 @@ export interface AccessRow {
   addable: boolean;
   /** why not, or what adding means */
   note: string;
+  /** it adds where others see it and reads more than wikis: what that risks */
+  warning: string;
 }
 
 /** An area with everything the user has there and what `access` says about each. */
@@ -81,7 +87,7 @@ const OWN_WIKI = 'home';
 /** How far back an agent reads mail unless the user says otherwise. */
 const MAIL_DAYS = 30;
 
-type Chosen = { space: string; add?: boolean } | CollectionAccess | MailAccess;
+type Chosen = WikiAccess | CollectionAccess | MailAccess;
 
 const rowKey = (c: { space: string } | { account_id: string; href?: string }): string =>
   'space' in c ? c.space : c.href === undefined ? c.account_id : JSON.stringify([c.account_id, c.href]);
@@ -112,9 +118,9 @@ export function reachesNothing(access: AgentAccess): boolean {
 
 /** Everything the user has, by area, with what `access` says about it. An area without anything is left out. */
 export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: AgentReach): AccessArea[] {
-  const row = (area: AgentArea, key: string, name: string, addable: boolean, note: string): AccessRow => {
+  const row = (area: AgentArea, key: string, name: string, addable: boolean, note: string, warning = ''): AccessRow => {
     const chosen = chosenIn(access, area).find((c) => rowKey(c) === key);
-    return { key, name, read: !!access[ALL[area]] || !!chosen, add: addable && !!chosen?.add, addable, note };
+    return { key, name, read: !!access[ALL[area]] || !!chosen, add: addable && !!chosen?.add, addable, note, warning };
   };
   const shown = calendars.filter((c) => c.is_active);
   const collections = (area: AgentArea, those: readonly CalendarJson[]) => those.map((c) =>
@@ -125,10 +131,11 @@ export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: Age
       area: 'wikis', name: m.agents_wikis(), all: !!access.all_wikis, allLabel: m.agents_allWikis(), addLabel: m.agents_mayAdd(),
       rows: wikis.map((s) => {
         const writable = s.personal || wikiWritable(wikis, s.id);
-        // (the server's rule too: tricked by what somebody wrote, it must not put what it reads where others see it)
-        const ownOnly = !s.personal && readsMore(access);
-        return row('wikis', s.id, wikiSpaceName(s), writable && !ownOnly,
-          !writable ? m.agents_readOnlyWiki() : ownOnly ? m.agents_ownWikiOnly() : s.personal ? '' : m.agents_shared());
+        const adds = !!access.wikis?.some((w) => w.space === s.id && w.add);
+        // (the server's rule too: tricked by what somebody wrote, it could put what it reads where others see it)
+        const risky = !s.personal && readsMore(access);
+        const note = !writable ? m.agents_readOnlyWiki() : adds && !s.personal && !risky ? m.agents_shared() : !adds && risky ? m.agents_offUnlessChosen() : '';
+        return row('wikis', s.id, wikiSpaceName(s), writable, note, risky && writable && adds ? m.agents_sharedWarning() : '');
       }),
     },
     {
@@ -147,10 +154,10 @@ export function accessAreas(access: AgentAccess, { wikis, calendars, mail }: Age
   return areas.filter((a) => a.rows.length);
 }
 
-/** `access` without adding to shared wikis, once it reads more than wikis. */
+/** `access` without adding to shared wikis, once it reads more than wikis, but where that was chosen on purpose. */
 function kept(access: AgentAccess): AgentAccess {
   if (!readsMore(access)) return access;
-  const wikis = (access.wikis ?? []).map((w) => (w.space === OWN_WIKI ? w : { ...w, add: false }));
+  const wikis = (access.wikis ?? []).map((w) => (w.space === OWN_WIKI || w.on_purpose ? w : { ...w, add: false }));
   return { ...access, wikis: access.all_wikis ? wikis.filter((w) => w.add) : wikis };
 }
 
@@ -173,11 +180,47 @@ export function withRead(access: AgentAccess, area: AgentArea, key: string, on: 
   return withChosen(access, area, on ? [...others, fromKey(area, key, false)] : others);
 }
 
-/** Adding, which is reading it too. */
+/** Adding, which is reading it too. To a shared wiki of one that reads more than wikis, this is the choice on purpose. */
 export function withAdd(access: AgentAccess, area: AgentArea, key: string, on: boolean): AgentAccess {
   const others = chosenIn(access, area).filter((c) => rowKey(c) !== key);
   // (no longer adding: it goes on reading)
-  return withChosen(access, area, !on && access[ALL[area]] ? others : [...others, fromKey(area, key, on)]);
+  if (!on && access[ALL[area]]) return withChosen(access, area, others);
+  const chosen = fromKey(area, key, on);
+  const onPurpose = on && area === 'wikis' && key !== OWN_WIKI && readsMore(access);
+  return withChosen(access, area, [...others, onPurpose ? { ...chosen, on_purpose: true } : chosen]);
+}
+
+/** What an agent may do in one wiki. */
+export type AgentWikiLevel = 'none' | 'read' | 'add';
+
+export function agentWikiLevel(access: AgentAccess, wiki: string): AgentWikiLevel {
+  const chosen = access.wikis?.find((w) => w.space === wiki);
+  if (chosen?.add && (wiki === OWN_WIKI || chosen.on_purpose || !readsMore(access))) return 'add';
+  return chosen || access.all_wikis ? 'read' : 'none';
+}
+
+export function withWikiLevel(access: AgentAccess, wiki: string, level: AgentWikiLevel): AgentAccess {
+  return level === 'none' ? withRead(access, 'wikis', wiki, false) : withAdd(access, 'wikis', wiki, level === 'add');
+}
+
+/** The levels to choose from: one that reads all wikis reads this one too, and only who may write lets it add. */
+export function agentWikiLevels(access: AgentAccess, writable: boolean): { value: AgentWikiLevel; label: string }[] {
+  return [
+    ...(access.all_wikis ? [] : [{ value: 'none' as const, label: m.agents_levelNone() }]),
+    { value: 'read', label: m.agents_levelRead() },
+    ...(writable ? [{ value: 'add' as const, label: m.agents_levelAdd() }] : []),
+  ];
+}
+
+/** What to know before an agent adds to this wiki; nothing for the user's own. */
+export function agentWikiWarning(access: AgentAccess, wiki: string, level: AgentWikiLevel): string {
+  if (level !== 'add' || wiki === OWN_WIKI) return '';
+  return readsMore(access) ? m.agents_sharedWarning() : m.agents_shared();
+}
+
+/** Why what an agent may do in a wiki could not be saved. */
+export function agentWikiError(error: { body?: unknown }): string {
+  return (error.body as { error?: string } | null)?.error === 'nothing' ? m.agents_lastAccess() : m.agents_actionError();
 }
 
 /** Whether it reads everything the user has, now and later. */

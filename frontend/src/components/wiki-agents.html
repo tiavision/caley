@@ -1,0 +1,50 @@
+<!-- What the user's connected AI agents may do in one wiki. It wraps the part of the page that opens it: `wiki-agents`
+     (a space) opens #wiki-agents, a choice per agent, saved together. The settings' AI agents tab has all the rest an
+     agent may reach. -->
+<template data-sn-props="" data-sn-emits="{ 'wiki-agents': WikiSpace }">
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), seeing: false, levels: /** @type {Record<string, AgentWikiLevel>} */ ({}), busy: false, agentsError: '' }"
+       data-sn-on-wiki-agents="of = $event.detail; levels = {}; seeing = true; openDialog('wiki-agents')">
+    <sn-resource name="agents" when="seeing" src="/agents"></sn-resource>
+    <slot></slot>
+
+    <dialog id="wiki-agents" closedby="any" aria-labelledby="wiki-agents-title" data-sn-on-close="seeing = false; busy = false; agentsError = ''">
+      <header>
+        <h2 id="wiki-agents-title" data-sn-text="m.agents_wikiTitle({ name: wikiSpaceName(of) })"></h2>
+        <button type="button" commandfor="wiki-agents" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="agentsError || $meta.agents.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="agentsError || m.agents_error()"></div>
+      </template>
+      <template data-sn-if="of">
+        <form data-tm-layout="stack" data-tm-gap="md" data-sn-call="wiki.setAgentLevels(agents, of.id, levels)"
+              data-sn-on-submit="busy = true; agentsError = ''"
+              data-sn-then="busy = false; closeDialog()"
+              data-sn-catch="busy = false; agentsError = agentWikiError($error); refresh(agents)">
+          <template data-sn-if="agents.length"><p data-tm-muted data-sn-text="m.agents_wikiHint()"></p></template>
+          <template data-sn-if="!agents.length && !!$meta.agents.loadedAt"><p data-sn-text="m.agents_none() + ' ' + m.agents_wikiNone()"></p></template>
+          <template data-sn-for="a in agents" data-sn-key="a.id">
+            <div data-tm-layout="stack" data-tm-gap="sm" data-sn-let="{ level: levels[a.id] ?? agentWikiLevel(a.access, of.id) }">
+              <label>
+                <span data-sn-text="a.name + ' (' + a.client_host + ')'"></span>
+                <select data-sn-on-change="levels = { ...levels, [a.id]: /** @type {AgentWikiLevel} */ ($el.value) }">
+                  <template data-sn-for="l in agentWikiLevels(a.access, of.role !== 'viewer')" data-sn-key="l.value">
+                    <option data-sn-attr="{ value: l.value, selected: l.value === level }" data-sn-text="l.label"></option>
+                  </template>
+                </select>
+              </label>
+              <template data-sn-if="a.access.all_wikis"><small data-tm-muted data-sn-text="m.agents_readsAllWikis()"></small></template>
+              <template data-sn-if="agentWikiWarning(a.access, of.id, level)">
+                <p data-tm-callout data-tm-tone="warning" role="note" data-sn-text="agentWikiWarning(a.access, of.id, level)"></p>
+              </template>
+            </div>
+          </template>
+          <a href="/settings/?tab=agents" data-sn-text="m.agents_allSettings()"></a>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-agents" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="submit" data-sn-attr="{ disabled: busy || !agents.length }" data-sn-text="m.tasks_save()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+  </div>
+</template>

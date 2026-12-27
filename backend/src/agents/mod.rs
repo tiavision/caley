@@ -146,6 +146,10 @@ pub struct WikiAccess {
     /// whether it may also add pages (reading is implied)
     #[serde(default)]
     pub add: bool,
+    /// the user lets it add to this shared wiki although it reads more than wikis, having been told what that risks;
+    /// without it, `add` counts for nothing there
+    #[serde(default)]
+    pub on_purpose: bool,
 }
 
 impl Access {
@@ -215,20 +219,18 @@ impl Access {
         self.all_wikis || self.wikis.iter().any(|w| w.space == space)
     }
 
-    /// An agent that reads more than wikis (mail, calendars, task lists, contacts) adds pages to the user's own wiki
-    /// only: tricked by a mail, an invitation or somebody's page, it could otherwise put what it has read where others
-    /// see it.
-    fn adds_to_wiki(&self, space: &str) -> bool {
-        (space == crate::wiki::HOME
-            || !(self.reads_calendars()
-                || self.reads_tasks()
-                || self.reads_mail()
-                || self.contacts))
-            && self.wikis.iter().any(|w| w.space == space && w.add)
+    fn reads_more_than_wikis(&self) -> bool {
+        self.reads_calendars() || self.reads_tasks() || self.reads_mail() || self.contacts
     }
 
-    fn adds_pages(&self) -> bool {
-        self.wikis.iter().any(|w| self.adds_to_wiki(&w.space))
+    /// An agent that reads more than wikis (mail, calendars, task lists, contacts) adds pages to the user's own wiki,
+    /// and to a shared one only where the user chose that on purpose: tricked by a mail, an invitation or somebody's
+    /// page, it could put what it has read where others see it.
+    fn adds_to_wiki(&self, space: &str) -> bool {
+        let guarded = space != crate::wiki::HOME && self.reads_more_than_wikis();
+        self.wikis
+            .iter()
+            .any(|w| w.space == space && w.add && (w.on_purpose || !guarded))
     }
 
     /// The access as asked for, without what is not the user's; adding only where they may write themselves, and in
@@ -242,7 +244,12 @@ impl Access {
             };
             if !kept.iter().any(|w| w.space == asked.space) {
                 let add = asked.add && wiki.writable;
-                kept.push(WikiAccess { add, ..asked });
+                let on_purpose = asked.on_purpose && add && asked.space != crate::wiki::HOME;
+                kept.push(WikiAccess {
+                    add,
+                    on_purpose,
+                    ..asked
+                });
             }
         }
         self.wikis = kept;

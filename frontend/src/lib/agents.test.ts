@@ -1,7 +1,7 @@
 import '../test-messages.ts';
 import { expect, test } from 'vitest';
 import type { CalendarJson } from '../types/calendar.ts';
-import { accessAreas, accessLines, agentAskError, agentDid, mailPeriods, noAccess, reachesNothing, readsEverything, withAdd, withAll, withContacts, withEverything, withRead, type AgentAccess } from './agents.ts';
+import { accessAreas, accessLines, agentAskError, agentDid, mailPeriods, noAccess, reachesNothing, readsEverything, agentWikiLevel, agentWikiLevels, agentWikiWarning, withAdd, withAll, withContacts, withEverything, withRead, withWikiLevel, type AgentAccess } from './agents.ts';
 import type { WikiSpace } from './wiki.ts';
 
 const spaces: WikiSpace[] = [
@@ -55,17 +55,42 @@ test('calendars and task lists: it adds only where nobody else looks', () => {
   expect(accessAreas(noAccess(), { wikis: spaces, calendars: [], mail: [] }).map((a) => a.area)).toEqual(['wikis']);
 });
 
-test('one that reads more than wikis adds pages to the own wiki only', () => {
+test('one that reads more than wikis adds pages to the own wiki only, unless chosen on purpose', () => {
   const both = withAdd(withAdd(noAccess(), 'wikis', 'fam', true), 'wikis', 'home', true);
   const reads = withAll(both, 'calendars', true);
   expect(reads.wikis).toEqual([{ space: 'fam', add: false }, { space: 'home', add: true }]);
-  expect(area(reads, 'wikis').rows.map((w) => w.addable)).toEqual([true, false, false]);
+  expect(area(reads, 'wikis').rows.map((w) => [w.add, w.addable, !!w.warning])).toEqual([[true, true, false], [false, true, false], [false, false, false]]);
   expect(withAll(withAll(both, 'wikis', true), 'calendars', true).wikis).toEqual([{ space: 'home', add: true }]);
   expect(withAll(both, 'task_lists', true).wikis).toEqual(reads.wikis);
   expect(withContacts(both, true).wikis).toEqual(reads.wikis);
-  expect(area(withContacts(both, true), 'wikis').rows.map((w) => w.addable)).toEqual([true, false, false]);
+  const chosen = withAdd(reads, 'wikis', 'fam', true);
+  expect(chosen.wikis).toEqual([{ space: 'home', add: true }, { space: 'fam', add: true, on_purpose: true }]);
+  expect(area(chosen, 'wikis').rows.map((w) => [w.add, !!w.warning])).toEqual([[true, false], [true, true], [false, false]]);
+  // (it stays so when it reads still more)
+  expect(withContacts(chosen, true).wikis).toEqual(chosen.wikis);
+  expect(withAdd(chosen, 'wikis', 'fam', false).wikis).toEqual(reads.wikis!.toReversed());
   expect(withContacts(both, false).wikis).toEqual(both.wikis);
   expect(withAll(both, 'wikis', true).wikis).toEqual(both.wikis);
+});
+
+test('what an agent may do in one wiki', () => {
+  const plain = withWikiLevel(noAccess(), 'fam', 'add');
+  expect(plain.wikis).toEqual([{ space: 'fam', add: true }]);
+  expect(agentWikiWarning(plain, 'fam', 'add')).toContain('Shared with others');
+  const mailToo = withAll(noAccess(), 'mail', true);
+  expect(agentWikiLevel(mailToo, 'fam')).toBe('none');
+  const chosen = withWikiLevel(mailToo, 'fam', 'add');
+  expect(chosen.wikis).toEqual([{ space: 'fam', add: true, on_purpose: true }]);
+  expect(agentWikiLevel(chosen, 'fam')).toBe('add');
+  expect(agentWikiWarning(chosen, 'fam', 'add')).toContain('private');
+  expect([agentWikiWarning(chosen, 'fam', 'read'), agentWikiWarning(chosen, 'home', 'add')]).toEqual(['', '']);
+  // (stored without the choice, it counts for nothing, as on the server)
+  expect(agentWikiLevel({ ...mailToo, wikis: [{ space: 'fam', add: true }] }, 'fam')).toBe('read');
+  expect(withWikiLevel(chosen, 'fam', 'none').wikis).toEqual([]);
+  const all = withAll(chosen, 'wikis', true);
+  expect(agentWikiLevels(all, true).map((l) => l.value)).toEqual(['read', 'add']);
+  expect(agentWikiLevels(chosen, false).map((l) => l.value)).toEqual(['none', 'read']);
+  expect(agentWikiLevel(withWikiLevel(all, 'fam', 'read'), 'fam')).toBe('read');
 });
 
 test('mail: some accounts, the last 30 days unless said otherwise, and only the own wiki', () => {

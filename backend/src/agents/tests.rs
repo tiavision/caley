@@ -346,7 +346,7 @@ async fn tokens_are_renewed_and_a_stolen_one_ends_the_connection() {
     let (status, second) = caley.renew(first_refresh).await;
     assert_eq!(status, StatusCode::OK);
     let access = second["access_token"].as_str().unwrap();
-    assert_eq!(caley.tools(access).await.len(), 3);
+    assert_eq!(caley.tools(access).await.len(), 4);
     // again at once: the first answer may have been lost
     assert_eq!(caley.renew(first_refresh).await.0, StatusCode::OK);
     // long after: somebody else has it
@@ -449,7 +449,7 @@ async fn an_agent_reaches_only_the_wikis_chosen() {
         .await;
     assert_eq!(
         caley.tools(&token).await,
-        ["wiki_pages", "wiki_search", "wiki_read"]
+        ["wiki_pages", "wiki_search", "wiki_read", "wiki_add_page"]
     );
     let wikis = caley.call(&token, "wiki_pages", json!({})).await.unwrap();
     assert_eq!(wikis["wikis"].as_array().unwrap().len(), 1, "{wikis}");
@@ -606,7 +606,7 @@ async fn the_user_changes_and_ends_a_connection() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = caley.page(BOB, "DELETE", &gone, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(caley.tools(&token).await.len(), 3);
+    assert_eq!(caley.tools(&token).await.len(), 4);
 
     let (status, _) = caley.page(ALICE, "PUT", "/api/agent", Some(change)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1064,7 +1064,7 @@ async fn an_agent_that_reads_calendars_adds_pages_only_to_the_users_own_wiki() {
     let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
     assert_eq!(
         agents[0]["access"]["wikis"],
-        json!([{ "space": "home", "add": true }, { "space": family, "add": false }])
+        json!([{ "space": "home", "add": true, "on_purpose": false }, { "space": family, "add": false, "on_purpose": false }])
     );
     let page = |wiki: &str| json!({ "wiki": wiki, "title": "T", "text": "x" });
     caley
@@ -1092,7 +1092,7 @@ async fn an_agent_that_reads_calendars_adds_pages_only_to_the_users_own_wiki() {
         let added = caley.call(&token, "wiki_add_page", page).await;
         assert_eq!(added.is_ok(), adds, "{more}: {added:?}");
     }
-    // and also if it were stored so
+    // nor if it were stored so
     sqlx::query("UPDATE agent_connections SET access = ?")
         .bind(
             json!({ "wikis": [{ "space": family, "add": true }], "all_calendars": true })
@@ -1101,12 +1101,62 @@ async fn an_agent_that_reads_calendars_adds_pages_only_to_the_users_own_wiki() {
         .execute(&caley.state.db)
         .await
         .unwrap();
-    assert!(
-        !caley
-            .tools(&token)
-            .await
-            .contains(&"wiki_add_page".to_owned())
+    caley
+        .call(&token, "wiki_add_page", page(&family))
+        .await
+        .unwrap_err();
+}
+
+/// The user may let it add to a shared wiki all the same, knowing what that risks, and while it stays connected.
+#[tokio::test]
+async fn an_agent_that_reads_calendars_adds_to_the_shared_wiki_the_user_chose_on_purpose() {
+    let caley = Caley::new().await;
+    collections_of(&caley, ALICE, &["/work/"]).await;
+    let token = caley
+        .connected(ALICE, json!({ "all_wikis": true, "all_calendars": true }))
+        .await;
+    // (wikis made after the agent was connected)
+    let mut ids = Vec::new();
+    for (name, owner) in [("Claude", ALICE), ("Other", ALICE), ("Bob's", BOB)] {
+        let made = caley.state.wiki.create_space(name, owner, None).await;
+        ids.push(made.unwrap().id.to_string());
+    }
+    let page = |wiki: &str| json!({ "wiki": wiki, "title": "T", "text": "x" });
+    let refused = caley
+        .call(&token, "wiki_add_page", page(&ids[0]))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("AI agents"), "{refused}");
+    // the tool is there from the start: agents keep the list they got when they connected
+    let tools = caley.tools(&token).await;
+    assert!(tools.contains(&"wiki_add_page".to_owned()));
+
+    let (_, agents) = caley.page(ALICE, "GET", "/api/agents", None).await;
+    let access = json!({
+        "all_wikis": true, "all_calendars": true,
+        "wikis": [
+            { "space": ids[0], "add": true, "on_purpose": true },
+            { "space": ids[1], "add": true },
+            { "space": ids[2], "add": true, "on_purpose": true },
+        ],
+    });
+    let update = json!({ "id": agents[0]["id"], "access": access });
+    let (status, changed) = caley.page(ALICE, "PUT", "/api/agent", Some(update)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        changed["access"]["wikis"],
+        json!([{ "space": ids[0], "add": true, "on_purpose": true }, { "space": ids[1], "add": false, "on_purpose": false }])
     );
+    caley
+        .call(&token, "wiki_add_page", page(&ids[0]))
+        .await
+        .unwrap();
+    for other in &ids[1..] {
+        caley
+            .call(&token, "wiki_add_page", page(other))
+            .await
+            .unwrap_err();
+    }
 }
 
 /// A mail account of `user`'s with an identity `<id>@me.example`, whose server's verdicts count.

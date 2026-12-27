@@ -5,6 +5,7 @@ import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { wikiConflict, wikiPublicUrl, wikiTickedText, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick } from '../lib/wiki.ts';
+import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
@@ -170,4 +171,13 @@ export async function removeMember(space: string, person: string, ctx: CallConte
  *  state. False when there is none. */
 export async function insert(markdown: string, block: boolean, _ctx: CallContext): Promise<boolean> {
   return await insertMarkdown(document.getElementById('wiki-editor'), markdown, { block });
+}
+
+/** Saves what the user's AI agents may do in a wiki (`levels` by the agent's id; the others stay as they are). */
+export async function setAgentLevels(agents: readonly AgentConnection[], wiki: string, levels: Readonly<Record<string, AgentWikiLevel>>, ctx: CallContext): Promise<void> {
+  for (const a of agents) {
+    const level = levels[a.id];
+    if (!level || level === agentWikiLevel(a.access, wiki)) continue;
+    await ctx.request('/api/agent', { method: 'PUT', body: { id: a.id, access: withWikiLevel(a.access, wiki, level) } });
+  }
 }

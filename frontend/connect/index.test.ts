@@ -56,15 +56,19 @@ test('the user sees who asks, chooses, and goes back to the agent', async () => 
   period.dispatchEvent(new Event('change', { bubbles: true }));
   await r.settle();
   expect(r.root.textContent).toContain(messages.en.agents_mailWarning);
-  // others have the club's, and what it reads in a calendar must not get into the family's wiki
+  // the club's can only be read; the family's is off, since it reads a calendar, until chosen with the warning
   expect(box(r.root, 'May add to Club')).toBeNull();
-  expect(box(r.root, 'May add to Family')).toBeNull();
-  expect(r.root.textContent).toContain(messages.en.agents_ownWikiOnly);
+  expect(box(r.root, 'May add to Family').checked).toBe(false);
+  expect(r.root.textContent).toContain(messages.en.agents_offUnlessChosen);
+  expect(r.root.textContent).not.toContain(messages.en.agents_sharedWarning);
+  box(r.root, 'May add to Family').click();
+  await r.settle();
+  expect(r.root.textContent).toContain(messages.en.agents_sharedWarning);
   submit(r.root).click();
   await r.settle();
   expect(r.requests.calls.find((c) => c.method === 'POST')!.body).toEqual({
     ask, timezone: helpers.userTz(), access: {
-      all_wikis: false, wikis: [{ space: 'fam', add: false }, { space: 'home', add: true }],
+      all_wikis: false, wikis: [{ space: 'home', add: true }, { space: 'fam', add: true, on_purpose: true }],
       all_calendars: false, calendars: [{ account_id: 'acc', href: '/work/', add: true }], all_task_lists: false, task_lists: [],
       all_mail: false, mail: [{ account_id: 'm1', add: true }], mail_days: 7, mail_contacts_only: false, contacts: false,
     },

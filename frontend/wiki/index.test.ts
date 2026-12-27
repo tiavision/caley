@@ -241,7 +241,7 @@ test('who only reads a shared wiki sees nothing to change it with', async () => 
   expect([...r.root.querySelectorAll('#wiki-page-menu button')].map(words)).toEqual(['History']);
   expect([...r.root.querySelectorAll('button')].map(words).filter((w) => w === 'Edit' || w === 'New page')).toEqual([]);
   expect(r.root.querySelector('[data-al-drag]')).toBeNull();
-  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New shared wiki…', 'People…']);
+  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New shared wiki…', 'People…', 'AI agents…']);
 });
 
 test('a shared wiki the user is not in says so', async () => {
@@ -272,6 +272,36 @@ test('an owner adds people by address and hears why not', async () => {
   type(r.root.querySelectorAll('.wiki-people select')[1]!, 'viewer');
   await r.settle();
   expect(sent(r, 'PATCH').at(-1)!.body).toEqual({ role: 'viewer' });
+});
+
+test('what AI agents may do in a wiki is chosen from its menu', async () => {
+  const claude = { id: 'a1', name: 'Claude', client_host: 'claude.ai', returns_to: 'localhost', created_at: 0, last_used_at: null, access: { all_mail: true, wikis: [{ space: 'home', add: true }] } };
+  const other = { ...claude, id: 'a2', name: 'Other', access: { wikis: [{ space: 'S1' }] } };
+  let refuse = false;
+  const r = await show('/wiki/?space=S1', {
+    'GET /api/agents': () => [claude, other],
+    'PUT /api/agent': () => (refuse ? { status: 400, body: { error: 'nothing' } } : claude),
+  });
+  // (asked for only when it is opened)
+  expect(r.requests.calls.some((c) => c.url.startsWith('/api/agents'))).toBe(false);
+  await click(r, '#wiki-space-menu button', 'AI agents…');
+  const dialog = r.root.querySelector<HTMLDialogElement>('#wiki-agents')!;
+  const selects = () => [...dialog.querySelectorAll('select')];
+  expect(selects().map((s) => s.value)).toEqual(['none', 'read']);
+  expect(dialog.querySelector('[role=note]')).toBeNull();
+  type(selects()[0]!, 'add');
+  await r.settle();
+  expect(words(dialog.querySelector('[role=note]'))).toBe(messages.en.agents_sharedWarning);
+  await click(r, '#wiki-agents button[type=submit]');
+  expect(sent(r, 'PUT').map((c) => c.body)).toEqual([{ id: 'a1', access: { all_mail: true, all_wikis: false, wikis: [{ space: 'home', add: true }, { space: 'S1', add: true, on_purpose: true }] } }]);
+  expect(dialog.open).toBe(false);
+  refuse = true;
+  await click(r, '#wiki-space-menu button', 'AI agents…');
+  type(selects()[1]!, 'none');
+  await r.settle();
+  await click(r, '#wiki-agents button[type=submit]');
+  expect(words(dialog.querySelector('[role=alert]'))).toBe(messages.en.agents_lastAccess);
+  expect(dialog.open).toBe(true);
 });
 
 test('a page is made public and its link shown', async () => {

@@ -2,7 +2,7 @@
 //! and newer versions. Nothing is kept between requests: each one brings its token, and what it may do is read anew.
 //!
 //! The tools go through the same code as Caley's pages, as the user, after the connection's `Access` was asked. A tool
-//! the connection may not use is not listed either.
+//! the connection may not use is not listed either (but wiki_add_page, wherever it reads a wiki).
 
 use std::sync::Arc;
 
@@ -239,9 +239,12 @@ static WIKI_TOOLS: &[ToolDef] = &[
         name: "wiki_add_page",
         title: "Add a wiki page",
         description: "Adds a new page. It is there for everybody in that wiki at once, and you cannot change or delete \
-            it afterwards, so add only what the user asked for.",
+            it afterwards, so add only what the user asked for. Only wikis with `you_may_add_pages` in wiki_pages take \
+            pages.",
         adds: true,
-        allowed: Access::adds_pages,
+        // (agents keep the list of tools from when they connected: listed only where a wiki takes pages, it would be
+        // missing after the user allows one, until the agent is connected again)
+        allowed: Access::reads_wikis,
         arguments: || {
             (
                 json!({
@@ -517,7 +520,10 @@ impl Tools {
 
     async fn wiki_add_page(&self, caller: &Caller, asked: WikiAddPage) -> Answer {
         if !caller.access.adds_to_wiki(&asked.wiki) {
-            return say("The user has not allowed you to add pages to this wiki.");
+            return say(
+                "The user has not allowed you to add pages to this wiki. If they want you to, they can allow it in \
+                 Caley: on the wiki's page, the menu under the wiki's name, \"AI agents\". It counts from your next call.",
+            );
         }
         let title = crate::display_text::clean(&asked.title).trim().to_owned();
         if title.is_empty() || title.chars().count() > 200 {

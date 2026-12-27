@@ -31,7 +31,8 @@
                 </template>
               </div>
               <!-- why it cannot add, or who sees it when it does -->
-              <template data-sn-if="r.note && (r.add || !r.addable && r.read)"><small data-tm-muted data-sn-text="r.note"></small></template>
+              <template data-sn-if="r.note && r.read"><small data-tm-muted data-sn-text="r.note"></small></template>
+              <template data-sn-if="r.warning"><p data-tm-callout data-tm-tone="warning" role="note" data-sn-text="r.warning"></p></template>
             </li>
           </template>
         </ul>
