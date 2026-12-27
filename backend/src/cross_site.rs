@@ -12,6 +12,12 @@
 //!   which a page cannot make: a page cannot take these headers off its requests.
 //!
 //! `GET /logout` has its own check (oidc.rs).
+//!
+//! Reads get a check too, of what loads them (`by_an_element`): the text of a wiki page or a diagram, which another
+//! person or a tricked AI agent may have written, can name any address of Caley's as its image, and the reader's
+//! browser asks for it signed in. The API answers scripts and links; to an `<img>` and its like only what is meant to
+//! be shown. Two reads make the server itself ask an address the request names, which would carry whatever the text
+//! put in that address out of Caley without a click: these answer scripts alone.
 
 use crate::api::ApiError;
 use crate::public_origin::OriginConfig;
@@ -27,10 +33,42 @@ pub async fn refuse(
     request: Request,
     next: Next,
 ) -> Response {
-    if is_safe(request.method()) || from_this_site(&origin, &request) {
+    let error = if !is_safe(request.method()) && !from_this_site(&origin, &request) {
+        "cross_site"
+    } else if by_an_element(&request) {
+        "not_shown_here"
+    } else {
         return next.run(request).await;
+    };
+    (StatusCode::FORBIDDEN, Json(ApiError::new(error))).into_response()
+}
+
+/// What of the API an element of a page may show.
+const SHOWN: [&str; 3] = [
+    "/api/contact/photo",
+    "/api/email/attachment",
+    "/api/email/proxy-image",
+];
+/// What has the server ask an address that the request names: for scripts alone, not even for a link.
+const ASKS_ELSEWHERE: [&str; 2] = ["/api/agents/request", "/api/email/autodiscover"];
+
+/// Whether an element (an image, a frame, a style sheet) loads something of the API that is not for it. Browsers say
+/// so in `Sec-Fetch-Dest`; on plain http, where they do not, by the kinds of answer they accept.
+fn by_an_element(request: &Request) -> bool {
+    let path = request.uri().path();
+    if !path.starts_with("/api/") || SHOWN.contains(&path) {
+        return false;
     }
-    (StatusCode::FORBIDDEN, Json(ApiError::new("cross_site"))).into_response()
+    let header = |name| request.headers().get(name).map(|v| v.as_bytes());
+    match header("sec-fetch-dest") {
+        Some(b"empty") => false,
+        Some(b"document") => ASKS_ELSEWHERE.contains(&path),
+        Some(_) => true,
+        None => header("accept").is_some_and(|accept| {
+            accept.starts_with(b"image/")
+                || (accept.starts_with(b"text/html") && ASKS_ELSEWHERE.contains(&path))
+        }),
+    }
 }
 
 fn is_safe(method: &Method) -> bool {
@@ -247,6 +285,58 @@ mod tests {
         };
         let answer = send(&app, "", &login, &[("sec-fetch-site", "cross-site")], None).await;
         assert!(refused(&answer), "{answer:?}");
+    }
+
+    /// What a text names as its image is not asked of the API as the reader, whatever it would do there.
+    #[tokio::test]
+    async fn an_image_reaches_only_what_is_to_be_shown() {
+        let (app, _, cookie) = app().await;
+        let get = |uri| Call {
+            method: "GET",
+            uri,
+            content_type: None,
+            body: "",
+        };
+        const IMAGE: (&str, &str) = ("sec-fetch-dest", "image");
+        const HTTP_IMAGE: (&str, &str) = ("accept", "image/avif,image/webp,*/*;q=0.8");
+        const LINK: (&str, &str) = ("sec-fetch-dest", "document");
+        const HTTP_LINK: (&str, &str) = ("accept", "text/html,*/*;q=0.8");
+        let fetched = [("sec-fetch-dest", "empty")];
+        let asks_elsewhere = [
+            get("/api/agents/request?client_id=x"),
+            get("/api/email/autodiscover?email=a@b.example"),
+        ];
+        let others = [get("/api/calendars"), get("/api/email/export")];
+        let is_refused = |answer: &(StatusCode, String)| answer.1.contains("not_shown_here");
+        for call in asks_elsewhere.iter().chain(&others) {
+            for headers in [[IMAGE], [HTTP_IMAGE], [("sec-fetch-dest", "iframe")]] {
+                let answer = send(&app, &cookie, call, &headers, None).await;
+                assert!(is_refused(&answer), "{} {headers:?}: {answer:?}", call.uri);
+            }
+            for headers in [&fetched[..], &[], &[("accept", "*/*")]] {
+                let answer = send(&app, &cookie, call, headers, None).await;
+                assert!(!is_refused(&answer), "{} {headers:?}: {answer:?}", call.uri);
+            }
+        }
+        for headers in [[LINK], [HTTP_LINK]] {
+            for call in &asks_elsewhere {
+                let answer = send(&app, &cookie, call, &headers, None).await;
+                assert!(is_refused(&answer), "{} {headers:?}: {answer:?}", call.uri);
+            }
+            for call in &others {
+                let answer = send(&app, &cookie, call, &headers, None).await;
+                assert!(!is_refused(&answer), "{} {headers:?}: {answer:?}", call.uri);
+            }
+        }
+        for uri in [
+            "/api/contact/photo",
+            "/api/email/proxy-image",
+            "/api/email/attachment",
+            "/logo.png",
+        ] {
+            let answer = send(&app, &cookie, &get(uri), &[IMAGE], None).await;
+            assert!(!is_refused(&answer), "{uri}: {answer:?}");
+        }
     }
 
     /// Without Sec-Fetch-Site (plain http other than localhost), the Origin must be the host asked.

@@ -206,22 +206,15 @@ impl Tools {
         })
     }
 
-    /// Whether a mail is from who the user limited the reading to: a From line alone is anybody's to write, so one the
-    /// user's own mail server refuses does not count.
-    async fn is_from(&self, found: &Found<'_>, people: &[String]) -> bool {
-        let (row, account) = (&found.row, found.account);
-        let head = crate::email::messages::load_eml_head(
+    /// The start of a mail's source.
+    async fn head(&self, found: &Found<'_>) -> Option<Vec<u8>> {
+        crate::email::messages::load_eml_head(
             &self.0.data_dir,
-            account.id(),
-            &row.mailbox,
-            row.uid as u32,
+            found.account.id(),
+            &found.row.mailbox,
+            found.row.uid as u32,
         )
-        .await;
-        head.is_some_and(|head| {
-            imap_client::single_sender_mailbox(&head).is_some_and(|(address, _)| {
-                people.contains(&address) && !is_refused(account, &head)
-            })
-        })
+        .await
     }
 
     /// The mails that may be read and are wanted, and what to go on with.
@@ -246,11 +239,15 @@ impl Tools {
                 continue;
             };
             let one = Found { row, account };
+            let Some(head) = self.head(&one).await else {
+                // (not loaded yet: whether it is encrypted, or who it is from, cannot be told)
+                continue;
+            };
             let counts = match &readable.from {
-                Some(people) => self.is_from(&one, people).await,
+                Some(people) => is_from(account, &head, people),
                 None => true,
             };
-            if counts {
+            if counts && !says_encrypted(&head) {
                 found.push(one);
             }
         }
@@ -524,6 +521,8 @@ impl Tools {
             .from(from)
             .subject(subject)
             .message_id(Some(format!("<{id}>")));
+        let shown = |people: &[Mailbox]| people.iter().map(Mailbox::to_string).collect::<Vec<_>>();
+        let (to_shown, cc_shown) = (shown(&to), shown(&cc));
         for person in to {
             message = message.to(person);
         }
@@ -560,6 +559,8 @@ impl Tools {
             "added": true,
             "note": "It is among the user's drafts and has not been sent. Tell the user to check who it is to before sending it.",
             "from": identity.email,
+            "to": to_shown,
+            "cc": cc_shown,
             "url": mail_url(caller, Some(&id)),
         }))
     }
@@ -715,6 +716,31 @@ fn is_refused(account: &ImapAccountRow, head: &[u8]) -> bool {
     let ids: Vec<&str> = ids.split_whitespace().collect();
     let domain = address.rsplit_once('@').map_or("", |(_, d)| d);
     auth_verdict(head, &ids, domain).is_some_and(|v| v.result == AuthResult::Fail)
+}
+
+/// Whether a mail is from who the user limited the reading to: a From line alone is anybody's to write, so one the
+/// user's own mail server refuses does not count.
+fn is_from(account: &ImapAccountRow, head: &[u8], people: &[String]) -> bool {
+    imap_client::single_sender_mailbox(head)
+        .is_some_and(|(address, _)| people.contains(&address) && !is_refused(account, head))
+}
+
+/// The mail's own header says that it is encrypted: such a one is not even listed. (One with an encrypted part
+/// further in is told when it is read, or by the sync: `is_encrypted`.)
+fn says_encrypted(head: &[u8]) -> bool {
+    let Some(mail) = mail_parser::MessageParser::default().parse_headers(head) else {
+        return false;
+    };
+    mail.content_type().is_some_and(|kind| {
+        let whole = format!("{}/{}", kind.ctype(), kind.subtype().unwrap_or_default());
+        match whole.to_ascii_lowercase().as_str() {
+            "multipart/encrypted" => true,
+            "application/pkcs7-mime" | "application/x-pkcs7-mime" => !kind
+                .attribute("smime-type")
+                .is_some_and(|t| t.eq_ignore_ascii_case("signed-data")),
+            _ => false,
+        }
+    })
 }
 
 /// S/MIME, encrypted (a signed one names its kind, `signed-data`).

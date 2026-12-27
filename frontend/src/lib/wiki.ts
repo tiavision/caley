@@ -323,6 +323,13 @@ export function wikiImage(url: string, width: 384 | 960 | 1440 | 1920): string |
   return url.startsWith('/wiki-api/media/') ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
 }
 
+/** Whether a page's image is loaded at all: a file of the wiki's, or one written into the text. Any other address of
+ *  Caley's is no picture, and asking for it does what it does as the reader (whoever wrote the page chose it: another
+ *  person, or an AI agent that a mail has tricked); the browser loads none from other sites anyway (the CSP). */
+export function wikiImageShown(url: string): boolean {
+  return /^\/wiki-api\/media\/[^?#\\]+$/.test(url) && !/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(url) || /^data:image\//i.test(url);
+}
+
 /** Whether the image at `url` stands in a link of the text: it leads where the link does, not to its original. */
 export function wikiImageLinked(doc: Root | null | undefined, url: string): boolean {
   const within = (n: { type: string; url?: string; children?: readonly unknown[] }, linked: boolean): boolean =>

@@ -18,6 +18,7 @@ test('nothing in a drawing runs, leads anywhere or loads anything, whatever its 
     '%%{init: {"securityLevel": "loose", "theme": "forest", "themeCSS": "* { position: fixed }", "imageLabels": true}}%%',
     'flowchart LR',
     '  A["<img src=https://evil.example/x onerror=alert(1)><script>alert(1)</script>Hi"] --> B --> C',
+    '  D@{ img: "/api/agents/request?client_id=x", label: "D", w: 60, h: 60 } --> A',
     '  click A href "https://evil.example/" _blank',
     '  click B href "/logout"',
     '  click C call alert()',

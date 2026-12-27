@@ -1,7 +1,7 @@
 // Mermaid diagrams (```mermaid blocks of a wiki page), drawn by <wiki-diagram>. mermaid is large, so it is imported
 // when the first diagram is drawn; it loads each kind of diagram by itself.
 // Whoever may write a page (or made it public) writes its diagrams, so they are drawn as pictures only: `stricter` (no
-// callbacks, no links out), links taken off the drawing altogether, and the theme fixed by the app (a diagram that
+// callbacks, no links out), links and images taken off the drawing altogether, and the theme fixed by the app (a diagram that
 // sets its own could not be read in the other scheme). Not mermaid's `auto`, which follows light and dark by itself:
 // in 13.0 it keeps the light colours of actors, classes and subgraphs in the dark, under light text.
 import type { Mermaid } from 'mermaid';
@@ -39,6 +39,8 @@ export async function drawDiagram(text: string, { id, dark = false, width, fontF
   }
   const svg = document.importNode(new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement, true) as unknown as SVGSVGElement;
   if (svg.localName !== 'svg') throw new Error('mermaid: not an SVG');
+  // (a flowchart's `img:` shape: any address of Caley's, asked for as the reader)
+  for (const image of svg.querySelectorAll('image, img, feImage, use')) image.remove();
   for (const link of svg.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   return { svg };
 }

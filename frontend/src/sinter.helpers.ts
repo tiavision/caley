@@ -201,6 +201,7 @@ export {
   wikiIsDiagram,
   wikiImage,
   wikiImageLinked,
+  wikiImageShown,
   wikiIsFormula,
   wikiIsInlineFormula,
   wikiFormulas,

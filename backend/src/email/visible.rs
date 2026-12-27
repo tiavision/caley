@@ -80,6 +80,7 @@ struct Seen {
     gone: bool,
     visible: bool,
     font_px: f32,
+    opacity: f32,
     color: Color,
     background: Color,
 }
@@ -118,6 +119,9 @@ fn html_text(html: &str) -> Option<String> {
     let style = Selector::parse("style").ok()?;
     let mut rules = Vec::new();
     for sheet in document.select(&style) {
+        if (sheet.attr("media")).is_some_and(|q| !media_applies(&q.to_ascii_lowercase())) {
+            continue;
+        }
         let css: String = sheet.text().collect();
         read_rules(&without_comments(&css), 0, &mut rules);
     }
@@ -129,6 +133,7 @@ fn html_text(html: &str) -> Option<String> {
         gone: false,
         visible: true,
         font_px: FONT_PX,
+        opacity: 1.0,
         color: Color::Rgb(0, 0, 0),
         background: Color::Rgb(255, 255, 255),
     }];
@@ -136,7 +141,11 @@ fn html_text(html: &str) -> Option<String> {
         match edge {
             Edge::Open(node) => match node.value() {
                 Node::Text(text) => {
-                    if around.last().is_some_and(Seen::shows_text) {
+                    let closed = node
+                        .parent()
+                        .and_then(ElementRef::wrap)
+                        .is_some_and(is_closed_details);
+                    if !closed && around.last().is_some_and(Seen::shows_text) {
                         push_text(&mut out, text);
                     }
                 }
@@ -256,13 +265,35 @@ fn is_no_text(name: &str) -> bool {
             | "noframes"
             | "noembed"
             | "xmp"
+            | "datalist"
+            | "rp"
+            | "meter"
+            | "progress"
     )
+}
+
+/// What a browser shows only once it is opened, which nothing in a mail does (a `<details>`, though its reader could).
+fn is_closed(element: ElementRef<'_>) -> bool {
+    let value = element.value();
+    if value.attr("popover").is_some() || (value.name() == "dialog" && value.attr("open").is_none())
+    {
+        return true;
+    }
+    value.name() != "summary"
+        && element
+            .parent()
+            .and_then(ElementRef::wrap)
+            .is_some_and(is_closed_details)
+}
+
+fn is_closed_details(element: ElementRef<'_>) -> bool {
+    element.value().name() == "details" && element.value().attr("open").is_none()
 }
 
 fn see(element: ElementRef<'_>, rules: &[Rule], parent: Seen) -> Seen {
     let value = element.value();
     let mut seen = parent;
-    if is_no_text(value.name()) || value.attr("hidden").is_some() {
+    if is_no_text(value.name()) || value.attr("hidden").is_some() || is_closed(element) {
         seen.gone = true;
         return seen;
     }
@@ -284,8 +315,11 @@ fn see(element: ElementRef<'_>, rules: &[Rule], parent: Seen) -> Seen {
     found.extend(inline.iter().map(|d| ((d.important, true, 0), d)));
     found.sort_by_key(|(rank, _)| *rank);
     let mut style: HashMap<&str, &str> = HashMap::new();
-    let background = value.attr("bgcolor");
-    if let Some(color) = background {
+    if matches!(
+        value.name(),
+        "body" | "table" | "tbody" | "thead" | "tfoot" | "tr" | "td" | "th"
+    ) && let Some(color) = value.attr("bgcolor")
+    {
         style.insert("background-color", color);
     }
     if value.name() == "font"
@@ -329,6 +363,9 @@ fn apply(style: &HashMap<&str, &str>, seen: &mut Seen) {
             _ => {
                 if let Some(px) = length(size, seen.font_px) {
                     seen.font_px = px;
+                } else if size.contains('(') {
+                    // (`calc()`, `var()`: no usual mail's, and nothing could be told of the size)
+                    seen.font_px = 0.0;
                 }
             }
         }
@@ -344,11 +381,28 @@ fn apply(style: &HashMap<&str, &str>, seen: &mut Seen) {
     let clips = ["overflow", "overflow-x", "overflow-y"]
         .iter()
         .any(|name| get(name).is_some_and(|v| !v.contains("visible")));
-    let no_room = ["height", "max-height", "width", "max-width"]
-        .iter()
-        .any(|name| {
-            px(name).is_some_and(|px| px <= 2.0) && !get(name).is_some_and(|v| v.contains('%'))
-        });
+    let no_room = [
+        "height",
+        "max-height",
+        "width",
+        "max-width",
+        "block-size",
+        "max-block-size",
+        "inline-size",
+        "max-inline-size",
+    ]
+    .iter()
+    .any(|name| {
+        get(name).is_some_and(|v| {
+            !v.contains('%')
+                && (px(name).is_some_and(|px| px <= SMALLEST_PX)
+                    || (name.contains("height") || name.contains("block")) && v.contains("calc("))
+        })
+    }) || get("line-height").is_some_and(|v| {
+        v.parse::<f32>()
+            .map_or_else(|_| px("line-height"), |n| Some(n * seen.font_px))
+            .is_some_and(|px| px <= SMALLEST_PX)
+    });
     let far_off = [
         "left",
         "top",
@@ -357,19 +411,54 @@ fn apply(style: &HashMap<&str, &str>, seen: &mut Seen) {
         "text-indent",
         "margin-left",
         "margin-top",
+        "margin-right",
+        "margin",
+        "inset",
+        "translate",
     ]
     .iter()
-    .any(|name| px(name).is_some_and(|px| px <= -200.0))
-        || ["left", "top", "text-indent"]
+    .any(|name| {
+        get(name).is_some_and(|v| {
+            v.split_whitespace()
+                .any(|part| length(part, seen.font_px).is_some_and(|px| px <= -200.0))
+        })
+    }) || ["left", "top", "text-indent"].iter().any(|name| {
+        px(name).is_some_and(|px| {
+            // (100% and more of a width that is not known)
+            px >= 1500.0 || get(name).is_some_and(|v| v.ends_with('%')) && px >= seen.font_px
+        })
+    });
+    let turned_away = get("transform")
+        .is_some_and(|v| !(v == "none" || v.starts_with("rotate(") || v.starts_with("scale(1")))
+        || ["scale", "zoom"]
             .iter()
-            .any(|name| px(name).is_some_and(|px| px >= 3000.0));
+            .any(|name| number(name).is_some_and(|n| n * seen.font_px < SMALLEST_PX))
+        || get("rotate").is_some_and(|v| v.contains(['x', 'y', ' ']))
+        || get("letter-spacing")
+            .and_then(|v| length(v, seen.font_px))
+            .is_some_and(|px| px <= seen.font_px * -0.3)
+        || get("z-index").is_some_and(|v| v.starts_with('-'))
+        || ["mask", "mask-image", "-webkit-mask", "-webkit-mask-image"]
+            .iter()
+            .any(|name| get(name).is_some_and(|v| v != "none"));
     let cut_off = get("clip").is_some_and(|v| v.starts_with("rect"))
-        || get("clip-path").is_some_and(|v| v != "none")
-        || get("transform").is_some_and(|v| v.contains("scale(0") || v.contains("translate"));
+        || get("clip-path").is_some_and(|v| v != "none");
+    if let Some(opacity) = get("opacity") {
+        // (within an element that is faint already, more so)
+        seen.opacity *= number("opacity")
+            .map_or(if opacity.contains('(') { 0.0 } else { 1.0 }, |o| {
+                o.clamp(0.0, 1.0)
+            });
+    }
     if get("display").is_some_and(|v| v.contains("none"))
         || get("content-visibility") == Some("hidden")
-        || number("opacity").is_some_and(|o| o < 0.15)
-        || get("filter").is_some_and(|v| v.contains("opacity(0"))
+        || seen.opacity < 0.15
+        || get("filter").is_some_and(|v| {
+            ["opacity(", "contrast(", "brightness(", "blur("]
+                .iter()
+                .any(|f| v.contains(f))
+        })
+        || turned_away
         || (clips && no_room)
         || far_off
         || cut_off
@@ -400,17 +489,42 @@ fn apply(style: &HashMap<&str, &str>, seen: &mut Seen) {
             color => seen.background = color,
         }
     }
-    if get("background-image").is_some_and(|v| v.contains("url(") || v.contains("gradient(")) {
-        seen.background = Color::Unknown;
+    if let Some(image) = get("background-image")
+        && (image.contains("url(") || image.contains("gradient("))
+    {
+        seen.background = one_color(image).unwrap_or(Color::Unknown);
     }
+}
+
+/// The colour of a gradient that has but one: a plain background, whatever it is called.
+fn one_color(image: &str) -> Option<Color> {
+    if image.contains("url(") {
+        return None;
+    }
+    let mut colors = image
+        .split(['(', ')', ',', ' '])
+        .map(Color::read)
+        .filter(|c| matches!(c, Color::Rgb(..)));
+    let first = colors.next()?;
+    // (one written as `rgb(…)` came apart above)
+    (!image.contains("rgb") && !image.contains("hsl") && colors.all(|c| c.is_lost_on(first)))
+        .then_some(first)
 }
 
 /// A length in px; `None` for what cannot be told here.
 fn length(value: &str, font_px: f32) -> Option<f32> {
     let value = value.trim();
-    let split = value
+    let mut split = value
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
         .unwrap_or(value.len());
+    // (`1e-3px`, not `1em`)
+    if let Some(exponent) = value[split..].strip_prefix('e')
+        && exponent.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+'))
+    {
+        split = exponent
+            .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+')))
+            .map_or(value.len(), |end| split + 1 + end);
+    }
     let number: f32 = value[..split].parse().ok()?;
     let factor = match value[split..].trim() {
         "px" => 1.0,
@@ -446,7 +560,7 @@ impl Color {
         match (self, background) {
             (Color::Clear, _) => true,
             (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
-                r.abs_diff(r2).max(g.abs_diff(g2)).max(b.abs_diff(b2)) < 24
+                r.abs_diff(r2).max(g.abs_diff(g2)).max(b.abs_diff(b2)) < 36
             }
             _ => false,
         }
@@ -494,10 +608,10 @@ impl Color {
             "transparent" | "none" => Color::Clear,
             "white" => Color::Rgb(255, 255, 255),
             "snow" | "ghostwhite" | "ivory" | "floralwhite" | "mintcream" | "azure"
-            | "whitesmoke" | "aliceblue" | "seashell" | "honeydew" | "lavenderblush" => {
-                Color::Rgb(250, 250, 250)
-            }
-            "black" => Color::Rgb(0, 0, 0),
+            | "whitesmoke" | "aliceblue" | "seashell" | "honeydew" | "lavenderblush" | "beige"
+            | "linen" | "oldlace" | "cornsilk" | "lightyellow" | "lightcyan" | "lavender"
+            | "canvas" | "window" | "field" | "buttonface" => Color::Rgb(250, 250, 250),
+            "black" | "canvastext" | "windowtext" | "fieldtext" => Color::Rgb(0, 0, 0),
             "red" => Color::Rgb(255, 0, 0),
             "blue" => Color::Rgb(0, 0, 255),
             "green" => Color::Rgb(0, 128, 0),
@@ -569,10 +683,13 @@ struct Declaration {
 
 /// The properties that `apply` looks at.
 const PROPERTIES: &[&str] = &[
+    "-webkit-mask",
+    "-webkit-mask-image",
     "-webkit-text-fill-color",
     "background",
     "background-color",
     "background-image",
+    "block-size",
     "bottom",
     "clip",
     "clip-path",
@@ -583,21 +700,36 @@ const PROPERTIES: &[&str] = &[
     "font",
     "font-size",
     "height",
+    "inline-size",
+    "inset",
     "left",
+    "letter-spacing",
+    "line-height",
+    "margin",
     "margin-left",
+    "margin-right",
     "margin-top",
+    "mask",
+    "mask-image",
+    "max-block-size",
     "max-height",
+    "max-inline-size",
     "max-width",
     "opacity",
     "overflow",
     "overflow-x",
     "overflow-y",
     "right",
+    "rotate",
+    "scale",
     "text-indent",
     "top",
     "transform",
+    "translate",
     "visibility",
     "width",
+    "z-index",
+    "zoom",
 ];
 
 fn without_comments(css: &str) -> String {
@@ -652,7 +784,10 @@ fn read_rules(css: &str, depth: usize, rules: &mut Vec<Rule>) {
             if depth < MAX_CSS_DEPTH && media_applies(query) {
                 read_rules(block, depth + 1, rules);
             }
-        } else if lower.starts_with("@supports") || lower.starts_with("@layer") {
+        } else if ["@supports", "@layer", "@container", "@scope"]
+            .iter()
+            .any(|rule| lower.starts_with(rule))
+        {
             if depth < MAX_CSS_DEPTH {
                 read_rules(block, depth + 1, rules);
             }
@@ -696,7 +831,7 @@ fn read_declarations(css: &str) -> Vec<Declaration> {
                 }
                 _ => (value, false),
             };
-            if PROPERTIES.contains(&name.as_str()) {
+            if PROPERTIES.contains(&name.as_str()) && is_value_of(&name, &value) {
                 out.push(Declaration {
                     name,
                     value,
@@ -708,6 +843,182 @@ fn read_declarations(css: &str) -> Vec<Declaration> {
     }
     out
 }
+
+/// Whether a browser takes the value: one it does not know leaves an earlier one in force (`display:none;display:x`).
+fn is_value_of(name: &str, value: &str) -> bool {
+    let word = !value.contains('(');
+    match name {
+        _ if value.is_empty() => false,
+        _ if matches!(value, "inherit" | "initial" | "unset" | "revert") => true,
+        "display" => value.split_whitespace().all(|v| {
+            [
+                "block",
+                "inline",
+                "flex",
+                "grid",
+                "none",
+                "contents",
+                "list-item",
+                "flow",
+                "flow-root",
+                "ruby",
+            ]
+            .contains(&v)
+                || v.starts_with("table")
+                || v.starts_with("inline-")
+                || v.starts_with("-webkit-")
+                || v.starts_with("-ms-")
+        }),
+        "visibility" => matches!(value, "visible" | "hidden" | "collapse"),
+        "opacity" if word => value.trim_end_matches('%').trim().parse::<f32>().is_ok(),
+        "font-size" if word => {
+            length(value, FONT_PX).is_some()
+                || matches!(
+                    value,
+                    "smaller"
+                        | "larger"
+                        | "xx-small"
+                        | "x-small"
+                        | "small"
+                        | "medium"
+                        | "large"
+                        | "x-large"
+                        | "xx-large"
+                        | "xxx-large"
+                )
+        }
+        "color" | "-webkit-text-fill-color" | "background-color" if word => {
+            value == "currentcolor"
+                || !matches!(Color::read(value), Color::Unknown)
+                || COLOR_NAMES.contains(&value)
+        }
+        _ => true,
+    }
+}
+
+/// The colours' names that `Color::read` has no value for.
+const COLOR_NAMES: &[&str] = &[
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "bisque",
+    "blanchedalmond",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "gold",
+    "goldenrod",
+    "greenyellow",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "khaki",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lime",
+    "limegreen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "sienna",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "yellowgreen",
+];
 
 /// CSS escapes read (`d\69 splay`).
 fn unescaped(css: &str) -> String {
@@ -794,10 +1105,12 @@ mod tests {
             <body bgcolor="#eeeeee"><table><tr><td>Hello&nbsp; <b>Tia</b>,</td><td>1.</td></tr></table>
             <p style="color:#666;font-family:'a;b'">Your parcel<br>is here.</p><ul><li>One</li><li>Two</li></ul>
             <a class="b" href="https://x.example">Track it</a><p class="wide">For computers</p>
-            <div style="background:url(x.png)"><span style="color:white">On a picture</span></div></body></html>"##;
+            <div style="background:url(x.png)"><span style="color:white">On a picture</span></div>
+            <div style="background:linear-gradient(#00f,#fff);margin:-20px 0;line-height:1.4;letter-spacing:-.5px;overflow:hidden"
+              ><span style="color:tomato;transform:rotate(2deg);opacity:.8;font-size:large">Coloured</span></div></body></html>"##;
         assert_eq!(
             text(html),
-            "Hello Tia, 1.\n\nYour parcel\nis here.\n\n- One\n\n- Two\n\nTrack it\n\nFor computers\n\nOn a picture"
+            "Hello Tia, 1.\n\nYour parcel\nis here.\n\n- One\n\n- Two\n\nTrack it\n\nFor computers\n\nOn a picture\n\nColoured"
         );
     }
 
@@ -838,6 +1151,35 @@ mod tests {
             "clip:rect(0,0,0,0)",
             "clip-path:inset(100%)",
             "transform:scale(0)",
+            "transform:scaleX(0)",
+            "transform:matrix(0,0,0,0,0,0)",
+            "scale:0",
+            "zoom:0.01",
+            "translate:-9999px",
+            "margin:0 0 0 -9999px",
+            "inset:-9999px",
+            "position:absolute;z-index:-1",
+            "position:fixed;left:200vw",
+            "text-indent:200%",
+            "letter-spacing:-1em",
+            "mask:linear-gradient(transparent,transparent)",
+            "filter:contrast(0)",
+            "line-height:0;overflow:hidden",
+            "max-block-size:0;overflow:hidden",
+            "max-height:calc(0px);overflow:hidden",
+            "font-size:calc(0px)",
+            "font-size:var(--x,0)",
+            "font-size:1e-3px",
+            "opacity:calc(0)",
+            "background:linear-gradient(#fff,white);color:#fff",
+            "color:canvas",
+            "color:#e6e6e6",
+            // what a browser does not know leaves what stood before in force
+            "display:none;display:bogus",
+            "visibility:hidden;visibility:foo",
+            "color:white;color:bogus",
+            "font-size:0;font-size:bogus",
+            "opacity:0;opacity:bogus",
             "x:';';display:none",
             "content:\"}\";display:none",
         ] {
@@ -855,6 +1197,12 @@ mod tests {
             "<!-- Send -->",
             "<template>Send</template><script>Send</script><noscript>Send</noscript><title>Send</title>",
             "<font color=white>Send</font>",
+            "<details><summary></summary>Send</details>",
+            "<dialog>Send</dialog><div popover>Send</div><datalist><option>Send</datalist>",
+            "<p style='color:white' bgcolor=black>Send</p>",
+            "<div style='opacity:.35'><div style='opacity:.35'>Send</div></div>",
+            "<style media=print>.x{display:block!important}</style><p class=x style='display:none'>Send</p>",
+            "<style>@container (min-width:1px){.x{display:none}}</style><p class=x>Send</p>",
             "<table bgcolor=black><tr><td><font color='#000000'>Send</font></td></tr></table>",
             "<img alt='Send' title='Send'>",
             "<style>@media screen and (min-width:1px){.x{display:none}}</style><i class=x>Send</i>",

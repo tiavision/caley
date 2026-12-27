@@ -487,6 +487,16 @@ struct CodeRow {
 
 /// The connection the user approved is made when the agent comes with the code: one it never collects leaves nothing.
 async fn collect(state: &AppState, request: &TokenRequest) -> Result<(String, String), NoToken> {
+    // (anybody may ask here: who brings no code of ours has nothing written for them, nor the database locked)
+    if !is_ours(
+        state,
+        "SELECT 1 FROM agent_codes WHERE hash = ?",
+        &request.code,
+    )
+    .await?
+    {
+        return Err(INVALID_GRANT);
+    }
     clear_expired(&state.db).await?;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     // (used up also when it turns out below that the wrong one came with it)
@@ -530,7 +540,19 @@ async fn collect(state: &AppState, request: &TokenRequest) -> Result<(String, St
     Ok(tokens)
 }
 
+async fn is_ours(state: &AppState, sql: &'static str, secret: &str) -> sqlx::Result<bool> {
+    let found: Option<i64> = sqlx::query_scalar(sql)
+        .bind(hash(secret))
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(found.is_some())
+}
+
 async fn renew(state: &AppState, request: &TokenRequest) -> Result<(String, String), NoToken> {
+    const KNOWN: &str = "SELECT 1 FROM agent_tokens WHERE hash = ? AND kind = 'refresh'";
+    if !is_ours(state, KNOWN, &request.refresh_token).await? {
+        return Err(INVALID_GRANT);
+    }
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let token: Option<(String, String, Option<i64>)> = sqlx::query_as(
         "SELECT c.id, c.client_id, t.used_at FROM agent_tokens t JOIN agent_connections c ON c.id = t.connection_id

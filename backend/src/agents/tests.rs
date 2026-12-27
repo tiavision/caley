@@ -630,6 +630,31 @@ async fn the_user_changes_and_ends_a_connection() {
 }
 
 #[tokio::test]
+async fn an_agent_adds_only_so_much_in_a_day() {
+    let caley = Caley::new().await;
+    let token = caley.connected(ALICE, own(true)).await;
+    let add = |title: &str| json!({ "wiki": "home", "title": title, "text": "x" });
+    let tool = "wiki_add_page";
+    caley.call(&token, tool, add("One")).await.unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 199)
+         INSERT INTO agent_log (connection_id, at, tool) SELECT l.connection_id, l.at, l.tool FROM agent_log l, n",
+    )
+    .execute(&caley.state.db)
+    .await
+    .unwrap();
+    let refused = caley.call(&token, tool, add("Two")).await.unwrap_err();
+    assert!(refused.contains("in a day"), "{refused}");
+    // it reads on, and adds again the next day
+    caley.call(&token, "wiki_pages", json!({})).await.unwrap();
+    sqlx::query("UPDATE agent_log SET at = at - 90000")
+        .execute(&caley.state.db)
+        .await
+        .unwrap();
+    caley.call(&token, tool, add("Two")).await.unwrap();
+}
+
+#[tokio::test]
 async fn too_many_calls_have_to_wait() {
     let caley = Caley::new().await;
     let token = caley.connected(ALICE, own(false)).await;
@@ -1221,6 +1246,14 @@ async fn an_agent_never_reads_spam_rejects_trash_or_encrypted_mail() {
     store(&caley, "work", "INBOX", 901, marked, &["\\Deleted".into()]).await;
     let pgp = "Content-Type: text/plain\r\n\r\ncommon -----BEGIN PGP MESSAGE-----\r\n";
     mail(&caley, "work", "INBOX", "secret", CAROL, 1, pgp).await;
+    for (name, kind) in [
+        ("smime", "application/pkcs7-mime; smime-type=enveloped-data"),
+        ("smime-old", "application/x-pkcs7-mime"),
+        ("pgp-mime", "multipart/encrypted; boundary=b"),
+    ] {
+        let sealed = format!("Content-Type: {kind}\r\n\r\ncommon\r\n");
+        mail(&caley, "work", "INBOX", name, CAROL, 1, &sealed).await;
+    }
 
     let token = caley.connected(ALICE, json!({ "all_mail": true })).await;
     assert_eq!(
@@ -1474,6 +1507,8 @@ async fn an_agent_writes_drafts_and_sends_nothing() {
     let reply = json!({ "reply_to": found["mails"][0]["id"], "text": "Yes, gërn!\nA" });
     let added = caley.call(&token, "mail_draft", reply).await.unwrap();
     assert_eq!(added["from"], "work@me.example");
+    // (a mail may have answers go to somebody else than its sender: the agent can tell the user)
+    assert_eq!(added["to"], json!(["carol@friends.example"]));
     let (uid, to, subject, flags): (u32, String, String, String) = sqlx::query_as(
         "SELECT uid, to_addrs, subject, flags FROM cached_messages WHERE account_id = 'work' AND mailbox = 'Drafts'",
     )
