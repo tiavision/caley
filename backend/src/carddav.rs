@@ -25,6 +25,10 @@ pub struct Addressbook {
 pub struct TypedEntry {
     pub value: String,
     pub type_label: String,
+    /// a phone number's name of the user's own ("Front desk"), shown in place of its type (Apple's
+    /// `X-ABLabel`); left out for none, and for an email
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, utoipa::ToSchema)]

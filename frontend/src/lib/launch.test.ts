@@ -28,6 +28,7 @@ test('a vCard becomes a new contact draft in the first address book', () => {
   const card = [
     'BEGIN:VCARD', 'VERSION:4.0', 'N:Brennan;Alice;;;', 'FN:Alice Bren', ' nan',
     'item1.EMAIL;TYPE=work:alice@acme.example', 'TEL;TYPE="cell,voice":+49 30 1234', 'TEL;VALUE=uri:tel:+1-555',
+    'item2.TEL;TYPE=work:+49 30 99', 'item2.X-ABLabel:Front desk', 'item3.TEL:+49 30 98', 'item3.X-ABLabel:_$!<Main>!$_',
     'ORG:Acme\\, Inc.;Research', 'ADR;TYPE=home:;;Main St 1\\nFloor 2;Berlin;;10115;Germany', 'END:VCARD',
     'BEGIN:VCARD', 'FN:Second', 'END:VCARD',
   ].join('\r\n');
@@ -36,7 +37,8 @@ test('a vCard becomes a new contact draft in the first address book', () => {
     uid: null,
     fn_name: 'Alice Brennan',
     emails: [{ value: 'alice@acme.example', type_label: 'work' }],
-    phones: [{ value: '+49 30 1234', type_label: 'mobile' }, { value: '+1-555', type_label: 'other' }],
+    phones: [{ value: '+49 30 1234', type_label: 'mobile' }, { value: '+1-555', type_label: 'other' },
+      { value: '+49 30 99', type_label: 'work', name: 'Front desk', pick: 'custom' }, { value: '+49 30 98', type_label: 'other', name: '' }],
     org: 'Acme, Inc., Research',
     addresses: [{ street: 'Main St 1\nFloor 2', city: 'Berlin', region: '', postal: '10115', country: 'Germany', type_label: 'home' }],
   });

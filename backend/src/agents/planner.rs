@@ -30,6 +30,8 @@ const NOTES_CHARS: usize = 2_000;
 /// What one may be given.
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_NOTES_CHARS: usize = 10_000;
+
+const NOTES: &str = "Plain text, or simple Markdown (lists, checklists, links, bold). Other apps show it as it is written.";
 /// Four weeks.
 const MAX_REMINDER_MINUTES: u32 = 28 * 24 * 60;
 
@@ -85,7 +87,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
                     "end_time": { "type": "string", "description": "HH:MM; needed with `start_time`." },
                     "timezone": { "type": "string", "description": TIMEZONE },
                     "location": { "type": "string" },
-                    "notes": { "type": "string" },
+                    "notes": { "type": "string", "description": NOTES },
                     "repeat": { "type": "string", "enum": REPEAT },
                     "repeat_until": { "type": "string", "format": "date", "description": "Last day it may repeat on." },
                     "reminder_minutes": { "type": "integer", "minimum": 1, "maximum": MAX_REMINDER_MINUTES, "description": "Remind the user this many minutes before." },
@@ -123,7 +125,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
                 json!({
                     "list": { "type": "string", "description": LIST },
                     "title": { "type": "string", "maxLength": MAX_TITLE_CHARS },
-                    "notes": { "type": "string" },
+                    "notes": { "type": "string", "description": NOTES },
                     "due": { "type": "string", "format": "date", "description": "YYYY-MM-DD." },
                     "due_time": { "type": "string", "description": "HH:MM; only with `due`." },
                     "timezone": { "type": "string", "description": TIMEZONE },

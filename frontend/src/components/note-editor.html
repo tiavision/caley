@@ -1,0 +1,30 @@
+<!-- The field for a task's notes or an event's description: written formatted (sinter-richtext's <rt-visual>), stored as
+     Markdown that reads well as plain text, since other apps show it as that (src/lib/note-text.ts). The toolbar has what a
+     note needs; tables, images and diagrams belong on a wiki page.
+       <note-editor data-sn-with="{ label: m.tasks_fieldNotes(), value: draft.description }"
+                    data-sn-on-note="draft.description = $event.detail"></note-editor>
+     Emits `note` (the whole text) at every edit, never by itself: a note nobody edits is saved as it was, and in an edited
+     one the paragraphs left alone stay as they were written. Its script (note-editor.ts) loads the parser; when that
+     fails, the field is a plain one with the Markdown. -->
+<template data-sn-props="{ value: string; label: string }" data-sn-emits="{ note: string }">
+  <div class="note-editor" data-sn-state="{ ready: /** @type {'no'|'wait'|'yes'} */ ('no'), shown: '', round: 0 }">
+    <span class="note-label" aria-hidden="true" data-sn-text="label"></span>
+    <template data-sn-if="ready === 'yes'">
+      <!-- (an editor of its own for each text, so that an undo never brings back another's) -->
+      <template data-sn-for="r in [round]" data-sn-key="r">
+        <rt-visual data-sn-with="{ label, value: shown, fixed: true, complete: true, levels: [1, 2, 3], allow: noteFormats(), text: wikiEditorText() }">
+          <div slot="toolbar" class="note-tools">
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: m.wiki_bold() + ' (Ctrl+B)' }"></button>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: m.wiki_bullets() }"></button>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: m.wiki_numbers() }"></button>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="taskList" data-tm-icon="list-checks" data-sn-attr="{ 'aria-label': m.wiki_checklist(), title: m.wiki_checklist() }"></button>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: m.wiki_webLink() + ' (Ctrl+K)' }"></button>
+          </div>
+        </rt-visual>
+      </template>
+    </template>
+    <template data-sn-else>
+      <textarea rows="4" data-sn-attr="{ 'aria-label': label, value, readonly: ready === 'wait' }" data-sn-on-input="emit('note', $el.value)"></textarea>
+    </template>
+  </div>
+</template>

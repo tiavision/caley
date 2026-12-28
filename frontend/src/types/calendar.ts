@@ -106,6 +106,8 @@ export interface MonthDayJson {
 export interface TypedEntry {
   value: string;
   type_label: string;
+  /** a phone number's name of the user's own, shown in place of its type */
+  name?: string;
 }
 
 export interface AddressEntry {

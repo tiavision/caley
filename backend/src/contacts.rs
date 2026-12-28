@@ -81,6 +81,7 @@ fn parse_typed_entries(json: &str) -> Vec<TypedEntry> {
             .map(|v| TypedEntry {
                 value: v,
                 type_label: "other".into(),
+                name: String::new(),
             })
             .collect()
     })

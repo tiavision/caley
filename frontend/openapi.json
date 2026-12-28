@@ -9149,6 +9149,10 @@
           },
           "type_label": {
             "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "a phone number's name of the user's own (\"Front desk\"), shown in place of its type (Apple's\n`X-ABLabel`); left out for none, and for an email"
           }
         }
       },

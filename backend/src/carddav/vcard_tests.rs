@@ -25,6 +25,7 @@ fn entry(value: &str, label: &str) -> TypedEntry {
     TypedEntry {
         value: value.into(),
         type_label: label.into(),
+        name: String::new(),
     }
 }
 
@@ -137,8 +138,8 @@ fn a_changed_number_keeps_its_group_and_parameters() {
             "item1.TEL:22",
             "item1.X-ABLabel:Desk",
             "item2.TEL:3",
-            "TEL;TYPE=FAX:4",
             "item2.X-ABLabel:Lab",
+            "TEL;TYPE=FAX:4",
         ]
     );
     // removed: with its label; the others stay as they are
@@ -153,19 +154,118 @@ fn a_changed_number_keeps_its_group_and_parameters() {
             "item2.X-ABLabel:Lab"
         ]
     );
-    // one of two removed and the other changed: it does not take over a label that may not be its own
+    // one of two removed and the other changed: named as the form showed it
     let out = edited(lines, |c| {
         c.phones.remove(1);
         c.phones[1].value = "33".into();
     });
-    assert_eq!(out[2..], ["TEL;type=CELL;type=VOICE;type=pref:1", "TEL:33"]);
+    assert_eq!(
+        out[2..],
+        [
+            "TEL;type=CELL;type=VOICE;type=pref:1",
+            "item1.TEL:33",
+            "item1.X-ABLabel:Lab"
+        ]
+    );
+}
+
+#[test]
+fn a_number_has_a_name_of_its_own() {
+    let phones = |lines: &str| -> Vec<(String, String)> {
+        let phones = parse_vcard(&card(lines)).values.phones;
+        phones.into_iter().map(|p| (p.type_label, p.name)).collect()
+    };
+    let is = |t: &str, name: &str| (t.to_owned(), name.to_owned());
+    // read: in any case of the group, Apple's own words as the type they name
+    assert_eq!(
+        phones(
+            "FN:A\nTEL:0\nItem1.TEL;type=CELL:1\nitem1.X-ABLabel:Desk\\, 2nd floor\nitem2.TEL:2\n\
+             item2.X-ABLabel:_$!<Mobile>!$_\nitem3.TEL:3\nitem3.X-ABLabel:_$!<Main>!$_\n\
+             item4.TEL:4\nitem4.X-ABLabel:_$!<WorkFAX>!$_"
+        ),
+        [
+            is("other", ""),
+            is("mobile", "Desk, 2nd floor"),
+            is("mobile", ""),
+            is("other", "Main"),
+            is("fax", ""),
+        ]
+    );
+    let named = |lines: &str, at: usize, name: &str| {
+        edited(&format!("N:A;;;;\nFN:A\n{lines}"), |c| {
+            c.phones[at].name = name.into()
+        })[2..]
+            .join("|")
+    };
+    // named: in a group of its own, its type kept
+    assert_eq!(
+        named(
+            "TEL;TYPE=CELL:1\nTEL:2\nITEM1.URL:x\nITEM1.X-ABLabel:Blog",
+            0,
+            " Assistant; A\r\nX:1 "
+        ),
+        "item2.TEL;TYPE=CELL:1|item2.X-ABLabel:Assistant\\; A\\nX:1|TEL:2|ITEM1.URL:x|ITEM1.X-ABLabel:Blog"
+    );
+    // renamed, and the name taken away
+    let desk = "item1.TEL;type=WORK:1\nitem1.X-ABLabel:Desk";
+    assert_eq!(
+        named(desk, 0, "Lab"),
+        "item1.TEL;type=WORK:1|item1.X-ABLabel:Lab"
+    );
+    assert_eq!(named(desk, 0, ""), "item1.TEL;type=WORK:1");
+    // a group with something else in it keeps its label for that
+    let shared = "item1.TEL:1\nitem1.ADR:;;Main St;;;;\nitem1.X-ABLabel:Desk";
+    assert_eq!(
+        named(shared, 0, "Lab"),
+        "item2.TEL:1|item2.X-ABLabel:Lab|item1.ADR:;;Main St;;;;|item1.X-ABLabel:Desk"
+    );
+    // several at once, one of them new, one removed
+    let out = edited(
+        "N:A;;;;\nFN:A\nTEL:1\nitem1.TEL:2\nitem1.X-ABLabel:Desk\nTEL:3",
+        |c| {
+            c.phones.remove(1);
+            c.phones[0].name = "One".into();
+            c.phones[1].name = "Three".into();
+            c.phones.push(TypedEntry {
+                name: "Four".into(),
+                ..entry("4", "mobile")
+            });
+        },
+    );
+    assert_eq!(
+        out[2..],
+        [
+            "item2.TEL:1",
+            "item2.X-ABLabel:One",
+            "item1.TEL:3",
+            "item1.X-ABLabel:Three",
+            "item3.TEL;TYPE=CELL:4",
+            "item3.X-ABLabel:Four",
+        ]
+    );
+    // a new card
+    let new = ContactValues {
+        fn_name: "A".into(),
+        phones: vec![TypedEntry {
+            name: "Desk".into(),
+            ..entry("1", "work")
+        }],
+        ..Default::default()
+    };
+    let new = build_vcard("c1", &new);
+    assert!(
+        new.contains("\r\nitem1.TEL;TYPE=WORK:1\r\nitem1.X-ABLabel:Desk\r\n"),
+        "{new}"
+    );
+    assert_eq!(parse_vcard(&new).values.phones[0].name, "Desk");
 }
 
 #[test]
 fn another_type_replaces_the_one_shown() {
     let to = |line: &str, label: &str| {
         let out = edited(&format!("N:A;;;;\nFN:A\n{line}"), |c| {
-            c.phones[0].type_label = label.into()
+            c.phones[0].type_label = label.into();
+            c.phones[0].name.clear();
         });
         out[2..].join("|")
     };
@@ -187,6 +287,18 @@ fn another_type_replaces_the_one_shown() {
         to("item1.TEL:1\nitem1.X-ABLabel:Desk", "work"),
         "item1.TEL;TYPE=WORK:1"
     );
+    // a page from before numbers had names sends none
+    let raw = card("N:A;;;;\nFN:A\nitem1.TEL:1\nitem1.X-ABLabel:Desk");
+    let from = ContactValues {
+        fn_name: "A".into(),
+        phones: vec![entry("1", "other")],
+        ..Default::default()
+    };
+    let mut to = from.clone();
+    to.phones[0].value = "2".into();
+    assert!(edit_vcard(&raw, "c1", &from, &to).contains("item1.TEL:2\r\nitem1.X-ABLabel:Desk"));
+    to.phones[0].type_label = "work".into();
+    assert!(!edit_vcard(&raw, "c1", &from, &to).contains("Desk"));
 }
 
 #[test]
@@ -279,7 +391,10 @@ fn values_never_start_a_line() {
     let values = ContactValues {
         fn_name: evil.into(),
         emails: vec![entry(evil, evil)],
-        phones: vec![entry(evil, "home")],
+        phones: vec![TypedEntry {
+            name: evil.into(),
+            ..entry(evil, "home")
+        }],
         addresses: vec![AddressEntry {
             street: evil.into(),
             city: evil.into(),
@@ -308,7 +423,17 @@ fn values_never_start_a_line() {
         assert_eq!(
             sorted,
             [
-                "ADR", "BEGIN", "EMAIL", "END", "FN", "N", "ORG", "TEL", "UID", "VERSION"
+                "ADR",
+                "BEGIN",
+                "EMAIL",
+                "END",
+                "FN",
+                "N",
+                "ORG",
+                "UID",
+                "VERSION",
+                "item1.TEL",
+                "item1.X-ABLabel",
             ],
             "{out}"
         );

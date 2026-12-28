@@ -48,6 +48,7 @@ export {
   editDraft,
   draftBody,
   emptyEntry,
+  phoneDraft,
   emptyAddress,
   addressbooksLabel,
   noContact,
@@ -179,6 +180,9 @@ export {
 // Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).
 export { mailFormats, noMailTemplate, mailTemplateName } from './lib/mail-text.ts';
 export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';
+
+// Notes of tasks and descriptions of events (<note-text>, <note-editor>, the search results).
+export { noteFormats, noteLine } from './lib/note-plain.ts';
 
 // Wiki page (wiki/, src/components/wiki-*.html); sinter-markdown's md.parse for the editor's preview and old versions.
 export {
