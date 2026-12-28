@@ -207,6 +207,13 @@
                         <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="m.wiki_rename()"></button>
                         <button type="button" data-tm-icon="folder-input" data-sn-on-click="closePopover(); emit('wiki-move', current.id)" data-sn-text="m.wiki_move()"></button>
                         <button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button>
+                        <template data-sn-if="!wikiAmongTemplates(wikiPages, current.id)">
+                          <button type="button" data-tm-icon="copy-plus" data-sn-on-click="closePopover()"
+                                  data-sn-call="wiki.saveTemplate(current.id, wikiTemplatesPage(wikiPages), inSpace)"
+                                  data-sn-then="emit('wiki-created', $result)"
+                                  data-sn-catch="refresh(wikiPages); wikiError = $error.status === 422 ? m.wiki_templateTaken() : loadErrorOr($error, m.wiki_saveError())"
+                                  data-sn-text="m.wiki_templateSave()"></button>
+                        </template>
                       </template>
                       <button type="button" data-tm-icon="history" data-sn-on-click="closePopover(); emit('wiki-versions', { id: current.id, rev: current.rev })" data-sn-text="m.wiki_history()"></button>
                       <template data-sn-if="writable">

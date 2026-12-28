@@ -3,8 +3,9 @@
 // action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts).
 import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
+import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, wikiTickedText, wikiTrashed, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, wikiTickedText, wikiTrashed, wikiUnticked, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
@@ -29,12 +30,16 @@ function at(url: string, space: string, params: Record<string, string> = {}): st
 
 const page = (id: string) => `${PAGES}/${encodeURIComponent(id)}`;
 
+async function create(parent: string, data: { title: string; body?: string }, space: string, ctx: CallContext): Promise<WikiSaved> {
+  return (await ctx.request(at(PAGES, space), { method: 'POST', headers: headers(), body: { parent_id: parent || null, data } })) as WikiSaved;
+}
+
 /** Creates the page of the form, or saves its title and address; the page as it is now. */
 export async function saveDraft(draft: WikiDraft, space: string, ctx: CallContext): Promise<WikiSaved> {
   const title = draft.title.trim();
   if (!draft.id) {
-    const body = { parent_id: draft.parent || null, data: { title } };
-    return (await ctx.request(at(PAGES, space), { method: 'POST', headers: headers(), body })) as WikiSaved;
+    const text = draft.template ? (await stored(draft.template, space, ctx)).data.body : '';
+    return create(draft.parent, text ? { title, body: text } : { title }, space, ctx);
   }
   const slug = draft.slug.trim();
   const body = { data: slug ? { title, slug } : { title } };
@@ -44,6 +49,14 @@ export async function saveDraft(draft: WikiDraft, space: string, ctx: CallContex
 /** The page as stored, to edit: read by its path it has the addresses of the pages it links to in place of `entry:<id>`. */
 export async function stored(id: string, space: string, ctx: CallContext): Promise<WikiSaved> {
   return (await ctx.request(at(page(id), space))) as WikiSaved;
+}
+
+/** Saves a copy of a page as a template, its checklists unticked, under `parent`, the page of the templates, which is
+ *  made first when the wiki has none (''); the template. */
+export async function saveTemplate(id: string, parent: string, space: string, ctx: CallContext): Promise<WikiSaved> {
+  const { data } = await stored(id, space, ctx);
+  const above = parent || (await create('', { title: m.wiki_templates(), body: m.wiki_templatesText() }, space, ctx)).id;
+  return create(above, { title: data.title, body: wikiUnticked(data.body ?? '', parse) }, space, ctx);
 }
 
 /** Saves a page's title and text. Edited live, the shared text is what is saved, with what everyone typed. Otherwise

@@ -9,7 +9,8 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::carddav::{self, AddressEntry, TypedEntry, build_vcard_preserving, contact_href};
+use crate::caldav::{CalDavClient, Precondition, is_precondition_failed};
+use crate::carddav::{self, AddressEntry, ContactValues, TypedEntry, contact_href};
 use crate::db;
 use crate::oidc::{AppState, CurrentUser};
 use crate::sse::SseMessage;
@@ -168,15 +169,43 @@ pub struct SaveContactRequest {
     pub uid: Option<String>,
     pub account_id: String,
     pub addressbook_href: String,
-    pub fn_name: String,
-    pub emails: Vec<TypedEntry>,
-    pub phones: Vec<TypedEntry>,
-    pub addresses: Vec<AddressEntry>,
-    pub org: String,
+    #[serde(flatten)]
+    pub values: ContactValues,
+    /// for an update: the values the form was opened with. Only what differs from them is changed, so what
+    /// changed elsewhere since stays; without them, what differs from the cached contact.
+    pub base: Option<ContactValues>,
 }
 
-/// Creates (no `uid`) or updates a contact on the CardDAV server, keeping the vCard's other
-/// properties, and in the cache; sends `contact_updated`.
+/// PUTs the card at `href` (`stored`: as cached, with its ETag) with the changes from `from` to `to`, `If-Match`
+/// its ETag. Without one `If-Match` can take, or when the card changed on the server since (412), it is read again and the changes
+/// made to the fresh card; a second 412 is the error. The card written and its new ETag (when the server said
+/// it).
+async fn put_changes(
+    client: &CalDavClient,
+    href: &str,
+    uid: &str,
+    stored: (String, String),
+    from: &ContactValues,
+    to: &ContactValues,
+) -> anyhow::Result<(String, Option<String>)> {
+    let (raw, etag) = stored;
+    let condition = Precondition::matching(Some(&etag));
+    if client.demo_mode || condition != Precondition::Any {
+        let card = carddav::edit_vcard(&raw, uid, from, to);
+        match carddav::put_contact(client, href, &card, condition).await {
+            Err(e) if is_precondition_failed(&e) => {}
+            result => return Ok((card, result?)),
+        }
+    }
+    let (raw, etag) = client.get_event_tagged(href).await?;
+    let card = carddav::edit_vcard(&raw, uid, from, to);
+    let condition = Precondition::matching(etag.as_deref());
+    let etag = carddav::put_contact(client, href, &card, condition).await?;
+    Ok((card, etag))
+}
+
+/// Creates (no `uid`) or updates a contact on the CardDAV server and in the cache; sends
+/// `contact_updated`. An update rewrites only the lines of the vCard whose values changed.
 #[utoipa::path(
     post,
     path = "/contact",
@@ -184,6 +213,7 @@ pub struct SaveContactRequest {
     responses(
         (status = 200, body = ContactJson, description = "the saved contact"),
         (status = 404, description = "no such CalDAV account or contact (plain text)"),
+        (status = 409, description = "it kept changing on the server meanwhile (plain text)"),
         (status = 500, description = "database or configuration error (plain text)"),
         (status = 502, description = "the CardDAV server did not save it (plain text)")
     )
@@ -198,13 +228,10 @@ pub async fn save_contact(
         Err(r) => return r,
     };
 
-    let (uid, href, existing_raw, existing_photo, is_new) = if let Some(ref existing_uid) = req.uid
-    {
-        // Update: look up stored href and raw vCard for non-destructive rebuild
+    let to = &req.values;
+    let (uid, href, saved) = if let Some(uid) = req.uid.clone() {
         let stored =
-            match db::get_contact(&state.db, account.id(), &req.addressbook_href, existing_uid)
-                .await
-            {
+            match db::get_contact(&state.db, account.id(), &req.addressbook_href, &uid).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return (StatusCode::NOT_FOUND, "Contact not found").into_response(),
                 Err(e) => {
@@ -212,45 +239,45 @@ pub async fn save_contact(
                     return (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response();
                 }
             };
-        let h = stored
+        let from = req.base.unwrap_or_else(|| ContactValues {
+            fn_name: stored.fn_name,
+            emails: parse_typed_entries(&stored.emails),
+            phones: parse_typed_entries(&stored.phones),
+            addresses: serde_json::from_str(&stored.addresses).unwrap_or_default(),
+            org: stored.org,
+        });
+        let href = stored
             .href
-            .unwrap_or_else(|| contact_href(&req.addressbook_href, existing_uid));
-        (
-            existing_uid.clone(),
-            h,
-            Some(stored.raw_vcard),
-            stored.photo,
-            false,
-        )
+            .unwrap_or_else(|| contact_href(&req.addressbook_href, &uid));
+        let stored = (stored.raw_vcard, stored.etag);
+        let saved = put_changes(&client, &href, &uid, stored, &from, to).await;
+        (uid, href, saved)
     } else {
-        // Create: generate new uid and href
-        let new_uid = Uuid::new_v4().to_string();
-        let h = contact_href(&req.addressbook_href, &new_uid);
-        (new_uid, h, None, None, true)
+        let uid = Uuid::new_v4().to_string();
+        let href = contact_href(&req.addressbook_href, &uid);
+        let card = carddav::build_vcard(&uid, to);
+        let saved = carddav::put_contact(&client, &href, &card, Precondition::New).await;
+        (uid, href, saved.map(|etag| (card, etag)))
     };
-
-    let raw_vcard = build_vcard_preserving(
-        existing_raw.as_deref(),
-        &uid,
-        &req.fn_name,
-        &req.emails,
-        &req.phones,
-        &req.addresses,
-        &req.org,
-    );
-
-    let new_etag = match carddav::put_contact(&client, &href, &raw_vcard, is_new).await {
-        Ok(e) => e,
+    let (raw_vcard, new_etag) = match saved {
+        Ok(saved) => saved,
         Err(e) => {
             eprintln!("[contacts] put_contact error: {e}");
-            return (StatusCode::BAD_GATEWAY, "Failed to save contact on server").into_response();
+            let status = match is_precondition_failed(&e) {
+                true => StatusCode::CONFLICT,
+                false => StatusCode::BAD_GATEWAY,
+            };
+            return (status, "Failed to save contact on server").into_response();
         }
     };
 
-    // Update local cache
-    let emails_json = serde_json::to_string(&req.emails).unwrap_or_else(|_| "[]".to_string());
-    let phones_json = serde_json::to_string(&req.phones).unwrap_or_else(|_| "[]".to_string());
-    let addresses_json = serde_json::to_string(&req.addresses).unwrap_or_else(|_| "[]".to_string());
+    // Update local cache, from the card written: it may hold changes made elsewhere too
+    let fields = carddav::parse_vcard(&raw_vcard);
+    let values = fields.values;
+    let emails_json = serde_json::to_string(&values.emails).unwrap_or_else(|_| "[]".to_string());
+    let phones_json = serde_json::to_string(&values.phones).unwrap_or_else(|_| "[]".to_string());
+    let addresses_json =
+        serde_json::to_string(&values.addresses).unwrap_or_else(|_| "[]".to_string());
     let cache_etag = new_etag.unwrap_or_default();
     if let Err(e) = db::upsert_contact(
         &state.db,
@@ -260,12 +287,12 @@ pub async fn save_contact(
         &cache_etag,
         &href,
         &raw_vcard,
-        &req.fn_name,
+        &values.fn_name,
         &emails_json,
         &phones_json,
         &addresses_json,
-        &req.org,
-        existing_photo.as_deref(),
+        &values.org,
+        fields.photo.as_deref(),
     )
     .await
     {
@@ -276,13 +303,13 @@ pub async fn save_contact(
         account_id: req.account_id.clone(),
         uid: uid.clone(),
         addressbook_href: req.addressbook_href.clone(),
-        fn_name: req.fn_name.clone(),
-        emails: req.emails.clone(),
-        phones: req.phones.clone(),
-        addresses: req.addresses.clone(),
-        org: req.org.clone(),
-        has_photo: existing_photo.as_deref().is_some_and(servable_photo),
-        photo_rev: photo_rev(existing_photo.as_deref()),
+        fn_name: values.fn_name,
+        emails: values.emails,
+        phones: values.phones,
+        addresses: values.addresses,
+        org: values.org,
+        has_photo: fields.photo.as_deref().is_some_and(servable_photo),
+        photo_rev: photo_rev(fields.photo.as_deref()),
     };
     let contact_json_str = serde_json::to_string(&contact_json).ok();
 

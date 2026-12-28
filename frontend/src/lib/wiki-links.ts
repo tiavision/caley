@@ -13,7 +13,7 @@ import type { Message } from './MailTypes.ts';
 import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
 import type { Task } from './tasks.ts';
-import { wikiHref, wikiSpace, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
+import { wikiHref, wikiSpace, wikiTemplates, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
   .replace(/[\\`*_[\]<>~|]|&(?=#?\w+;)/g, '\\$&')
@@ -140,6 +140,8 @@ export interface WikiNote {
   title: string;
   /** Markdown: what it is about, with the link back */
   head: string;
+  /** Markdown: how its own text begins when it is not made from a template */
+  start?: string;
   /** the mail's text, quoted, when it can be taken over; '' for none */
   quote: string;
   /** the mail was encrypted: the form says the wiki is not */
@@ -150,6 +152,8 @@ export interface WikiNote {
 export interface WikiNotePlace {
   space: string;
   parent: string;
+  /** the template it was made from, none in a place kept before there were templates */
+  template?: string;
 }
 
 /** Lines `Name: value`, one under the other in one paragraph. */
@@ -184,13 +188,13 @@ export function eventNote(ev: EventJson, locale: string): WikiNote {
   const summary = oneLine(ev.summary) || m.wiki_untitled(), day = eventDateLong(ev.dtstart, locale);
   const people = ev.attendees.map((a) => a.cn || a.email).filter(Boolean).join(', ');
   return {
-    kind: 'event', title: `${summary.slice(0, 160)}, ${day}`, encrypted: false, quote: '',
-    head: `${facts([
+    kind: 'event', title: `${summary.slice(0, 160)}, ${day}`, encrypted: false, quote: '', start: `## ${m.wiki_noteNotes()}`,
+    head: facts([
       [m.event_time(), wikiMdText(formatEventTimes(ev).localText)],
       [m.event_location(), wikiMdText(oneLine(ev.location))],
       [m.event_attendees(), wikiMdText(oneLine(people))],
       [m.wiki_noteEvent(), mdLink(summary, wikiEventUrl(ev, true))],
-    ])}\n\n## ${m.wiki_noteNotes()}`,
+    ]),
   };
 }
 
@@ -210,9 +214,9 @@ export function noteHeading(note: WikiNote | null): string {
   return note?.kind === 'event' ? m.wiki_noteMeeting() : m.wiki_noteMake();
 }
 
-/** The Markdown of the page. */
-export function noteBody(note: WikiNote, withQuote: boolean): string {
-  return `${note.head}\n\n${withQuote && note.quote ? `${note.quote}\n\n` : ''}`;
+/** The Markdown of the page, with the text of the `template` it is made from. */
+export function noteBody(note: WikiNote, withQuote: boolean, template = ''): string {
+  return [note.head, template.trim() ? template.trimEnd() : note.start, withQuote ? note.quote : ''].filter(Boolean).map((part) => `${part}\n\n`).join('');
 }
 
 /** The wikis a page can be made in. */
@@ -228,6 +232,11 @@ export function noteSpace(spaces: readonly WikiSpace[], space: string): string {
 /** The page above remembered, while it is still there; else the top level (''). */
 export function noteParent(pages: readonly WikiNode[], parent: string): string {
   return pages.some((p) => p.id === parent) ? parent : '';
+}
+
+/** The template remembered, while it is still there; else none (''). */
+export function noteTemplate(pages: readonly WikiNode[], template: string | undefined): string {
+  return wikiTemplates(pages).find((t) => t.id === template)?.id ?? '';
 }
 
 /** A page just made, open in the editor. */

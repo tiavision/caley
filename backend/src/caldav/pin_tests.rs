@@ -156,7 +156,7 @@ async fn a_stored_href_on_another_origin_is_never_requested() {
             &c,
             &format!("{evil}/ab/x.vcf"),
             "BEGIN:VCARD\r\nEND:VCARD\r\n",
-            true
+            super::Precondition::New
         )
         .await
         .is_err()

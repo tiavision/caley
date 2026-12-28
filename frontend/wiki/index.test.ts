@@ -145,6 +145,49 @@ test('a new page is made below the one shown and opened', async () => {
   expect(shownPath(r)).toBe('travel/lisbon/food');
 });
 
+const withTemplates = [...tree, node('m', 'Templates', 'templates', null, 1), node('k', 'Trip', 'templates/trip', 'm')]
+  .map((n) => ({ ...n, slug: n.path.split('/').at(-1)! }));
+
+test('a new page can start from a template', async () => {
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/tree`]: { items: withTemplates },
+    [`GET ${PAGES}/entries/k`]: { ...entry('l'), id: 'k', data: { title: 'Trip', body: '- [ ] Passport' } },
+    [`POST ${PAGES}/entries`]: { ...entry('l'), id: 'n', path: 'travel/lisbon/rome' },
+  });
+  await menu(r, 'New page below');
+  type(r.root.querySelector('#wiki-form input'), 'Rome');
+  const select = r.root.querySelectorAll<HTMLSelectElement>('#wiki-form select')[1]!;
+  expect([...select.options].map(words)).toEqual(['None', 'Trip']);
+  type(select, 'k');
+  await r.settle();
+  await click(r, '#wiki-form button[type=submit]');
+  expect(sent(r, 'POST')[0]!.body).toEqual({ parent_id: 'l', data: { title: 'Rome', body: '- [ ] Passport' } });
+});
+
+test('without templates the form for a new page does not speak of them', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  await menu(r, 'New page below');
+  expect(r.root.querySelectorAll('#wiki-form select')).toHaveLength(1);
+});
+
+test('a page is saved as a template, unticked, the page for templates made when there is none', async () => {
+  const ticked = { [`GET ${PAGES}/entries/l`]: entry('l', { data: { title: 'Lisbon', slug: 'lisbon', body: '- [x] Tram' } }) };
+  const r = await show('/wiki/?path=travel/lisbon', {
+    ...ticked,
+    [`POST ${PAGES}/entries`]: (call) => ({ ...entry('l'), id: 'new', path: (call.body as { parent_id: string | null }).parent_id ? 'templates/lisbon' : 'templates' }),
+  });
+  await menu(r, 'Save as template');
+  expect(sent(r, 'POST').map((c) => c.body)).toEqual([
+    { parent_id: null, data: { title: 'Templates', body: messages.en.wiki_templatesText } },
+    { parent_id: 'new', data: { title: 'Lisbon', body: '- [ ] Tram' } },
+  ]);
+  expect(shownPath(r)).toBe('templates/lisbon');
+  const taken = await show('/wiki/?path=travel/lisbon', { ...ticked, [`GET ${PAGES}/tree`]: { items: withTemplates }, [`POST ${PAGES}/entries`]: { status: 422, body: { code: 'validation_failed', message: 'no' } } });
+  await menu(taken, 'Save as template');
+  expect(sent(taken, 'POST').map((c) => (c.body as { parent_id: string }).parent_id)).toEqual(['m']);
+  expect(taken.root.textContent).toContain(messages.en.wiki_templateTaken);
+});
+
 const edit = async (r: Shown, value: string) => {
   await click(r, '.wiki-toolbar button', 'Edit');
   r.root.querySelector('.rv')!.dispatchEvent(new CustomEvent('change', { detail: value, bubbles: true }));

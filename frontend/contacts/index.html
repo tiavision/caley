@@ -268,7 +268,8 @@
             <input type="text" data-sn-model="draft.org">
           </label>
 
-          <template data-sn-if="addressbooks.length > 1">
+          <!-- A new contact's; an existing one stays where it is. -->
+          <template data-sn-if="addressbooks.length > 1 && !draft.uid">
             <label>
               <span data-sn-text="m.contacts_addressbook()"></span>
               <select data-sn-model="draft.addressbook">

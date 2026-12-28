@@ -243,7 +243,24 @@ test("edits from the contact's page: rows can be added and removed, an error is 
   form.querySelector('form')!.requestSubmit();
   await r.settle();
   expect((r.requests.calls.at(-1)!.body as { uid: string; emails: unknown[] })).toMatchObject({ uid: '1', emails: [] });
+  // what the form was opened with goes along: the server changes only what differs from it
+  const { fn_name, emails, phones, addresses, org } = ada as typeof ada & Record<'emails' | 'phones' | 'addresses', unknown[]>;
+  expect((r.requests.calls.at(-1)!.body as { base: unknown }).base).toEqual({ fn_name, emails, phones, addresses, org });
   expect(form.open).toBe(false);
+});
+
+test('the address book is chosen for a new contact only', async () => {
+  const r = await show({}, [book('/ab/personal/', 'Personal'), book('/ab/work/', 'Work')]);
+  const form = r.root.querySelector<HTMLDialogElement>('#contact-form')!;
+  const label = () => [...form.querySelectorAll('label > span')].some((s) => s.textContent === 'Address book');
+  r.root.querySelector<HTMLButtonElement>('button[data-tm-fab]')!.click();
+  await opened(form, r.flush);
+  expect(label()).toBe(true);
+  form.close();
+  const detail = await openDetail(r, 'Bob Babbage');
+  detail.querySelector<HTMLButtonElement>('button[data-tm-icon=pencil]')!.click();
+  await r.flush();
+  expect(label()).toBe(false);
 });
 
 test('deletes after confirmation', async () => {

@@ -837,7 +837,7 @@
     },
     "/contact": {
       "post": {
-        "summary": "Creates (no `uid`) or updates a contact on the CardDAV server, keeping the vCard's other\nproperties, and in the cache; sends `contact_updated`.",
+        "summary": "Creates (no `uid`) or updates a contact on the CardDAV server and in the cache; sends\n`contact_updated`. An update rewrites only the lines of the vCard whose values changed.",
         "operationId": "save_contact",
         "requestBody": {
           "content": {
@@ -862,6 +862,9 @@
           },
           "404": {
             "description": "no such CalDAV account or contact (plain text)"
+          },
+          "409": {
+            "description": "it kept changing on the server meanwhile (plain text)"
           },
           "500": {
             "description": "database or configuration error (plain text)"
@@ -6191,6 +6194,43 @@
           }
         }
       },
+      "ContactValues": {
+        "type": "object",
+        "description": "What the contact form holds.",
+        "required": [
+          "fn_name",
+          "emails",
+          "phones",
+          "addresses",
+          "org"
+        ],
+        "properties": {
+          "fn_name": {
+            "type": "string"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypedEntry"
+            }
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypedEntry"
+            }
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressEntry"
+            }
+          },
+          "org": {
+            "type": "string"
+          }
+        }
+      },
       "ContactsResponse": {
         "type": "object",
         "description": "All address books and contacts of the user.",
@@ -7957,56 +7997,45 @@
         }
       },
       "SaveContactRequest": {
-        "type": "object",
-        "description": "A contact to create (no `uid`) or update.",
-        "required": [
-          "account_id",
-          "addressbook_href",
-          "fn_name",
-          "emails",
-          "phones",
-          "addresses",
-          "org"
-        ],
-        "properties": {
-          "uid": {
-            "type": [
-              "string",
-              "null"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ContactValues"
+          },
+          {
+            "type": "object",
+            "required": [
+              "account_id",
+              "addressbook_href"
             ],
-            "description": "the contact to update; none creates one"
-          },
-          "account_id": {
-            "type": "string"
-          },
-          "addressbook_href": {
-            "type": "string"
-          },
-          "fn_name": {
-            "type": "string"
-          },
-          "emails": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TypedEntry"
+            "properties": {
+              "uid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "the contact to update; none creates one"
+              },
+              "account_id": {
+                "type": "string"
+              },
+              "addressbook_href": {
+                "type": "string"
+              },
+              "base": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactValues",
+                    "description": "for an update: the values the form was opened with. Only what differs from them is changed, so what\nchanged elsewhere since stays; without them, what differs from the cached contact."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
             }
-          },
-          "phones": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TypedEntry"
-            }
-          },
-          "addresses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AddressEntry"
-            }
-          },
-          "org": {
-            "type": "string"
           }
-        }
+        ],
+        "description": "A contact to create (no `uid`) or update."
       },
       "SavePublicKeyBody": {
         "type": "object",

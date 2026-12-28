@@ -1,6 +1,6 @@
 <!-- The wiki's dialogs that make, rename, move and delete pages. It wraps the part of the page that opens them:
        - `wiki-new` (the id of the page it goes under, '' for the top level) and `wiki-rename` (WikiDraft): the form
-         #wiki-form; a page's address is made from its title by the server and changed only here;
+         #wiki-form (a new page can start as a copy of a template); a page's address is made from its title by the server and changed only here;
        - `wiki-move` (a page's id): #wiki-move, a new parent and a place, what dragging in the tree does;
        - `wiki-delete` (a page's id): #wiki-delete, which says how many pages below it go too.
        - `wiki-share` (WikiSharing): #wiki-public, which makes a page readable by everyone with its link (`/s/<id>`), copies
@@ -51,6 +51,17 @@
               </template>
             </select>
           </label>
+          <template data-sn-if="wikiTemplates(pages).length">
+            <label>
+              <span data-sn-text="m.wiki_template()"></span>
+              <select data-sn-on-change="form = { ...form, template: $el.value }">
+                <option value="" data-sn-attr="{ selected: !form.template }" data-sn-text="m.wiki_templateNone()"></option>
+                <template data-sn-for="t in wikiTemplates(pages)" data-sn-key="t.id">
+                  <option data-sn-attr="{ value: t.id, selected: t.id === form.template }" data-sn-text="wikiTitle(t)"></option>
+                </template>
+              </select>
+            </label>
+          </template>
         </template>
         <footer>
           <button type="button" data-tm-variant="ghost" commandfor="wiki-form" command="close" data-sn-text="m.tasks_cancel()"></button>

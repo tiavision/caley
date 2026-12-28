@@ -11,6 +11,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - Wiki: your own tree of pages, and wikis shared with other users of the instance. It is kept on the Caley server; your own wiki is visible only to you.
   - Writing: as formatted text or as Markdown with a preview, with images, PDFs, checklists that can be ticked while reading, and tables edited in place. Code blocks are coloured, [Mermaid](https://mermaid.js.org/) and [D2](https://d2lang.com/) blocks are drawn as diagrams, and formulas are written in [Typst](https://typst.app/)'s notation.
   - Links: to other pages (they follow a page that is moved or renamed), and to mails, events, contacts and tasks. A page can be made from a mail, or as meeting notes from an event.
+  - Templates: new pages and meeting notes can start from a page you saved as a template.
   - Together: people can read, edit or own a shared wiki, and edit a page at the same time, seeing each other's cursors. A single page can be made public by link.
   - Safety net: every earlier version can be looked at and restored. Deleted pages stay in the wiki's trash for 30 days. Images and files that no page uses any more, not even in an earlier version, are deleted after about a day.
   - Search, and export and import of a whole wiki as Markdown files in a zip (also a zipped folder of notes, such as an Obsidian vault).
