@@ -1,0 +1,14 @@
+<!-- A task's notes or an event's description, to read: Markdown as it looks (src/lib/note-text.ts), a line's end being one.
+     Its script (note-text.ts) loads the parser for a text that has formatting or an address; until then, and for every
+     other text, it is shown as it is written. Whoever sent an invitation wrote it: nothing in it is loaded, and a link
+     says where it goes. -->
+<template data-sn-props="{ text: string }">
+  <div class="note-text" data-sn-state="{ doc: /** @type {Root|null} */ (null) }">
+    <template data-sn-if="doc">
+      <md-doc data-sn-with="{ doc }">
+        <a slot="link" rel="noopener noreferrer nofollow" data-sn-attr="{ href: $slot.node.url, title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null }"><slot></slot></a>
+      </md-doc>
+    </template>
+    <template data-sn-else><p data-sn-text="text"></p></template>
+  </div>
+</template>

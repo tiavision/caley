@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
-import { app } from '../src/test-components.ts';
+import { app, scripts } from '../src/test-components.ts';
 import type { Task } from '../src/lib/tasks.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
@@ -42,7 +42,7 @@ const open = [report, slides, charts, badge, groceries, answer];
 beforeEach(() => configure({ confirm: () => true }));
 afterEach(() => configure({ confirm: null as never }));
 
-async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {}) {
+async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {}, more: Record<string, unknown> = {}) {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
@@ -66,7 +66,7 @@ async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {})
   });
   const stream = mockStream();
   const actions = { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
-  const r = await render(page, { ...app,
+  const r = await render(page, { ...app, scripts: { ...app.scripts, ...more },
     messages, requests, actions, helpers, now: NOW, locale: 'en', url, storage: memoryStorage(), streams: { '/api/events/stream': stream },
   });
   await r.settle();
@@ -153,6 +153,21 @@ test('the form posts only the fields that changed', async () => {
   const post = requests.calls.find((c) => c.method === 'POST')!;
   expect(post.body).toEqual({ account_id: 'acc', href: '/cal/work/report.ics', description: 'With the charts' });
   expect(dialog.open).toBe(false);
+});
+
+test('notes are written in the editor and stored as Markdown that reads as plain text', async () => {
+  const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', { 'GET /api/tasks': [{ ...report, description: 'Ask Ann\nor Ben' }] },
+    { 'note-editor': scripts['note-editor'] });
+  root.querySelector<HTMLButtonElement>('.task-row .task-title')!.click();
+  await vi.waitFor(async () => { await settle(); expect(root.querySelector('#task-form [data-rt-editor]')).not.toBeNull(); });
+  const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
+  // (<rt-visual>'s script needs a browser: its `change` is sent here)
+  const editor = dialog.querySelector('[data-rt-editor]')!;
+  expect(editor.querySelector<HTMLInputElement>('.check')!.value).toBe('Ask Ann\\or Ben');
+  editor.dispatchEvent(new CustomEvent('change', { detail: 'Ask Ann\\\nor Ben\n\n- [ ] **today**', bubbles: true }));
+  dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'POST')!.body).toEqual({ account_id: 'acc', href: '/cal/work/report.ics', description: 'Ask Ann\nor Ben\n\n- [ ] **today**' });
 });
 
 test('the board shows a column per status, subtasks marked; the view is remembered per list', async () => {

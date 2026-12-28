@@ -91,10 +91,8 @@
             <input type="text" data-sn-model="draft.location">
           </label>
 
-          <label>
-            <span data-sn-text="m.event_description()"></span>
-            <textarea rows="3" data-sn-model="draft.description"></textarea>
-          </label>
+          <note-editor data-sn-with="{ label: m.event_description(), value: draft.description }"
+                       data-sn-on-note="draft.description = $event.detail; edited = true"></note-editor>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
             <legend data-sn-text="m.event_reminder()"></legend>

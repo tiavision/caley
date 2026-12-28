@@ -1,11 +1,5 @@
 // Event components (src/components/event-detail.html, event-form.html); import from the page entry.
 
-// Detail: the description keeps its line breaks and wraps long words.
-.event-description {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 // On phones the description takes the dialog's whole width, under its label (beside it, long text was a narrow column).
 @media (width < 40rem) {
   dl[data-tm-pairs] > .event-description-row {
