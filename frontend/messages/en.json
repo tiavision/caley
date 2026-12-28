@@ -68,8 +68,6 @@
   "login_feature_wikiText": "Your own pages, and shared wikis.",
   "login_feature_agents": "AI agents",
   "login_feature_agentsText": "They read and add only what you allow (MCP).",
-  "login_feature_app": "Android app",
-  "login_feature_appText": "With notifications for new mail and events.",
   "settings_heading": "Settings",
   "settings_tabGeneral": "General",
   "settings_subtitle": "Configure your CalDAV connection to fetch calendar events.",

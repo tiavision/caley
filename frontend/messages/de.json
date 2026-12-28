@@ -68,8 +68,6 @@
   "login_feature_wikiText": "Eigene Seiten und geteilte Wikis.",
   "login_feature_agents": "KI-Agenten",
   "login_feature_agentsText": "Sie lesen und ergänzen nur, was du erlaubst (MCP).",
-  "login_feature_app": "Android-App",
-  "login_feature_appText": "Mit Benachrichtigungen für neue E-Mails und Termine.",
   "settings_heading": "Einstellungen",
   "settings_tabGeneral": "Allgemein",
   "settings_subtitle": "Konfiguriere deine CalDAV-Verbindung, um Kalendertermine abzurufen.",

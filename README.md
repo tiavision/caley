@@ -2,7 +2,7 @@
 
 Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email with OpenPGP encryption, and personal and shared wikis. AI agents can be connected to it over MCP, with access only to what you choose.
 
-It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend. An Android and desktop app shell (Tauri) opens a Caley server's pages in an app window.
+It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend. A desktop app shell (Tauri) opens a Caley server's pages in an app window.
 
 ## Features
 
@@ -17,8 +17,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses.
 - Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it, "Make a wiki page" into a page.
 - AI agents: assistants that speak MCP, such as Claude, can read the wikis, calendars, task lists, mail and contacts you choose, and add pages, events, tasks and drafts where you allow it. They never change, send or delete anything; an activity log shows what each one did. See [AI Agents (MCP)](#ai-agents-mcp).
-- Apps: an Android app and a desktop app that open your Caley server. See [The App](#the-app-android-and-desktop).
-- Notifications: new mail and calendar reminders as Web Push to the Android app (through a UnifiedPush distributor such as ntfy) while no page is open; in the browser while a page is open.
+- Notifications: new mail and calendar reminders, in the browser while a page is open.
 - Privacy: remote email image allow/block controls and same-origin image proxying.
 - Phishing hints: links whose text is not where they go ask before they open; warnings about the sender (a failed DMARC check by your own mail server, a contact's name on another address, lookalike domains, replies to another domain); risky attachments confirmed before the download.
 - OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected headers when composing encrypted mail.
