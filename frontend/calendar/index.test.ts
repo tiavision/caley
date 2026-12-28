@@ -798,6 +798,40 @@ test('an event\'s "Meeting notes" makes a wiki page with its day and a link to i
   expect(navigations.at(-1)).toMatch(/\/wiki\/\?path=lunch&edit=1$/);
 });
 
+test('meeting notes start from a template, which is remembered for the next ones', async () => {
+  const API = '/wiki-api/admin/api';
+  const at = (id: string, slug: string, parent: string | null) => ({ id, title: id, slug, path: slug, parent_id: parent, depth: parent ? 2 : 1, children: 0 });
+  const { root, settle, requests } = await show({
+    [`GET ${API}/spaces`]: { items: [{ id: 'home', name: '', personal: true, role: 'owner' }] },
+    [`GET ${API}/collections/pages/tree`]: { items: [at('T', 'templates', null), at('Weekly', 'weekly', 'T')] },
+    [`GET ${API}/collections/pages/entries/Weekly`]: { id: 'Weekly', rev: 1, path: 'templates/weekly', data: { title: 'Weekly', body: '## Agenda' } },
+    [`POST ${API}/collections/pages/entries`]: { status: 422, body: { code: 'validation_failed', message: 'no' } },
+  });
+  const open = async () => {
+    root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
+    await settle();
+    root.querySelector<HTMLButtonElement>('.event-notes')!.click();
+    await settle();
+    return root.querySelector<HTMLDialogElement>('#wiki-note')!;
+  };
+  const dialog = await open();
+  const template = () => [...dialog.querySelectorAll('select')].at(-1)!;
+  expect([...template().options].map((o) => o.textContent)).toEqual(['None', 'Weekly']);
+  template().value = 'Weekly';
+  template().dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  const { data } = requests.calls.find((c) => c.method === 'POST' && c.url.startsWith(API))!.body as { data: { body: string } };
+  expect(data.body).toContain('[Lunch](/calendar/?uid=l1)');
+  expect(data.body).toMatch(/\n\n## Agenda\n\n$/);
+  expect(data.body).not.toContain('## Notes');
+  dialog.close();
+  await settle();
+  await open();
+  expect(template().value).toBe('Weekly');
+});
+
 test('meeting notes made before: the dialog says the title is taken and stays open', async () => {
   const API = '/wiki-api/admin/api';
   const { root, settle, navigations } = await show({

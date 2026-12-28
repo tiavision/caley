@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiUnticked, wikiTemplates, wikiTemplatesPage, wikiAmongTemplates, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -127,4 +127,17 @@ test('a page is drawn anew when its text changed, not for a tick', () => {
   expect(wikiSteady(parse('- [x] a'))).toBe(doc);
   const other = parse('- [x] b');
   expect(wikiSteady(other)).toBe(other);
+});
+
+test('the templates are the pages directly below the top-level page of that address', () => {
+  const at = (id: string, slug: string, parent: string | null = null): WikiNode => ({ id, title: id, slug, path: slug, parent_id: parent, depth: parent ? 2 : 1, children: 0 });
+  const pages = [at('h', 'home'), at('x', 'templates', 'h'), at('y', 'no', 'x'), at('v', 'vorlagen'), at('a', 'trip', 'v'), at('b', 'below', 'a'), at('c', 'talk', 'v')];
+  expect(wikiTemplates(pages).map((n) => n.id)).toEqual(['a', 'c']);
+  expect(wikiTemplatesPage(pages)).toBe('v');
+  expect(['h', 'x', 'v', 'a', 'b'].map((id) => wikiAmongTemplates(pages, id))).toEqual([false, false, true, true, true]);
+  expect([wikiTemplates(pages.slice(0, 3)), wikiTemplatesPage(pages.slice(0, 3))]).toEqual([[], '']);
+});
+
+test('a template has nothing ticked, and the rest of its text as it was', () => {
+  expect(wikiUnticked('- [x] a\n- [ ] b\n  - [X] c\n\n`- [x] d`\n', parse)).toBe('- [ ] a\n- [ ] b\n  - [ ] c\n\n`- [x] d`\n');
 });
