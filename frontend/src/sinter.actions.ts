@@ -13,5 +13,7 @@ export * as pgpKeys from './actions/pgp-keys.ts';
 export * as wiki from './actions/wiki.ts';
 // a wiki page made from a mail or an event
 export * as wikiNote from './actions/wiki-note.ts';
+// texts for mails, kept in the wiki
+export * as mailTemplates from './actions/mail-templates.ts';
 // Mail pages: reading (MIME, OpenPGP), compose and send, bulk actions.
 export * as mail from './actions/mail.ts';

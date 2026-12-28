@@ -765,7 +765,7 @@ a[role='menuitem'] {
 
 .compose-dialog {
   --tm-dialog-width: 44rem;
-  block-size: clamp(320px, 60dvh, 560px);
+  block-size: clamp(320px, 75dvh, 720px);
   min-inline-size: min(360px, 100% - 1rem);
   min-block-size: 280px;
   resize: both;
@@ -817,8 +817,7 @@ a[role='menuitem'] {
   min-inline-size: 0;
 }
 
-.compose-input,
-.compose-body {
+.compose-input {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -831,19 +830,77 @@ a[role='menuitem'] {
   padding-inline: 0;
 }
 
-.compose-body {
-  flex-shrink: 1;
-  min-block-size: 4rem;
-  padding: var(--tm-space-sm) var(--tm-space-md);
-  resize: none;
+// the text and the original mail below it scroll as one, the formatting buttons stay
+.compose-text {
+  --rt-link: var(--tm-accent);
+  --rt-accent: var(--tm-accent);
+  --rt-surface: var(--tm-surface);
+
+  min-block-size: 6rem;
+  overflow: auto;
+
+  .rv > .field {
+    border: 0;
+    border-radius: 0;
+  }
+
+  .bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    border-radius: 0;
+    background: var(--tm-surface);
+  }
+
+  .ProseMirror {
+    max-block-size: none;
+    padding: var(--tm-space-sm) var(--tm-space-md);
+  }
 }
 
-.compose-forward-preview {
-  flex-shrink: 0;
-  max-block-size: 240px;
-  overflow: auto;
+.compose-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+
+  select {
+    inline-size: auto;
+  }
+}
+
+// one row of formatting buttons on a phone, swiped sideways, and all the height for the text
+@media (max-width: $phone) {
+  .compose-dialog {
+    block-size: 92dvh;
+  }
+
+  .compose-footer button {
+    padding-inline: var(--tm-space-sm);
+  }
+
+  .compose-text .tools {
+    min-inline-size: 0;
+  }
+
+  .compose-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+
+    > * {
+      flex-shrink: 0;
+    }
+  }
+}
+
+.compose-original {
   border-block-start: 1px solid var(--tm-border);
-  padding-inline: var(--tm-space-md);
+  padding: var(--tm-space-sm) var(--tm-space-md);
+}
+
+.compose-original-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .compose-attachments {
@@ -862,6 +919,11 @@ a[role='menuitem'] {
 .compose-error,
 .compose-note {
   padding: var(--tm-space-xs) var(--tm-space-md);
+}
+
+.compose-templates-note {
+  max-inline-size: 18rem;
+  padding: var(--tm-space-xs) var(--tm-space-sm);
 }
 
 .compose-footer {

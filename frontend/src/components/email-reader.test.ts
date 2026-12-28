@@ -2,6 +2,7 @@
 // on /mail/view/: the reader of /mail/ without the list. A link whose text is not where it goes asks before it opens; the
 // sender's findings stand in one warning under the sender; a Reply-To on the sender's domain is a plain line; an
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
+import * as mailTemplates from '../actions/mail-templates.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
@@ -72,6 +73,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
   const actions = {
     wikiNote,
+    mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
@@ -88,7 +90,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
         };
       },
       wipe: () => {}, headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
-      forwardFiles: async () => ({ files: [], html: '' }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
+      original: async () => html || null, forwardFiles: async () => ({ files: [], html: null }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },
   };
