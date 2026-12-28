@@ -24,7 +24,7 @@ import {
   keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, savePublicKey, trustedKeys, type PublicKeyBody, type StoredPublicKey,
 } from '../lib/pgp/public-keys.ts';
 import { attachedKey, harvestsAutocrypt, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
-import { knownKeys, settle, type Results } from '../lib/pgp/steps.ts';
+import { knownKeys, settle, type KnownKey, type Results } from '../lib/pgp/steps.ts';
 import {
   decryptPrivateKeys, eraseBytes, localActiveDevice, readVault, rememberLocalDevice, unwrapVaultKey, validateVault, vouchedOwnFingerprints, type VaultData,
 } from '../lib/pgp/vault.ts';
@@ -260,6 +260,12 @@ function dataUrl(data: Uint8Array, type: string): string {
   return `data:${type};base64,${btoa(binary)}`;
 }
 
+/** The keys signatures are checked with: the stored trusted ones, the user's own for all their addresses (knownKeys). */
+async function verificationKeys(): Promise<KnownKey[]> {
+  const [records, vault] = await Promise.all([listPublicKeys().catch(() => []), readVault().catch(() => null)]);
+  return knownKeys(records, getKeys(), ownKeyFilter(vault, unlockedFingerprints(), vouchedOwnFingerprints(vault)));
+}
+
 /**
  * The reader's body of a message read from its source; null when the source is cut and that is not enough to show
  * it: a cut the reader does not accept (`cut: 'invalid'`), or a ciphertext that was cut (a decrypt step
@@ -279,7 +285,7 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
       r.open = [...new Set([...r.open, ...steps])];
       current.open = r.open;
     }
-    mime = await settle(raw, r, getKeys(), async () => knownKeys(await listPublicKeys().catch(() => [])));
+    mime = await settle(raw, r, getKeys(), verificationKeys);
   } catch (e) {
     // holes the reader refuses (malformed, out of order: a TypeError, as any invalid option): read the whole message
     if (src.holes.length && e instanceof TypeError) return null;
@@ -566,8 +572,8 @@ export async function composeKeys(): Promise<ComposeKeys> {
 const unlockedFingerprints = () => getKeys().map((k) => k.getFingerprint().toUpperCase());
 
 /**
- * Which stored keys marked `is_own` are the user's own, for encrypting to them: `is_own` and the server's vault are
- * what requests in the session wrote, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a
+ * Which stored keys marked `is_own` are the user's own, for encrypting to them and for the addresses they sign for
+ * (verificationKeys): `is_own` and the server's vault are what requests in the session wrote, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a
  * passkey), and the keys of the last manifest this browser validated or wrote (`vouched`, vouchedOwnFingerprints: kept
  * in this browser), of those the server's vault still holds. Without either (this browser never unlocked the vault
  * since the checkpoints kept its keys, or it is no device of the vault) no record is the user's own: nothing is
