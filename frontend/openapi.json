@@ -900,6 +900,93 @@
         }
       }
     },
+    "/contact/events": {
+      "get": {
+        "summary": "The caller's events in the calendars that are shown with one of the addresses among the guests, or as organizer.",
+        "operationId": "contact_events",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "description": "the person's email addresses (at most 20)",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: the server's)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEvents"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "more than 20 addresses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
+    "/contact/pages": {
+      "get": {
+        "summary": "The pages of the user's wikis that link to a contact, the last changed first: the notes about them. A link names\nthe contact by its UID, so the caller needs no such contact.",
+        "operationId": "get_contact_pages",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "description": "the contact's UID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkingPage"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the wiki could not be read (plain text)"
+          }
+        }
+      }
+    },
     "/contact/photo": {
       "get": {
         "summary": "The contact's embedded photo, if its bytes are a PNG, JPEG, GIF, WebP or AVIF: served as that type\n(never SVG, the declared type or a remote URL). With `v` the current version it is cached for good,\nelse revalidated by `ETag` (`If-None-Match` → 304).",
@@ -6019,6 +6106,30 @@
           "tasks"
         ]
       },
+      "ContactEvents": {
+        "type": "object",
+        "description": "The events with a person, at most 10 of each kind. A recurring event is there once, with its next occurrence, or\nits last one when it is over.",
+        "required": [
+          "upcoming",
+          "past"
+        ],
+        "properties": {
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventJson"
+            },
+            "description": "today and later, the next one first"
+          },
+          "past": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventJson"
+            },
+            "description": "before today, the latest first"
+          }
+        }
+      },
       "ContactJson": {
         "type": "object",
         "description": "A cached contact.",
@@ -7142,6 +7253,41 @@
           "path": {
             "type": "string",
             "description": "the page's path, with its language prefix (`/de/mail/`)"
+          }
+        }
+      },
+      "LinkingPage": {
+        "type": "object",
+        "description": "A page of the wiki that links to something else in Caley.",
+        "required": [
+          "id",
+          "space",
+          "wiki",
+          "title",
+          "path",
+          "changed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string",
+            "description": "the shared wiki it is in; empty for the user's own"
+          },
+          "wiki": {
+            "type": "string",
+            "description": "the shared wiki's name; empty for the user's own"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "changed": {
+            "type": "string",
+            "description": "when it was saved last (RFC 3339)"
           }
         }
       },

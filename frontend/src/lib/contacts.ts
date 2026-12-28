@@ -135,6 +135,9 @@ export interface ContactDraft {
 export const emptyEntry = (): TypedEntry => ({ value: '', type_label: 'other' });
 export const emptyAddress = (): AddressEntry => ({ street: '', city: '', region: '', postal: '', country: '', type_label: 'home' });
 
+/** The identity of no contact (contactParam()). */
+export const noContact = (): ContactId => ({ account_id: '', uid: '', addressbook_href: '' });
+
 /** Draft for a new contact in the first address book. */
 export function newDraft(addressbooks: readonly AddressbookJson[]): ContactDraft {
   const ab = addressbooks[0];

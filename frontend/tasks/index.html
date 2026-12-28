@@ -208,6 +208,10 @@
                     <a class="task-mail" data-tm-icon="mail" data-sn-href="/mail/?mid={c.mail_mid}"
                        data-sn-attr="{ 'aria-label': m.tasks_openMail({ title: c.summary }), title: m.tasks_openMail({ title: c.summary }) }"></a>
                   </template>
+                  <template data-sn-if="taskContact(c)">
+                    <a class="task-mail" data-tm-icon="user" data-sn-href="/contacts/?uid={taskContact(c)}"
+                       data-sn-attr="{ 'aria-label': m.tasks_openContact({ title: c.summary }), title: m.tasks_openContact({ title: c.summary }) }"></a>
+                  </template>
                 </div>
                 <template data-sn-if="hasRing(c)">
                   <progress max="100" data-sn-attr="{ value: c.percent, 'aria-label': m.tasks_progress({ percent: c.percent }) }"></progress>

@@ -28,17 +28,35 @@ let confirmAnswer = true;
 beforeEach(() => { confirmAnswer = true; configure({ confirm: () => confirmAnswer, urlSchemes: ['geo:'] }); });
 afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
+const list = { account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true, has_events: false, has_tasks: true, read_only: false, server_read_only: false };
+
+/** What the page has of a contact besides the card: nothing, unless a test says so. */
+const about: Record<string, RouteResponse> = {
+  'GET /api/calendars': [list], 'GET /api/tasks': [], 'GET /api/contact/pages': [], 'GET /api/contact/events': { upcoming: [], past: [] },
+  'GET /api/email/search': { messages: [], has_more: false },
+  'GET /wiki-api/admin/api/spaces': { items: [{ id: 'home', name: '', personal: true, role: 'owner' }] },
+  'GET /wiki-api/admin/api/collections/pages/tree': { items: [] },
+};
+
 async function show(routes: Record<string, RouteResponse> = {}, books = [book('/ab/personal/', 'Personal')], url?: string) {
-  const calls: Array<[string, unknown[]]> = [];
+  const calls: Array<[string, unknown[]]> = [], here = new URL(url ?? '/contacts/', 'http://localhost');
+  const email = here.searchParams.get('email');
+  let asked = false;
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/contacts': { addressbooks: books, contacts: [ada, alan, bob] },
+    ...about,
     ...routes,
   });
   const stream = mockStream();
   const actions = {
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
+    contacts: {
+      wanted: () => { const who = !asked && email ? { email, name: here.searchParams.get('name') ?? '' } : null; asked = true; return who; },
+      close: () => '?',
+    },
+    wikiNote: { create: async (...args: unknown[]) => { calls.push(['wikiNote.create', args.slice(0, 2)]); return { id: 'n', rev: 1, path: 'ada', data: { title: 'Ada' } }; } },
     maps: { open: async (...args: unknown[]) => { calls.push(['maps.open', args.slice(0, 2)]); } },
   };
   const r = await render(page, { ...app,
@@ -65,8 +83,14 @@ async function opened(dialog: HTMLDialogElement, flush: () => Promise<void>) {
 async function openDetail(r: Awaited<ReturnType<typeof show>>, name: string) {
   const button = [...r.root.querySelectorAll<HTMLButtonElement>('main article button')].find((b) => b.textContent === name)!;
   button.click();
-  return opened(r.root.querySelector<HTMLDialogElement>('#contact-detail')!, r.flush);
+  await r.settle();
+  return shown(r.root);
 }
+
+/** The open contact's page. */
+const shown = (root: HTMLElement) => root.querySelector<HTMLElement>('.contact-page')!;
+const items = (el: HTMLElement, part: string) => [...el.querySelectorAll(`.contact-${part} li`)].map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+const isOpen = (el: HTMLElement) => !el.hidden;
 
 test('lists the contacts by letter, with avatar, first email and phone, org', async () => {
   const { root } = await show();
@@ -122,12 +146,14 @@ test('with several address books: the menu filters them', async () => {
   expect(button.textContent).toBe('Address books (1/2)');
 });
 
-test('the detail dialog shows the contact; an address opens the map', async () => {
+test('a contact opens on a page of its own; an address opens the map', async () => {
   const r = await show();
   const dialog = await openDetail(r, 'Ada Lovelace');
-  expect(dialog.querySelector('h2')!.textContent).toBe('Ada Lovelace');
+  expect(dialog.querySelector('h1')!.textContent).toBe('Ada Lovelace');
+  expect(dialog.querySelector('header small')!.textContent).toBe('Engines Ltd');
+  expect(r.root.querySelector<HTMLElement>('.contacts-page')!.hasAttribute('inert')).toBe(true);
   const values = [...dialog.querySelectorAll('dd')].map((d) => d.textContent!.replace(/\s+/g, ' ').trim());
-  expect(values).toEqual(['Engines Ltd', 'Work ada@example.com', 'Mobile +44 1', 'Home 1 Main St London N1 UK']);
+  expect(values).toEqual(['Work ada@example.com', 'Mobile +44 1', 'Home 1 Main St London N1 UK']);
   expect([...dialog.querySelectorAll('dd a[rel] br')].map((br) => br.hidden)).toEqual([false, false, true]);
   const map = dialog.querySelector<HTMLAnchorElement>('dd a[rel]')!;
   expect(map.getAttribute('href')).toBe('geo:0,0?q=1%20Main%20St%2C%20London%2C%20N1%2C%20UK');
@@ -137,19 +163,20 @@ test('the detail dialog shows the contact; an address opens the map', async () =
   expect(dialog.querySelector('button[popovertarget="share-menu"]')).not.toBeNull();
 });
 
-test('the open contact is in the URL: Back closes its detail, a reload opens it again', async () => {
+test('the open contact is in the URL: Back leads to the list, a reload opens it again', async () => {
   const r = await show();
   const dialog = await openDetail(r, 'Alan Turing');
   expect(new URL(r.url()).searchParams.get('contact')).toBe('acc|/ab/personal/|2');
   expect(r.history()).toHaveLength(2);
   await r.back();
   await r.settle();
-  expect(dialog.open).toBe(false);
+  expect(isOpen(dialog)).toBe(false);
+  expect(r.root.querySelector<HTMLElement>('.contacts-page')!.hasAttribute('inert')).toBe(false);
 
   const again = await show({}, undefined, '/contacts/?contact=' + encodeURIComponent('acc|/ab/personal/|2'));
-  const reopened = again.root.querySelector<HTMLDialogElement>('#contact-detail')!;
-  expect(reopened.open).toBe(true);
-  expect(reopened.querySelector('h2')!.textContent).toBe('Alan Turing');
+  const reopened = shown(again.root);
+  expect(isOpen(reopened)).toBe(true);
+  expect(reopened.querySelector('h1')!.textContent).toBe('Alan Turing');
 });
 
 test('creates a contact: empty rows are left out, then the new contact is shown', async () => {
@@ -172,7 +199,7 @@ test('creates a contact: empty rows are left out, then the new contact is shown'
   });
   expect(names(r.root)).toContain('contacts-Zed');
   expect(form.open).toBe(false);
-  expect(r.root.querySelector('#contact-detail h2')!.textContent).toBe('contacts-Zed');
+  expect(shown(r.root).querySelector('h1')!.textContent).toBe('contacts-Zed');
 });
 
 test('leaving the page is refused while the open contact form has been edited, with a note; closed, it goes', async () => {
@@ -196,11 +223,11 @@ test('leaving the page is refused while the open contact form has been edited, w
   expect(await leave()).toBe(false);
 });
 
-test('edits from the detail dialog: rows can be added and removed, an error is shown', async () => {
+test("edits from the contact's page: rows can be added and removed, an error is shown", async () => {
   let fail = true;
   const r = await show({ 'POST /api/contact': (call) => (fail ? { status: 502 } : { ...ada, ...(call.body as object) }) });
   const detail = await openDetail(r, 'Ada Lovelace');
-  detail.querySelector<HTMLButtonElement>('button[data-tm-icon=pencil]')!.click();
+  detail.querySelector<HTMLButtonElement>('button.contact-edit')!.click();
   await r.flush();
   const form = await opened(r.root.querySelector<HTMLDialogElement>('#contact-form')!, r.flush);
   expect(form.querySelector('h2')!.textContent).toBe('Edit');
@@ -222,8 +249,8 @@ test('edits from the detail dialog: rows can be added and removed, an error is s
 test('deletes after confirmation', async () => {
   const r = await show({ 'DELETE /api/contact': { status: 204 } });
   confirmAnswer = false;
-  let dialog = await openDetail(r, 'Alan Turing');
-  const del = () => dialog.querySelector<HTMLButtonElement>('footer button[data-tm-tone=danger]')!;
+  const dialog = await openDetail(r, 'Alan Turing');
+  const del = () => dialog.querySelector<HTMLButtonElement>('button.contact-delete')!;
   del().click();
   await r.settle();
   expect(r.requests.calls.some((c) => c.method === 'DELETE')).toBe(false);
@@ -232,17 +259,17 @@ test('deletes after confirmation', async () => {
   await r.settle();
   expect(r.requests.calls.find((c) => c.method === 'DELETE')!.body).toEqual({ account_id: 'acc', uid: '2', addressbook_href: '/ab/personal/' });
   expect(names(r.root)).toEqual(['Ada Lovelace', 'Bob Babbage']);
-  expect(dialog.open).toBe(false);
+  expect(isOpen(dialog)).toBe(false);
 });
 
-test('server events update, remove and reload contacts; the open dialog follows', async () => {
+test('server events update, remove and reload contacts; the open contact follows', async () => {
   const r = await show();
   const dialog = await openDetail(r, 'Ada Lovelace');
   r.stream.emit('contact_updated', { account_id: 'acc', uid: '1', addressbook_href: '/ab/personal/', contact: { ...ada, fn_name: 'Ada King' } });
   r.stream.emit('contact_removed', { account_id: 'acc', uid: '3', addressbook_href: '/ab/work/' });
   await r.flush();
   expect(names(r.root)).toEqual(['Ada King', 'Alan Turing']);
-  expect(dialog.querySelector('h2')!.textContent).toBe('Ada King');
+  expect(dialog.querySelector('h1')!.textContent).toBe('Ada King');
 
   const before = r.requests.calls.filter((c) => c.path === '/api/contacts').length;
   r.stream.emit('contacts_refetch', 1);
@@ -252,15 +279,15 @@ test('server events update, remove and reload contacts; the open dialog follows'
   expect(names(r.root)).toEqual(['Ada Lovelace', 'Alan Turing', 'Bob Babbage']);
 });
 
-test('the detail dialog closes when another client removes its contact', async () => {
+test('another client removing the open contact leads back to the list', async () => {
   const r = await show();
   const dialog = await openDetail(r, 'Ada Lovelace');
   r.stream.emit('contact_removed', { account_id: 'acc', uid: '2', addressbook_href: '/ab/personal/' });   // another contact
-  await r.flush();
-  expect(dialog.open).toBe(true);
+  await r.settle();
+  expect(isOpen(dialog)).toBe(true);
   r.stream.emit('contact_removed', { account_id: 'acc', uid: '1', addressbook_href: '/ab/personal/' });
-  await r.flush();
-  expect(dialog.open).toBe(false);
+  await r.settle();
+  expect(isOpen(dialog)).toBe(false);
   expect(names(r.root)).toEqual(['Bob Babbage']);
 });
 
@@ -282,19 +309,20 @@ test('keyboard: c opens a new contact, e edits the open one', async () => {
   const detail = await openDetail(r, 'Ada Lovelace');
   detail.querySelector('header')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true }));
   await opened(form, r.flush);
-  expect(detail.open).toBe(false);
   expect(form.querySelector<HTMLInputElement>('input[required]')!.value).toBe('Ada Lovelace');
 });
 
 test('placeholder cards until the contacts arrive; a failed load says so', async () => {
   // mockRequests holds every response until the test delivers it (settle)
-  const requests = mockRequests({ 'GET /api/user': user, 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, bob] } });
+  const requests = mockRequests({ 'GET /api/user': user, 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, bob] }, ...about });
   const r = await render(page, { ...app,
     messages, requests, helpers, streams: { '/api/events/stream': mockStream() },
     actions: {
       notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
       share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
       maps: { open: async () => {} },
+      contacts: { wanted: () => null, close: () => null },
+      wikiNote: { create: async () => null },
     },
   });
   expect(requests.pending).toBeGreaterThan(0);
@@ -311,11 +339,85 @@ test('placeholder cards until the contacts arrive; a failed load says so', async
 
 test('a link to a contact by its UID opens it, closing it clears the URL; one that is gone says so', async () => {
   const r = await show({}, undefined, '/contacts/?uid=2');
-  const dialog = r.root.querySelector<HTMLDialogElement>('#contact-detail')!;
-  expect([dialog.open, dialog.querySelector('h2')!.textContent]).toEqual([true, 'Alan Turing']);
-  dialog.close();
+  const dialog = shown(r.root);
+  expect([isOpen(dialog), dialog.querySelector('h1')!.textContent]).toEqual([true, 'Alan Turing']);
+  dialog.querySelector<HTMLButtonElement>('header button')!.click();
   await r.settle();
+  expect(isOpen(dialog)).toBe(false);
   expect(new URL(r.url()).searchParams.has('uid')).toBe(false);
   const gone = await show({}, undefined, '/contacts/?uid=99');
   expect(gone.root.querySelector('main [role=alert]')!.textContent).toBe(messages.en.contacts_linkNotFound);
+});
+
+test('the page gathers the notes, follow-ups, events and mail of the contact', async () => {
+  const task = (href: string, summary: string, url: string | null) => ({
+    key: `acc|${href}`, uid: href, account_id: 'acc', calendar_href: '/cal/work/', href, summary, description: '', location: '', status: 'needs-action',
+    priority: 0, percent: 0, due: null, dtstart: null, completed: null, parent_uid: null, sort_order: null, categories: [], rrule: null, repeats: null,
+    has_alarm: false, hide_subtasks: false, color: null, list_name: 'Work', read_only: false, days_late: 0, url, mail_mid: null,
+  });
+  const event = (uid: string, summary: string, date: string) => ({
+    uid, summary, start_date: date, end_date: date, time_range: '10:00-11:00', is_all_day: false, is_recurring: false, recurrence_id: null, account_id: 'acc', calendar_href: '/cal/p/',
+  });
+  const mail = (uid: number, subject: string, from: string) => ({ account_id: 'm', mailbox: 'INBOX', uid, subject, from, to: '', sent_at: '2026-12-01T10:00:00Z', flags: [] });
+  const r = await show({
+    'GET /api/contact/pages': [
+      { id: 'p1', space: 'home', wiki: '', title: 'Call with Ada', path: 'call', changed: '2026-12-02T10:00:00Z' },
+      { id: 'p2', space: 's2', wiki: 'Family', title: 'Engine', path: 'engine', changed: '2026-12-01T10:00:00Z' },
+    ],
+    'GET /api/tasks': [task('a', 'Get back to Ada', 'https://c.example/de/contacts/?uid=1'), task('b', 'Someone else', 'https://c.example/contacts/?uid=2'), task('c', 'No one', null)],
+    'GET /api/contact/events': { upcoming: [event('next', 'Demo', '2027-01-05')], past: [event('last', 'Kick-off', '2026-11-05')] },
+    'GET /api/email/search': { messages: [mail(1, 'Hello', 'Ada <ada@example.com>'), mail(2, 'Re: Hello', 'me@example.com')], has_more: false },
+  });
+  const el = await openDetail(r, 'Ada Lovelace');
+  expect([...el.querySelectorAll('.contact-notes a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Call with Ada', helpers.wikiHref('call', 'home')], ['Engine', helpers.wikiHref('engine', 's2')],
+  ]);
+  expect(items(el, 'notes')[1]).toContain('Family · ');
+  expect(items(el, 'tasks')).toHaveLength(1);
+  expect(items(el, 'tasks')[0]).toContain('Get back to Ada');
+  expect([...el.querySelectorAll('.contact-events li')].map((li) => [li.querySelector('a')!.textContent, li.classList.contains('past')])).toEqual([['Demo', false], ['Kick-off', true]]);
+  expect([...el.querySelectorAll('.contact-mails [role=img]')].map((i) => i.getAttribute('aria-label'))).toEqual([m.contacts_mailFrom(), m.contacts_mailTo()]);
+  const asked = (path: string) => r.requests.calls.filter((c) => c.path === path).map((c) => new URL(c.url, 'http://localhost').searchParams);
+  expect(asked('/api/contact/pages').at(-1)!.get('uid')).toBe('1');
+  expect(asked('/api/contact/events').at(-1)!.getAll('email')).toEqual(['ada@example.com']);
+  expect(asked('/api/email/search').at(-1)!.get('addrs')).toBe('ada@example.com');
+});
+
+test('a contact without an address asks for no mail or events, and says why', async () => {
+  const r = await show();
+  const el = await openDetail(r, 'Alan Turing');
+  expect(el.textContent).toContain(m.contacts_noAddress());
+  expect(r.requests.calls.filter((c) => /events$|search/.test(c.path))).toEqual([]);
+  expect(el.querySelector('.contact-notes')!.textContent).toContain(m.contacts_noNotes());
+});
+
+test('New note asks where it goes and links the page to the contact; Remind me makes a task that leads to them', async () => {
+  const r = await show();
+  const el = await openDetail(r, 'Ada Lovelace');
+  el.querySelector<HTMLButtonElement>('.contact-notes button')!.click();
+  await r.settle();
+  const note = r.root.querySelector<HTMLDialogElement>('dialog[open]')!;
+  expect(note.querySelector<HTMLInputElement>('input')!.value).toBe('Ada Lovelace');
+  note.querySelector('form')!.requestSubmit();
+  await r.settle();
+  expect(JSON.stringify(r.calls.find(([name]) => name === 'wikiNote.create'))).toContain('/contacts/?uid=1');
+
+  const again = await show();
+  const page = await openDetail(again, 'Ada Lovelace');
+  page.querySelector<HTMLButtonElement>('.contact-tasks button')!.click();
+  await again.settle();
+  const form = again.root.querySelector<HTMLDialogElement>('dialog[open]')!;
+  expect([...form.querySelectorAll('input')].some((i) => i.value === m.contacts_followUpTitle({ name: 'Ada Lovelace' }))).toBe(true);
+});
+
+test("a mail's sender: shown when they are a contact, else the form with their name and address", async () => {
+  const known = await show({}, undefined, '/contacts/?email=ADA@example.com&name=Ada');
+  expect(known.navigations.at(-1)).toBe('replace http://localhost/contacts/?contact=' + encodeURIComponent('acc|/ab/personal/|1'));
+  expect(known.root.querySelector<HTMLDialogElement>('#contact-form')!.open).toBe(false);
+
+  const r = await show({}, undefined, '/contacts/?email=grace@example.com&name=Grace%20Hopper');
+  const form = r.root.querySelector<HTMLDialogElement>('#contact-form')!;
+  expect(form.open).toBe(true);
+  expect(form.querySelector<HTMLInputElement>('input[required]')!.value).toBe('Grace Hopper');
+  expect(form.querySelector<HTMLInputElement>('input[type=email]')!.value).toBe('grace@example.com');
 });

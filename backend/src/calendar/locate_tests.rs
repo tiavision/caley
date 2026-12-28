@@ -4,10 +4,10 @@ use crate::jmap::api_tests::{USER, app_state, user};
 use chrono::Utc;
 use serde_json::Value;
 
-const CAL: &str = "/cal/";
-const OTHER: &str = "/other/";
+pub const CAL: &str = "/cal/";
+pub const OTHER: &str = "/other/";
 
-async fn account(state: &AppState, owner: &str, id: &str) {
+pub async fn account(state: &AppState, owner: &str, id: &str) {
     db::ensure_user(&state.db, owner, None).await.unwrap();
     sqlx::query(
         "INSERT INTO caldav_accounts (account_id, user_id, caldav_base_url, caldav_username, caldav_password)
@@ -35,7 +35,7 @@ async fn account(state: &AppState, owner: &str, id: &str) {
     }
 }
 
-async fn put(state: &AppState, account: &str, calendar: &str, uid: &str, lines: &str) {
+pub async fn put(state: &AppState, account: &str, calendar: &str, uid: &str, lines: &str) {
     let raw = format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     );

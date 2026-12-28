@@ -437,6 +437,82 @@ pub async fn wikis_of(cms: &Cms, user: &str) -> anyhow::Result<Vec<Wiki>> {
         .collect())
 }
 
+/// A page of the wiki that links to something else in Caley.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct LinkingPage {
+    pub id: String,
+    /// the shared wiki it is in; empty for the user's own
+    pub space: String,
+    /// the shared wiki's name; empty for the user's own
+    pub wiki: String,
+    pub title: String,
+    pub path: String,
+    /// when it was saved last (RFC 3339)
+    pub changed: String,
+}
+
+/// What a link to a contact begins with; its UID follows (frontend/src/lib/wiki-links.ts, with those to mails, events
+/// and tasks).
+pub const CONTACT_LINK: &str = "/contacts/?uid=";
+
+/// Whether a page's text has a link to the thing `id`, by the address `link` that its kind has, also as a whole address
+/// or with a language in it.
+fn links_to(text: &str, link: &str, id: &str) -> bool {
+    text.match_indices(link).any(|(at, _)| {
+        let rest = &text[at + link.len()..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || "&#)>\"<]".contains(c))
+            .unwrap_or(rest.len());
+        percent_encoding::percent_decode_str(&rest[..end])
+            .decode_utf8()
+            .is_ok_and(|named| named == id)
+    })
+}
+
+/// The pages of the user's wikis that link to `id` by `link` (`CONTACT_LINK`), the last changed first. hazel-cms keeps no list of the
+/// links that lead out of it, so the texts are read, some at a time.
+pub async fn pages_linking_to(
+    cms: &Cms,
+    user: &str,
+    link: &str,
+    id: &str,
+) -> anyhow::Result<Vec<LinkingPage>> {
+    let mut found = Vec::new();
+    for wiki in wikis_of(cms, user).await? {
+        let mut cursor = String::new();
+        loop {
+            let path = format!(
+                "/admin/api/collections/pages/entries?limit=50&sort=-updated_at&fields=title,body&space={}&cursor={cursor}",
+                wiki.space
+            );
+            let listed = call_as(cms, user, Method::GET, &path, None).await?;
+            let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+            for page in listed["items"].as_array().into_iter().flatten() {
+                if links_to(page["data"]["body"].as_str().unwrap_or_default(), link, id) {
+                    found.push(LinkingPage {
+                        id: text(&page["id"]),
+                        space: if wiki.space == HOME {
+                            String::new()
+                        } else {
+                            wiki.space.clone()
+                        },
+                        wiki: wiki.name.clone(),
+                        title: text(&page["data"]["title"]),
+                        path: text(&page["path"]),
+                        changed: text(&page["updated_at"]),
+                    });
+                }
+            }
+            match listed["next"].as_str() {
+                Some(next) => cursor = next.to_owned(),
+                None => break,
+            }
+        }
+    }
+    found.sort_by(|a, b| b.changed.cmp(&a.changed));
+    Ok(found)
+}
+
 /// The demo user's pages, while they have none.
 pub async fn seed_demo(cms: &Cms, user: &str) -> anyhow::Result<()> {
     const ENTRIES: &str = "/admin/api/collections/pages/entries";
