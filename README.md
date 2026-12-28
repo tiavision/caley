@@ -1,6 +1,6 @@
 # Caley
 
-Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email, a personal wiki, and OpenPGP-assisted mail workflows.
+Caley is a self-hosted personal groupware web app for calendars, tasks, contacts, email with OpenPGP encryption, and personal and shared wikis. AI agents can be connected to it over MCP, with access only to what you choose.
 
 It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores local cache data in SQLite, and serves a static web UI (plain HTML pages compiled by sinter) from a Rust backend. An Android and desktop app shell (Tauri) opens a Caley server's pages in an app window.
 
@@ -8,9 +8,16 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 
 - Calendar: CalDAV calendar sync, active-calendar filtering, event creation/editing/deletion, events spanning several days, recurring event overrides, events dragged to another day, ICS import/preview (also a file dropped on the calendar), read-only calendars (the server's, or switched read-only in Settings), reminders, full-text calendar search, live updates through SSE.
 - Tasks: CalDAV tasks (VTODO), interoperable with other clients (Thunderbird, jtx Board, Apple Reminders, …). Smart lists (Today, Scheduled, Important, From mail, Completed) and your task lists, as a list in manual order or as a board by status. Due and start dates with optional times, priority, progress, tags, repeating tasks, subtasks, moving between lists, quick add. Tasks also appear in the calendar on their due day (overdue ones on today), where they can be ticked off or dragged to another day. New task lists can be created from the app.
-- Wiki: your own tree of Markdown pages, and wikis shared with other users of the instance (who can read, edit or own them), edited together live; single pages can be made public by link. Pages are written as text or as Markdown with a preview. Links between pages that follow a page when it is moved, images and PDFs, search, and every earlier version to look at and restore. Images and files that no page uses any more, not even in an earlier version, are deleted after about a day. Deleted pages stay in the wiki's trash for 30 days, where they can be restored or deleted for good. Kept on the Caley server; your own wiki is visible only to you.
+- Wiki: your own tree of pages, and wikis shared with other users of the instance. It is kept on the Caley server; your own wiki is visible only to you.
+  - Writing: as formatted text or as Markdown with a preview, with images, PDFs, checklists that can be ticked while reading, and tables edited in place. Code blocks are coloured, [Mermaid](https://mermaid.js.org/) and [D2](https://d2lang.com/) blocks are drawn as diagrams, and formulas are written in [Typst](https://typst.app/)'s notation.
+  - Links: to other pages (they follow a page that is moved or renamed), and to mails, events, contacts and tasks. A page can be made from a mail, or as meeting notes from an event.
+  - Together: people can read, edit or own a shared wiki, and edit a page at the same time, seeing each other's cursors. A single page can be made public by link.
+  - Safety net: every earlier version can be looked at and restored. Deleted pages stay in the wiki's trash for 30 days. Images and files that no page uses any more, not even in an earlier version, are deleted after about a day.
+  - Search, and export and import of a whole wiki as Markdown files in a zip (also a zipped folder of notes, such as an Obsidian vault).
 - Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses.
-- Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it.
+- Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it, "Make a wiki page" into a page.
+- AI agents: assistants that speak MCP, such as Claude, can read the wikis, calendars, task lists, mail and contacts you choose, and add pages, events, tasks and drafts where you allow it. They never change, send or delete anything; an activity log shows what each one did. See [AI Agents (MCP)](#ai-agents-mcp).
+- Apps: an Android app and a desktop app that open your Caley server. See [The App](#the-app-android-and-desktop).
 - Notifications: new mail and calendar reminders as Web Push to the Android app (through a UnifiedPush distributor such as ntfy) while no page is open; in the browser while a page is open.
 - Privacy: remote email image allow/block controls and same-origin image proxying.
 - Phishing hints: links whose text is not where they go ask before they open; warnings about the sender (a failed DMARC check by your own mail server, a contact's name on another address, lookalike domains, replies to another domain); risky attachments confirmed before the download.
@@ -108,6 +115,11 @@ Messages have styled HTML bodies. Unread/read state, flags, delete, and move all
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search.png"><img src="docs/screenshots/caley-search.png" alt="Caley demo calendar search results in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-wiki.png"><img src="docs/screenshots/caley-wiki.png" alt="Caley demo wiki page with a table beside the page tree in light theme" width="49%"></a>
+</p>
+<p>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-wiki-diagrams.png"><img src="docs/screenshots/caley-wiki-diagrams.png" alt="Caley wiki page with a diagram, a formula and code in light theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-agents.png"><img src="docs/screenshots/caley-agents.png" alt="Caley settings for the access of an AI agent in light theme" width="49%"></a>
 </p>
 
 #### Dark theme
@@ -126,6 +138,11 @@ Messages have styled HTML bodies. Unread/read state, flags, delete, and move all
 </p>
 <p>
   <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-search-dark.png"><img src="docs/screenshots/caley-search-dark.png" alt="Caley demo calendar search results in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-wiki-dark.png"><img src="docs/screenshots/caley-wiki-dark.png" alt="Caley demo wiki page with a table beside the page tree in dark theme" width="49%"></a>
+</p>
+<p>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-wiki-diagrams-dark.png"><img src="docs/screenshots/caley-wiki-diagrams-dark.png" alt="Caley wiki page with a diagram, a formula and code in dark theme" width="49%"></a>
+  <a href="https://github.com/tiavision/caley/raw/main/docs/screenshots/caley-agents-dark.png"><img src="docs/screenshots/caley-agents-dark.png" alt="Caley settings for the access of an AI agent in dark theme" width="49%"></a>
 </p>
 
 ### Run with Docker
