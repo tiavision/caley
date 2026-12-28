@@ -9152,7 +9152,7 @@
           },
           "name": {
             "type": "string",
-            "description": "a phone number's name of the user's own (\"Front desk\"), shown in place of its type (Apple's\n`X-ABLabel`); left out for none, and for an email"
+            "description": "a name of the user's own (\"Front desk\"), shown in place of the type (Apple's `X-ABLabel`); left out\nfor none"
           }
         }
       },

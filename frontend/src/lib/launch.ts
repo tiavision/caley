@@ -4,7 +4,7 @@
 // (src/islands/launch.ts; the Android app supplies it, native/…/shell_bridge.js), as a `launch-file` event on the
 // page's element marked `data-launch-files`.
 import type { AddressbookJson } from '../types/calendar.ts';
-import { type ContactDraft, emptyEntry, newDraft, phoneDraft } from './contacts.ts';
+import { type ContactDraft, entryDraft, newDraft } from './contacts.ts';
 
 /** What a `mailto:` URL (RFC 6068) asks to write; null for anything else. */
 export interface MailtoDraft {
@@ -105,8 +105,8 @@ export function launchedVcard(e: Event, addressbooks: readonly AddressbookJson[]
   const draft = newDraft(addressbooks);
   draft.emails = [];
   draft.phones = [];
-  // (the group of each number, and the groups' own names: Apple's X-ABLabel)
-  const groups: string[] = [];
+  // (the group of each email and number, and the groups' own names: Apple's X-ABLabel)
+  const groups = { emails: [] as string[], phones: [] as string[] };
   const names = new Map<string, string>();
   let n = '';
   let inCard = false;
@@ -117,10 +117,12 @@ export function launchedVcard(e: Event, addressbooks: readonly AddressbookJson[]
     } else if (!inCard) continue;
     else if (name === 'FN') draft.fn_name = unescape(value);
     else if (name === 'N') n = parts(value).slice(0, 2).reverse().filter(Boolean).join(' ');
-    else if (name === 'EMAIL') draft.emails.push({ value: unescape(value), type_label: typeLabel(params, ['home', 'work'], 'other') });
-    else if (name === 'TEL') {
-      draft.phones.push(phoneDraft({ value: unescape(value).replace(/^tel:/i, ''), type_label: phoneType(params) }));
-      groups.push(group);
+    else if (name === 'EMAIL') {
+      draft.emails.push(entryDraft({ value: unescape(value), type_label: typeLabel(params, ['home', 'work'], 'other') }));
+      groups.emails.push(group);
+    } else if (name === 'TEL') {
+      draft.phones.push(entryDraft({ value: unescape(value).replace(/^tel:/i, ''), type_label: phoneType(params) }));
+      groups.phones.push(group);
     } else if (name === 'X-ABLABEL' && group && !value.startsWith('_$!<')) names.set(group, unescape(value).trim());
     else if (name === 'ORG') draft.org = parts(value).filter(Boolean).join(', ');
     else if ((name === 'X-ABSHOWAS' && /^company$/i.test(value.trim())) || (name === 'KIND' && /^org$/i.test(value.trim()))) draft.company = true;
@@ -130,8 +132,9 @@ export function launchedVcard(e: Event, addressbooks: readonly AddressbookJson[]
     }
   }
   if (!draft.fn_name) draft.fn_name = n;
-  if (!draft.emails.length) draft.emails = [emptyEntry()];
-  draft.phones = draft.phones.map((p, i) => phoneDraft({ ...p, name: names.get(groups[i]) }));
-  if (!draft.phones.length) draft.phones = [phoneDraft()];
+  for (const list of ['emails', 'phones'] as const) {
+    draft[list] = draft[list].map((e, i) => entryDraft({ ...e, name: names.get(groups[list][i]) }));
+    if (!draft[list].length) draft[list] = [entryDraft()];
+  }
   return draft;
 }

@@ -202,8 +202,8 @@ impl Line {
         }
     }
 
-    /// A phone number, named by the label of its group (`labels`).
-    fn phone(&self, labels: &HashMap<String, &str>) -> TypedEntry {
+    /// An email or phone number, named by the label of its group (`labels`).
+    fn named(&self, labels: &HashMap<String, &str>) -> TypedEntry {
         let mut entry = self.typed();
         let label = self.group_key().and_then(|g| labels.get(&g).copied());
         let label = text(label.unwrap_or_default());
@@ -393,11 +393,11 @@ fn photo(line: &Line) -> Option<String> {
 pub fn parse_vcard(raw: &str) -> ContactFields {
     let lines = card_lines(raw).unwrap_or_default();
     let labels = group_labels(&lines);
-    let typed = |name: &str, read: &dyn Fn(&Line) -> TypedEntry| {
+    let typed = |name: &str| {
         lines
             .iter()
             .filter(|l| l.name == name)
-            .map(read)
+            .map(|l| l.named(&labels))
             .filter(|e| !e.value.is_empty())
             .collect()
     };
@@ -405,8 +405,8 @@ pub fn parse_vcard(raw: &str) -> ContactFields {
         uid: last(&lines, "UID").map_or_else(String::new, |i| lines[i].value.trim().to_owned()),
         values: ContactValues {
             fn_name: full_name(&lines),
-            emails: typed("EMAIL", &Line::typed),
-            phones: typed("TEL", &|l| l.phone(&labels)),
+            emails: typed("EMAIL"),
+            phones: typed("TEL"),
             addresses: lines
                 .iter()
                 .filter(|l| l.name == "ADR")
