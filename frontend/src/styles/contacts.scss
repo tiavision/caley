@@ -140,6 +140,9 @@
     border-block-end: 1px solid var(--tm-border);
   }
 
+  // (a mail's date follows an icon, which has no baseline to align by)
+  .contact-mails & > li { align-items: center; }
+
   a { min-inline-size: 0; overflow-wrap: anywhere; }
   small { flex: none; }
   .past a { color: var(--tm-text-muted); }
