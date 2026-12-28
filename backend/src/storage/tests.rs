@@ -7,6 +7,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -449,6 +450,9 @@ async fn a_file_is_sent_as_a_link_until_it_is_withdrawn() {
     assert_eq!((status, text.as_str()), (StatusCode::PARTIAL_CONTENT, "23"));
     assert_eq!(headers["content-range"], "bytes 2-3/10");
 
+    let (status, _, text) = t.visit(get(Some("bytes=2-3,5-6"))).await;
+    assert_eq!((status, text.as_str()), (StatusCode::OK, "0123456789"));
+
     // withdrawn: gone at once, for the user too, and the file with its folder
     let (status, _) = t
         .call("DELETE", &format!("/api/storage/link?id={id}"), None)
@@ -603,4 +607,81 @@ fn names_of_files() {
     assert_eq!(file_name("Plan\u{202e}fdp.exe"), "Planfdp.exe");
     let long = file_name(&format!("{}.tar", "ä".repeat(300)));
     assert!(long.len() <= 200 && long.ends_with("ä.tar"));
+}
+
+/// The same against a real WebDAV server, when `WEBDAV_TEST_URL`, `WEBDAV_TEST_USER` and `WEBDAV_TEST_PASSWORD` name one:
+/// `pip install wsgidav cheroot`, then `wsgidav --host 127.0.0.1 --port 8089 --root <dir> --auth anonymous` (any user).
+#[tokio::test]
+async fn a_real_server() {
+    let Ok(url) = std::env::var("WEBDAV_TEST_URL") else {
+        return;
+    };
+    let var = |name| std::env::var(name).unwrap_or_default();
+    let t = test().await;
+    let mut body = form(&url, &var("WEBDAV_TEST_PASSWORD"), "Caley test/Links");
+    body["username"] = json!(var("WEBDAV_TEST_USER"));
+    let (status, saved) = t.call("POST", "/api/storage", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let id = saved["storage_id"].as_str().unwrap();
+    let list = async |path: &str| {
+        let uri = format!("/api/storage/files?storage_id={id}&path={path}");
+        t.call("GET", &uri, None).await.1
+    };
+    let (status, file) = t
+        .share("Pl%C3%A4ne%20%231%20%26%2050%25.txt", "0123456789")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let folders = list("Caley%20test/Links").await;
+    let folder = folders[0]["path"].as_str().unwrap().replace(' ', "%20");
+    let inside = list(&folder).await;
+    assert_eq!(inside[0]["name"], "Pläne #1 & 50%.txt");
+    assert_eq!(inside[0]["size"], 10);
+    let link = file["id"].as_str().unwrap();
+    let request = Request::get(format!("/f/{link}/download"))
+        .header("range", "bytes=2-3")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, text) = t.visit(request).await;
+    assert_eq!((status, text.as_str()), (StatusCode::PARTIAL_CONTENT, "23"));
+    assert_eq!(headers["content-range"], "bytes 2-3/10");
+    // a large one, as it comes in
+    let pieces = futures_util::stream::iter(
+        (0..300).map(|_| Ok::<_, std::io::Error>(Bytes::from(vec![7u8; 1 << 20]))),
+    );
+    let request = Request::post("/api/storage/link?name=large.bin")
+        .header("x-test-user", USER)
+        .header("content-length", 300u64 << 20)
+        .body(Body::from_stream(pieces))
+        .unwrap();
+    let (status, _, text) = answer(t.api.clone().oneshot(request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let large: Value = serde_json::from_str(&text).unwrap();
+    let large = large["id"].as_str().unwrap();
+    let request = Request::get(format!("/f/{large}/download"))
+        .body(Body::empty())
+        .unwrap();
+    let mut body = t
+        .visitors
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .into_body()
+        .into_data_stream();
+    let mut read = 0;
+    while let Some(piece) = body.next().await {
+        read += piece.unwrap().len();
+    }
+    assert_eq!(read, 300 << 20);
+    for id in [link, large] {
+        t.call("DELETE", &format!("/api/storage/link?id={id}"), None)
+            .await;
+    }
+    for _ in 0..100 {
+        if list("Caley%20test/Links").await == json!([]) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the file is still there");
 }

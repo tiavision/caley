@@ -1,0 +1,64 @@
+<!-- Choosing files on one of the user's storages (#storage-files; `from`, open it with openDialog): its folders, a filter by
+     name, ticks that stay from folder to folder. "Attach" reads the files and emits them as `files-picked`. -->
+<template data-sn-props="{ from: FileStorage | null }" data-sn-emits="{ 'files-picked': File[] }">
+  <dialog id="storage-files" class="storage-files" closedby="any" aria-labelledby="storage-files-title"
+          data-sn-state="{ pick: storagePick(false) }" data-sn-on-toggle="pick = storagePick($el.open)">
+    <sn-resource name="entries" src="/storage/files?storage_id={from?.storage_id}&path={pick.path}" when="pick.open && !!from"></sn-resource>
+    <header>
+      <h2 id="storage-files-title" data-sn-text="m.storage_pickTitle({ name: from?.display_name ?? '' })"></h2>
+      <button type="button" commandfor="storage-files" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+    </header>
+    <div data-tm-layout="stack" data-tm-gap="sm">
+      <nav data-tm-layout="row" data-tm-gap="none" data-sn-attr="{ 'aria-label': m.storage_folder() }">
+        <template data-sn-for="(c, i) in storageCrumbs(from?.display_name ?? '', pick.path)" data-sn-key="c.path">
+          <span data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none">
+            <template data-sn-if="i > 0"><span data-tm-icon="chevron-right" data-tm-muted aria-hidden="true"></span></template>
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-sn-attr="{ 'aria-current': c.path === pick.path ? 'location' : null }"
+                    data-sn-on-click="pick.path = c.path; pick.q = ''" data-sn-text="c.name"></button>
+          </span>
+        </template>
+      </nav>
+      <input type="search" data-sn-attr="{ 'aria-label': m.storage_filter(), placeholder: m.storage_filter() }" data-sn-model="pick.q">
+      <template data-sn-if="pick.error || $meta.entries.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="pick.error || storageError($meta.entries.error ?? {})"></div>
+      </template>
+      <!-- (the folder before goes at once: its rows are not those of the path shown) -->
+      <ul role="list" class="storage-list" data-sn-attr="{ 'aria-busy': $meta.entries.loading ? 'true' : null }">
+        <template data-sn-if="!$meta.entries.loading">
+          <template data-sn-for="e in entriesMatching(entries, pick.q)" data-sn-key="e.path">
+            <li>
+              <template data-sn-if="e.folder">
+                <button type="button" class="storage-row" data-tm-variant="item" data-sn-on-click="pick.path = e.path; pick.q = ''">
+                  <span data-tm-icon="folder" aria-hidden="true"></span>
+                  <span data-tm-grow data-tm-truncate data-sn-text="e.name"></span>
+                  <span data-tm-icon="chevron-right" data-tm-muted aria-hidden="true"></span>
+                </button>
+              </template>
+              <template data-sn-else>
+                <label class="storage-row">
+                  <input type="checkbox" data-sn-attr="{ checked: pick.ticked.some((t) => t.path === e.path) }" data-sn-on-change="pick.ticked = toggledEntry(pick.ticked, e)">
+                  <span data-tm-grow data-tm-truncate data-sn-attr="{ title: e.name }" data-sn-text="e.name"></span>
+                  <small data-tm-muted data-sn-text="entryNote(e)"></small>
+                </label>
+              </template>
+            </li>
+          </template>
+        </template>
+      </ul>
+      <div class="live-region" role="status">
+        <template data-sn-if="$meta.entries.loading"><p data-tm-muted data-sn-text="m.nav_loading()"></p></template>
+        <template data-sn-if="!$meta.entries.loading && !!$meta.entries.loadedAt && !$meta.entries.error && !entriesMatching(entries, pick.q).length">
+          <p data-tm-muted data-sn-text="pick.q ? m.storage_noMatch() : m.storage_empty()"></p>
+        </template>
+      </div>
+      <footer>
+        <button type="button" data-tm-variant="ghost" commandfor="storage-files" command="close" data-sn-text="m.tasks_cancel()"></button>
+        <button type="button" data-tm-icon="paperclip" data-sn-attr="{ disabled: pick.busy || !pick.ticked.length, 'aria-busy': pick.busy ? 'true' : null }"
+                data-sn-on-click="pick.busy = true; pick.error = ''" data-sn-call="files.fetchFiles(from?.storage_id ?? '', pick.ticked)"
+                data-sn-then="pick.busy = false; emit('files-picked', $result); closeDialog('storage-files')"
+                data-sn-catch="pick.busy = false; pick.error = storageError($error)"
+                data-sn-text="pick.busy ? m.storage_attaching() : m.storage_attachN({ count: pick.ticked.length })"></button>
+      </footer>
+    </div>
+  </dialog>
+</template>

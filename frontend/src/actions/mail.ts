@@ -35,6 +35,7 @@ import type * as openpgp from 'openpgp';
 import { SinterError } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { pagePath } from '../lib/locale-path.ts';
+import { MAX_MESSAGE_BYTES } from '../lib/storage.ts';
 import { parseMailto } from '../lib/launch.ts';
 import { backTo } from '../lib/history-back.ts';
 
@@ -682,6 +683,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   form.append('envelope_to', JSON.stringify(to));
   form.append('envelope_cc', JSON.stringify(cc));
   form.append('envelope_bcc', JSON.stringify(bcc));
+  if (raw.length > MAX_MESSAGE_BYTES) throw new Error(m.mail_tooLarge());
   form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'message.eml');
   if (draft.message_id) form.append('draft_message_id', draft.message_id);
   await ctx.request('/api/email/send-raw', { method: 'POST', body: form });
@@ -763,6 +765,7 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
   });
   const form = new FormData();
   form.append('identity_id', draft.identity_id);
+  if (raw.length > MAX_MESSAGE_BYTES) throw new Error(m.mail_tooLarge());
   form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'draft.eml');
   return await ctx.request('/api/email/draft', { method: 'POST', body: form }) as DraftSaved;
 }

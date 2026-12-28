@@ -147,6 +147,14 @@ struct KeyQuery {
     key: String,
 }
 
+/// The part of the file asked for (a download that goes on). Several at once would be answered in a shape of their own
+/// (`multipart/byteranges`), and may cost the storage much: those get the whole file, as RFC 9110 allows.
+fn one_range(headers: &HeaderMap) -> Option<&HeaderValue> {
+    headers
+        .get(header::RANGE)
+        .filter(|r| r.to_str().is_ok_and(|r| !r.contains(',')))
+}
+
 async fn download_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -181,7 +189,7 @@ async fn download_file(
     let answer = async {
         match Files::of(&file.storage, &state.sync_manager.servers, state.demo_mode)? {
             Files::Dav(dav) => {
-                let answer = dav.get(&path, headers.get(header::RANGE)).await?;
+                let answer = dav.get(&path, one_range(&headers)).await?;
                 Ok(download(answer, &file.name, place))
             }
             Files::Demo => Ok(download_bytes(demo::DOWNLOAD.into(), &file.name)),

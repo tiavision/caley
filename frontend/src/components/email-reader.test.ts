@@ -3,6 +3,7 @@
 // sender's findings stand in one warning under the sender; a Reply-To on the sender's domain is a plain line; an
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
 import * as mailTemplates from '../actions/mail-templates.ts';
+import * as fileActions from '../actions/files.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
@@ -60,6 +61,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   const requests = mockRequests({
     'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [{ account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true }] },
+    'GET /api/storages': [],
     'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Demo User', email: 'me@work.example', is_default: true, sort_order: 0 }] },
     'GET /api/email/image-origins': { origins: [] },
     'GET /api/email/image-blacklist': { origins: [] },
@@ -73,6 +75,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   });
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
   const actions = {
+    files: fileActions,
     wikiNote,
     mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },

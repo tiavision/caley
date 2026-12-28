@@ -927,6 +927,37 @@ a[role='menuitem'] {
   padding: var(--tm-space-xs) var(--tm-space-sm);
 }
 
+// a file on its way to a storage
+.file-upload {
+  min-inline-size: 0;
+
+  progress {
+    inline-size: 5rem;
+  }
+}
+
+// choosing files on a storage
+.storage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  block-size: min(22rem, 45dvh);
+  overflow: auto;
+}
+
+.storage-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tm-space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: var(--tm-space-xs) var(--tm-space-sm);
+
+  small {
+    flex-shrink: 0;
+  }
+}
+
 .compose-footer {
   flex-shrink: 0;
   border-block-start: 1px solid var(--tm-border);
