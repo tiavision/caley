@@ -163,6 +163,46 @@ test('a signed mail with nothing cut: verified at once, in one request', async (
   expect(b.badges).toEqual(['verified']);
 });
 
+test('sent mail signed with the own key for an address other than the key\'s first: verified, while the vault vouches for the key', async () => {
+  const me = await openpgp.generateKey({
+    userIDs: [{ name: 'Alice', email: 'first@example.com' }, { name: 'Alice', email: 'alice@example.com' }], format: 'object',
+  });
+  const fingerprint = me.publicKey.getFingerprint().toUpperCase();
+  // the server keeps an own key under its first user ID's address (vault-steps.ts uploadPublicKey)
+  const own = { fingerprint, email: 'first@example.com', armored: me.publicKey.armor(), is_own: true, source: 'imported', trust: 'trusted' };
+  whole = await buildProtectedMime(draft({ encryptionKeys: [me.publicKey], sign: true, signingKey: me.privateKey, attachments: [] }));
+  trusted = [own];
+  flags = { is_encrypted: true, is_signed: false };
+  await unlockAs(me.privateKey);
+  expect((await read()).badges).toEqual(['encrypted', 'verified']);
+  trusted = [];                                                         // the public copy never reached the server
+  expect((await read()).badges).toEqual(['encrypted', 'verified']);
+
+  // locked: the fingerprints this browser kept from its last unlock vouch for the stored copy
+  lock();
+  whole = await buildProtectedMime(draft({ encrypt: false, sign: true, signingKey: me.privateKey, attachments: [] }));
+  trusted = [own];
+  flags = { is_encrypted: false, is_signed: true };
+  const storage: Record<string, string> = {
+    'caley-pgp-vault-checkpoints-v2': JSON.stringify({ 'v|cred': { epoch: 1, commitment: '', keys: [fingerprint] } }),
+    'caley-pgp-local-device-credential-ids': JSON.stringify(['cred']),
+  };
+  vi.stubGlobal('localStorage', { getItem: (k: string) => storage[k] ?? null, setItem: () => {}, removeItem: () => {} });
+  expect((await read()).badges).toEqual(['verified']);
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+  expect((await read()).badges).toEqual(['from_unknown']);              // only the server says the key is the user's own
+});
+
+test('someone else\'s key speaks only for the address it was stored for, whatever its user IDs name', async () => {
+  const mallory = await openpgp.generateKey({
+    userIDs: [{ name: 'Mallory', email: 'mallory@example.com' }, { name: 'Alice', email: 'alice@example.com' }], format: 'object',
+  });
+  whole = await buildProtectedMime(draft({ encrypt: false, sign: true, signingKey: mallory.privateKey, attachments: [] }));
+  trusted = [{ fingerprint: mallory.publicKey.getFingerprint(), email: 'mallory@example.com', armored: mallory.publicKey.armor(), is_own: false, source: 'imported', trust: 'trusted' }];
+  flags = { is_encrypted: false, is_signed: true };
+  expect((await read()).badges).toEqual(['from_unknown']);
+});
+
 test('a bad signature over a cut attachment: shown as signed, the warning once verified', async () => {
   const alice = await keys('alice@example.com');
   const signed = new TextDecoder().decode(await buildProtectedMime(draft({ encrypt: false, sign: true, signingKey: alice.privateKey })));

@@ -9,27 +9,52 @@ import type { Decrypted, Message, MimeOptions, Ref, Step, Verdict } from '@tiavi
 import * as openpgp from 'openpgp';
 import type { StoredPublicKey } from './public-keys.ts';
 
-/** A public key caley knows, with the addresses it is trusted for: the ones it was stored under. */
+/** A public key caley knows, with the addresses it is trusted for: the ones it was stored under, or an own key's user IDs. */
 export interface KnownKey { key: openpgp.PublicKey; addresses: string[] }
 
-/** The trusted stored keys, one per fingerprint, each with every address it was stored for. */
-export async function knownKeys(records: StoredPublicKey[]): Promise<KnownKey[]> {
-  const byFingerprint = new Map<string, { armored: string; addresses: Set<string> }>();
+/**
+ * The trusted stored keys, one per fingerprint, each with every address it was stored for. The user's own keys (the
+ * vault's `unlocked` ones, and the records `own` vouches for, mail.ownKeyFilter) count for every address their user
+ * IDs name: the server keeps an own key under its first user ID's address only, and mail is signed with it for any.
+ */
+export async function knownKeys(
+  records: StoredPublicKey[], unlocked: openpgp.PrivateKey[] = [], own: (r: StoredPublicKey) => boolean = () => false,
+): Promise<KnownKey[]> {
+  const mine = new Map(unlocked.map((k) => [k.getFingerprint().toUpperCase(), k.toPublic()]));
+  const byFingerprint = new Map<string, { armored: string; own: boolean; addresses: Set<string> }>();
   for (const r of records) {
     if (r.trust !== 'trusted') continue;
     const fp = r.fingerprint.toUpperCase();
-    const entry = byFingerprint.get(fp) ?? { armored: r.armored, addresses: new Set<string>() };
+    const entry = byFingerprint.get(fp) ?? { armored: r.armored, own: false, addresses: new Set<string>() };
     if (r.email) entry.addresses.add(r.email.trim().toLowerCase());
+    if (own(r)) Object.assign(entry, { armored: r.armored, own: true });
     byFingerprint.set(fp, entry);
   }
   const out: KnownKey[] = [];
-  for (const { armored, addresses } of byFingerprint.values()) {
+  for (const [fp, key] of mine) {
+    out.push({ key, addresses: [...new Set([...byFingerprint.get(fp)?.addresses ?? [], ...await certifiedAddresses(key)])] });
+  }
+  for (const [fp, entry] of byFingerprint) {
+    if (mine.has(fp)) continue;
     try {
-      out.push({ key: await openpgp.readKey({ armoredKey: armored }), addresses: [...addresses] });
+      const key = await openpgp.readKey({ armoredKey: entry.armored });
+      // an own record's armor comes from the server: only the key the vault vouches for speaks for its user IDs
+      const ids = entry.own && key.getFingerprint().toUpperCase() === fp ? await certifiedAddresses(key) : [];
+      out.push({ key, addresses: [...new Set([...entry.addresses, ...ids])] });
     } catch (e) {
       if (e instanceof SinterError) throw e;
       // a corrupt stored record cannot verify anything
     }
+  }
+  return out;
+}
+
+/** The addresses of a key's user IDs that the key itself certifies and has not revoked (reading a key checks neither). */
+async function certifiedAddresses(key: openpgp.PublicKey): Promise<string[]> {
+  const out: string[] = [];
+  for (const user of key.users) {
+    const email = user.userID?.email?.trim().toLowerCase();
+    if (email && await user.verify().then(() => true, () => false)) out.push(email);
   }
   return out;
 }
@@ -132,6 +157,6 @@ async function verdict(sig: openpgp.DecryptMessageResult['signatures'][number], 
     if (/revoked/i.test(msg)) return { status: 'revoked', fingerprint };
     return { status: 'bad', fingerprint };
   }
-  // signer: only the addresses caley trusts this key for, never every user ID the key claims
+  // signer: only the addresses caley trusts this key for, never every user ID someone else's key claims
   return { status: 'good', fingerprint, ...(k.addresses.length ? { signer: k.addresses } : {}) };
 }
