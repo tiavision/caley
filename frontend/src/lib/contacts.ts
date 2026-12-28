@@ -130,7 +130,11 @@ export interface ContactDraft {
   org: string;
   /** addressbookKey of the target address book */
   addressbook: string;
+  /** the contact's values as the form was opened with them; null for a new contact */
+  base: ContactValues | null;
 }
+
+type ContactValues = Pick<ContactJson, 'fn_name' | 'emails' | 'phones' | 'addresses' | 'org'>;
 
 export const emptyEntry = (): TypedEntry => ({ value: '', type_label: 'other' });
 export const emptyAddress = (): AddressEntry => ({ street: '', city: '', region: '', postal: '', country: '', type_label: 'home' });
@@ -140,7 +144,7 @@ export function newDraft(addressbooks: readonly AddressbookJson[]): ContactDraft
   const ab = addressbooks[0];
   return {
     uid: null, fn_name: '', emails: [emptyEntry()], phones: [emptyEntry()], addresses: [], org: '',
-    addressbook: ab ? addressbookKey(ab) : '\n',
+    addressbook: ab ? addressbookKey(ab) : '\n', base: null,
   };
 }
 
@@ -154,10 +158,14 @@ export function editDraft(c: ContactJson): ContactDraft {
     addresses: c.addresses.map((a) => ({ ...a })),
     org: c.org,
     addressbook: contactAddressbookKey(c),
+    base: { fn_name: c.fn_name, emails: c.emails, phones: c.phones, addresses: c.addresses, org: c.org },
   };
 }
 
-/** POST /api/contact body: the draft without empty rows, trimmed. */
+/**
+ * POST /api/contact body: the draft without empty rows, trimmed. With `base` the server changes only what the user did,
+ * and keeps what changed elsewhere while the form was open.
+ */
 export function draftBody(d: ContactDraft) {
   const [account_id = '', addressbook_href = ''] = d.addressbook.split('\n');
   return {
@@ -167,8 +175,9 @@ export function draftBody(d: ContactDraft) {
     fn_name: d.fn_name.trim(),
     emails: d.emails.filter((e) => e.value.trim()),
     phones: d.phones.filter((p) => p.value.trim()),
-    addresses: d.addresses.filter((a) => a.street.trim() || a.city.trim() || a.country.trim()),
+    addresses: d.addresses.filter((a) => addressLines(a).join('').trim()),
     org: d.org.trim(),
+    base: d.base ?? undefined,
   };
 }
 

@@ -132,7 +132,6 @@ pub struct CachedContact {
     pub uid: String,
     pub addressbook_href: String,
     pub href: Option<String>,
-    #[allow(dead_code)]
     pub etag: String,
     pub raw_vcard: String,
     pub fn_name: String,
@@ -316,11 +315,11 @@ pub async fn apply_incremental_contact_sync(
             continue;
         }
         let emails_json =
-            serde_json::to_string(&fields.emails).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.emails).unwrap_or_else(|_| "[]".to_string());
         let phones_json =
-            serde_json::to_string(&fields.phones).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.phones).unwrap_or_else(|_| "[]".to_string());
         let addresses_json =
-            serde_json::to_string(&fields.addresses).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.addresses).unwrap_or_else(|_| "[]".to_string());
         sqlx::query(
             "INSERT INTO cached_contacts
                  (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, photo)
@@ -342,11 +341,11 @@ pub async fn apply_incremental_contact_sync(
         .bind(&etag)
         .bind(&href)
         .bind(&raw_vcard)
-        .bind(&fields.fn_name)
+        .bind(&fields.values.fn_name)
         .bind(&emails_json)
         .bind(&phones_json)
         .bind(&addresses_json)
-        .bind(&fields.org)
+        .bind(&fields.values.org)
         .bind(fields.photo.as_deref())
         .execute(&mut *tx)
         .await?;
@@ -435,11 +434,11 @@ pub async fn replace_addressbook_contacts(
             continue;
         }
         let emails_json =
-            serde_json::to_string(&fields.emails).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.emails).unwrap_or_else(|_| "[]".to_string());
         let phones_json =
-            serde_json::to_string(&fields.phones).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.phones).unwrap_or_else(|_| "[]".to_string());
         let addresses_json =
-            serde_json::to_string(&fields.addresses).unwrap_or_else(|_| "[]".to_string());
+            serde_json::to_string(&fields.values.addresses).unwrap_or_else(|_| "[]".to_string());
         sqlx::query(
             "INSERT INTO cached_contacts
                  (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, photo)
@@ -461,11 +460,11 @@ pub async fn replace_addressbook_contacts(
         .bind(&etag)
         .bind(&href)
         .bind(&raw_vcard)
-        .bind(&fields.fn_name)
+        .bind(&fields.values.fn_name)
         .bind(&emails_json)
         .bind(&phones_json)
         .bind(&addresses_json)
-        .bind(&fields.org)
+        .bind(&fields.values.org)
         .bind(fields.photo.as_deref())
         .execute(&mut *tx)
         .await?;

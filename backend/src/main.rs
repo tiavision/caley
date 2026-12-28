@@ -4,6 +4,8 @@ mod caldav;
 mod calendar;
 mod carddav;
 mod contacts;
+#[cfg(test)]
+mod contacts_tests;
 mod cross_site;
 #[cfg(test)]
 mod cross_user_tests;
