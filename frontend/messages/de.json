@@ -1084,9 +1084,9 @@
   "wiki_linkSearching": "Suche läuft …",
   "wiki_linkNone": "Nichts gefunden.",
   "wiki_linkShared": "Andere können Links zu E-Mails, Terminen, Kontakten und Aufgaben nur öffnen, wenn sie diese selbst haben.",
-  "wiki_noteMake": "Wiki-Seite erstellen",
+  "wiki_noteAdd": "Ins Wiki übernehmen",
   "wiki_noteMeeting": "Besprechungsnotizen",
-  "wiki_noteEncrypted": "Diese E-Mail ist verschlüsselt; die Seite wird unverschlüsselt im Wiki gespeichert.",
+  "wiki_noteEncrypted": "Diese E-Mail ist verschlüsselt; was du übernimmst, wird unverschlüsselt im Wiki gespeichert.",
   "wiki_noteShared": "Alle in diesem Wiki können die Seite lesen.",
   "wiki_noteText": "Text der E-Mail übernehmen",
   "wiki_noteFrom": "Von",
@@ -1236,5 +1236,14 @@
   "contacts_addPerson": "Person hinzufügen",
   "contacts_noPeople": "Noch niemand. Hier stehen alle, deren Organisation „{name}“ ist.",
   "contacts_renameOne": "Bei einer Person steht „{name}“ als Organisation. Das bleibt so, und sie steht erst wieder bei dieser Firma, wenn du es auch dort änderst.",
-  "contacts_renameMany": "Bei {count} Personen steht „{name}“ als Organisation. Das bleibt so, und sie stehen erst wieder bei dieser Firma, wenn du es auch dort änderst."
+  "contacts_renameMany": "Bei {count} Personen steht „{name}“ als Organisation. Das bleibt so, und sie stehen erst wieder bei dieser Firma, wenn du es auch dort änderst.",
+  "wiki_noteWhere": "Wohin damit",
+  "wiki_noteExisting": "Bestehende Seite",
+  "wiki_noteFind": "Seite suchen",
+  "wiki_noteFiles": "Anhänge",
+  "wiki_noteAdded": "Zu „{title}“ hinzugefügt.",
+  "wiki_noteMade": "Die Seite „{title}“ wurde angelegt.",
+  "wiki_noteFailed": "Diese Anhänge konnten nicht übernommen werden: {files}",
+  "wiki_noteOpen": "Seite öffnen",
+  "wiki_noteGone": "Diese Seite gibt es nicht mehr. Wähle eine andere."
 }

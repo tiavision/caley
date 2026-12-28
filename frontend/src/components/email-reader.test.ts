@@ -4,7 +4,7 @@
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
 import * as mailTemplates from '../actions/mail-templates.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import { m } from '@tiaforge-ui/sinter/messages';
@@ -488,12 +488,12 @@ const wikiRoutes: Record<string, RouteResponse> = {
   [`POST ${WIKI}/collections/pages/entries`]: { id: 'n', rev: 1, path: 'work/numbers', data: { title: 'x' } },
 };
 const makePage = async (r: { root: HTMLElement; settle: () => Promise<void> }) => {
-  [...r.root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === m.wiki_noteMake())!.click();
+  [...r.root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === m.wiki_noteAdd())!.click();
   await r.settle();
   return r.root.querySelector<HTMLDialogElement>('#wiki-note')!;
 };
 
-test('"Make a wiki page" makes a page with a link back, where it is told to, and opens it in the editor', async () => {
+test('"Add to the wiki" makes a page with a link back, where it is told to, and opens it in the editor', async () => {
   const r = await show(message({ subject: 'Quarterly numbers' }), wikiRoutes);
   const dialog = await makePage(r);
   expect(dialog.open).toBe(true);
@@ -514,6 +514,84 @@ test('"Make a wiki page" makes a page with a link back, where it is told to, and
   expect([body.parent_id, body.data.title]).toEqual(['w', 'Quarterly numbers']);
   expect(body.data.body).toContain('[Quarterly numbers](/mail/?mid=15%40x)');
   expect(r.navigations.at(-1)).toMatch(/\/wiki\/\?space=S1&path=work\/numbers&edit=1$/);
+});
+
+const existing = async (r: { root: HTMLElement; settle: () => Promise<void> }, dialog: HTMLDialogElement) => {
+  const radio = dialog.querySelector<HTMLInputElement>('input[value=existing]')!;
+  radio.checked = true;
+  radio.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+};
+const pick = async (r: { settle: () => Promise<void> }, dialog: HTMLDialogElement, id: string) => {
+  const radio = dialog.querySelector<HTMLInputElement>(`input[name=wiki-note-page][value=${id}]`)!;
+  radio.checked = true;
+  radio.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+};
+const files = [
+  { filename: 'offer.pdf', content_type: 'application/octet-stream', size: 300, content_id: null, risk: null },
+  { filename: 'terms.docx', content_type: 'application/msword', size: 300, content_id: null, risk: null },
+  { filename: 'gone.png', content_type: 'image/png', size: 300, content_id: null, risk: null },
+];
+
+test('a mail added to a page that is there: its text and attachments at the end, with a link back; the reader stays', async () => {
+  let saves = 0;
+  const r = await show(message({ subject: 'The *offer*', has_attachments: true, attachments: files }), {
+    ...wikiRoutes,
+    [`GET ${WIKI}/collections/pages/tree`]: { items: [
+      { id: 'w', title: 'Work', path: 'work', slug: 'work', parent_id: null, depth: 1, children: 0, public: true },
+      { id: 't', title: 'Templates', path: 'templates', slug: 'templates', parent_id: null, depth: 1, children: 1 },
+      { id: 't1', title: 'Minutes', path: 'templates/minutes', slug: 'minutes', parent_id: 't', depth: 2, children: 0 },
+    ] },
+    [`GET ${WIKI}/collections/pages/entries/w`]: () => ({ id: 'w', rev: 4 + saves, path: 'work', data: { title: 'Work', body: saves ? 'Edited meanwhile\n' : 'Old text\n' } }),
+    [`POST ${WIKI}/media`]: { id: 'f', filename: 'offer.pdf', mime_type: 'application/pdf', alt: '', url: '/wiki-api/media/f/offer.pdf' },
+    [`PATCH ${WIKI}/collections/pages/entries/w`]: () => (saves++ === 0
+      ? { status: 409, body: { code: 'conflict', current: { id: 'w', rev: 5, data: { title: 'Work', body: '' } } } }
+      : { id: 'w', rev: 6, path: 'work', data: { title: 'Work' } }),
+  });
+  const get = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response('%PDF-', { status: String(url).includes('gone.png') ? 404 : 200 }));
+  const dialog = await makePage(r);
+  await existing(r, dialog);
+  const add = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect([add.disabled, add.textContent]).toEqual([true, m.wiki_add()]);
+  expect([...dialog.querySelectorAll<HTMLInputElement>('input[name=wiki-note-page]')].map((i) => i.value)).toEqual(['w']);
+  await pick(r, dialog, 'w');
+  expect(add.disabled).toBe(false);
+  expect(dialog.querySelector('[role=note]')!.textContent).toBe(m.wiki_publicSave());
+  expect([...dialog.querySelectorAll<HTMLInputElement>('fieldset input')].map((i) => [i.checked, i.disabled])).toEqual([[true, false], [false, true], [true, false]]);
+
+  const pagesAsked = () => r.requests.calls.filter((c) => c.url.includes('/linked-pages')).length;
+  const before = pagesAsked();
+  dialog.querySelector('form')!.requestSubmit();
+  await r.settle();
+  get.mockRestore();
+  const patches = r.requests.calls.filter((c) => c.method === 'PATCH' && c.url.startsWith(WIKI));
+  expect(patches).toHaveLength(2);
+  const body = (patches[1]!.body as { data: { body: string } }).data.body;
+  expect(body).toMatch(/^Edited meanwhile\n\n## The \\\*offer\\\*\n\n/);
+  expect(body).toContain('(/mail/?mid=15%40x)');
+  expect(body).toContain('> body');
+  expect(body).toMatch(/\n\n\[offer\.pdf\]\(\/wiki-api\/media\/f\/offer\.pdf\)\n\n$/);
+  expect(r.requests.calls.filter((c) => c.method === 'POST' && c.url.startsWith(`${WIKI}/media`))).toHaveLength(1);
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('[role=status]')!.textContent).toContain(m.wiki_noteAdded({ title: 'Work' }));
+  expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.wiki_noteFailed({ files: 'gone.png' }));
+  expect(dialog.querySelector('a')!.getAttribute('href')).toMatch(/\/wiki\/\?path=work$/);
+  expect(pagesAsked()).toBeGreaterThan(before);
+  expect(r.navigations).toEqual([]);
+});
+
+test('a page the search no longer shows is not added to', async () => {
+  const r = await show(message({}), wikiRoutes);
+  const dialog = await makePage(r);
+  await existing(r, dialog);
+  await pick(r, dialog, 'w');
+  const find = dialog.querySelector<HTMLInputElement>('input[type=search]')!;
+  find.value = 'zzz';
+  find.dispatchEvent(new Event('input', { bubbles: true }));
+  await r.settle();
+  expect(dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  expect(dialog.textContent).toContain(m.wiki_linkNone());
 });
 
 test('a page from an encrypted mail: the form says the wiki stores it unencrypted, and takes no text unasked', async () => {
