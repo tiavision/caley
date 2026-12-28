@@ -115,6 +115,11 @@ export { calendarValue, importEventDate, importDraft, importSummary } from './li
 
 // Settings page: the CalDAV account dialog, calendar toggles, encryption tab errors.
 export { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
+// File storages (WebDAV) and files sent as links: the settings, compose, <storage-files>, <file-link>.
+export {
+  storageDraft, storagePasswordNeeded, storageBody, storageSaveError, storageError, storagePick, storageCrumbs, entriesMatching, toggledEntry, entryNote,
+  filesLarge, filesTooLarge, filesTooLargeText, filesForLinks, withoutFiles, noLinkWork, linksWanted, linkUploaded, linkDay, withoutLink, withLinkChanged, linkDraft, linkDays, linkBody,
+} from './lib/storage.ts';
 // Errors of calls that may load openpgp: "reload the page" for a stale one (encryption tab, mail reader, compose).
 export { loadErrorOr } from './lib/errors.ts';
 // Public keys before they are trusted (src/components/pgp-key-facts.html, the settings' key list, the reader, compose).

@@ -659,6 +659,10 @@ fn raw_address_emails(addresses: mail_parser::AddressList<'_>) -> Vec<String> {
         .collect()
 }
 
+/// The largest mail sent or kept as a draft: 25 MB of attachments, which are a good third more as base64, and its text.
+/// (compose offers links for less already, `frontend/src/lib/storage.ts`)
+const MAX_MAIL_BYTES: usize = 36 * 1024 * 1024;
+
 /// This file's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     let (schemas, paths, send_raw) = routes!(send_raw_email);
@@ -668,12 +672,12 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes((
             schemas,
             paths,
-            send_raw.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
+            send_raw.layer(axum::extract::DefaultBodyLimit::max(MAX_MAIL_BYTES)),
         ))
         .routes((
             draft_schemas,
             draft_paths,
-            draft.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
+            draft.layer(axum::extract::DefaultBodyLimit::max(MAX_MAIL_BYTES)),
         ))
 }
 

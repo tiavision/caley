@@ -950,7 +950,12 @@ async fn cache_remove(
     let _ =
         email_db::delete_attachments_for_message(&state.db, account.as_str(), &m.mailbox, m.uid)
             .await;
-    let _ = email_db::delete_message(&state.db, account.as_str(), &m.mailbox, m.uid).await;
+    if let Err(e) = email_db::delete_message(&state.db, account.as_str(), &m.mailbox, m.uid).await {
+        eprintln!(
+            "[email] {} {} not dropped from the cache: {e}",
+            m.mailbox, m.uid
+        );
+    }
     state.sse_broadcaster.send(
         user_id,
         SseMessage::EmailRemoved {

@@ -116,3 +116,6 @@ export interface WikiFile {
 
 // AI agents (connect/, settings/, src/components/agent-access.html).
 export type { AgentAccess, AgentConnection, AgentDid, AgentReach, AgentWikiLevel } from './lib/agents.ts';
+
+// File storages and links (settings/, src/components/storage-files.html, file-link.html, file-upload.html, email-compose.html).
+export type { FileStorage, StorageDraft, StorageEntry, SharedFile, LinkDraft } from './lib/storage.ts';

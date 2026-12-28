@@ -1,4 +1,5 @@
 import * as mailTemplates from '../src/actions/mail-templates.ts';
+import * as files from '../src/actions/files.ts';
 import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
@@ -74,6 +75,8 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     'GET /api/email/thread-events': [],
     'POST /api/email/sync': null,
     'GET /api/contacts': { addressbooks: [], contacts: [] },
+    'GET /api/storages': [],
+    'GET /api/storage/links': [],
     'GET /api/caldav/accounts': { accounts: [] },
     'GET /api/calendars': calendars,
     'GET /api/tasks': [],
@@ -82,6 +85,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   });
   const stream = mockStream();
   const actions = {
+    files,
     wikiNote,
     mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
@@ -232,6 +236,8 @@ test('a search page offers the next one only when the server says there are more
 });
 
 const ref = (uid: number) => ({ account_id: 'work', mailbox: 'INBOX', uid });
+/** The last request but for the unread counts, which every bulk action asks for once it has answered. */
+const lastAction = (requests: ReturnType<typeof mockRequests>) => requests.calls.filter((c) => c.path !== '/api/email/unread-counts').at(-1)!;
 
 test('marks rows with Ctrl and Shift, and runs a bulk action in one request; the server events update the list', async () => {
   const { root, settle, requests, stream } = await show({ 'PATCH /api/email/messages/flags': { failed: [] } });
@@ -244,8 +250,8 @@ test('marks rows with Ctrl and Shift, and runs a bulk action in one request; the
 
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="mail"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: false });
+  expect(lastAction(requests)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: false });
   expect(root.querySelectorAll('.message-row[aria-pressed="true"]')).toHaveLength(0);
   stream.emit('email_updated', { account_id: 'work', mailbox: 'INBOX', uid: 2, flags: [] });
   await settle();
@@ -260,8 +266,8 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
   await settle();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="archive"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/email/messages/move' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] });
+  expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/move' });
+  expect(lastAction(requests).body).toEqual({ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] });
   expect(rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.querySelector('.subject')!.textContent)).toEqual(['First']);
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
@@ -293,6 +299,43 @@ test('dragging a marked row onto a mailbox moves the marked ones in one request;
   expect(moves().at(-1)!.body).toEqual({ messages: [{ ...ref(2), dest_mailbox: 'Archive' }] });
 });
 
+test('a bulk delete asks for the unread counts once, when it has answered, not once per message', async () => {
+  let left = 3;
+  const { root, settle, flush, requests, stream } = await show({
+    'GET /api/email/unread-counts': () => ({ mailboxes: { work: { INBOX: left } }, folders: {} }),
+    'POST /api/email/messages/delete': { failed: [] },
+  });
+  const counted = () => requests.calls.filter((c) => c.path === '/api/email/unread-counts').length;
+  const badge = () => root.querySelector('[data-al-drop="work|INBOX"] .unread-count')?.textContent;
+  expect(badge()).toBe('3');
+  const r = rows(root);
+  r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  r[1].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+  await settle();
+  const before = counted();
+  root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="trash-2"]')!.click();
+  await flush();
+  // the request is out: the server reports each message as it goes
+  for (const uid of [3, 2]) {
+    left--;
+    stream.emit('email_removed', { account_id: 'work', mailbox: 'INBOX', uid });
+    await flush();
+  }
+  stream.emit('emails_refetch', { account_id: 'work', mailbox: 'Trash' });
+  await flush();
+  expect(counted()).toBe(before);
+  await settle();
+  expect(subjects(root)).toEqual(['First']);
+  expect(counted()).toBe(before + 1);
+  expect(badge()).toBe('1');
+  // no bulk action running: each change is counted at once
+  left = 0;
+  stream.emit('email_updated', { account_id: 'work', mailbox: 'INBOX', uid: 1, flags: ['\\Seen'] });
+  await settle();
+  expect(counted()).toBe(before + 2);
+  expect(badge()).toBeUndefined();
+});
+
 test('a bulk delete that fails keeps every message marked, with the error', async () => {
   const { root, settle, requests } = await show({ 'POST /api/email/messages/delete': { status: 500 } });
   const r = rows(root);
@@ -301,7 +344,7 @@ test('a bulk delete that fails keeps every message marked, with the error', asyn
   await settle();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="trash-2"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2)] });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2)] });
   expect(rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true')).toHaveLength(2);
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
@@ -395,8 +438,8 @@ test('selection mode (the Select button): taps mark rows without opening them, t
 
   root.querySelector<HTMLButtonElement>('.selection-bar button[data-tm-icon="mail-open"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: true });
+  expect(lastAction(requests)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: true });
   expect(marked()).toEqual([]);
   expect(root.querySelector('.selection-bar')).toBeNull();
   expect(root.querySelector('.pagination-bar')).not.toBeNull();
@@ -1532,7 +1575,7 @@ test('marked messages are reported as spam together from the bulk menu', async (
   expect(root.querySelector('.bulk-menu button[data-tm-icon="shield-check"]')).toBeNull();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="shield-alert"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
+  expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
 });
 
 test('a draft is saved from compose, says so, and is saved again and sent under the same Message-ID', async () => {
@@ -1608,4 +1651,119 @@ test('Escape, Home and End in a dialog of the reader are the dialog\'s, not the 
   await settle();
   expect(press(root.querySelector('.reader')!, 'Home')).toBe(true);
   expect(press(root.querySelector('.reader')!, 'Escape')).toBe(true);
+});
+
+const cloud = { storage_id: 's1', display_name: 'Cloud', base_url: 'https://cloud.example/dav/', username: 'ada', link_folder: 'Mail' };
+const MB = 1024 * 1024;
+const big = (name: string, size: number) => Object.defineProperty(new File(['x'], name), 'size', { value: size });
+const linkOf = (name: string) => ({ id: `id-${name}`, url: `https://caley.example/f/id-${name}`, name, size: 6 * MB, created_at: 1_700_000_000, expires_at: 1_800_000_000, password: null, storage: 'Cloud' });
+
+/** A new mail with these files dropped on it. */
+async function mailWith(files: File[], routes: Record<string, RouteResponse>) {
+  const r = await show(routes);
+  r.root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await r.settle();
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files } });
+  r.root.querySelector('#email-compose .compose-text')!.dispatchEvent(drop);
+  await r.settle();
+  const names = () => [...r.root.querySelectorAll('#email-compose .mail-attachment-name')].map((n) => n.textContent);
+  const send = () => r.root.querySelector<HTMLButtonElement>('#email-compose button[type="submit"]')!;
+  const offer = () => r.root.querySelector<HTMLButtonElement>('#email-compose [data-tm-callout] button[data-tm-icon="link"]');
+  const uploaded = async (name: string) => {
+    r.root.querySelector('#email-compose .file-upload')!.dispatchEvent(new CustomEvent('upload-done', { bubbles: true, cancelable: true, detail: linkOf(name) }));
+    await r.settle();
+  };
+  return { ...r, names, send, offer, uploaded };
+}
+
+test('large attachments are offered as links: the largest goes to the storage, and sending waits for it', async () => {
+  const { root, settle, names, send, offer, uploaded, requests } = await mailWith([big('small.txt', MB), big('film.mp4', 6 * MB)],
+    { 'GET /api/storages': [cloud], 'DELETE /api/storage/link': { status: 'ok' } });
+  expect(root.querySelector('#email-compose [data-tm-callout]')!.textContent).toContain(m.mail_filesLarge({ size: '7.0 MB' }));
+  offer()!.click();
+  await settle();
+  expect(root.querySelector('#email-compose .file-upload')!.textContent).toContain('film.mp4');
+  expect(names()).toEqual(['small.txt', 'film.mp4']);
+  expect(send().disabled).toBe(true);
+  expect(offer()).toBeNull();
+  await uploaded('film.mp4');
+  expect(send().disabled).toBe(false);
+  // the editor (not there in this test) would have put it into the text: then its chip is there
+  write(root, `See [film.mp4](${linkOf('film.mp4').url})`);
+  await settle();
+  expect(names()).toEqual(['small.txt', 'film.mp4']);
+  // discarded: the file is not left behind
+  root.querySelector<HTMLDialogElement>('#email-compose')!.close();
+  await settle();
+  await settle();
+  expect(requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([expect.stringContaining('id=id-film.mp4')]);
+});
+
+test('an upload that fails gives the attachment back and says why', async () => {
+  const { root, settle, names, send, offer } = await mailWith([big('film.mp4', 6 * MB)], { 'GET /api/storages': [cloud] });
+  offer()!.click();
+  await settle();
+  root.querySelector('#email-compose .file-upload')!.dispatchEvent(new CustomEvent('upload-failed', { bubbles: true, cancelable: true, detail: 'storage_full' }));
+  await settle();
+  expect(root.querySelector('#email-compose .file-upload')).toBeNull();
+  expect(names()).toEqual(['film.mp4']);
+  expect(send().disabled).toBe(false);
+  expect(root.querySelector('#email-compose [role="alert"]')!.textContent).toBe(m.mail_linkFailed({ name: 'film.mp4', why: m.storage_full() }));
+});
+
+test('without a storage nothing is offered, until the attachments are more than a mail holds', async () => {
+  const some = await mailWith([big('a.pdf', 6 * MB)], {});
+  expect(some.root.querySelector('#email-compose [data-tm-callout]')).toBeNull();
+  const more = await mailWith([big('a.pdf', 26 * MB)], {});
+  expect(more.offer()).toBeNull();
+  expect(more.root.querySelector('#email-compose [data-tm-callout]')!.textContent).toContain(m.mail_linkConnect());
+});
+
+test('a file of an encrypted mail goes as a link only once the user agreed', async () => {
+  const { root, settle, offer } = await mailWith([big('film.mp4', 6 * MB)], { 'GET /api/storages': [cloud] });
+  const lock = root.querySelector<HTMLButtonElement>(`#email-compose button[aria-label="${m.pgp_composeEncrypt()}"]`)!;
+  lock.disabled = false;
+  lock.click();
+  await settle();
+  offer()!.click();
+  await settle();
+  expect(root.querySelector('#email-compose .file-upload')).toBeNull();
+  const ask = [...root.querySelectorAll('#email-compose [data-tm-callout]')].find((c) => c.textContent!.includes(m.mail_linkSecret()))!;
+  ask.querySelector('button')!.click();
+  await settle();
+  expect(root.querySelector('#email-compose .file-upload')).not.toBeNull();
+});
+
+test('files of a storage are found folder by folder and attached', async () => {
+  const entry = (path: string, folder: boolean) => ({ name: path.split('/').pop()!, path, folder, size: folder ? null : 4, modified: null });
+  const { root, settle } = await show({
+    'GET /api/storages': [cloud],
+    'GET /api/storage/files': ({ url }: { url: string }) => (url.includes('path=Docs') ? [entry('Docs/plan.pdf', false)] : [entry('Docs', true), entry('notes.txt', false)]),
+  });
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#compose-attach button[data-tm-icon="hard-drive"]')!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#storage-files')!;
+  expect(dialog.open).toBe(true);
+  const tick = async () => { dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); await settle(); };
+  await tick();
+  dialog.querySelector<HTMLButtonElement>('button.storage-row')!.click();
+  await settle();
+  await tick();
+  expect(dialog.querySelector('nav')!.textContent).toMatch(/Cloud\s*Docs/);
+  const attach = dialog.querySelector<HTMLButtonElement>('footer button[data-tm-icon="paperclip"]')!;
+  expect(attach.textContent).toBe(m.storage_attachN({ count: 2 }));
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('text')) as typeof fetch;
+  try {
+    attach.click();
+    await settle();
+    await settle();
+  } finally {
+    globalThis.fetch = real;
+  }
+  expect([...root.querySelectorAll('#email-compose .mail-attachment-name')].map((n) => n.textContent)).toEqual(['notes.txt', 'plan.pdf']);
+  expect(dialog.open).toBe(false);
 });

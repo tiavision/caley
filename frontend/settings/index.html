@@ -11,8 +11,15 @@
               agentError: '',
               logOf: /** @type {AgentConnection|null} */ (null),
               copied: false,
+              storage: /** @type {StorageDraft|null} */ (null),
+              storageBusy: false,
+              storageFailed: '',
+              linksError: '',
+              link: /** @type {SharedFile|null} */ (null),
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
+  <sn-resource name="storages" src="/storages"></sn-resource>
+  <sn-resource name="links" src="/storage/links"></sn-resource>
   <!-- the AI agents tab -->
   <sn-resource name="agents" src="/agents" when="$url.tab === 'agents'"></sn-resource>
   <sn-resource name="wikis" src="wiki:/admin/api/spaces" when="$url.tab === 'agents'"></sn-resource>
@@ -148,6 +155,67 @@
             </template>
 
             <hr />
+            <!-- file storages connected by WebDAV, and the files on them whose links work -->
+            <section class="settings-storages" data-tm-layout="stack" data-tm-gap="sm">
+              <div data-tm-layout="row" data-tm-gap="sm">
+                <h3 data-tm-grow data-sn-text="m.storage_heading()"></h3>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="hard-drive"
+                        data-sn-on-click="storage = storageDraft(null, !storages.some((s) => s.link_folder)); storageFailed = ''; openDialog('storage-dialog')"
+                        data-sn-text="m.storage_add()"></button>
+              </div>
+              <p data-tm-muted data-sn-text="m.storage_intro()"></p>
+              <template data-sn-if="linksError">
+                <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="linksError"></div>
+              </template>
+              <ul role="list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'aria-label': m.storage_heading() }">
+                <template data-sn-for="s in storages" data-sn-key="s.storage_id">
+                  <li class="settings-account" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                    <div data-tm-layout="stack" data-tm-gap="none">
+                      <h4 data-sn-text="s.display_name"></h4>
+                      <small data-tm-muted data-sn-text="s.base_url"></small>
+                      <template data-sn-if="s.link_folder">
+                        <small data-tm-muted data-sn-text="m.storage_takesLinks({ folder: s.link_folder })"></small>
+                      </template>
+                    </div>
+                    <div data-tm-layout="row" data-tm-gap="xs">
+                      <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                              data-sn-on-click="storage = storageDraft(s, false); storageFailed = ''; openDialog('storage-dialog')"
+                              data-sn-text="m.contacts_edit()"></button>
+                      <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                              data-sn-delete="/storage?storage_id={s.storage_id}" data-sn-confirm="m.storage_removeConfirm({ name: s.display_name })"
+                              data-sn-optimistic="remove(s)" data-sn-then="linksError = ''; refresh(links)" data-sn-catch="linksError = m.storage_actionError()"
+                              data-sn-text="m.contacts_delete()"></button>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+              <template data-sn-if="storages.length > 0">
+                <div data-tm-layout="stack" data-tm-gap="sm">
+                  <h4 data-tm-caption data-sn-text="m.storage_sharedHeading()"></h4>
+                  <ul role="list" data-tm-layout="stack" data-tm-gap="sm" data-sn-attr="{ 'aria-label': m.storage_sharedHeading() }">
+                    <template data-sn-for="f in links" data-sn-key="f.id">
+                      <li data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                        <div class="settings-link" data-tm-layout="stack" data-tm-gap="none">
+                          <a target="_blank" rel="noopener" data-tm-truncate data-sn-attr="{ href: f.url }" data-sn-text="f.name"></a>
+                          <small data-tm-muted data-sn-text="[humanSize(f.size), m.storage_until({ date: linkDay(f) }), f.password ? m.storage_withPassword() : ''].filter(Boolean).join(' · ')"></small>
+                        </div>
+                        <div data-tm-layout="row" data-tm-gap="xs">
+                          <button type="button" data-tm-variant="secondary" data-tm-size="sm"
+                                  data-sn-on-click="link = f; openDialog('file-link')" data-sn-text="m.contacts_edit()"></button>
+                          <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                                  data-sn-delete="/storage/link?id={f.id}" data-sn-confirm="m.storage_withdrawConfirm({ name: f.name })"
+                                  data-sn-optimistic="remove(f)" data-sn-then="linksError = ''" data-sn-catch="linksError = m.storage_actionError()"
+                                  data-sn-text="m.storage_withdraw()"></button>
+                        </div>
+                      </li>
+                    </template>
+                    <template data-sn-else><li data-tm-muted data-sn-text="m.storage_sharedNone()"></li></template>
+                  </ul>
+                </div>
+              </template>
+            </section>
+
+            <hr />
             <template data-sn-if="deleteError">
               <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="deleteError"></div>
             </template>
@@ -262,6 +330,64 @@
         </form>
       </template>
     </dialog>
+
+    <dialog id="storage-dialog" closedby="any" aria-labelledby="storage-dialog-title">
+      <header>
+        <h2 id="storage-dialog-title" data-sn-text="storage?.storage_id ? m.storage_editTitle() : m.storage_addTitle()"></h2>
+        <button type="button" commandfor="storage-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="storage">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-post="/storage" data-sn-body="storageBody(storage)"
+              data-sn-on-submit="storageBusy = true; storageFailed = ''"
+              data-sn-then="storageBusy = false; refresh(storages); closeDialog('storage-dialog')"
+              data-sn-catch="storageBusy = false; storageFailed = storageSaveError($error)">
+          <label>
+            <span data-sn-text="m.storage_url()"></span>
+            <input type="url" required data-sn-attr="{ placeholder: m.storage_urlPlaceholder() }" data-sn-model="storage.base_url">
+          </label>
+          <label>
+            <span data-sn-text="m.storage_username()"></span>
+            <input type="text" autocomplete="off" required data-sn-model="storage.username">
+          </label>
+          <!-- (kept when left empty, while the server and the username stay the same: as a CalDAV account's) -->
+          <label>
+            <span data-sn-text="m.storage_password()"></span>
+            <input type="password" autocomplete="new-password"
+                   data-sn-attr="{ placeholder: storagePasswordNeeded(storage) ? null : m.settings_passwordHint(), required: storagePasswordNeeded(storage) }"
+                   data-sn-model="storage.password">
+            <small data-tm-muted data-sn-text="storage.stored && storagePasswordNeeded(storage) ? m.settings_passwordAgain() : m.storage_passwordHint()"></small>
+          </label>
+          <label>
+            <span data-sn-text="m.storage_name()"></span>
+            <input type="text" maxlength="100" data-sn-model="storage.display_name">
+            <small data-tm-muted data-sn-text="m.storage_nameHint()"></small>
+          </label>
+          <label>
+            <input type="checkbox" data-sn-model="storage.links">
+            <span data-sn-text="m.storage_links()"></span>
+          </label>
+          <template data-sn-if="storage.links">
+            <label>
+              <span data-sn-text="m.storage_folder()"></span>
+              <input type="text" required data-sn-model="storage.link_folder">
+              <small data-tm-muted data-sn-text="m.storage_folderHint()"></small>
+            </label>
+          </template>
+          <template data-sn-if="storageFailed">
+            <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="storageFailed"></div>
+          </template>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="storage-dialog" command="close" data-sn-text="m.event_cancel()"></button>
+            <button type="submit" data-sn-attr="{ disabled: storageBusy, 'aria-busy': storageBusy ? 'true' : null }" data-sn-text="m.settings_submit()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+
+    <div class="settings-link-dialog" data-sn-on-link-changed="upsert(links, $event.detail)">
+      <file-link data-sn-with="{ file: link }"></file-link>
+    </div>
 
     <dialog id="agent-dialog" closedby="any" aria-labelledby="agent-dialog-title" data-sn-on-close="agent = null; agentError = ''">
       <header>

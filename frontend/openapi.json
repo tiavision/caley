@@ -4325,6 +4325,411 @@
         }
       }
     },
+    "/storage": {
+      "post": {
+        "summary": "Connects a storage or changes one, after listing its root (and making the folder for links): nothing is saved when\nthat fails.",
+        "operationId": "save_storage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`password_required` (left empty for a new storage, or while the server or the username changed), `sign_in_refused`, `no_webdav`, `bad_folder`, `too_many`, or what went wrong in words",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Disconnects a storage. Its files stay where they are; links to files on it stop working.",
+        "operationId": "delete_storage",
+        "parameters": [
+          {
+            "name": "storage_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/file": {
+      "get": {
+        "summary": "A file of a storage, to attach it: always a download, whatever it is.",
+        "operationId": "get_file",
+        "parameters": [
+          {
+            "name": "storage_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "below the storage's URL, `Library/Folder`; empty: its root",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_path`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such storage or file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`storage_refused` (the sign-in) or `storage_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/files": {
+      "get": {
+        "summary": "What is in a folder of a storage: folders first, by name.",
+        "operationId": "list_files",
+        "parameters": [
+          {
+            "name": "storage_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "below the storage's URL, `Library/Folder`; empty: its root",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StorageEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_path`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such storage or folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`storage_refused` (the sign-in) or `storage_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/link": {
+      "post": {
+        "summary": "Puts the file sent as the body on the storage that takes files for links, and makes its link. The body goes on as it\ncomes in; the answer comes once the storage has all of it.",
+        "operationId": "share_file",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "the file's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/Binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedFile"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_link_storage`: no storage takes files for links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "411": {
+            "description": "`length_required`: no Content-Length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`storage_refused`, `storage_full`, `storage_too_large` or `storage_failed`; nothing is left behind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Withdraws a link: it stops working at once, and its file is deleted from the storage (tried again for a while when\nthe storage does not answer now).",
+        "operationId": "withdraw_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Changes how long a link works, or its password.",
+        "operationId": "change_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_days` or `bad_password` (over 200 characters)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/links": {
+      "get": {
+        "summary": "The user's files sent as links whose links still work, the newest first.",
+        "operationId": "list_links",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SharedFile"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storages": {
+      "get": {
+        "summary": "The user's file storages, by name.",
+        "operationId": "list_storages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StorageJson"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/task": {
       "post": {
         "summary": "Creates a task (without `href`) or changes one (with it), as an edit in place of its object. Answers the task.",
@@ -7481,6 +7886,32 @@
           }
         }
       },
+      "LinkBody": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "days from now the link works, 1 to 365; none: as it is"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "what the download asks for; empty: nothing; none: as it is"
+          }
+        }
+      },
       "LinkingPage": {
         "type": "object",
         "description": "A page of the wiki that links to something else in Caley.",
@@ -8440,6 +8871,56 @@
           }
         }
       },
+      "SharedFile": {
+        "type": "object",
+        "description": "A file sent as a link.",
+        "required": [
+          "id",
+          "url",
+          "name",
+          "size",
+          "created_at",
+          "expires_at",
+          "password",
+          "storage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "the link, on the address the app is reached at from outside (`APP_BASE_URL`)"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "from when the link no longer works, in seconds"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "what the download asks for; null: nothing"
+          },
+          "storage": {
+            "type": "string",
+            "description": "the storage it is on"
+          }
+        }
+      },
       "SignInError": {
         "type": "object",
         "description": "The last failed sign-in at a mail server, as the mail page shows it.",
@@ -8509,6 +8990,117 @@
           "status": {
             "type": "string",
             "description": "always `ok`"
+          }
+        }
+      },
+      "StorageBody": {
+        "type": "object",
+        "required": [
+          "display_name",
+          "base_url",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "storage_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the storage to change; none: a new one"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "empty: the server's name"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "empty: the stored one, for the same server and username only"
+          },
+          "link_folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the folder for files sent as links, below the URL, made when it is not there; empty: none go here. Only one of the\nuser's storages has one: the one saved with it last."
+          }
+        }
+      },
+      "StorageEntry": {
+        "type": "object",
+        "description": "A file or folder of a storage.",
+        "required": [
+          "name",
+          "path",
+          "folder",
+          "size",
+          "modified"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "its path below the storage's URL"
+          },
+          "folder": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "in bytes; null for a folder, or when the storage does not say",
+            "minimum": 0
+          },
+          "modified": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "when it was changed last, in seconds"
+          }
+        }
+      },
+      "StorageJson": {
+        "type": "object",
+        "description": "A connected storage (its password is never sent).",
+        "required": [
+          "storage_id",
+          "display_name",
+          "base_url",
+          "username",
+          "link_folder"
+        ],
+        "properties": {
+          "storage_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "link_folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the folder for files sent as links, below the URL; null: this storage takes none"
           }
         }
       },

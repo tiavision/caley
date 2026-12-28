@@ -50,3 +50,8 @@
 .settings-addressbooks {
   font-size: var(--tm-control-font);
 }
+
+.settings-link {
+  min-inline-size: 0;
+  flex: 1;
+}
