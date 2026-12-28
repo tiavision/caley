@@ -149,7 +149,7 @@ impl<'a> Precondition<'a> {
         }
     }
 
-    fn add_to(self, headers: &mut HeaderMap) {
+    pub(crate) fn add_to(self, headers: &mut HeaderMap) {
         let (name, value) = match self {
             Precondition::Any => return,
             Precondition::New => (reqwest::header::IF_NONE_MATCH, "*".to_owned()),
@@ -167,7 +167,7 @@ pub struct PreconditionFailed;
 
 impl std::fmt::Display for PreconditionFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the calendar object changed on the server (412 Precondition Failed)")
+        f.write_str("the object changed on the server (412 Precondition Failed)")
     }
 }
 
