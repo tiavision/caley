@@ -5,9 +5,10 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
-import { cidReferencesFromHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
+import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
+import { textAsMarkdown } from '../lib/mail-text.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
 import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
 import {
@@ -588,13 +589,29 @@ export function encryptionRecords(records: StoredPublicKey[], recipients: string
 }
 
 /**
- * The attachments a forward carries (all but the inline images the HTML body references), and the HTML it forwards:
- * a decrypted message's inline images (`cids`, ReaderBody.cids) written in as data: URLs, since the server has no
- * parts to send for them.
+ * The mail as HTML for a reply or forward to carry (src/lib/mail-format.ts), its inline images still by content id: a
+ * decrypted message's (`forwardCids`) written in as data: URLs, since the server has no parts to send for them. null: it
+ * has none, or for a reply (`whole`) more than that, such as a list's footer beside it: its text says all then.
  */
-export async function forwardFiles(msg: Message, html: string, cids: Record<string, string> | null): Promise<{ files: File[]; html: string }> {
-  const forwardHtml = html && cids ? withInlineImages(html, cids) : html;
-  const inline = new Set(forwardHtml ? cidReferencesFromHtml(forwardHtml) : []);
+export async function original(b: ReaderBody | null, whole = true): Promise<string | null> {
+  if (!b?.html || (whole && (b.mode !== 'html' || b.parts.filter((p) => p.depth === 0 && !p.opened && (p.kind === 'html' || p.kind === 'text')).length !== 1))) return null;
+  const legacyDisplay = b.parts.some((p) => p.html === b.html && p.legacyDisplay);
+  const body = await mail.parse(b.html, { images: 'allow', cid: Object.fromEntries(cidReferencesFromHtml(b.html).map((cid) => [cid, b.forwardCids?.[cid] ?? `${CID}${encodeURIComponent(cid)}`])), dataImages: 32 * 1024 * 1024, legacyDisplay });
+  const { originalHtml } = await import('../lib/mail-format.ts');
+  return originalHtml(body).replace(new RegExp(`${CID}([^"')]*)`, 'g'), (_, cid: string) => `cid:${decodeURIComponent(cid)}`);
+}
+
+/** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme */
+const CID = 'https://cid.invalid/';
+
+/** The attachments a forward carries (all but the inline images the HTML body references), and the HTML it forwards. */
+export async function forwardFiles(msg: Message, b: ReaderBody | null): Promise<{ files: File[]; html: string | null }> {
+  const html = await original(b, false);
+  return { files: await attachedFiles(msg, new Set(b?.html ? cidReferencesFromHtml(b.html) : [])), html };
+}
+
+/** A message's attachments as files, but for the inline images (`inline`, by content id). */
+async function attachedFiles(msg: Message, inline: Set<string>): Promise<File[]> {
   const files: File[] = [];
   for (const att of msg.attachments) {
     if (att.content_id && inline.has(att.content_id)) continue;
@@ -602,7 +619,7 @@ export async function forwardFiles(msg: Message, html: string, cids: Record<stri
       files.push(new File([await bytes(attachmentUrl(msg, att.filename)) as BlobPart], att.filename, { type: att.content_type || 'application/octet-stream' }));
     } catch { /* skip the attachment */ }
   }
-  return { files, html: forwardHtml };
+  return files;
 }
 
 /** Unlocks the vault for sending (signing, telling the own keys); a failure is the caller's to report. */
@@ -666,25 +683,41 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   return null;
 }
 
-/** The parts of a draft's message that do not depend on OpenPGP: headers, bodies, a forward's images, attachments. */
-async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[]) {
+/**
+ * The parts of a draft's message that do not depend on OpenPGP: headers, bodies, the original's inline images, attachments.
+ * It is sent as plain text, and as HTML too when that says more: the user formatted something, or the original is HTML.
+ * A copy to `keep` always has the HTML, marked so that editing it again finds the draft as it was (draftFromHtml).
+ */
+async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[], keep = false) {
+  const { mailBody, textAsHtml } = await import('../lib/mail-format.ts');
+  const own = mailBody(draft.body);
+  const originalText = draft.originalText ?? '';
+  let originalHtml = draft.originalHtml ?? (originalText ? textAsHtml(originalText) : '');
+
   const inlineImages: { cid: string; contentType: string; bytes: Uint8Array }[] = [];
-  if (draft.forwardHtml && draft.forwardRef) {
-    for (const cid of cidReferencesFromHtml(draft.forwardHtml)) {
+  if (draft.originalHtml && draft.originalRef) {
+    for (const cid of cidReferencesFromHtml(draft.originalHtml)) {
       try {
-        const ref = draft.forwardRef;
-        const res = await apiFetch(`${messageUrl('proxy-image', ref)}&cid=${encodeURIComponent(cid)}`);
+        const res = await apiFetch(`${messageUrl('proxy-image', draft.originalRef)}&cid=${encodeURIComponent(cid)}`);
         if (res.ok) inlineImages.push({ cid, contentType: res.headers.get('content-type') ?? 'image/jpeg', bytes: new Uint8Array(await res.arrayBuffer()) });
       } catch { /* skip the image */ }
     }
   }
+  if (draft.originalHtml) {
+    // (images written into the HTML, a decrypted mail's or an edited draft's, as parts: many mail programs show no data: URLs)
+    originalHtml = originalHtml.replace(/ src="data:(image\/[\w.+-]+);base64,([^"]+)"/g, (_, contentType: string, data: string) => {
+      const cid = `${crypto.randomUUID()}@caley.local`;
+      inlineImages.push({ cid, contentType, bytes: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) });
+      return ` src="cid:${cid}"`;
+    });
+  }
 
-  const intro = draft.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+  const withHtml = keep || !own.plain || draft.originalHtml !== null;
   return {
     identity, to, cc,
     subject: draft.subject,
-    body: draft.forwardText !== null ? draft.body + draft.forwardText : draft.body,
-    bodyHtml: draft.forwardHtml ? (draft.body.trim() ? `<div>${intro}</div>${draft.forwardHtml}` : draft.forwardHtml) : undefined,
+    body: own.text + originalText,
+    bodyHtml: withHtml ? (keep ? draftHtml(draft, own.html, originalHtml) : `<div>${own.html}</div>${originalHtml}`) : undefined,
     inlineImages,
     inReplyTo: draft.in_reply_to,
     references: draft.references,
@@ -716,7 +749,7 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
   if (!identity) throw new Error(m.pgp_composeIdentityMissing());
   const message_id = draft.message_id ?? `${crypto.randomUUID()}@caley.local`;
   const raw = await buildProtectedMime({
-    ...await plainMessage({ ...draft, message_id }, identity, parseEnvelopeAddresses(draft.to), parseEnvelopeAddresses(draft.cc)),
+    ...await plainMessage({ ...draft, message_id }, identity, parseEnvelopeAddresses(draft.to), parseEnvelopeAddresses(draft.cc), true),
     draftBcc: parseEnvelopeAddresses(draft.bcc),
     encrypt: false,
     sign: false,
@@ -729,30 +762,42 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
   return await ctx.request('/api/email/draft', { method: 'POST', body: form }) as DraftSaved;
 }
 
+/** What a draft saved here holds (draftFromHtml), the original's inline images written in: saving it again replaces the message they are in. */
+async function keptDraft(msg: Message, html: string) {
+  const { mailBody, textAsHtml } = await import('../lib/mail-format.ts');
+  const kept = draftFromHtml(html, (markdown) => mailBody(markdown).html, textAsHtml);
+  if (!kept) return null;
+  const images: Record<string, string> = {};
+  for (const cid of cidReferencesFromHtml(kept.originalHtml ?? '')) {
+    try {
+      const res = await apiFetch(`${messageUrl('proxy-image', msg)}&cid=${encodeURIComponent(cid)}`);
+      if (res.ok) images[cid] = dataUrl(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/jpeg');
+    } catch { /* skip the image */ }
+  }
+  return { ...kept, originalHtml: kept.originalHtml && withInlineImages(kept.originalHtml, images), originalRef: kept.originalText === null ? null : refOf(msg) };
+}
+
 /**
  * A saved draft (a message of a Drafts folder) as the compose dialog's draft: its recipients (the Bcc from
- * Message.draft), subject, text (the reader's, `b.text`), the message it answers, its attachments as files, and its
+ * Message.draft), subject, what was written and the original below it (draftFromHtml; a draft of another program: the reader's text,
+ * `b.text`), the message it answers, its attachments as files, and its
  * Message-ID, so saving it again replaces it and sending it deletes it. From the identity of its sender's address.
  */
-export async function editDraft(msg: Message, b: { text: string; decrypted?: boolean } | null, identities: Identity[]): Promise<ComposeDraft> {
+export async function editDraft(msg: Message, b: { text: string; html?: string; decrypted?: boolean } | null, identities: Identity[]): Promise<ComposeDraft> {
   // the draft's own account's identity: saving or sending it from another account would leave it behind
   const own = identities.filter((i) => i.account_id === msg.account_id);
   const from = msg.from_address?.toLowerCase() ?? '';
   const identity = own.find((i) => i.email.toLowerCase() === from) ?? own.find((i) => i.is_default) ?? own[0];
-  const files: File[] = [];
-  for (const att of msg.attachments) {
-    try {
-      files.push(new File([await bytes(attachmentUrl(msg, att.filename)) as BlobPart], att.filename, { type: att.content_type || 'application/octet-stream' }));
-    } catch { /* leave the attachment out */ }
-  }
+  const kept = b?.html ? await keptDraft(msg, b.html) : null;
+  const files = await attachedFiles(msg, new Set(kept && b?.html ? cidReferencesFromHtml(b.html) : []));
   const cc = msg.cc.join(', ');
   const bcc = (msg.draft?.bcc ?? []).join(', ');
   const encrypted = msg.is_encrypted || !!b?.decrypted;
   return {
     mode: 'new', identity_id: identity?.identity_id ?? '',
-    to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: (b?.text ?? '').replace(/\s+$/, ''), ccOpen: !!(cc || bcc),
+    to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: textAsMarkdown(b?.text ?? ''), ccOpen: !!(cc || bcc),
     in_reply_to: msg.draft?.in_reply_to ?? null, references: msg.draft?.references ?? null,
-    forwardHtml: null, forwardText: null, forwardRef: null, files,
+    originalHtml: null, originalText: null, originalRef: null, ...kept, files,
     // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
     encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
     message_id: draftId(msg.message_id),
