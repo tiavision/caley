@@ -1,0 +1,336 @@
+package app.caley.core
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/** What a list of mail shows: a mailbox, or a virtual folder. */
+data class MailView(val account: String? = null, val mailbox: String? = null, val folder: String? = null) {
+    val key get() = folder?.let { "folder:$it" } ?: "$account|$mailbox"
+}
+
+/** Caley as the app uses it: the server's answers as queries, what the user does as changes. */
+class Repository(val client: Client, val offline: Offline, private val zone: () -> ZoneId = ZoneId::systemDefault, private val now: () -> Long = System::currentTimeMillis) {
+    private val tz get() = zone().id
+
+    // ── Mail ─────────────────────────────────────────────────────────────────
+
+    val user = Query("user", User.serializer(), "/api/user")
+    val accounts = Query("accounts", Accounts.serializer(), "/api/email/accounts")
+    val folders = Query("folders", Folders.serializer(), "/api/email/folders")
+    val identities = Query("identities", Identities.serializer(), "/api/email/identities")
+    val unread = Query("unread", UnreadCounts.serializer(), "/api/email/unread-counts")
+    val origins = Query("origins", ImageOrigins.serializer(), "/api/email/image-origins")
+    fun mailboxes(account: String) = Query("mailboxes:$account", Mailboxes.serializer(), "/api/email/mailboxes", listOf("account_id" to account))
+
+    fun mails(view: MailView, limit: Int = PAGE) = Query(
+        "mails:${view.key}", MailList.serializer(), "/api/email/messages",
+        (view.folder?.let { listOf("folder_id" to it) } ?: listOf("account_id" to view.account!!, "mailbox" to view.mailbox!!)) + ("limit" to "$limit"),
+    )
+
+    fun mail(ref: MailRef) = Query("mail:${ref.key}", Mail.serializer(), "/api/email/message", refParams(ref))
+    fun thread(ref: MailRef) = Query("thread:${ref.key}", Thread.serializer(), "/api/email/thread", refParams(ref))
+    private fun refParams(ref: MailRef) = listOf("account_id" to ref.account, "mailbox" to ref.mailbox, "uid" to "${ref.uid}")
+
+    /** A mail as it reads: from its source, which the phone keeps. The bodies of large attachments are left out of it. */
+    suspend fun content(ref: MailRef): MailContent = MailContent.read(
+        offline.bytes("raw:${ref.key}", client.url("/api/email/message/raw", *refParams(ref).toTypedArray(), "omit" to 65536)),
+    )
+
+    suspend fun hasContent(ref: MailRef) = offline.has("raw:${ref.key}")
+
+    /** An inline image of a mail by its content id, or a remote one through the server (only from the origins allowed). */
+    suspend fun mailImage(ref: MailRef, cid: String): ByteArray =
+        offline.bytes("cid:${ref.key}:$cid", client.url("/api/email/proxy-image", *refParams(ref).toTypedArray(), "cid" to cid))
+    suspend fun remoteImage(url: String): ByteArray = client.get(client.url("/api/email/proxy-image", "url" to url))!!.first
+    fun attachmentUrl(ref: MailRef, filename: String) = client.url("/api/email/attachment", *refParams(ref).toTypedArray(), "filename" to filename)
+
+    suspend fun allowImages(origins: Collection<String>) {
+        for (o in origins) client.send("POST", client.url("/api/email/image-origins"), buildJsonObject { put("origin", o) })
+        offline.refresh(this.origins)
+    }
+
+    suspend fun setFlag(mail: Mail, view: MailView?, flag: String, on: Boolean) {
+        fun flagged(m: Mail) = if (m.ref != mail.ref) m else m.copy(
+            isRead = if (flag == SEEN) on else m.isRead,
+            isFlagged = if (flag == FLAGGED) on else m.isFlagged,
+            flags = if (on) (m.flags + flag).distinct() else m.flags - flag,
+        )
+        view?.let { v -> offline.edit(mails(v)) { l -> l.copy(messages = l.messages.map(::flagged)) } }
+        offline.edit(mail(mail.ref), ::flagged)
+        if (flag == SEEN && on != mail.isRead) offline.edit(unread) { it.plus(mail.account, mail.mailbox, if (on) -1 else 1) }
+        offline.change(Change(
+            method = "PATCH", path = "/api/email/message/flags",
+            body = buildJsonObject { ref(mail.ref); putJsonArray("flags") { add(flag) }; put("set", on) },
+            touches = MAIL_LISTS,
+        ))
+    }
+
+    /** Moves mails; they leave the list at once and the server hears of it when it can no longer be undone. */
+    suspend fun move(refs: List<MailRef>, to: String): Long = offline.change(Change(
+        method = "POST", path = "/api/email/messages/move",
+        body = buildJsonObject { putJsonArray("messages") { refs.forEach { r -> addJsonObject { ref(r); put("dest_mailbox", to) } } } },
+        hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
+    ))
+
+    suspend fun delete(refs: List<MailRef>): Long = offline.change(Change(
+        method = "POST", path = "/api/email/messages/delete", body = refsBody(refs),
+        hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
+    ))
+
+    suspend fun spam(refs: List<MailRef>, spam: Boolean): Long = offline.change(Change(
+        method = "POST", path = "/api/email/messages/spam", body = JsonObject(refsBody(refs) + ("spam" to JsonPrimitive(spam))),
+        hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
+    ))
+
+    private fun refsBody(refs: List<MailRef>) = buildJsonObject { putJsonArray("messages") { refs.forEach { r -> addJsonObject { ref(r) } } } }
+    private fun kotlinx.serialization.json.JsonObjectBuilder.ref(r: MailRef) {
+        put("account_id", r.account); put("mailbox", r.mailbox); put("uid", r.uid)
+    }
+
+    suspend fun searchMail(q: String = "", addresses: List<String> = emptyList(), limit: Int = 30): List<Mail> =
+        client.read<MailFound>(client.url("/api/email/search", "q" to q.ifBlank { null }, "addrs" to addresses.joinToString(",").ifEmpty { null }, "limit" to limit)).messages
+
+    suspend fun locate(messageId: String): MailRef = client.read(client.url("/api/email/locate", "mid" to messageId))
+    suspend fun knownAddresses(q: String): List<String> = client.read<Addresses>(client.url("/api/email/suggest-addrs", "q" to q)).addrs
+
+    /** Sends a mail. It is not put in line: the user is told when it did not go. */
+    suspend fun send(mail: OutgoingMail, identity: Identity) {
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("identity_id", identity.id)
+            .addFormDataPart("envelope_to", addressArray(mail.to))
+            .addFormDataPart("envelope_cc", addressArray(mail.cc))
+            .addFormDataPart("envelope_bcc", addressArray(mail.bcc))
+            .addFormDataPart("raw_mime", "message.eml", mail.mime(identity, draft = false).toRequestBody(RFC822))
+        mail.draftId?.let { form.addFormDataPart("draft_message_id", it) }
+        client.send("POST", client.url("/api/email/send-raw"), form.build())
+    }
+
+    /** Keeps a mail in the account's drafts folder, in place of the copy kept before. */
+    suspend fun saveDraft(mail: OutgoingMail, identity: Identity): DraftSaved {
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("identity_id", identity.id)
+            .addFormDataPart("raw_mime", "draft.eml", mail.mime(identity, draft = true).toRequestBody(RFC822))
+        return json.decodeFromString(client.send("POST", client.url("/api/email/draft"), form.build()))
+    }
+
+    private fun addressArray(list: List<String>) = buildJsonArray { list.forEach { a -> MailAddress.bare(a)?.let { add(it) } } }.toString()
+
+    // ── Calendar ─────────────────────────────────────────────────────────────
+
+    val calendars = Query("calendars", ListSerializer(Calendar.serializer()), "/api/calendars")
+    fun events(start: LocalDate, end: LocalDate) = Query(
+        "events:$start:$end", ListSerializer(DayEvents.serializer()), "/api/events",
+        listOf("start" to "$start", "end" to "$end", "tz" to tz),
+    )
+
+    suspend fun findEvent(uid: String, on: String?): Event = client.read(client.url("/api/event/locate", "uid" to uid, "on" to on, "tz" to tz))
+    suspend fun searchEvents(q: String): List<Event> = client.read(client.url("/api/search", "q" to q))
+
+    suspend fun addEvent(e: NewEvent) {
+        val form = FormBody.Builder().add("summary", e.title).add("calendar_href", e.calendar.href).add("account_id", e.calendar.account)
+            .add("date", e.start.toLocalDate().toString()).add("end_date", e.end.toLocalDate().toString())
+            .add("is_all_day", "${e.allDay}").add("location", e.location).add("description", e.notes).add("tz", tz)
+        if (!e.allDay) form.add("start_time", hm(e.start)).add("end_time", hm(e.end))
+        client.send("POST", client.url("/api/event"), form.build())
+    }
+
+    /** Deletes an event, of a series only this occurrence unless `series`. */
+    suspend fun deleteEvent(e: Event, series: Boolean): Long = offline.change(Change(
+        method = "DELETE", path = "/api/event",
+        params = listOfNotNull(
+            "uid" to e.uid, "account_id" to e.account, "calendar_href" to e.calendar, "tz" to tz,
+            if (e.isRecurring) "scope" to (if (series) "series" else "this_instance") else null,
+            if (e.isRecurring && !series) "original_dtstart" to e.recurrenceId else null,
+        ),
+        hides = setOf(e.key), touches = listOf("events:"), after = now() + UNDO_MS,
+    ))
+
+    private fun hm(t: LocalDateTime) = "%02d:%02d".format(java.util.Locale.ROOT, t.hour, t.minute)
+
+    // ── Tasks ────────────────────────────────────────────────────────────────
+
+    /** Every open task, and with `done` the completed ones. */
+    fun tasks(done: Boolean = false) = Query(
+        if (done) "tasks:all" else "tasks:open", ListSerializer(Task.serializer()), "/api/tasks",
+        listOf("tz" to tz) + if (done) listOf("completed" to "true") else emptyList(),
+    )
+
+    suspend fun tick(t: Task, done: Boolean) {
+        val status = if (done) "completed" else "needs-action"
+        editTasks { if (it.key == t.key) it.copy(status = status, percent = if (done) 100 else 0) else it }
+        offline.change(Change(
+            method = "PATCH", path = "/api/task/status", params = listOf("tz" to tz),
+            body = buildJsonObject { put("account_id", t.account); put("href", t.href); put("status", status) }, touches = listOf("tasks:"),
+        ))
+    }
+
+    /** Gives a task another day; its time, if it has one, stays. */
+    suspend fun setDay(t: Task, day: LocalDate) {
+        val due = t.due
+        val time = if (due != null) due.copy(date = "$day") else TaskTime("$day")
+        val late = maxOf(0, java.time.temporal.ChronoUnit.DAYS.between(day, LocalDate.now(zone())).toInt())
+        editTasks { if (it.key == t.key) it.copy(due = time, daysLate = late) else it }
+        offline.change(Change(
+            method = "POST", path = "/api/task", params = listOf("tz" to tz),
+            body = buildJsonObject { put("account_id", t.account); put("href", t.href); due(time) }, touches = listOf("tasks:"),
+        ))
+    }
+
+    suspend fun editTask(t: Task, title: String, notes: String) {
+        editTasks { if (it.key == t.key) it.copy(summary = title, description = notes) else it }
+        offline.change(Change(
+            method = "POST", path = "/api/task", params = listOf("tz" to tz),
+            body = buildJsonObject {
+                put("account_id", t.account); put("href", t.href)
+                if (title != t.summary) put("summary", title)
+                if (notes != t.description) put("description", notes)
+            }, touches = listOf("tasks:"),
+        ))
+    }
+
+    suspend fun addTask(list: Calendar, title: String, day: LocalDate? = null, notes: String = "", url: String? = null, important: Boolean = false) {
+        offline.change(Change(
+            method = "POST", path = "/api/task", params = listOf("tz" to tz),
+            body = buildJsonObject {
+                put("account_id", list.account); put("calendar_href", list.href); put("summary", title)
+                if (notes.isNotBlank()) put("description", notes)
+                if (url != null) put("url", url)
+                if (important) put("priority", 1)
+                if (day != null) due(TaskTime("$day"))
+            }, touches = listOf("tasks:"),
+        ))
+    }
+
+    suspend fun deleteTask(t: Task): Long = offline.change(Change(
+        method = "DELETE", path = "/api/task", params = listOf("account_id" to t.account, "href" to t.href),
+        hides = setOf(t.key), touches = listOf("tasks:"), after = now() + UNDO_MS,
+    ))
+
+    private suspend fun editTasks(change: (Task) -> Task) {
+        for (q in listOf(tasks(), tasks(done = true))) offline.edit(q) { it.map(change) }
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.due(t: TaskTime) = putJsonObject("due") {
+        put("date", t.date)
+        put("time", t.time?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("tz", t.tz?.let { JsonPrimitive(it) } ?: JsonNull)
+    }
+
+    // ── People ───────────────────────────────────────────────────────────────
+
+    val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    fun contactEvents(c: List<String>) = Query("contactEvents:${c.sorted().joinToString(",")}", ContactEvents.serializer(), "/api/contact/events", c.map { "email" to it } + ("tz" to tz))
+    fun contactMail(c: List<String>) = Query("contactMail:${c.sorted().joinToString(",")}", MailFound.serializer(), "/api/email/search", listOf("addrs" to c.joinToString(","), "limit" to "20"))
+    fun photoUrl(c: Contact) = client.url("/api/contact/photo", "account_id" to c.account, "uid" to c.uid, "addressbook_href" to c.book, "v" to c.photoRev)
+
+    // ── Connected ────────────────────────────────────────────────────────────
+
+    /** The wiki pages that link to a mail (its Message-ID), an event, a task or a contact (its UID). */
+    fun linkedPages(kind: String, id: String) = Query("linked:$kind:$id", ListSerializer(LinkedPage.serializer()), "/api/linked-pages", listOf("kind" to kind, "id" to id))
+    fun mailTasks(messageId: String) = Query("mailTasks:$messageId", ListSerializer(Task.serializer()), "/api/tasks", listOf("mid" to messageId, "tz" to tz))
+
+    // ── Wiki ─────────────────────────────────────────────────────────────────
+
+    val spaces = Query("spaces", Spaces.serializer(), "$WIKI/spaces")
+    private fun space(space: String) = if (space.isEmpty()) emptyList() else listOf("space" to space)
+    fun tree(space: String) = Query("tree:$space", Tree.serializer(), "$WIKI/collections/pages/tree", space(space))
+    /** a page as it is stored: its links to other pages by their ids */
+    fun page(space: String, id: String) = Query("page:$space:$id", Page.serializer(), "$WIKI/collections/pages/entries/$id", space(space))
+    fun recentPages(space: String) = Query("recent:$space", Pages.serializer(), "$WIKI/collections/pages/entries", space(space) + ("sort" to "-updated_at") + ("limit" to "20"))
+
+    suspend fun searchWiki(space: String, q: String): List<WikiHit> =
+        client.read<WikiFound>(client.url("$WIKI/search", *space(space).toTypedArray(), "q" to q, "limit" to 20)).items
+
+    suspend fun addPage(space: String, parent: String?, title: String, body: String): Page = json.decodeFromString(client.send(
+        "POST", client.url("$WIKI/collections/pages/entries", *space(space).toTypedArray()),
+        buildJsonObject {
+            put("parent_id", parent?.let { JsonPrimitive(it) } ?: JsonNull)
+            putJsonObject("data") { put("title", title); put("body", body) }
+        }, CMS,
+    ))
+
+    /** Saves a page over the version it was opened with; a [HttpError] 409 when somebody saved another meanwhile. */
+    suspend fun savePage(space: String, page: Page, title: String, body: String): Page = json.decodeFromString(client.send(
+        "PATCH", client.url("$WIKI/collections/pages/entries/${page.id}", *space(space).toTypedArray()),
+        buildJsonObject {
+            putJsonObject("data") {
+                if (title != page.data.title) put("title", title)
+                if (body != page.data.body) put("body", body)
+            }
+        }, CMS + ("If-Match" to "\"${page.rev}\""),
+    ))
+
+    fun wikiImageUrl(path: String, width: Int) = client.url("/wiki-api/img", "url" to path, "w" to width)
+
+    // ── Keeping it all on the phone ──────────────────────────────────────────
+
+    /** Reads again what the app opens with, and the newest mails' texts, so they are there without a connection. */
+    suspend fun sync(): Fetched {
+        val first = offline.refresh(accounts)
+        if (first != Fetched.Fresh) return first
+        coroutineScope {
+            val today = LocalDate.now(zone())
+            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, origins, events(today, today.plusDays(1))) +
+                Months.around(today).map { events(it.first, it.last) })
+                .map { async { offline.refresh(it) } }.awaitAll()
+        }
+        for (space in offline.kept(spaces)?.items.orEmpty()) offline.refresh(tree(space.param))
+        for (account in offline.kept(accounts)?.accounts.orEmpty()) {
+            offline.refresh(mailboxes(account.id))
+            val inbox = mails(MailView(account.id, "INBOX"))
+            offline.refresh(inbox)
+            for (mail in offline.kept(inbox)?.messages.orEmpty().take(KEPT_MAILS)) keep(mail.ref)
+        }
+        offline.trim("raw:", 600)
+        offline.trim("cid:", 300)
+        for (prefix in listOf("mail:", "thread:", "events:", "page:", "contactEvents:", "contactMail:", "linked:", "mailTasks:")) offline.trim(prefix, 400)
+        return Fetched.Fresh
+    }
+
+    private suspend fun keep(ref: MailRef) {
+        if (offline.kept(mail(ref)) == null) offline.refresh(mail(ref))
+        if (!hasContent(ref)) runCatching { content(ref) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
+
+    companion object {
+        const val PAGE = 50
+        const val KEPT_MAILS = 50
+        const val UNDO_MS = 5000L
+        const val SEEN = "\\Seen"
+        const val FLAGGED = "\\Flagged"
+        const val WIKI = "/wiki-api/admin/api"
+        val MAIL_LISTS = listOf("mails:", "unread", "mail:")
+        private val CMS = mapOf("X-CMS-Request" to "1")
+        private val RFC822 = "message/rfc822".toMediaType()
+    }
+}
+
+private fun UnreadCounts.plus(account: String, mailbox: String, by: Int): UnreadCounts {
+    val boxes = mailboxes[account] ?: return this
+    val n = boxes[mailbox] ?: return this
+    return copy(mailboxes = mailboxes + (account to boxes + (mailbox to maxOf(0, n + by))))
+}
+
+data class NewEvent(
+    val calendar: Calendar, val title: String, val start: LocalDateTime, val end: LocalDateTime,
+    val allDay: Boolean = false, val location: String = "", val notes: String = "",
+)

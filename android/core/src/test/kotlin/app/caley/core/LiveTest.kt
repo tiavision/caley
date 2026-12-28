@@ -1,0 +1,92 @@
+package app.caley.core
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.time.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Against a real server in demo mode: `CALEY_TEST_URL=http://localhost:3000 ./gradlew :core:test --tests '*LiveTest'`. */
+@EnabledIfEnvironmentVariable(named = "CALEY_TEST_URL", matches = ".+")
+class LiveTest {
+    private val signIn = SignIn()
+    private val server = System.getenv("CALEY_TEST_URL")
+    private val vault = MemoryVault(Tokens(server, demo = true))
+    private val client = Client(vault)
+    private val offline = Offline(client, MemoryStore())
+    private val repo = Repository(client, offline)
+    private val inbox = MailView("demo-work", "INBOX")
+
+    private suspend fun <T> now(q: Query<T>): T { assertEquals(Fetched.Fresh, offline.refresh(q), q.key); return assertNotNull(offline.kept(q)) }
+
+    @Test fun `syncs everything the app shows, and it is there offline`() = runBlocking {
+        assertTrue(signIn.find(server).second.demo)
+        assertEquals(Fetched.Fresh, repo.sync())
+        assertEquals(2, offline.kept(repo.accounts)!!.accounts.size)
+        val mails = offline.kept(repo.mails(inbox))!!.messages
+        assertTrue(mails.size >= 10)
+        for (m in mails) assertTrue(repo.hasContent(m.ref))
+        assertContains(repo.content(mails.first { it.uid == 4L }.ref).text, "EUR 1,200.00")
+        assertTrue(offline.kept(repo.tree(""))!!.rows(setOf()).isNotEmpty())
+        assertTrue(offline.kept(repo.contacts)!!.contacts.size > 20)
+        for (month in Months.around(LocalDate.now())) assertNotNull(offline.kept(repo.events(month.first, month.last)))
+    }
+
+    @Test fun `tasks, events and pages are written and read back`() = runBlocking {
+        val list = now(repo.calendars).first { it.hasTasks && !it.readOnly }
+        val title = "App test ${System.nanoTime()}"
+        repo.addTask(list, title, LocalDate.now(), url = "$server/mail/?mid=x%40y")
+        val task = now(repo.tasks()).single { it.summary == title }
+        assertEquals("x@y", task.mailId)
+        repo.setDay(task, LocalDate.now().plusDays(3))
+        assertEquals(LocalDate.now().plusDays(3).toString(), now(repo.tasks()).single { it.key == task.key }.day)
+        repo.tick(task, true)
+        assertTrue(now(repo.tasks()).none { it.key == task.key })
+        assertTrue(now(repo.tasks(done = true)).single { it.key == task.key }.isDone)
+        repo.deleteTask(task); delay(Repository.UNDO_MS + 50); offline.send()
+        assertTrue(now(repo.tasks(done = true)).none { it.key == task.key })
+
+        val calendar = offline.kept(repo.calendars)!!.first { it.hasEvents && !it.readOnly }
+        val at = LocalDate.now().atTime(13, 5)
+        repo.addEvent(NewEvent(calendar, title, at, at.plusMinutes(45), location = "Here"))
+        val q = repo.events(LocalDate.now(), LocalDate.now())
+        val event = now(q).single().events.single { it.summary == title }
+        assertEquals(at to at.plusMinutes(45), event.start to event.end)
+        assertEquals(event.uid, repo.findEvent(event.uid, event.startDate).uid)
+        repo.deleteEvent(event, series = true); delay(Repository.UNDO_MS + 50)
+        assertTrue(now(q).single().events.none { it.summary == title })
+
+        val page = repo.addPage("", null, title, "Hello [mail](${Target.mailLink("<invoice-may@work.example>")})")
+        val saved = repo.savePage("", page, title, "Changed")
+        assertEquals("Changed", now(repo.page("", page.id)).data.body)
+        assertEquals(409, runCatching { repo.savePage("", page, title, "Lost") }.exceptionOrNull().let { (it as HttpError).status })
+        assertTrue(repo.searchWiki("", "Changed").any { it.id == saved.id })
+    }
+
+    @Test fun `mail is flagged, moved, kept as a draft and sent`() = runBlocking {
+        val account = now(repo.accounts).accounts.first()
+        if (now(repo.identities).identities.isEmpty()) client.send("POST", client.url("/api/email/identity"), buildJsonObject {
+            put("account_id", account.id); put("name", "Demo User"); put("email", account.username); put("is_default", true)
+        })
+        val identity = now(repo.identities).identities.first()
+        val mail = now(repo.mails(inbox)).messages.first { it.uid == 7L }
+        repo.setFlag(mail, inbox, Repository.FLAGGED, !mail.isFlagged)
+        assertEquals(!mail.isFlagged, now(repo.mails(inbox)).messages.first { it.uid == 7L }.isFlagged)
+        repo.setFlag(mail, inbox, Repository.FLAGGED, mail.isFlagged)
+        assertEquals(mail.uid, repo.locate(mail.messageId!!).uid)
+        assertTrue(repo.searchMail("invoice").isNotEmpty())
+        assertTrue(repo.searchMail(addresses = listOf("alice@acme.example")).isNotEmpty())
+        val full = now(repo.mail(mail.ref))
+        val draft = OutgoingMail.answer(ComposeMode.REPLY, full, repo.content(mail.ref), listOf(identity), "today").copy(body = "Test **bold**").named()
+        val kept = repo.saveDraft(draft, identity)
+        val back = now(repo.mails(MailView(identity.account, kept.mailbox))).messages.first { it.messageId?.trim('<', '>') == draft.draftId }
+        assertEquals(draft.body, Drafts.read(now(repo.mail(back.ref)), repo.content(back.ref), listOf(identity), emptyList()).body)
+        repo.send(draft, identity)
+    }
+}
