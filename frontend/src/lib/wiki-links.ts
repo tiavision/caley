@@ -1,5 +1,5 @@
 // The wiki and the rest of Caley: links from a page to mails, events, contacts and tasks (the editor's "Link to…",
-// <wiki-insert>), and pages made from a mail or an event (<wiki-note>). Pure helpers.
+// <wiki-insert>), and pages made from a mail, an event or a contact (<wiki-note>). Pure helpers.
 //
 // A link names the thing by an id that is its own (a mail's Message-ID, the others' UIDs), never by the account or
 // mailbox it is in: it goes on working when the thing moves, says nothing of the user's accounts to those who read a
@@ -43,6 +43,11 @@ export function wikiMailUrl(msg: { message_id: string | null }): string | null {
 /** The link to an event; `on`: to this occurrence of a recurring one (else it opens at the next). */
 export function wikiEventUrl(ev: EventJson, on = false): string {
   return `/calendar/?uid=${inUrl(ev.uid)}${on && ev.is_recurring ? `&on=${eventDay(ev)}` : ''}`;
+}
+
+/** The link to a contact. */
+export function wikiContactUrl(c: Pick<ContactJson, 'uid'>): string {
+  return `/contacts/?uid=${inUrl(c.uid)}`;
 }
 
 /** The part of the app a link leads to (its icon stands beside it); null for any other link. */
@@ -106,7 +111,7 @@ export function wikiFinds(q: string, mails: readonly Message[], events: readonly
     { kind: 'contacts', title: m.nav_contacts(), items: some(contacts, (c) => {
       const mail = c.emails[0]?.value ?? '', label = c.fn_name.trim() || mail;
       if (!label || !holds(words, c.fn_name, c.org, ...c.emails.map((e) => e.value))) return null;
-      const url = `/contacts/?uid=${inUrl(c.uid)}`;
+      const url = wikiContactUrl(c);
       return { id: url, label, detail: mail || c.org, link: mdLink(label, url) };
     }) },
     { kind: 'tasks', title: m.nav_tasks(), items: some(tasks, (t) => {
@@ -131,7 +136,7 @@ export function contactShown<T extends { uid: string }>(contacts: readonly T[], 
 
 /** A page to be made (<wiki-note>). */
 export interface WikiNote {
-  kind: 'mail' | 'event';
+  kind: 'mail' | 'event' | 'contact';
   title: string;
   /** Markdown: what it is about, with the link back */
   head: string;
@@ -191,6 +196,22 @@ export function eventNote(ev: EventJson, locale: string): WikiNote {
       [m.wiki_noteEvent(), mdLink(summary, wikiEventUrl(ev, true))],
     ]),
   };
+}
+
+/** A page of notes about a contact: the link that puts it on their page. `more`: they have notes already, so the day is
+ *  in the title (two pages in one place cannot share one). */
+export function contactNote(c: Pick<ContactJson, 'uid' | 'fn_name'>, more: boolean, today: string, locale: string): WikiNote {
+  const name = oneLine(c.fn_name) || m.contacts_unnamed();
+  return {
+    kind: 'contact', title: more ? `${name.slice(0, 160)}, ${eventDateLong(today, locale)}` : name.slice(0, 200), encrypted: false, quote: '',
+    head: facts([[m.wiki_noteContact(), mdLink(name, wikiContactUrl(c))]]),
+  };
+}
+
+/** The heading of the dialog that makes the page. */
+export function noteHeading(note: WikiNote | null): string {
+  if (note?.kind === 'contact') return m.contacts_newNote();
+  return note?.kind === 'event' ? m.wiki_noteMeeting() : m.wiki_noteMake();
 }
 
 /** The Markdown of the page, with the text of the `template` it is made from. */

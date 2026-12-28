@@ -1294,3 +1294,77 @@ async fn unused_files_are_deleted_after_a_day() {
         );
     }
 }
+
+/// A contact's notes are the pages that link to them, in every wiki the user is in and in no other.
+#[tokio::test]
+async fn pages_that_link_to_a_contact() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let link = "Talked to [Ann](/contacts/?uid=ann%401) today";
+    new_page(&app, ALICE, "Call", link).await;
+    let page = new_page(&app, ALICE, "Abroad", "none yet").await;
+    new_page(&app, ALICE, "Ben", "[Ben](/contacts/?uid=ann%4012)").await;
+    new_page(&app, ALICE, "Named only", "Ann, ann@1").await;
+    let whole = "<https://caley.example/de/contacts/?uid=ann%401>";
+    let (status, _) = ask_at(
+        &app,
+        ALICE,
+        "PATCH",
+        &format!("{ENTRIES}/{}", page["id"].as_str().unwrap()),
+        Some(json!({ "data": { "body": whole } })),
+        page["rev"].as_i64(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // more pages than are read at a time
+    for i in 0..55 {
+        new_page(&app, ALICE, &format!("Page {i}"), "").await;
+    }
+
+    // a wiki of Mallory's that Alice only reads
+    let space = state
+        .wiki
+        .create_space("Team", MALLORY, None)
+        .await
+        .unwrap();
+    state
+        .wiki
+        .add_space_member(&space.id, ALICE, None, SpaceRole::Viewer, MALLORY)
+        .await
+        .unwrap();
+    let shared = json!({ "data": { "title": "Shared", "body": link } });
+    let uri = format!("{ENTRIES}?space={}", space.id);
+    let (status, _) = ask(&app, MALLORY, "POST", &uri, Some(shared)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    new_page(&app, MALLORY, "Private", link).await;
+
+    let of = async |user: &str| {
+        let (status, pages) = ask(&app, user, "GET", "/api/contact/pages?uid=ann%401", None).await;
+        assert_eq!(status, StatusCode::OK, "{pages}");
+        let mut pages: Vec<_> = pages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let text = |key: &str| p[key].as_str().unwrap().to_owned();
+                assert!(!text("changed").is_empty() && !text("path").is_empty());
+                (text("wiki"), text("title"))
+            })
+            .collect();
+        pages.sort();
+        pages
+    };
+    let titles = |list: &[(&str, &str)]| {
+        list.iter()
+            .map(|(w, t)| (w.to_string(), t.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(ALICE).await,
+        titles(&[("", "Abroad"), ("", "Call"), ("Team", "Shared")])
+    );
+    assert_eq!(
+        of(MALLORY).await,
+        titles(&[("", "Private"), ("Team", "Shared")])
+    );
+}

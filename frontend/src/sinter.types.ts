@@ -2,6 +2,7 @@
 // Re-export the app's existing types rather than redefining them.
 export type { NotificationStatus } from './actions/notify.ts';
 export type { ContactJson, AddressbookJson } from './types/calendar.ts';
+export type { WantedContact } from './lib/contact-page.ts';
 export type { ContactDraft } from './lib/contacts.ts';
 export type { ShareItem } from './lib/share.ts';
 // Re-export each type by name (sinter reads the exported names; a star re-export of types is not seen).

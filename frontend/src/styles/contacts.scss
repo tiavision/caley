@@ -76,3 +76,75 @@
   border-radius: var(--tm-radius-full);
   background: var(--tm-fill);
 }
+
+// The page: the list and, over it, the contact shown, each scrolling by itself, so the list is where it was on the way back.
+.contacts-main {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.contacts-around { display: contents; }
+
+.contacts-page, .contact-page {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+}
+
+.contacts-page.under { visibility: hidden; }
+.contact-page[hidden] { display: none; }
+
+.contact-body {
+  max-inline-size: 64rem;
+  margin-inline: auto;
+}
+
+.contact-title {
+  min-inline-size: 0;
+
+  h1 { font-size: var(--tm-text-xl); overflow-wrap: anywhere; }
+}
+
+// The card beside the rest; on phones above it.
+.contact-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--tm-space-lg);
+
+  h2 { font-size: var(--tm-text-lg); }
+}
+
+// (a card without a line leaves its place to the rest)
+.contact-card:not(:has(dt)) { display: none; }
+.contact-columns:has(> .contact-card:not(:has(dt))) { grid-template-columns: minmax(0, 1fr); }
+
+@media (width < 48rem) {
+  .contact-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+// Rows on rules, as in the list: what it is, and when, at the end.
+.contact-items {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+
+  > li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--tm-space-md);
+    padding-block: var(--tm-space-xs);
+    border-block-end: 1px solid var(--tm-border);
+  }
+
+  // (a mail's date follows an icon, which has no baseline to align by)
+  .contact-mails & > li { align-items: center; }
+
+  a { min-inline-size: 0; overflow-wrap: anywhere; }
+  small { flex: none; }
+  .past a { color: var(--tm-text-muted); }
+  .cal-task { flex: 1; padding-inline: 0; }
+}

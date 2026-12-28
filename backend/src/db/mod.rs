@@ -15,7 +15,7 @@ pub(crate) mod webauthn_db;
 pub use calendar_db::{
     CachedCalendar, CalDavAccount, CalDavAccountId, activate_calendar, apply_incremental_sync,
     deactivate_calendar, delete_cached_event, delete_caldav_account, delete_calendar_cache,
-    delete_event_by_href, ensure_fts_schema, events_with_uid, get_cached_calendars,
+    delete_event_by_href, ensure_fts_schema, events_naming, events_with_uid, get_cached_calendars,
     get_caldav_account, get_calendar_sync_state, get_deactivated_calendars, get_event_etag,
     get_event_href, get_push_subscription, get_raw_events, get_user_and_calendar_from_push_token,
     has_cached_calendar, has_cached_event, is_calendar_read_only, list_caldav_accounts,

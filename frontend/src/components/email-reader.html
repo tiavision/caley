@@ -63,6 +63,7 @@
                star: withFlag(msg, '\\Flagged', !msg.is_flagged),
                lists: writableLists(taskCalendars ?? []),
                linked: tasksOfMail(mailTasks, msg),
+               asContact: senderContact(msg, sent),
              }">
           <div class="detail-header" data-tm-pad="sm">
             <email-header-fit class="detail-subject-row">
@@ -124,6 +125,11 @@
                             encrypted: encrypted,
                           }, b?.quotable ? b.text : ''))"
                           data-sn-text="m.wiki_noteMake()"></button>
+                  <!-- the sender in the contacts: shown, or the form to add them -->
+                  <template data-sn-if="asContact">
+                    <a role="menuitem" data-tm-icon="user" data-sn-href="/contacts/?email={asContact.email}&name={asContact.known ? null : asContact.name || null}"
+                       data-sn-on-click="closePopover()" data-sn-text="asContact.known ? m.mail_showContact() : m.mail_addContact()"></a>
+                  </template>
                   <hr>
                   <button type="button" role="menuitem" data-tm-icon="mail"
                           data-sn-attr="{'data-shortcut': msg.is_read ? 'shift-u' : 'shift-i', 'aria-keyshortcuts': msg.is_read ? 'Shift+U' : 'Shift+I'}"

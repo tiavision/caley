@@ -5,7 +5,7 @@
 // Two kinds of dialog:
 //  - most dialogs: opening one pushes an entry with the same URL; Back to the entry before closes it. A reload
 //    does not open it again (a form's draft is not in the URL): its entry then shows the page as it is.
-//  - URL dialogs (<dialog-shown>: the event detail's `?event=`, the calendar's day `?day=`, the contact's `?contact=`):
+//  - URL dialogs (<dialog-shown>: the event detail's `?event=`, the calendar's day `?day=`):
 //    the page pushes the entry itself by writing its parameter, Back removes the parameter and <dialog-shown> closes
 //    the dialog; a reload opens it again.
 // Closing a dialog (Esc, its close button, a handler's closeDialog()) goes Back to the entry before it, so the next Back

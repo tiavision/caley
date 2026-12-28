@@ -161,7 +161,7 @@ fn urlencode(s: &str) -> String {
 
 const MSG: &str = "account_id=alice-mail&mailbox=INBOX&uid=1";
 const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20260105T100000Z\r\n\
-    DTEND:20260105T110000Z\r\nSUMMARY:ALICESECRET event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    DTEND:20260105T110000Z\r\nSUMMARY:ALICESECRET event\r\nATTENDEE:mailto:guest@alice.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 /// What Mallory uploads (her own text: an answer may show it)
 const MALLORY_ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20260105T100000Z\r\n\
     DTEND:20260105T110000Z\r\nSUMMARY:Mallory event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -726,6 +726,12 @@ fn cases() -> Vec<Case> {
         case(
             "GET",
             format!("/api/contact/vcf?account_id={A_CAL}&uid=c1&addressbook_href=%2Fbook%2F"),
+            Payload::None,
+        ),
+        case("GET", "/api/contact/pages?uid=c1", Payload::None),
+        case(
+            "GET",
+            "/api/contact/events?email=guest%40alice.example",
             Payload::None,
         ),
         // ── passkeys, OpenPGP ──

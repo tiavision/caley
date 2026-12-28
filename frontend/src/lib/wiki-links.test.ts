@@ -3,7 +3,7 @@ import { parse, text, type Root } from '@tiaforge-ui/sinter-markdown';
 import type { EventJson } from '../types/calendar.ts';
 import type { Message } from './MailTypes.ts';
 import type { Task } from './tasks.ts';
-import { eventNote, mailNote, noteBody, noteParent, noteSpace, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
+import { contactNote, eventNote, mailNote, noteBody, noteParent, noteSpace, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
 import { wikiLinkHref, wikiPublicLink, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const event = (over: Partial<EventJson> = {}): EventJson => ({
@@ -89,4 +89,14 @@ test('a template takes the place of the heading for notes, after what the page i
   expect(noteBody(note, false, ' \n')).toBe(noteBody(note, false));
   const mail = mailNote({ message_id: 'm@x' }, { subject: 'Hi', from: 'Ada', date: 'today', encrypted: false }, 'Dear all');
   expect(noteBody(mail, true, '## Next')).toBe(`${mail.head}\n\n## Next\n\n> Dear all\n\n`);
+});
+
+test("a contact's note: the link that puts it on their page, whatever the template; a second one has its day in the title", () => {
+  const ada = { uid: 'a b', fn_name: 'Ada [Lovelace]' };
+  const note = contactNote(ada, false, '2026-12-28', 'en');
+  expect(note.title).toBe('Ada [Lovelace]');
+  expect(noteBody(note, false)).toContain('(/contacts/?uid=a%20b)');
+  expect(noteBody(note, false, '## Calls\n')).toMatch(/uid=a%20b\)\n\n## Calls\n\n$/);
+  expect(contactNote(ada, true, '2026-12-28', 'en').title).toMatch(/^Ada \[Lovelace\], .*28/);
+  expect(contactNote({ uid: '1', fn_name: '' }, false, '2026-12-28', 'en').title).not.toBe('');
 });
