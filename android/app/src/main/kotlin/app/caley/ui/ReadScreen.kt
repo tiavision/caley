@@ -269,13 +269,8 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val scope = rememberCoroutineScope()
     val allowed = load(caley.repo.origins).value?.origins.orEmpty().toSet()
     val wanted = remember(content) { content.parts.flatMapTo(HashSet()) { p -> p.html?.let { Html.imageOrigins(it) }.orEmpty() } }
-    val misleading = remember(content) { content.parts.fold(emptyMap<String, String>()) { all, p -> all + p.html?.let { Html.misleading(it) }.orEmpty() } }
     var asked by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val open = { url: String ->
-        val bare = url.toHttpUrlOrNull()?.toString() ?: url
-        val says = misleading[bare]
-        if (says != null) asked = bare to says else nav.link(bare)
-    }
+    val open = { url: String, says: String? -> if (says != null) asked = url to says else nav.link(url) }
     val blocked = wanted - allowed
     if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.load_images) to fun() {
         scope.launch { try { caley.repo.allowImages(blocked) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } }
@@ -285,7 +280,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
         val html = part.html
         // (the page's process ended, by a fault in it or for want of memory: the mail's text then)
         var gone by remember(html) { mutableStateOf(false) }
-        if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty()), open) }
+        if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty())) { open(it, null) } }
         else if (near) HtmlView(ref, html, allowed, open) { gone = true }
         else Spacer(Modifier.height(400.dp))
     }
@@ -298,78 +293,6 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
             dismissButton = { TextButton({ asked = null; nav.link(url) }) { Text(stringResource(R.string.link_open)) } },
         )
     }
-}
-
-/**
- * A mail's own HTML. No script, no storage, no network: every image is asked for here and
- * answered with what the server or the phone has (the mail's own ones, remote ones from the origins allowed).
- */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (String) -> Unit, lost: () -> Unit) {
-    val caley = LocalCaley.current
-    val dark = LocalDark.current && remember(html) { !Html.wantsLight(html) }
-    val page = remember(html, dark) { Html.page(html, dark) }
-    val go by rememberUpdatedState(open)
-    val end by rememberUpdatedState(lost)
-    val origins by rememberUpdatedState(allowed)
-    val onLight = LocalDark.current && !dark
-    // as high as it was until it is drawn again: gone back to, the screen is where it was scrolled to
-    var height by rememberSaveable(ref.key) { mutableIntStateOf(0) }
-    var drawn by remember { mutableStateOf(false) }
-    val room = if (drawn) 40.dp else with(LocalDensity.current) { height.toDp() }.coerceAtLeast(40.dp)
-    key(page, allowed) {
-        AndroidView(
-            { context ->
-                // the theme of its context is what the web view tells a mail's `prefers-color-scheme` rules
-                WebView(ContextThemeWrapper(context, if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)).apply {
-                    settings.apply {
-                        javaScriptEnabled = false
-                        domStorageEnabled = false
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        setGeolocationEnabled(false)
-                        cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-                        // a mail wider than the phone is shown smaller until it fits, and can be zoomed
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                        textZoom = (resources.configuration.fontScale * 100).toInt()
-                    }
-                    isVerticalScrollBarEnabled = false
-                    setBackgroundColor(if (onLight) AndroidColor.WHITE else AndroidColor.TRANSPARENT)
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { if (request.hasGesture()) go(request.url.toString()); return true }
-                        override fun onPageFinished(view: WebView, url: String?) { view.postDelayed({ drawn = true }, 400) }
-                        // unanswered, it would take the app with it
-                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { end(); return true }
-                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            if (request.isForMainFrame) return null
-                            return image(caley, ref, request.url.toString(), origins)
-                        }
-                    }
-                    loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
-                }
-            },
-            Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (drawn) height = it.height }.padding(horizontal = if (onLight) 10.dp else 0.dp)
-                .then(if (onLight) Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White) else Modifier).padding(horizontal = if (onLight) 10.dp else 20.dp, vertical = 8.dp),
-            onRelease = { it.destroy() },
-        )
-    }
-}
-
-private fun image(caley: Caley, ref: MailRef, url: String, allowed: Set<String>): WebResourceResponse {
-    val none = { WebResourceResponse("text/plain", null, 404, "Not loaded", emptyMap(), ByteArrayInputStream(ByteArray(0))) }
-    val bytes = runCatching {
-        runBlocking {
-            when {
-                url.startsWith("cid:", ignoreCase = true) -> caley.repo.mailImage(ref, android.net.Uri.decode(url.drop(4)))
-                Html.origin(url) in allowed -> caley.repo.remoteImage(url)
-                else -> null
-            }
-        }
-    }.getOrNull() ?: return none()
-    return WebResourceResponse(imageType(bytes) ?: return none(), null, ByteArrayInputStream(bytes))
 }
 
 @Composable private fun Attachments(mail: Mail, content: MailContent?) {

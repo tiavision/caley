@@ -14,8 +14,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caley.core.Drawing
 import app.caley.core.MailRef
@@ -23,6 +28,7 @@ import app.caley.ui.CaleyTheme
 import app.caley.ui.HtmlView
 import app.caley.ui.LocalCaley
 import app.caley.ui.Picture
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +42,7 @@ class HtmlViewTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     /** the picture of the screen, and how high the mail is there, in dp */
-    private fun show(name: String, html: String, dark: Boolean = false) = show(name, dark) { lost -> HtmlView(MailRef("a", "INBOX", 1), html, emptySet(), {}, lost) }
+    private fun show(name: String, html: String, dark: Boolean = false) = show(name, dark) { lost -> HtmlView(MailRef("a", "INBOX", 1), html, emptySet(), { _, _ -> }, lost) }
 
     private fun show(name: String, dark: Boolean, content: @Composable (lost: () -> Unit) -> Unit): Pair<Bitmap, Float> {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CaleyApp
@@ -113,6 +119,16 @@ class HtmlViewTest {
         val soft = picture.copy(Bitmap.Config.ARGB_8888, false)
         val across = (0 until soft.width).filter { x -> (0 until soft.height step 6).any { red(soft.getPixel(x, it)) } }
         assertTrue("${across.firstOrNull()}..${across.lastOrNull()} of ${soft.width}", across.isNotEmpty() && across.last() < soft.width - 8 && across.last() - across.first() > soft.width / 4)
+    }
+
+    @Test fun a_link_that_claims_another_site_is_told_with_what_it_claims() {
+        var tapped: Pair<String, String?>? = null
+        show("link", false) { lost ->
+            HtmlView(MailRef("a", "INBOX", 1), "<a href=\"https://evil.example/x\" style=\"display:block;height:200px\">https://bank.example/login</a>", emptySet(), { url, says -> tapped = url to says }, lost)
+        }
+        rule.onRoot().performTouchInput { click(Offset(centerX, 100.dp.toPx())) }
+        rule.waitUntil(20_000) { tapped != null }
+        assertEquals("https://evil.example/x" to "bank.example", tapped)
     }
 
     @Test fun a_diagram_is_drawn() {

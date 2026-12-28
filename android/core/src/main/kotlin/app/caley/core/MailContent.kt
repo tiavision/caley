@@ -102,35 +102,6 @@ object Html {
         return doc
     }
 
-    /**
-     * A page to show a mail's HTML in the app's web view. No script runs there (it is switched off, and the policy says
-     * so again) and nothing is loaded but what the app hands over: images come as requests it answers itself.
-     */
-    fun page(html: String, dark: Boolean): String {
-        val doc = cleaned(html)
-        val style = doc.head().select("style").joinToString("\n") { it.outerHtml() }
-        // the user's own text size; wide mails are fitted by the web view (loadWithOverviewMode)
-        // (the ground's scheme and colours are said outright, on the root, so nothing hangs on what the phone is set to)
-        val scheme = if (dark) "html{color-scheme:dark;color:#ebe9f5}a{color:#beb6ff}" else "html{color-scheme:light;color:#1d1b29}"
-        val base = "$scheme body{margin:0;padding:0;font-family:sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere}" +
-            "img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .2em;padding-left:.8em;border-left:2px solid #9997}"
-        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http: https: data: cid:; style-src 'unsafe-inline'\">" +
-            "<meta name=\"viewport\" content=\"width=device-width\"><style>$base</style>$style</head>${doc.body().outerHtml()}</html>"
-    }
-
-    /**
-     * Whether a mail is shown on a light page also where the app is dark: it sets colours of its own and has no rules for
-     * a dark page. That it only says it works on one (`color-scheme: light dark`) is not enough: its text may be black.
-     */
-    fun wantsLight(html: String): Boolean {
-        val doc = Jsoup.parse(html)
-        val styles = doc.select("style").joinToString("\n") { "@media ${it.attr("media")}{${it.data()}}" }
-        if (Regex("prefers-color-scheme\\s*:\\s*dark", RegexOption.IGNORE_CASE).containsMatchIn(styles)) return false
-        val colour = Regex("(?:^|[;{\\s])(?:color|background|background-color)\\s*:", RegexOption.IGNORE_CASE)
-        return doc.select("[bgcolor],[background],font[color],body[text]").isNotEmpty() || colour.containsMatchIn(styles) || doc.select("[style]").any { colour.containsMatchIn(it.attr("style")) }
-    }
-
     /** The origins of the remote images a mail wants to load. */
     fun imageOrigins(html: String): Set<String> {
         val doc = cleaned(html)
@@ -144,21 +115,6 @@ object Html {
         val u = with(okhttp3.HttpUrl.Companion) { url.trim().toHttpUrlOrNull() } ?: return null
         return "${u.scheme}://${u.host}" + if (u.port == okhttp3.HttpUrl.defaultPort(u.scheme)) "" else ":${u.port}"
     }
-
-    /**
-     * Links that do not go where they seem to: by their address, what their text says instead (another site), or the
-     * whole address when a name before an `@` hides the site. The reader asks before it opens one.
-     */
-    fun misleading(html: String): Map<String, String> = Jsoup.parse(html).select("a[href]").mapNotNull { a ->
-        val href = a.attr("href").trim()
-        val url = with(okhttp3.HttpUrl.Companion) { href.toHttpUrlOrNull() } ?: return@mapNotNull null
-        if (url.username.isNotEmpty()) return@mapNotNull url.toString() to a.text().ifBlank { href }
-        val text = a.text().trim()
-        val said = Regex("^(?:https?://)?((?:[\\p{L}\\p{N}-]+\\.)+\\p{L}{2,})(?:[/:?#]\\S*)?$", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.lowercase() ?: return@mapNotNull null
-        fun within(a: String, b: String) = a == b || a.endsWith(".$b")
-        val site = url.host.removePrefix("www."); val claimed = said.removePrefix("www.")
-        if (within(site, claimed) || within(claimed, site)) null else url.toString() to text
-    }.toMap()
 
     /** The content ids of the images a mail carries itself. */
     fun contentIds(html: String): Set<String> =

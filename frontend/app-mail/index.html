@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- A mail's HTML in the Android app (HtmlView.kt), shown by what the web's reader shows it with
+     (sinter-mail). The app serves this page and answers its requests itself: /message is the mail, /image its images. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <meta name="color-scheme" content="light dark">
+    <title>Mail</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null) }">
+    <sn-resource name="message" src="/message" type="AppMessage"></sn-resource>
+    <main>
+      <mail-width data-sn-early="off" data-sn-on-media="media = $event.detail"></mail-width>
+      <template data-sn-if="media && message">
+        <div class="mail-html mail-scroll" data-sn-let="{ tree: email.parse(unclaimed(message.html), appOptions(media)) }" data-sn-class="{ 'mail-edge': ownLayout(tree) }">
+          <mail-body data-sn-early="off" data-sn-with="{ body: tree, fit: true }"></mail-body>
+        </div>
+      </template>
+    </main>
+  </body>
+</html>

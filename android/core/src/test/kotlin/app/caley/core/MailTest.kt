@@ -66,25 +66,15 @@ class MailTest {
         assertTrue(eml("Content-Type: text/plain\n\n-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----").encrypted)
     }
 
-    @Test fun `nothing in a mail runs or loads by itself`() {
-        val page = Html.page(
+    @Test fun `nothing of a mail quoted in an answer runs or loads by itself`() {
+        val page = Html.quotable(
             """<html><head><meta http-equiv=refresh content="0;url=https://evil.example"><style>p{color:red}</style></head><body onload=x()>
             <script>x()</script><iframe src=https://evil.example></iframe><a href="java&#10;script:x()" onclick=x()>a</a><a href="https://ok.example">b</a>
             <img src="file:///data/x"><img src="cid:logo"><img src="https://t.example/p.gif" srcset="https://u.example/q 2x"><form action=https://evil.example><b>kept</b><input></form></body></html>""",
-            dark = false,
         )
-        for (bad in listOf("<script", "x()", "refresh", "iframe", "file:", "srcset", "<form", "<input", "java", "evil")) assertFalse(bad in page, bad)
-        for (good in listOf("p{color:red}", "https://ok.example", "cid:logo", "kept", "default-src 'none'")) assertContains(page, good)
+        for (bad in listOf("p{color:red}", "<script", "x()", "refresh", "iframe", "file:", "srcset", "<form", "<input", "java", "evil")) assertFalse(bad in page, bad)
+        for (good in listOf("https://ok.example", "cid:logo", "kept")) assertContains(page, good)
         assertEquals(setOf("https://t.example", "http://b.example:8080"), Html.imageOrigins("<img src='https://t.example:443/a'><div style=\"background:url(http://b.example:8080/x)\">"))
-    }
-
-    @Test fun `a mail with colours of its own is shown on a light page, unless it has rules for a dark one`() {
-        val claims = "<meta name='color-scheme' content='light dark'>"
-        assertEquals(false, Html.wantsLight("<p>Hi</p>"))
-        assertEquals(true, Html.wantsLight("$claims<div style='color:#000'>Hi</div>"))
-        assertEquals(true, Html.wantsLight("<style>p{color:#222}</style><p>Hi</p>"))
-        assertEquals(false, Html.wantsLight("$claims<style>p{color:#222}@media (prefers-color-scheme: dark){p{color:#eee}}</style><p>Hi</p>"))
-        assertEquals(false, Html.wantsLight("<style media='(prefers-color-scheme:dark)'>p{color:#eee}</style><p>Hi</p>"))
     }
 
     @Test fun `a drawing says how large it is and what is in it`() {
@@ -92,14 +82,6 @@ class MailTest {
         assertEquals(57f to 367f, d.size)
         assertEquals("a & b, c", d.words)
         assertEquals(null, Drawing(mistake = "no").size)
-    }
-
-    @Test fun `links that claim another site are found`() {
-        val found = Html.misleading(
-            """<a href="https://evil.example/confirm">https://portal.acme.example</a><a href="https://bank.example@evil.example/">log in</a>
-            <a href="https://www.acme.example/x">acme.example</a><a href="https://mail.acme.example/">acme.example</a><a href="https://t.example/1">Read more</a>""",
-        )
-        assertEquals(mapOf("https://evil.example/confirm" to "https://portal.acme.example", "https://bank.example@evil.example/" to "log in"), found)
     }
 
     @Test fun `a reply goes to the right people`() {
