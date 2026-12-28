@@ -32,7 +32,7 @@ const list = { account_id: 'acc', href: '/cal/work/', name: 'Work', color: null,
 
 /** What the page has of a contact besides the card: nothing, unless a test says so. */
 const about: Record<string, RouteResponse> = {
-  'GET /api/calendars': [list], 'GET /api/tasks': [], 'GET /api/contact/pages': [], 'GET /api/contact/events': { upcoming: [], past: [] },
+  'GET /api/calendars': [list], 'GET /api/tasks': [], 'GET /api/linked-pages': [], 'GET /api/contact/events': { upcoming: [], past: [] },
   'GET /api/email/search': { messages: [], has_more: false },
   'GET /wiki-api/admin/api/spaces': { items: [{ id: 'home', name: '', personal: true, role: 'owner' }] },
   'GET /wiki-api/admin/api/collections/pages/tree': { items: [] },
@@ -377,7 +377,7 @@ test('the page gathers the notes, follow-ups, events and mail of the contact', a
   });
   const mail = (uid: number, subject: string, from: string) => ({ account_id: 'm', mailbox: 'INBOX', uid, subject, from, to: '', sent_at: '2026-12-01T10:00:00Z', flags: [] });
   const r = await show({
-    'GET /api/contact/pages': [
+    'GET /api/linked-pages': [
       { id: 'p1', space: 'home', wiki: '', title: 'Call with Ada', path: 'call', changed: '2026-12-02T10:00:00Z' },
       { id: 'p2', space: 's2', wiki: 'Family', title: 'Engine', path: 'engine', changed: '2026-12-01T10:00:00Z' },
     ],
@@ -395,7 +395,7 @@ test('the page gathers the notes, follow-ups, events and mail of the contact', a
   expect([...el.querySelectorAll('.contact-events li')].map((li) => [li.querySelector('a')!.textContent, li.classList.contains('past')])).toEqual([['Demo', false], ['Kick-off', true]]);
   expect([...el.querySelectorAll('.contact-mails [role=img]')].map((i) => i.getAttribute('aria-label'))).toEqual([m.contacts_mailFrom(), m.contacts_mailTo()]);
   const asked = (path: string) => r.requests.calls.filter((c) => c.path === path).map((c) => new URL(c.url, 'http://localhost').searchParams);
-  expect(asked('/api/contact/pages').at(-1)!.get('uid')).toBe('1');
+  expect(asked('/api/linked-pages').at(-1)!.get('id')).toBe('1');
   expect(asked('/api/contact/events').at(-1)!.getAll('email')).toEqual(['ada@example.com']);
   expect(asked('/api/email/search').at(-1)!.get('addrs')).toBe('ada@example.com');
 });

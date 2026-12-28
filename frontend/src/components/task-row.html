@@ -66,6 +66,9 @@
           <a class="task-mail" data-tm-icon="user" data-sn-href="/contacts/?uid={taskContact(task)}"
              data-sn-attr="{ 'aria-label': m.tasks_openContact({ title: task.summary }), title: m.tasks_openContact({ title: task.summary }) }"></a>
         </template>
+        <template data-sn-if="taskPageHref(task)">
+          <a class="task-mail" data-tm-icon="book-open" data-sn-attr="{ href: taskPageHref(task), 'aria-label': m.tasks_openPage({ title: task.summary }), title: m.tasks_openPage({ title: task.summary }) }"></a>
+        </template>
       </div>
     </div>
     <template data-sn-if="hasSubtasks(all, task)">

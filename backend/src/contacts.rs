@@ -528,39 +528,6 @@ pub async fn get_contact_vcf(
         .into_response()
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ContactPagesQuery {
-    /// the contact's UID
-    pub uid: String,
-}
-
-/// The pages of the user's wikis that link to a contact, the last changed first: the notes about them. A link names
-/// the contact by its UID, so the caller needs no such contact.
-#[utoipa::path(
-    get,
-    path = "/contact/pages",
-    params(ContactPagesQuery),
-    responses(
-        (status = 200, body = Vec<crate::wiki::LinkingPage>),
-        (status = 500, description = "the wiki could not be read (plain text)")
-    )
-)]
-pub async fn get_contact_pages(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Query(q): Query<ContactPagesQuery>,
-) -> Response {
-    let link = crate::wiki::CONTACT_LINK;
-    match crate::wiki::pages_linking_to(&state.wiki, &user.user_id, link, &q.uid).await {
-        Ok(pages) => Json(pages).into_response(),
-        Err(e) => {
-            eprintln!("[contacts] pages of a contact: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "Wiki error").into_response()
-        }
-    }
-}
-
 /// This module's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -568,7 +535,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(save_contact, delete_contact))
         .routes(routes!(get_contact_photo))
         .routes(routes!(get_contact_vcf))
-        .routes(routes!(get_contact_pages))
 }
 
 #[cfg(test)]

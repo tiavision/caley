@@ -70,12 +70,13 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         embed = embed.skip(format!("{dir}mail/index.html:located"));
         // A link to an event or a task by its UID (?uid=): the same.
         embed = embed.skip(format!("{dir}calendar/index.html:located"));
-        // (the task's is <task-form>'s, which the mail and contacts pages have too)
+        // (the task's is <task-form>'s, which the mail, contacts and wiki pages have too)
         for page in [
             "tasks/index.html",
             "mail/index.html",
             "mail/view/index.html",
             "contacts/index.html",
+            "wiki/index.html",
         ] {
             embed = embed.skip(format!("{dir}{page}:linkedTask"));
         }

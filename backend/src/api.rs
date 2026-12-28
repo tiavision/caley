@@ -109,6 +109,7 @@ pub fn private() -> OpenApiRouter<AppState> {
         .merge(crate::notifications::routes())
         .merge(crate::diagrams::routes())
         .merge(crate::agents::routes())
+        .merge(crate::wiki::links::routes())
 }
 
 /// The routes anyone may call, relative to `/api`.

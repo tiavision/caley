@@ -9,6 +9,7 @@
        - `event-threads` {email: SourceEmailJson, event}: the threads button (src/components/thread-dialog.html);
        - `wiki-note` (WikiNote): "Meeting notes", a wiki page made from the event (src/components/wiki-note.html, around it);
        - `event-deleted` (EventJson): after the server deleted the event or the occurrence (the dialog closes).
+     The wiki pages that link to the event (GET /linked-pages; of a recurring one, to any of its occurrences) are listed in it.
      An event of a read-only calendar (`event.read_only`) has neither the edit nor the delete button.
      Shortcut: e = edit (data-shortcut on the edit button). Uses <share-menu>, so the page must not have another one. -->
 <template data-sn-props="{ event: EventJson | null; threads?: boolean; deletable?: boolean }"
@@ -17,6 +18,7 @@
           data-sn-on-close="elementIn($el, '#event-edit-choice')?.hidePopover(); elementIn($el, '#event-delete-choice')?.hidePopover(); deleteError = ''">
     <sn-resource name="eventEmails" when="threads && event"
                  src="/calendar/event-emails?cal_account_id={event.account_id}&calendar_href={event.calendar_href}&event_uid={event.uid}"></sn-resource>
+    <sn-resource name="eventPages" when="event" src="/linked-pages?kind=event&id={event.uid}" key="id"></sn-resource>
     <header data-tm-layout="row" data-tm-gap="xs" data-tm-align="start">
       <h2 data-tm-grow data-sn-text="event?.summary || ''"></h2>
       <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
@@ -147,6 +149,12 @@
                 </span>
               </template>
             </dd>
+          </div>
+        </template>
+        <template data-sn-if="!$meta.eventPages.loading && eventPages.length > 0">
+          <div class="event-pages">
+            <dt data-sn-text="m.wiki_linkedPages()"></dt>
+            <dd><linked-pages data-sn-with="{ pages: eventPages }"></linked-pages></dd>
           </div>
         </template>
       </dl>

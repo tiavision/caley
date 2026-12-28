@@ -63,6 +63,8 @@
                star: withFlag(msg, '\\Flagged', !msg.is_flagged),
                lists: writableLists(taskCalendars ?? []),
                linked: tasksOfMail(mailTasks, msg),
+               /* (the reader may still show the mail before the one they were asked for) */
+               pages: message && isRef(msg, message) && !$meta.mailPages.loading ? mailPages ?? [] : [],
                asContact: senderContact(msg, sent),
              }">
           <div class="detail-header" data-tm-pad="sm">
@@ -298,6 +300,15 @@
                 </template>
               </div>
               <template data-sn-if="taskError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
+            </template>
+            <!-- The wiki pages that link to this mail (GET /linked-pages); nothing when none. -->
+            <template data-sn-if="pages.length > 0">
+              <div class="mail-pages" role="group" data-tm-layout="row" data-tm-gap="xs" data-tm-align="center" data-sn-attr="{ 'aria-label': m.wiki_linkedPages() }">
+                <small class="mail-tasks-label" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                  <span data-tm-icon="book-open" aria-hidden="true"></span><span data-sn-text="m.wiki_linkedPages()"></span>
+                </small>
+                <linked-pages data-sn-with="{ pages }"></linked-pages>
+              </div>
             </template>
             <!-- What is wrong with the sender, each finding one sentence with its values; nothing for an ordinary message. -->
             <template data-sn-if="hints.length > 0">

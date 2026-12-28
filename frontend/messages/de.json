@@ -1198,5 +1198,9 @@
   "wiki_noteContact": "Kontakt",
   "mail_showContact": "Kontakt anzeigen",
   "mail_addContact": "Zu Kontakten hinzufügen",
-  "tasks_openContact": "Kontakt zu „{title}“ öffnen"
+  "tasks_openContact": "Kontakt zu „{title}“ öffnen",
+  "wiki_linkedPages": "Wiki-Seiten",
+  "wiki_remind": "Erinnern…",
+  "wiki_reminders": "Erinnerungen",
+  "tasks_openPage": "Wiki-Seite zu „{title}“ öffnen"
 }

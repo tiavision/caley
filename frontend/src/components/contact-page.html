@@ -1,5 +1,5 @@
 <!-- A contact's page (contacts/index.html): their card, and what Caley has of them besides: the notes (the wiki pages that
-     link to them, GET /contact/pages), follow-ups (open tasks whose URL leads to them), mail from and to their
+     link to them, GET /linked-pages), follow-ups (open tasks whose URL leads to them), mail from and to their
      addresses, and the events they are invited to. `contact` null: nothing is shown or asked for. It holds resources, so
      it is always on the page, outside any <template>.
      `taskList`: the list a follow-up goes to (the one used last). It reads the page's `user` (user.map_url).
@@ -10,7 +10,7 @@
   <section class="contact-page" data-tm-density="compact" data-sn-state="{ mails: 8, taskError: false }"
            data-sn-attr="{ hidden: !contact, 'aria-label': contact?.fn_name || m.contacts_unnamed() }"
            data-sn-let="{ c: contact, emails: contactEmails(contact) }">
-    <sn-resource name="contactPages" when="contact" src="/contact/pages?uid={contact?.uid}" key="id"></sn-resource>
+    <sn-resource name="contactPages" when="contact" src="/linked-pages?kind=contact&id={contact?.uid}" key="id"></sn-resource>
     <sn-resource name="contactMails" when="contact && contactEmails(contact).length" src="/email/search?addrs={contactEmails(contact).join(',')}&limit={mails}"></sn-resource>
     <sn-resource name="contactEvents" when="contact && contactEmails(contact).length" src="/contact/events?email={contactEmails(contact)}&tz={userTz()}"></sn-resource>
     <sn-resource name="contactTasks" when="contact" src="/tasks?tz={userTz()}"></sn-resource>

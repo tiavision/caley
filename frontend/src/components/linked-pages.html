@@ -1,0 +1,17 @@
+<!-- Wiki pages that link to a mail, an event or a task (GET /linked-pages, asked by the component around it): each by its
+     title, a shared wiki's with that wiki's name. -->
+<template data-sn-props="{ pages: readonly LinkingPage[] }">
+  <ul class="linked-pages">
+    <template data-sn-for="p in pages" data-sn-key="p.id">
+      <li>
+        <a data-sn-attr="{ href: wikiHref(p.path, p.space) }" data-sn-text="p.title"></a>
+        <template data-sn-if="p.wiki"><small data-tm-muted data-sn-text="p.wiki"></small></template>
+      </li>
+    </template>
+  </ul>
+</template>
+
+<style>
+  :scope.linked-pages { display: flex; flex-wrap: wrap; gap: 2px var(--tm-space-md); margin: 0; padding: 0; list-style: none; min-inline-size: 0; }
+  a { overflow-wrap: anywhere; }
+</style>

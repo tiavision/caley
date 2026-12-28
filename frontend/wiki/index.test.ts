@@ -44,6 +44,7 @@ async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, 
   const requests = mockRequests({
     'GET /api/user': user,
     [`GET ${API}/spaces`]: { items: [home, family], can_create: true },
+    'GET /api/calendars': [], 'GET /api/tasks': [],
     [`GET ${API}/me`]: { id: 'u', via: 'host', scopes: [], name: 'Demo User' },
     [`GET ${PAGES}/tree`]: { items: tree },
     [`GET ${PAGES}/by-path`]: (call) => (new URL(call.url, 'http://x').searchParams.get('path') === 'travel/lisbon' ? lisbon : { status: 404, body: { code: 'not_found', message: 'no' } }),
@@ -281,7 +282,7 @@ test('a shared wiki: every request and link names it', async () => {
 test('who only reads a shared wiki sees nothing to change it with', async () => {
   const r = await show('/wiki/?space=S1&path=travel/lisbon', { [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }], can_create: true } });
   expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
-  expect([...r.root.querySelectorAll('#wiki-page-menu button')].map(words)).toEqual(['History']);
+  expect([...r.root.querySelectorAll('#wiki-page-menu button')].map(words)).toEqual([messages.en.wiki_remind, 'History']);
   expect([...r.root.querySelectorAll('button')].map(words).filter((w) => w === 'Edit' || w === 'New page')).toEqual([]);
   expect(r.root.querySelector('[data-al-drag]')).toBeNull();
   expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New shared wiki…', 'People…', 'AI agents…']);
@@ -696,4 +697,41 @@ test('what could not be restored is said', async () => {
   await click(r, '.wiki-trash-list button', 'Restore');
   expect(words(r.root.querySelector('#wiki-trash [role=alert]'))).toContain('Not everything could be restored');
   expect(rows(r).length).toBe(2);
+});
+
+const workTasks = { account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true, has_events: false, has_tasks: true, read_only: false, shared: false };
+const reminder = (id: string, url: string) => ({
+  key: `acc|${id}`, uid: id, account_id: 'acc', calendar_href: '/cal/work/', href: id, summary: `Task ${id}`, description: '', location: '', status: 'needs-action',
+  priority: 0, percent: 0, due: { date: '2099-01-01', time: null, tz: null }, dtstart: null, completed: null, parent_uid: null, sort_order: null, categories: [], rrule: null,
+  repeats: null, has_alarm: false, hide_subtasks: false, color: null, list_name: 'Work', read_only: false, days_late: 0, url, mail_mid: null,
+});
+
+test('"Remind me" makes a task that leads to the page by its id; the open ones are listed below the page', async () => {
+  const r = await show('/wiki/?space=S1&path=travel/lisbon', {
+    'GET /api/calendars': [workTasks],
+    'GET /api/tasks': [reminder('a', 'https://c.example/de/wiki/?space=S1&id=l'), reminder('b', 'https://c.example/wiki/?id=other')],
+    'POST /api/task': reminder('new', ''),
+  });
+  expect([...r.root.querySelectorAll('.wiki-reminders .cal-task-title')].map(words)).toEqual(['Task a']);
+  await menu(r, messages.en.wiki_remind);
+  const form = r.root.querySelector<HTMLDialogElement>('#task-form')!;
+  expect([form.open, form.querySelector<HTMLInputElement>('input[type=text]')!.value]).toEqual([true, 'Lisbon']);
+  form.querySelector('form')!.requestSubmit();
+  await r.settle();
+  const body = sent(r, 'POST').find((c) => c.path === '/api/task')!.body as { url: string; due: { date: string } };
+  expect(new URL(body.url).pathname + new URL(body.url).search).toBe('/wiki/?space=S1&id=l');
+  expect(body.due.date).toMatch(/^\d{4}-\d\d-\d\d$/);
+});
+
+test('without a task list "Remind me" is off and says why', async () => {
+  const r = await show('/wiki/?path=travel/lisbon');
+  const button = [...r.root.querySelectorAll<HTMLButtonElement>('#wiki-page-menu button')].find((b) => words(b) === messages.en.wiki_remind)!;
+  expect([button.disabled, button.title]).toEqual([true, messages.en.mail_makeTaskNoLists]);
+});
+
+test('a link to a page by its id goes on to where it is; one that is gone says so', async () => {
+  const r = await show('/wiki/?id=l');
+  expect([r.url(), ...r.navigations].some((u) => u.endsWith('/wiki/?path=travel/lisbon'))).toBe(true);
+  const gone = await show('/wiki/?id=x', { [`GET ${PAGES}/entries/x`]: { status: 404, body: { code: 'not_found', message: 'no' } } });
+  expect(words(gone.root.querySelector('.wiki-content [role=alert]'))).toBe(messages.en.wiki_noPage);
 });

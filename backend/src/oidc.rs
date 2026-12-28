@@ -109,6 +109,8 @@ pub struct AppState {
     pub oidc_scopes: Vec<String>,
     /// the personal wikis (wiki.rs)
     pub wiki: hazel_cms::Cms,
+    /// which wiki pages link to what else is in Caley (wiki/links.rs)
+    pub wiki_links: Arc<crate::wiki::links::Links>,
     /// draws the wiki's D2 diagrams (diagrams.rs)
     pub diagrams: Arc<crate::diagrams::Diagrams>,
     /// the AI agents connected over MCP (agents/)

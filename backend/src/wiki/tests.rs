@@ -1295,9 +1295,9 @@ async fn unused_files_are_deleted_after_a_day() {
     }
 }
 
-/// A contact's notes are the pages that link to them, in every wiki the user is in and in no other.
+/// The pages that link to a contact, a mail and the like, in every wiki the user is in and in no other.
 #[tokio::test]
-async fn pages_that_link_to_a_contact() {
+async fn pages_that_link_to_something() {
     let state = app_state().await;
     let app = app_as(&state);
     let link = "Talked to [Ann](/contacts/?uid=ann%401) today";
@@ -1339,7 +1339,14 @@ async fn pages_that_link_to_a_contact() {
     new_page(&app, MALLORY, "Private", link).await;
 
     let of = async |user: &str| {
-        let (status, pages) = ask(&app, user, "GET", "/api/contact/pages?uid=ann%401", None).await;
+        let (status, pages) = ask(
+            &app,
+            user,
+            "GET",
+            "/api/linked-pages?kind=contact&id=ann%401",
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{pages}");
         let mut pages: Vec<_> = pages
             .as_array()
@@ -1367,4 +1374,49 @@ async fn pages_that_link_to_a_contact() {
         of(MALLORY).await,
         titles(&[("", "Private"), ("Team", "Shared")])
     );
+
+    // what changes after they were read: a page saved in the shared wiki, one deleted, a member taken out
+    let (status, _) = ask(
+        &app,
+        MALLORY,
+        "POST",
+        &uri,
+        Some(json!({ "data": { "title": "Later", "body": link } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = ask_at(
+        &app,
+        ALICE,
+        "DELETE",
+        &format!("{ENTRIES}/{}", page["id"].as_str().unwrap()),
+        None,
+        Some(page["rev"].as_i64().unwrap() + 1),
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!(
+        of(ALICE).await,
+        titles(&[("", "Call"), ("Team", "Later"), ("Team", "Shared")])
+    );
+    state
+        .wiki
+        .remove_space_member(&space.id, ALICE, MALLORY)
+        .await
+        .unwrap();
+    assert_eq!(of(ALICE).await, titles(&[("", "Call")]));
+    // several at once: a page that names two of them is there once
+    let both = "[Ann](/contacts/?uid=ann%401), [Ben](/contacts/?uid=ann%4012)";
+    new_page(&app, ALICE, "Both", both).await;
+    let uri = "/api/linked-pages?kind=contact&id=ann%401&id=ann%4012";
+    let (_, pages) = ask(&app, ALICE, "GET", uri, None).await;
+    assert_eq!(pages.as_array().unwrap().len(), 3, "{pages}");
+    let none = "/api/linked-pages?kind=contact";
+    assert_eq!(ask(&app, ALICE, "GET", none, None).await.1, json!([]));
+    let many = format!("{none}{}", "&id=a".repeat(201));
+    let (status, _) = ask(&app, ALICE, "GET", &many, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // the id is one of its kind
+    let other = "/api/linked-pages?kind=mail&id=ann%401";
+    assert_eq!(ask(&app, ALICE, "GET", other, None).await.1, json!([]));
 }

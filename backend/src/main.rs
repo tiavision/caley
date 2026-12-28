@@ -346,6 +346,7 @@ async fn main() -> anyhow::Result<()> {
             &args.trusted_proxies,
         )?),
         wiki: wiki.clone(),
+        wiki_links: Arc::default(),
         diagrams: Arc::new(diagrams::Diagrams::new(args.d2_path)),
         agents: Arc::new(agents::Agents::new()?),
     };
