@@ -341,6 +341,15 @@ export function wikiTemplatesPage(items: readonly WikiNode[]): string {
   return items.find(holdsTemplates)?.id ?? '';
 }
 
+/** The texts for mails (src/lib/mail-text.ts) are below a page of their own, "Mail templates". */
+const MAIL_TEMPLATE_SLUGS = ['mail-templates', 'email-templates', 'e-mail-vorlagen', 'mail-vorlagen'];
+
+/** The page the texts for mails are below, null while the wiki has none, and they themselves. */
+export function wikiMailTemplates(items: readonly WikiNode[]): { above: WikiNode | null; templates: WikiNode[] } {
+  const above = items.filter((n) => !n.parent_id && MAIL_TEMPLATE_SLUGS.includes(n.slug));
+  return { above: above[0] ?? null, templates: items.filter((n) => above.some((a) => a.id === n.parent_id)) };
+}
+
 /** A wiki's templates, in the order of the tree. */
 export function wikiTemplates(items: readonly WikiNode[]): WikiNode[] {
   const above = new Set(items.filter(holdsTemplates).map((n) => n.id));

@@ -15,6 +15,7 @@ import { formatAddress, isPlainAddress, lastEntryStart, parseEnvelopeAddresses }
 import type { Body, ParseOptions } from '@tiavision/sinter-mail';
 import { formatMessageDateTime } from './mailUtils.ts';
 import type { ReaderPart } from './mail-reader.ts';
+import { textAsMarkdown } from './mail-text.ts';
 import type { PendingKey } from './pgp-keys.ts';
 
 export type { Account, Attachment, Identity, Mailbox, Message, ThreadNode, VirtualFolder };
@@ -747,7 +748,10 @@ export function matching(origins: string[], q: string): string[] {
 
 export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
 
-/** The compose dialog's state; `files` are the attachments, `forward*` the HTML part of a forward. */
+/**
+ * The compose dialog's state: `body` what the user writes, as Markdown (sent formatted, src/lib/mail-format.ts), `files` the
+ * attachments, `original*` the mail a reply or forward carries below that: its text and, when it has one, its HTML as it is.
+ */
 export interface ComposeDraft {
   mode: ComposeMode;
   identity_id: string;
@@ -759,9 +763,9 @@ export interface ComposeDraft {
   ccOpen: boolean;
   in_reply_to: string | null;
   references: string | null;
-  forwardHtml: string | null;
-  forwardText: string | null;
-  forwardRef: MessageRef | null;
+  originalHtml: string | null;
+  originalText: string | null;
+  originalRef: MessageRef | null;
   files: File[];
   /** encrypt the message: on from the start for a reply or forward of decrypted content; never dropped silently, only
    * by the user turning it off (mail.send refuses an encrypted draft it cannot encrypt for every recipient) */
@@ -794,6 +798,14 @@ function replyQuote(msg: Message, text: string): string {
   return `\n\n${quoted}`;
 }
 
+const escaped = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The mail a reply answers, `html` its body as mail.original gave it, under whom it is from and when. */
+function replyHtml(msg: Message, html: string): string {
+  const lines = quoteHeaderLines(msg, false).map((l) => `<div>${escaped(l)}</div>`).join('');
+  return `<blockquote type="cite" style="margin:0;padding:0 0 0 0.8em;border-left:2px solid #999">${lines}<br>${html}</blockquote>`;
+}
+
 function forwardQuote(msg: Message, text: string): string {
   return ['', '', '--- Forwarded message ---', ...quoteHeaderLines(msg, true), '', cleanQuoted(text)]
     .join('\n').replace(/\n+$/, '');
@@ -804,14 +816,13 @@ function forwardHtml(msg: Message, html: string | null): string | null {
   const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const content = bodyMatch ? bodyMatch[1] : html
     .replace(/^[\s\S]*?<html[^>]*>/i, '').replace(/<\/html>\s*$/i, '').replace(/^[\s\S]*?<\/head>/i, '').trim();
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const lines: string[] = [];
-  if (msg.from) lines.push(`From: ${esc(msg.from)}`);
+  if (msg.from) lines.push(`From: ${escaped(msg.from)}`);
   const date = messageDateTime(msg.sent_at);
-  if (date) lines.push(`Date: ${esc(date)}`);
-  if (msg.to.length > 0) lines.push(`To: ${esc(msg.to.join(', '))}`);
-  if (msg.cc.length > 0) lines.push(`Cc: ${esc(msg.cc.join(', '))}`);
-  lines.push(`Subject: ${esc(msg.subject || '')}`);
+  if (date) lines.push(`Date: ${escaped(date)}`);
+  if (msg.to.length > 0) lines.push(`To: ${escaped(msg.to.join(', '))}`);
+  if (msg.cc.length > 0) lines.push(`Cc: ${escaped(msg.cc.join(', '))}`);
+  lines.push(`Subject: ${escaped(msg.subject || '')}`);
   return `<br><div style="border-left:2px solid #ccc;padding-left:8px;margin:8px 0"><div>---------- Forwarded message ---------</div>${lines.map((l) => `<div>${l}</div>`).join('')}<br>${content}</div>`;
 }
 
@@ -844,7 +855,7 @@ export function sharedDraft(shared: PendingCompose, identities: Identity[]): Com
   draft.to = shared.to ?? '';
   draft.cc = shared.cc ?? '';
   draft.bcc = shared.bcc ?? '';
-  draft.body = shared.body ?? '';
+  draft.body = textAsMarkdown(shared.body ?? '');
   draft.ccOpen = !!(draft.cc || draft.bcc);
   return draft;
 }
@@ -853,7 +864,7 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
   const draft: ComposeDraft = {
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
     to: '', cc: '', bcc: '', subject, body: '', ccOpen: false, in_reply_to: null, references: null,
-    forwardHtml: null, forwardText: null, forwardRef: null, files, encrypt: false, decrypted: false, sign: false, signOptOut: false,
+    originalHtml: null, originalText: null, originalRef: null, files, encrypt: false, decrypted: false, sign: false, signOptOut: false,
     message_id: null,
   };
   if (!msg || mode === 'new') return draft;
@@ -861,15 +872,16 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
   draft.identity_id = replyIdentity(msg, identities);
   if (mode === 'forward') {
     draft.subject = /^fwd:/i.test(msg.subject ?? '') ? (msg.subject ?? '') : `Fwd: ${msg.subject || ''}`;
-    draft.forwardHtml = forwardHtml(msg, html);
-    if (draft.forwardHtml) draft.forwardText = forwardQuote(msg, text);
-    else draft.body = forwardQuote(msg, text);
-    draft.forwardRef = refOf(msg);
+    draft.originalHtml = forwardHtml(msg, html);
+    draft.originalText = forwardQuote(msg, text);
+    draft.originalRef = refOf(msg);
     return draft;
   }
   draft.to = replyRecipients(msg).join(', ');
   draft.subject = msg.subject?.startsWith('Re:') ? msg.subject : `Re: ${msg.subject || ''}`;
-  draft.body = replyQuote(msg, text);
+  draft.originalHtml = html ? replyHtml(msg, html) : null;
+  draft.originalText = replyQuote(msg, text);
+  draft.originalRef = refOf(msg);
   draft.in_reply_to = msg.message_id;
   draft.references = msg.message_id;
   if (mode === 'replyAll') {
@@ -905,10 +917,10 @@ function fromDecrypted(draft: ComposeDraft, b: DraftBody | null): ComposeDraft {
  * A reply (or reply all) to the message the reader shows, `b` its body. For decrypted content the recipients come
  * only from the protected message (b.reply, b.replyCc), never from the server's outer headers, which whoever re-sent
  * the ciphertext chose: none there leaves the field empty for the user; and decrypted text is quoted only when a
- * good signature binds the sender (b.quotable).
+ * good signature binds the sender (b.quotable). `html`: the mail as it is, from mail.original; without it its text is quoted.
  */
-export function replyDraft(mode: 'reply' | 'replyAll', msg: Message, b: DraftBody | null, identities: Identity[]): ComposeDraft {
-  const draft = composeDraft(mode, replyOf(msg, b), identities, b?.quotable ? b.text : '', null);
+export function replyDraft(mode: 'reply' | 'replyAll', msg: Message, b: DraftBody | null, identities: Identity[], html: string | null = null): ComposeDraft {
+  const draft = composeDraft(mode, replyOf(msg, b), identities, b?.quotable ? b.text : '', b?.quotable ? html : null);
   if (!b?.decrypted) return draft;
   const to = b.reply ?? [];
   const mine = identities.find((i) => i.identity_id === draft.identity_id)?.email.toLowerCase() ?? '';
@@ -936,6 +948,12 @@ export function missingKeys(draft: ComposeDraft, identities: Identity[], keys: C
   const missing = draftRecipients(draft).filter((r) => !keys.keys.some((k) => hasEmail(k, r)));
   if (identity && !keys.unvouched && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
   return [...new Set(missing)];
+}
+
+/** The draft with the original mail's text among what the user writes, as a quote to answer line by line. */
+export function originalInText(draft: ComposeDraft): ComposeDraft {
+  const quote = textAsMarkdown(draft.originalText ?? '');
+  return { ...draft, body: [draft.body.trim(), quote].filter(Boolean).join('\n\n'), originalHtml: null, originalText: null, originalRef: null };
 }
 
 export function composeTitle(mode: ComposeMode): string {

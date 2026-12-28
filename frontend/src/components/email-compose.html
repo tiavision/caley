@@ -9,6 +9,11 @@
      "Save draft" keeps it in the account's Drafts folder (POST /email/draft; not while it is encrypted or holds decrypted
      text, which the server would keep in clear): its Message-ID (compose.message_id) stays the same, so saving again
      replaces the copy and sending deletes it. The reader's "Edit draft" opens a saved one here.
+     The text is Markdown, written formatted in sinter-richtext's <rt-visual>; it is sent as plain text, and as HTML too when it is
+     formatted or the original is (mail.send). A reply shows the mail it answers below the text, as it is (`original*`);
+     "Answer in the text" puts it among the text as a quote instead.
+     "Template" puts a page of the user's wikis (src/lib/mail-text.ts) in at the cursor; "Save text as template…" keeps the
+     text as one (#email-template), never from an encrypted or decrypted draft, since the wiki is not encrypted.
      Resources: identities. -->
 <template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft }">
   <div data-sn-state="{
@@ -19,8 +24,10 @@
          draftNote: '',
          edited: false,
          rcpt: { field: '', token: '' },
+         withTemplates: false,
+         template: noMailTemplate(),
        }"
-       data-sn-on-compose="compose = structuredClone($event.detail); edited = false; draftNote = ''; openDialog('email-compose')"
+       data-sn-on-compose="compose = structuredClone($event.detail); edited = false; template = noMailTemplate(); openDialog('email-compose')"
        data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (composeError = m.mail_leaveDraft())">
     <sn-resource name="composeKeys" call="mail.composeKeys()" when="!!compose"></sn-resource>
     <sn-resource name="recipientAddrs" src="/email/suggest-addrs?q={rcpt.token}" when="rcpt.token.length >= 2"></sn-resource>
@@ -30,6 +37,8 @@
          (src/lib/share.ts); with `pending`, mail.pendingCompose() takes it once, after the identities have loaded (the draft's sender). -->
     <sn-resource name="pendingCompose" call="mail.pendingCompose()" when="pending && !!$meta.identities.loadedAt"
                  then="$result && (compose = sharedDraft($result, identities)); $result && openDialog('email-compose')"></sn-resource>
+    <!-- the texts for mails in the user's wikis, loaded when the menu first opens -->
+    <sn-resource name="mailTexts" call="mailTemplates.list()" when="withTemplates"></sn-resource>
     <slot></slot>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
@@ -134,13 +143,56 @@
                 </template>
               </div>
             </template>
-            <textarea class="compose-body" data-tm-grow data-sn-model="compose.body"
-                      data-sn-attr="{rows: compose.forwardHtml ? 4 : 10, 'aria-label': m.mail_newMessage()}"></textarea>
-            <template data-sn-if="compose.forwardHtml && compose.forwardRef">
-              <div class="compose-forward-preview" data-sn-let="{ fwd: email.parse(compose.forwardHtml, bodyImages(compose.forwardRef, null, 0, 'wide', compose.decrypted)) ?? null }">
-                <mail-body data-sn-early="off" data-sn-with="{ body: fwd }"></mail-body>
-              </div>
-            </template>
+            <!-- the text, written formatted (sinter-richtext; its value is Markdown), and below it the mail it answers or
+                 forwards, as it is; the two scroll together -->
+            <div class="compose-text" id="email-text" data-tm-grow>
+              <!-- (a `change` without a text is a native one from a field in the editor) -->
+              <rt-visual data-sn-with="{ label: m.mail_text(), value: compose.body, fixed: true, complete: true, levels: [1, 2, 3], allow: mailFormats(), text: wikiEditorText() }"
+                         data-sn-on-change="typeof $event.detail === 'string' && (compose.body = $event.detail); edited = true">
+                <div slot="toolbar" class="compose-tools">
+                  <select data-rt-command="style" data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_style() }">
+                    <option value="p" data-sn-text="m.wiki_styleText()"></option>
+                    <option value="1" data-sn-text="m.wiki_styleHeading({ level: 1 })"></option>
+                    <option value="2" data-sn-text="m.wiki_styleHeading({ level: 2 })"></option>
+                    <option value="3" data-sn-text="m.wiki_styleHeading({ level: 3 })"></option>
+                  </select>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: m.wiki_bold() + ' (Ctrl+B)' }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="italic" data-tm-icon="italic" data-sn-attr="{ 'aria-label': m.wiki_italic(), title: m.wiki_italic() + ' (Ctrl+I)' }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="strikethrough" data-tm-icon="strikethrough" data-sn-attr="{ 'aria-label': m.wiki_strike(), title: m.wiki_strike() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: m.wiki_webLink() + ' (Ctrl+K)' }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: m.wiki_bullets() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: m.wiki_numbers() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="quote" data-tm-icon="quote" data-sn-attr="{ 'aria-label': m.wiki_quote(), title: m.wiki_quote() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="codeBlock" data-tm-icon="square-code" data-sn-attr="{ 'aria-label': m.wiki_styleCode(), title: m.wiki_styleCode() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="table" aria-haspopup="dialog" data-tm-icon="table" data-sn-attr="{ 'aria-label': m.wiki_rtTable(), title: m.wiki_rtTable() }"></button>
+                </div>
+              </rt-visual>
+              <template data-sn-if="compose.originalText !== null">
+                <section class="compose-original" data-sn-attr="{ 'aria-label': m.mail_original() }">
+                  <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                    <span data-tm-caption data-sn-text="m.mail_original()"></span>
+                    <template data-sn-if="compose.mode !== 'forward'">
+                      <div data-tm-layout="row" data-tm-gap="xs">
+                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="text-quote"
+                                data-sn-attr="{ title: m.mail_originalInTextHint() }"
+                                data-sn-on-click="compose = originalInText(compose); edited = true" data-sn-text="m.mail_originalInText()"></button>
+                        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-tm-tooltip
+                                data-sn-attr="{ 'aria-label': m.mail_originalRemove() }"
+                                data-sn-on-click="compose.originalHtml = null; compose.originalText = null; edited = true"></button>
+                      </div>
+                    </template>
+                  </div>
+                  <template data-sn-if="compose.originalHtml && compose.originalRef">
+                    <div class="compose-original-mail mail-scroll" data-sn-let="{ original: email.parse(compose.originalHtml, bodyImages(compose.originalRef, null, 0, 'wide', compose.decrypted)) ?? null }">
+                      <mail-body data-sn-early="off" data-sn-with="{ body: original }"></mail-body>
+                    </div>
+                  </template>
+                  <template data-sn-else>
+                    <p class="compose-original-text" data-tm-muted data-sn-text="(compose.originalText ?? '').trim()"></p>
+                  </template>
+                </section>
+              </template>
+            </div>
             <template data-sn-if="compose.files.length > 0">
               <ul class="compose-attachments" role="list" data-tm-layout="row" data-tm-gap="xs" data-tm-pad="sm">
                 <template data-sn-for="(file, i) in compose.files">
@@ -179,6 +231,9 @@
               <template data-sn-if="compose.decrypted && !compose.encrypt">
                 <p class="compose-error" data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_composeDecryptedInClear()"></p>
               </template>
+              <template data-sn-if="template.saved">
+                <p class="compose-note" data-tm-muted data-sn-text="m.mail_templateSaved()"></p>
+              </template>
               <template data-sn-if="draftNote && !edited">
                 <p class="compose-note" data-tm-muted data-sn-text="draftNote"></p>
               </template>
@@ -187,16 +242,43 @@
               <p class="compose-error" data-tm-tone="danger" role="alert" data-sn-text="composeError"></p>
             </template>
             <footer class="compose-footer" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-pad="sm">
+              <!-- (icons alone on a phone, where the text needs the room) -->
               <div data-tm-layout="row" data-tm-gap="sm">
-                <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip"
-                        data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()" data-sn-text="m.mail_attach()"></button>
+                <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip" data-sn-attr="{ 'aria-label': m.mail_attach() }"
+                        data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()"><span data-tm-show="wide" data-sn-text="m.mail_attach()"></span></button>
+                <button type="button" data-tm-variant="ghost" data-tm-icon="text-quote" popovertarget="compose-templates" data-sn-attr="{ 'aria-label': m.mail_template() }"
+                        data-sn-on-click="template.saved = false; withTemplates ? refresh(mailTexts) : (withTemplates = true)"><span data-tm-show="wide" data-sn-text="m.mail_template()"></span></button>
+                <div popover id="compose-templates" data-tm-menu>
+                  <template data-sn-if="$meta.mailTexts.error">
+                    <p class="compose-templates-note" data-tm-tone="danger" role="alert" data-sn-text="m.mail_templateError()"></p>
+                  </template>
+                  <template data-sn-if="$meta.mailTexts.loadedAt && !mailTexts?.some((g) => g.templates.length)">
+                    <p class="compose-templates-note" data-tm-muted data-sn-text="m.mail_templateNone()"></p>
+                  </template>
+                  <template data-sn-for="g in mailTexts ?? []" data-sn-key="g.space">
+                    <template data-sn-if="g.space">
+                      <p class="compose-templates-note" data-tm-caption data-sn-text="g.name"></p>
+                    </template>
+                    <template data-sn-for="t in g.templates" data-sn-key="t.id">
+                      <button type="button" data-sn-on-click="closePopover(); composeError = ''" data-sn-call="mailTemplates.insert(t.id, g.space)"
+                              data-sn-catch="composeError = loadErrorOr($error, m.mail_templateError())" data-sn-text="t.title"></button>
+                    </template>
+                  </template>
+                  <hr>
+                  <button type="button" data-tm-icon="copy-plus"
+                          data-sn-attr="{ disabled: compose.encrypt || compose.decrypted || !compose.body.trim(), title: compose.encrypt || compose.decrypted ? m.mail_templateEncrypted() : null }"
+                          data-sn-on-click="closePopover(); template = { ...noMailTemplate(), name: mailTemplateName(compose.subject) }; openDialog('email-template')"
+                          data-sn-text="m.mail_templateSaveItem()"></button>
+                  <template data-sn-if="mailTexts?.[0]?.path">
+                    <a target="_blank" data-tm-icon="pencil" data-sn-attr="{ href: wikiHref(mailTexts[0].path ?? '', '') }" data-sn-on-click="closePopover()" data-sn-text="m.mail_templateEdit()"></a>
+                  </template>
+                </div>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="save"
-                        data-sn-attr="{disabled: sending || savingDraft || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
+                        data-sn-attr="{'aria-label': m.mail_saveDraft(), disabled: sending || savingDraft || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
                         data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''; edited = false"
                         data-sn-call="mail.saveDraft(compose, identities)"
                         data-sn-then="savingDraft = false; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
-                        data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"
-                        data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></button>
+                        data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"><span data-tm-show="wide" data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></span></button>
               </div>
               <div data-tm-layout="row" data-tm-gap="sm">
                 <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="compose.message_id ? m.mail_close() : m.mail_discard()"></button>
@@ -212,6 +294,30 @@
           </form>
         </div>
       </template>
+    </dialog>
+    <!-- a dialog above the draft's, not a field in it, where Enter would send the mail -->
+    <dialog id="email-template" closedby="any" aria-labelledby="email-template-title">
+      <header>
+        <h2 id="email-template-title" data-sn-text="m.mail_templateSave()"></h2>
+        <button type="button" commandfor="email-template" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="template.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="template.error"></div>
+      </template>
+      <form data-tm-layout="stack" data-tm-gap="md" data-sn-call="mailTemplates.save(template.name, compose?.body ?? '')"
+            data-sn-on-submit="template.busy = true; template.error = ''"
+            data-sn-then="template.busy = false; template.saved = true; closeDialog('email-template')"
+            data-sn-catch="template.busy = false; template.error = $error.status === 422 ? m.mail_templateTaken() : m.wiki_saveError()">
+        <label>
+          <span data-sn-text="m.mail_templateName()"></span>
+          <input type="text" required maxlength="200" pattern=".*\S.*" autofocus data-sn-model="template.name">
+          <small data-tm-muted data-sn-text="m.mail_templateHint()"></small>
+        </label>
+        <footer>
+          <button type="button" data-tm-variant="ghost" commandfor="email-template" command="close" data-sn-text="m.tasks_cancel()"></button>
+          <button type="submit" data-sn-attr="{ disabled: template.busy, 'aria-busy': template.busy ? 'true' : null }" data-sn-text="m.tasks_save()"></button>
+        </footer>
+      </form>
     </dialog>
   </div>
 </template>

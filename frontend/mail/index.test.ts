@@ -1,3 +1,4 @@
+import * as mailTemplates from '../src/actions/mail-templates.ts';
 import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
@@ -81,6 +82,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   const stream = mockStream();
   const actions = {
     wikiNote,
+    mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
@@ -114,10 +116,11 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       editDraft: async (x: Message, b: { text: string }) => {
         edited.push(x);
         return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text,
-                 ccOpen: false, in_reply_to: null, references: null, forwardHtml: null, forwardText: null, forwardRef: null, files: [],
+                 ccOpen: false, in_reply_to: null, references: null, originalHtml: null, originalText: null, originalRef: null, files: [],
                  encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: x.message_id };
       },
-      forwardFiles: async (_msg: unknown, html: string) => ({ files: [], html }),
+      original: async (b: { html: string } | null) => b?.html || null,
+      forwardFiles: async (_msg: unknown, b: { html: string } | null) => ({ files: [], html: b?.html || null }),
       // as the action: one POST /pgp/key, with `replace` for a key change
       importKey: async (body: { fingerprint: string }, replace: boolean, ctx: { request: (url: string, init: object) => Promise<unknown> }) =>
         ctx.request('/api/pgp/key', { method: 'POST', body: replace ? { ...body, replace } : body }),
@@ -130,6 +133,8 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   return { ...r, requests, stream, storage, opened, pendingCalls: () => pendingCalls };
 }
 
+/** Writes the mail's text: what <rt-visual> sends (ProseMirror needs a browser). */
+const write = (root: HTMLElement, text: string) => root.querySelector('#email-text .rv')!.dispatchEvent(new CustomEvent('change', { detail: text, bubbles: true }));
 const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>('.message-row')];
 const subjects = (root: HTMLElement) => rows(root).map((r) => r.querySelector('.subject')!.textContent);
 
@@ -678,10 +683,95 @@ test('reply opens the compose dialog with the quoted message, and sends it', asy
   await settle();
   expect(root.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('Re: First');
   expect(root.querySelector<HTMLInputElement>('#compose-to')!.value).toBe('Sender 1 <s1@x>');
-  expect(root.querySelector<HTMLTextAreaElement>('.compose-body')!.value).toContain('> body 1');
+  expect(root.querySelector('.compose-original')!.textContent).toContain('> body 1');
   root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
   await settle();
   expect(root.querySelector<HTMLDialogElement>('#email-compose')!.open).toBe(false);
+});
+
+const wikiTree = (items: { id: string; parent_id: string | null; slug: string; title: string }[]) => ({ items: items.map((n) => ({ ...n, path: n.slug })) });
+const templateRoutes: Record<string, RouteResponse> = {
+  'GET /wiki-api/admin/api/spaces': { items: [{ id: 'own', name: '', personal: true, role: 'owner' }, { id: 's1', name: 'Family', personal: false, role: 'viewer' }] },
+  'GET /wiki-api/admin/api/collections/pages/tree': wikiTree([
+    { id: 'mt', parent_id: null, slug: 'mail-templates', title: 'Mail templates' }, { id: 't1', parent_id: 'mt', slug: 'thanks', title: 'Thanks' },
+    { id: 'pt', parent_id: null, slug: 'templates', title: 'Templates' }, { id: 't2', parent_id: 'pt', slug: 'minutes', title: 'Minutes' }]),
+  'GET /wiki-api/admin/api/collections/pages/tree?space=s1': wikiTree([]),
+  'GET /wiki-api/admin/api/collections/pages/entries/t1': { data: { title: 'Thanks', body: 'Thank you for **your** mail.' } },
+};
+
+async function replyWithTemplates(routes: Record<string, RouteResponse> = {}) {
+  const r = await show({ ...templateRoutes, ...routes });
+  rows(r.root)[2].click();
+  await r.settle();
+  rows(r.root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await r.settle();
+  const asked = r.requests.calls.filter((c) => c.url.includes('/wiki-api/')).length;
+  r.root.querySelector<HTMLButtonElement>('[popovertarget="compose-templates"]')!.click();
+  await r.settle();
+  const menu = r.root.querySelector<HTMLElement>('#compose-templates')!;
+  const item = (text: string) => [...menu.querySelectorAll('button')].find((b) => b.textContent === text);
+  return { ...r, asked, menu, item };
+}
+
+test('a template from the wiki goes into the mail; the wiki is asked once the menu opens', async () => {
+  const { root, asked, item, settle } = await replyWithTemplates();
+  expect(asked).toBe(0);
+  expect(item('Minutes')).toBeUndefined();
+  const inserted: unknown[] = [];
+  root.querySelector('#email-text .rv')!.addEventListener('rt-insert', (e) => { inserted.push((e as CustomEvent).detail); e.preventDefault(); });
+  item('Thanks')!.click();
+  await settle();
+  expect(inserted).toEqual([{ markdown: 'Thank you for **your** mail.', block: true }]);
+});
+
+test('what the user wrote is saved as a template, without the original mail', async () => {
+  const { root, requests, item, settle } = await replyWithTemplates({ 'POST /wiki-api/admin/api/collections/pages/entries': { data: {} } });
+  expect(item(m.mail_templateSaveItem())!.disabled).toBe(true);
+  write(root, 'See you **then**.');
+  await settle();
+  item(m.mail_templateSaveItem())!.click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#email-template')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('input')!.value).toBe('First');
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  const posts = requests.calls.filter((c) => c.method === 'POST' && c.url.includes('/wiki-api/'));
+  expect(posts.map((c) => c.body)).toEqual([{ parent_id: 'mt', data: { title: 'First', body: 'See you **then**.' } }]);
+  expect(dialog.open).toBe(false);
+  expect(root.querySelector('#email-compose')!.textContent).toContain(m.mail_templateSaved());
+});
+
+test('a decrypted text is not saved as a template', async () => {
+  decrypted = true;
+  const { root, item, settle } = await replyWithTemplates();
+  write(root, 'Secret');
+  await settle();
+  expect(item(m.mail_templateSaveItem())!.disabled).toBe(true);
+});
+
+test('a reply shows the original mail as it is, to leave out or to answer in the text', async () => {
+  htmlBody = '<p style="color:red">Hello <b>you</b></p>';
+  const { root, settle } = await show();
+  rows(root)[2].click();
+  await settle();
+  const reply = async () => { rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true })); await settle(); };
+  await reply();
+  const original = () => root.querySelector<HTMLElement>('.compose-original');
+  expect(original()!.querySelector('.mail blockquote p')!.outerHTML).toContain('color: red');
+  const buttons = original()!.querySelectorAll('button');
+  buttons[0].click();
+  await settle();
+  expect(original()).toBeNull();
+  root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ body: expect.stringContaining('> body 1'), originalHtml: null, originalText: null });
+  await reply();
+  original()!.querySelectorAll('button')[1].click();
+  await settle();
+  root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ body: '', originalHtml: null, originalText: null });
 });
 
 test('files dropped on the compose dialog are attached', async () => {
@@ -692,7 +782,7 @@ test('files dropped on the compose dialog are attached', async () => {
   await settle();
   const drop = new Event('drop', { bubbles: true, cancelable: true });
   Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
-  root.querySelector('#email-compose .compose-body')!.dispatchEvent(drop);
+  root.querySelector('#email-compose .compose-text')!.dispatchEvent(drop);
   await settle();
   expect(drop.defaultPrevented).toBe(true);
   expect([...root.querySelectorAll('#email-compose .compose-attachments li')].map((li) => li.textContent!.trim())).toEqual([expect.stringContaining('notes.txt')]);
@@ -711,7 +801,7 @@ test('the forward preview loads no remote image of a decrypted message (the cons
     await settle();
     rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));   // the forward item's shortcut
     await settle();
-    const imgs = [...root.querySelectorAll('#email-compose .compose-forward-preview img')].map((i) => i.getAttribute('src'));
+    const imgs = [...root.querySelectorAll('#email-compose .compose-original-mail img')].map((i) => i.getAttribute('src'));
     expect(imgs).toEqual([enc ? null : '/api/email/proxy-image?v=0&url=https%3A%2F%2Fimg.example%2Fa.png']);
   }
 });
@@ -1448,9 +1538,7 @@ test('a draft is saved from compose, says so, and is saved again and sent under 
   const { root, settle } = await show();
   root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
   await settle();
-  const body = root.querySelector<HTMLTextAreaElement>('#email-compose .compose-body')!;
-  body.value = 'Half a thought';
-  body.dispatchEvent(new Event('input', { bubbles: true }));
+  write(root, 'Half a thought');
   await settle();
   const save = () => root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="save"]')!;
   const close = () => root.querySelector<HTMLButtonElement>('#email-compose .compose-footer button[command="close"]')!;
