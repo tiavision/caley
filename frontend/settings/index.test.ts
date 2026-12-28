@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import { calendarValue, importEventDate, importDraft, importSummary } from '../src/lib/import.ts';
-import { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from '../src/lib/settings.ts';
+import { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate } from '../src/lib/settings.ts';
 import { loadErrorOr } from '../src/lib/errors.ts';
 import { fingerprintText, keyChanges, keyState, keyStateLabel } from '../src/lib/pgp-keys.ts';
 import { localeUrl, pagePath } from '../src/lib/locale-path.ts';
@@ -25,7 +25,7 @@ import * as alloy from '@tiavision/sinter-alloy';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
-const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
+const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
@@ -45,7 +45,7 @@ beforeEach(() => { confirmAnswer = true; storage = memoryStorage(); configure({ 
 afterEach(() => configure({ confirm: null as never }));
 
 const lockedVault: VaultView = {
-  exists: true, unlocked: false, hasCredentials: true, pairingSas: '',
+  exists: true, unlocked: false, hasCredentials: true, pairingSas: '', recovery: null,
   keys: [{ fingerprint: 'AAAA1111', identities: ['Ada <ada@example.com>'], exportable: true }],
   active: [{ cred_id: 'c1', label: 'Laptop', status: 'active', local: true, sas: '' }],
   pending: [{ cred_id: 'c2', label: 'Phone', status: 'pending', local: false, sas: '123 456' }],
@@ -54,7 +54,7 @@ const lockedVault: VaultView = {
 /** A stand-in for src/actions/pgp-vault.ts: records calls, answers with `next` views. */
 function fakeVault(initial: VaultView | null, failUnlock = false) {
   const calls: Array<[string, unknown[]]> = [];
-  let current: VaultView = initial ?? { exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '' };
+  let current: VaultView = initial ?? { exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null };
   const step = (name: string, change: (v: VaultView, ...args: never[]) => VaultView) => async (...args: unknown[]) => {
     calls.push([name, args.slice(0, -1)]);
     current = change(current, ...(args as never[]));
@@ -67,7 +67,7 @@ function fakeVault(initial: VaultView | null, failUnlock = false) {
       unlock: failUnlock ? async () => { throw new Error('NotAllowedError'); } : step('unlock', (v) => ({ ...v, unlocked: true })),
       lock: step('lock', (v) => ({ ...v, unlocked: false })),
       rotate: step('rotate', (v) => v),
-      reset: step('reset', () => ({ exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '' })),
+      reset: step('reset', () => ({ exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null })),
       readKey: async (armored: string, passphrase: string) => {
         calls.push(['readKey', [armored, passphrase]]);
         if (passphrase !== 'right') throw new Error('Incorrect key passphrase');
@@ -90,6 +90,16 @@ function fakeVault(initial: VaultView | null, failUnlock = false) {
       approve: step('approve', (v) => ({ ...v, active: [...v.active, { ...v.pending[0]!, status: 'active' }], pending: [] })),
       removeKey: step('removeKey', (v) => v),
       removeDevice: step('removeDevice', (v) => v),
+      newRecovery: async () => ({ text: 'AAAA-BBBB', address: 'https://caley.example' }),
+      storeRecovery: step('storeRecovery', (v) => ({ ...v, recovery: '2026-12-28T10:00:00Z' })),
+      removeRecovery: step('removeRecovery', (v) => ({ ...v, recovery: null })),
+      restore: async (text: string, label: string) => {
+        calls.push(['restore', [text, label]]);
+        if (text !== 'AAAA-BBBB') throw new Error('wrong');
+        return (current = { ...current, unlocked: true });
+      },
+      saveRecoveryFile: async (text: string) => { calls.push(['saveRecoveryFile', [text]]); },
+      printRecovery: async () => { calls.push(['printRecovery', []]); },
     },
   };
 }
@@ -129,7 +139,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     pgpKeys: { keyFile, publicKey, storedKeyFacts },
     share: { copy: async () => {} },
   };
-  const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
+  const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'], 'dialog-open': scripts['dialog-open'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
   await r.settle();
   return { ...r, requests, stream, pgp };
 }
@@ -548,6 +558,74 @@ test('encryption tab: an unlock failure shows the error', async () => {
   button(root, m.pgp_unlockVaultButton()).click();
   await settle();
   expect(root.querySelector('.settings-encryption [role=alert]')!.textContent).toBe(`${m.pgp_unlockError()} NotAllowedError`);
+});
+
+test('encryption tab: a recovery key is stored only once the user says they have it, and is gone from the page after', async () => {
+  const { root, settle, pgp } = await encryptionTab({ ...lockedVault, unlocked: true });
+  const panel = root.querySelector<HTMLElement>('.settings-encryption')!;
+  expect(panel.textContent).toContain(m.pgp_recoveryNone());
+  button(root, m.pgp_recoveryCreate()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#pgp-recovery-dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('.recovery-key')!.textContent).toBe('AAAA-BBBB');
+  expect(dialog.textContent).toContain('https://caley.example');
+  button(dialog, m.pgp_recoverySave()).click();
+  button(dialog, m.pgp_recoveryPrint()).click();
+  await settle();
+  expect(pgp.calls.slice(-2)).toEqual([['saveRecoveryFile', ['AAAA-BBBB']], ['printRecovery', []]]);
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect(submit.disabled).toBe(true);
+  dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  await settle();
+  submit.click();
+  await settle();
+  expect(pgp.calls.at(-1)).toEqual(['storeRecovery', ['AAAA-BBBB']]);
+  expect(root.querySelector('#pgp-recovery-dialog')).toBeNull();
+  expect(root.innerHTML).not.toContain('AAAA-BBBB');
+  expect(panel.textContent).not.toContain(m.pgp_recoveryNone());
+  button(root, m.pgp_recoveryRemove()).click();
+  await settle();
+  expect(panel.textContent).toContain(m.pgp_recoveryNone());
+});
+
+test('encryption tab: a recovery key whose dialog is closed while it is stored still counts', async () => {
+  const { root, settle, pgp } = await encryptionTab({ ...lockedVault, unlocked: true });
+  let stored = () => {};
+  const store = pgp.ns.storeRecovery;
+  pgp.ns.storeRecovery = async (text: string) => { await new Promise<void>((done) => { stored = done; }); return store(text); };
+  button(root, m.pgp_recoveryCreate()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#pgp-recovery-dialog')!;
+  dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  await settle();
+  dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+  await settle();
+  dialog.close();
+  await settle();
+  stored();
+  await settle();
+  expect(root.querySelector('.settings-encryption')!.textContent).not.toContain(m.pgp_recoveryNone());
+});
+
+test('encryption tab: a locked vault opens with the recovery key', async () => {
+  const { root, settle, pgp } = await encryptionTab({ ...lockedVault, active: [{ ...lockedVault.active[0]!, local: false }], recovery: '2026-12-28T10:00:00Z' });
+  button(root, m.pgp_recoveryUse()).click();
+  await settle();
+  const dialog = root.querySelector<HTMLDialogElement>('#pgp-restore-dialog')!;
+  type(dialog.querySelector('textarea')!, 'AAAA');
+  type(dialog.querySelector('input')!, 'New laptop');
+  await settle();
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(dialog.querySelector('[role=alert]')!.textContent).toBe('wrong');
+  type(dialog.querySelector('textarea')!, 'AAAA-BBBB');
+  await settle();
+  dialog.querySelector('form')!.requestSubmit();
+  await settle();
+  expect(pgp.calls.at(-1)).toEqual(['restore', ['AAAA-BBBB', 'New laptop']]);
+  expect(root.querySelector('#pgp-restore-dialog')).toBeNull();
+  expect(root.querySelector('.settings-encryption [data-tm-badge]')!.textContent).toBe(m.pgp_vaultUnlocked());
 });
 
 test('encryption tab, no vault: import a private key and create the vault with a passkey', async () => {

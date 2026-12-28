@@ -55,3 +55,45 @@
   min-inline-size: 0;
   flex: 1;
 }
+
+// The recovery key: its groups wrap whole, large enough to copy by hand. Printed, the page is that dialog alone.
+.recovery-key {
+  display: block;
+  padding: var(--tm-space-md);
+  font-size: 1.25rem;
+  line-height: 1.8;
+  text-align: center;
+  overflow-wrap: normal;
+}
+
+.recovery-input {
+  font-family: var(--tm-font-mono);
+}
+
+.recovery-print {
+  display: none;
+}
+
+@media print {
+  body:has(#pgp-recovery-dialog[open]) {
+    visibility: hidden;
+
+    #pgp-recovery-dialog {
+      visibility: visible;
+      position: absolute;
+      inset: 0 auto auto 0;
+      max-inline-size: 100%;
+      border: 0;
+      box-shadow: none;
+
+      header button,
+      .recovery-screen {
+        display: none;
+      }
+
+      .recovery-print {
+        display: block;
+      }
+    }
+  }
+}

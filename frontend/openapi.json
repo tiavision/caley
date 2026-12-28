@@ -9869,6 +9869,21 @@
               "$ref": "#/components/schemas/VaultWrap"
             },
             "description": "when given, replaces all wraps"
+          },
+          "recovery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VaultRecovery",
+                "description": "the recovery key, new or with the vault key wrapped anew"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remove_recovery": {
+            "type": "boolean",
+            "description": "deletes the recovery key (default false)"
           }
         }
       },
@@ -9934,7 +9949,8 @@
           "revision",
           "manifest",
           "keys",
-          "devices"
+          "devices",
+          "recovery"
         ],
         "properties": {
           "revision": {
@@ -9958,6 +9974,54 @@
               "$ref": "#/components/schemas/DeviceRecord"
             },
             "description": "in the order they were added"
+          },
+          "recovery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VaultRecovery",
+                "description": "null when none was made"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VaultRecovery": {
+        "type": "object",
+        "description": "The vault's recovery key: a key pair like a device's, whose private half is encrypted with a key derived from the\nsecret the user printed, and the vault key wrapped for it. Opaque to the server, which never sees the secret.",
+        "required": [
+          "public_jwk",
+          "encrypted_private_jwk",
+          "private_iv",
+          "hkdf_salt",
+          "created_at",
+          "wrap"
+        ],
+        "properties": {
+          "public_jwk": {
+            "type": "object",
+            "description": "the public ECDH key, a JWK"
+          },
+          "encrypted_private_jwk": {
+            "type": "string",
+            "description": "the private JWK, encrypted with the key derived from the printed secret"
+          },
+          "private_iv": {
+            "type": "string"
+          },
+          "hkdf_salt": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "when it was made (Unix seconds)"
+          },
+          "wrap": {
+            "$ref": "#/components/schemas/VaultWrap",
+            "description": "the vault key wrapped for it (its `cred_id` is `recovery`)"
           }
         }
       },

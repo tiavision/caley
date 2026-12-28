@@ -23,7 +23,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - Privacy: remote email image allow/block controls and same-origin image proxying.
 - File storages by WebDAV (Seafile, Nextcloud, a NAS, …), connected in the settings: attach files from them to a mail, and send large files as links. The file goes to your storage, and Caley serves the link: until a date you choose, with a password if you like, and withdrawn whenever you want.
 - Phishing hints: links whose text is not where they go ask before they open; warnings about the sender (a failed DMARC check by your own mail server, a contact's name on another address, lookalike domains, replies to another domain); risky attachments confirmed before the download.
-- OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected headers when composing encrypted mail.
+- OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, a printable recovery key for when all passkeys are lost, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected headers when composing encrypted mail.
 - Authentication: OIDC sign-in with Pocket ID, Keycloak, Authelia, Authentik, Stalwart, or another OIDC provider.
 - Languages: English and German.
 - Storage: SQLite database plus cached mail files under the configured data directory. Stored passwords and tokens (CalDAV, IMAP, JMAP, OIDC) are encrypted at rest.
@@ -326,7 +326,7 @@ The agent opens a page of Caley where you, signed in as always, choose what it m
 
 - CalDAV, IMAP, JMAP, and file storage passwords and tokens, and the users' OIDC tokens, are encrypted at rest using AES-256-GCM with a key derived from `ENCRYPTION_KEY` via HKDF-SHA256.
 - A CalDAV/CardDAV account's credentials are sent only to its own server; remote mail images and push endpoints are fetched only from public addresses.
-- OpenPGP private keys are stored through the encrypted vault flow and should only be decrypted client-side after WebAuthn unlock.
+- OpenPGP private keys are stored through the encrypted vault flow and should only be decrypted client-side, after WebAuthn unlock or with the recovery key the user printed. The server never sees that key; without it and without a passkey, nobody can open the vault.
 - Sessions are stored in SQLite and expire after 7 days of inactivity.
 - The app does not terminate TLS. Put it behind Caddy, nginx, Traefik, or another reverse proxy for HTTPS.
 - People are added to a shared wiki by the email address of their sign-in, so the identity provider must send `email` with `email_verified: true`; without it nobody finds them (signing in is not affected). They must have signed in once since the upgrade.
