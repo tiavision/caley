@@ -81,3 +81,12 @@ test('the place remembered counts while it is there and may be written to', () =
   expect(noteParent([{ id: 'p' } as WikiNode], 'p')).toBe('p');
   expect(noteParent([], 'p')).toBe('');
 });
+
+test('a template takes the place of the heading for notes, after what the page is about and before a mail\'s text', () => {
+  const note = eventNote(event(), 'en');
+  expect(noteBody(note, false)).toBe(`${note.head}\n\n${note.start}\n\n`);
+  expect(noteBody(note, false, '## Agenda\n')).toBe(`${note.head}\n\n## Agenda\n\n`);
+  expect(noteBody(note, false, ' \n')).toBe(noteBody(note, false));
+  const mail = mailNote({ message_id: 'm@x' }, { subject: 'Hi', from: 'Ada', date: 'today', encrypted: false }, 'Dear all');
+  expect(noteBody(mail, true, '## Next')).toBe(`${mail.head}\n\n## Next\n\n> Dear all\n\n`);
+});

@@ -86,6 +86,8 @@ export interface WikiDraft {
   title: string;
   slug: string;
   parent: string;
+  /** a new page: the template it begins as a copy of, '' for none */
+  template: string;
 }
 
 /** A page's path changed (moved, or its address renamed): from, to. */
@@ -319,11 +321,44 @@ export function wikiLeaves(e: { from?: string | URL; to?: string | URL }): boole
 }
 
 export function newWikiDraft(parent: string): WikiDraft {
-  return { id: '', rev: 0, title: '', slug: '', parent };
+  return { id: '', rev: 0, title: '', slug: '', parent, template: '' };
 }
 
 export function renameWikiDraft(page: { id: string; rev: number; slug: string | null; parent_id: string | null; data: { title: string } }): WikiDraft {
-  return { id: page.id, rev: page.rev, title: page.data.title, slug: page.slug ?? '', parent: page.parent_id ?? '' };
+  return { id: page.id, rev: page.rev, title: page.data.title, slug: page.slug ?? '', parent: page.parent_id ?? '', template: '' };
+}
+
+// ── Templates ──────────────────────────────────────────────────────────────────────────────────────────────
+// The pages directly below a wiki's top-level page "Templates" (or "Vorlagen") are offered as the start of a new one.
+// They are pages like any other. The page is known by its address, which a new title does not change.
+
+const TEMPLATE_SLUGS = ['templates', 'vorlagen'];
+
+const holdsTemplates = (n: WikiNode) => !n.parent_id && TEMPLATE_SLUGS.includes(n.slug);
+
+/** The page a new template goes under; '' while the wiki has none. */
+export function wikiTemplatesPage(items: readonly WikiNode[]): string {
+  return items.find(holdsTemplates)?.id ?? '';
+}
+
+/** A wiki's templates, in the order of the tree. */
+export function wikiTemplates(items: readonly WikiNode[]): WikiNode[] {
+  const above = new Set(items.filter(holdsTemplates).map((n) => n.id));
+  return items.filter((n) => n.parent_id && above.has(n.parent_id));
+}
+
+/** Whether page `id` holds the templates or is one (or below one). */
+export function wikiAmongTemplates(items: readonly WikiNode[], id: string): boolean {
+  return items.some((n) => holdsTemplates(n) && wikiSubtree(items, n.id).includes(id));
+}
+
+/** A text as a template: the same with no item of a checklist ticked. */
+export function wikiUnticked(source: string, parse: (source: string) => Root): string {
+  let text = source;
+  for (const task of wikiTasks(parse(source))) {
+    if (task.checked) text = wikiTickedText(text, { ...task, checked: false }, parse) ?? text;
+  }
+  return text;
 }
 
 /** A link to a mail, an event, a contact or a task (src/lib/wiki-links.ts). */

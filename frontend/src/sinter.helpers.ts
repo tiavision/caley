@@ -185,6 +185,9 @@ export {
   wikiFlipped,
   wikiOpen,
   wikiParents,
+  wikiTemplates,
+  wikiTemplatesPage,
+  wikiAmongTemplates,
   wikiPlaces,
   wikiMovePlan,
   wikiLastIn,
@@ -228,7 +231,7 @@ export {
 } from './lib/wiki.ts';
 // The wiki and the rest of Caley: links to mails, events, contacts and tasks, pages made from a mail or an event.
 export {
-  wikiLinkKind, wikiSearches, wikiFinds, contactShown, mailNote, eventNote, noteBody, noteSpaces, noteSpace, noteParent, wikiEditHref,
+  wikiLinkKind, wikiSearches, wikiFinds, contactShown, mailNote, eventNote, noteBody, noteSpaces, noteSpace, noteParent, noteTemplate, wikiEditHref,
 } from './lib/wiki-links.ts';
 // code's colours, loaded with refractor when a text has code (a let that calls it is undefined until then)
 export * as code from './lib/code-colors.ts';
