@@ -43,6 +43,7 @@ mod static_files;
 #[cfg(test)]
 mod stored_secret_tests;
 mod sync;
+mod task_reminders;
 mod tasks;
 mod version;
 mod wiki;

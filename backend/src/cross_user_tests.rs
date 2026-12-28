@@ -593,6 +593,7 @@ fn cases() -> Vec<Case> {
             "/api/tasks/days?start=2026-01-01&end=2026-01-31",
             Payload::None,
         ),
+        case("GET", "/api/tasks/reminders?tz=UTC", Payload::None),
         case(
             "POST",
             "/api/task",

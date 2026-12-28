@@ -27,6 +27,15 @@ export interface ContactRemovedEvent {
   addressbook_href: string;
 }
 
+/** GET /api/tasks/reminders: when a task's notification is due (`fire_at`, epoch seconds). */
+export interface TaskReminder {
+  tag: string;
+  summary: string;
+  fire_at: number;
+  due: import('./lib/tasks.ts').TaskTime | null;
+  url: string;
+}
+
 // Event components, search and calendar pages.
 export type { MovingChip } from './lib/events.ts';
 export type { EventJson, CalendarJson, CalDavAccountJson, SourceEmailJson, MessageEventGroupJson } from './types/calendar.ts';

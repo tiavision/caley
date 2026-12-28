@@ -26,7 +26,8 @@ use chrono::{Days, TimeZone as _};
 
 use super::generation::{escape_ical_text, fold_lines, split_property};
 use super::parsing::{
-    ResolvedTz, TzResolver, occurrences_between, unescape_ical_text, usable_rule,
+    MAX_ALARMS, ResolvedTz, TzResolver, occurrences_between, trigger_alarm, unescape_ical_text,
+    usable_rule,
 };
 
 /// At most this many RELATED-TO lines of a VTODO are read.
@@ -1090,6 +1091,62 @@ pub fn parse_task(raw: &str) -> Option<TaskInfo> {
     let s = series(&doc)?;
     let plan = plan(&s, &zones);
     Some(info(&s, &zones, &plan))
+}
+
+/// The alarms (VALARM) of the object's task: the current occurrence's override's when it has any, else the master's;
+/// at most `MAX_ALARMS`. `ACTION:NONE` (Apple's mark for "no default alarm") is none.
+pub fn task_alarms(raw: &str) -> Vec<super::Alarm> {
+    let doc = Doc::parse(raw);
+    let zones = Zones::new(raw);
+    let Some(s) = series(&doc) else {
+        return Vec::new();
+    };
+    let comp = match plan(&s, &zones) {
+        Plan::Overrides(Current::Open { over: Some(i), .. }) if s.overrides[i].comp.has_alarm => {
+            &s.overrides[i].comp
+        }
+        _ => &s.master.comp,
+    };
+    let mut out = Vec::new();
+    // the VALARM being read: its trigger, and whether its action is NONE
+    let mut current: Option<(Option<super::Alarm>, bool)> = None;
+    for line in &doc.lines[comp.begin + 1..comp.end] {
+        if let Some((is_begin, name)) = begin_end(&line.text) {
+            if name == "VALARM" {
+                if is_begin {
+                    current = Some((None, false));
+                } else if let Some((Some(alarm), false)) = current.take() {
+                    out.push(alarm);
+                    if out.len() >= MAX_ALARMS {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        let Some((trigger, none)) = current.as_mut() else {
+            continue;
+        };
+        let Some(p) = Prop::parse(&line.text) else {
+            continue;
+        };
+        match p.name.as_str() {
+            "TRIGGER" if trigger.is_none() => {
+                let is = |param: &str, value: &str| {
+                    p.param(param)
+                        .is_some_and(|v| v.eq_ignore_ascii_case(value))
+                };
+                *trigger = trigger_alarm(
+                    p.value.trim(),
+                    is("VALUE", "DATE-TIME"),
+                    is("RELATED", "END"),
+                );
+            }
+            "ACTION" => *none = p.value.trim().eq_ignore_ascii_case("NONE"),
+            _ => {}
+        }
+    }
+    out
 }
 
 // ── Changing ─────────────────────────────────────────────────────────────────

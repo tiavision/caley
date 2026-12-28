@@ -173,7 +173,7 @@ export {
   listKey, taskLists, writableLists, shownList, smartOf, realListOf, listByKey, taskView, withView, tasksHref, withCompleted, listTitle, listCounts,
   isOpen, isDone, dateOf, priorityMark, priorityLevel, hasRing, byOrder, openRoots, doneRoots, subtasksOf, treeOf, depthOf,
   subtaskText, hasSubtasks, taskGroups, groupRoots, dueText, dueState, repeatsText, completedText, boardColumns, boardStatus, boardText,
-  repeatChoice, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
+  repeatChoice, reminderHint, newTaskDraft, editTaskDraft, taskBody, formLists, parentChoices, quickBody, newListDraft, newListBody,
   editListDraft, editListBody, dueLabel, pickerName,
 } from './lib/tasks.ts';
 // Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).

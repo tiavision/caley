@@ -372,3 +372,25 @@ pub async fn user_tasks(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Vec<
         .fetch_all(pool)
         .await?)
 }
+
+/// The user's open tasks that may remind around `now` (epoch seconds): those with alarms, and those due (else
+/// starting) within two days of it (floating times and days are stored as UTC's, up to 14 hours off).
+pub async fn tasks_to_remind(
+    pool: &SqlitePool,
+    user_id: &str,
+    now: i64,
+) -> anyhow::Result<Vec<TaskRow>> {
+    const AROUND: i64 = 2 * 24 * 60 * 60;
+    let sql = format!(
+        "SELECT {COLUMNS} FROM cached_tasks
+         WHERE account_id IN (SELECT account_id FROM caldav_accounts WHERE user_id = ?)
+           AND status NOT IN ('completed', 'cancelled')
+           AND (has_alarm != 0 OR COALESCE(due_utc, start_utc) BETWEEN ? AND ?)"
+    );
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(user_id)
+        .bind(now - AROUND)
+        .bind(now + AROUND)
+        .fetch_all(pool)
+        .await?)
+}

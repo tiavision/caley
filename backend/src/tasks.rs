@@ -37,6 +37,7 @@ use crate::db::{self, CalDavAccount, task_db::TaskRow};
 use crate::oidc::{AppState, CurrentUser};
 use crate::sse::{SseMessage, TaskSse};
 use crate::sync::SyncTrigger;
+use crate::task_reminders;
 
 /// At most this many tasks in the `completed` smart list.
 const MAX_COMPLETED: usize = 200;
@@ -782,6 +783,88 @@ pub async fn list_task_days(
         })
         .collect();
     Json(days).into_response()
+}
+
+/// A task's reminder: when its notification is due.
+#[derive(Serialize, ToSchema)]
+pub struct TaskReminder {
+    /// the notification's tag, the one a device's pushed reminder has too
+    pub tag: String,
+    pub summary: String,
+    /// when it is due to be shown, epoch seconds
+    pub fire_at: i64,
+    /// the task's DUE, else its DTSTART, in the viewer's zone
+    #[schema(required)]
+    pub due: Option<TaskTimeJson>,
+    /// the Tasks page with the task open (a path without the language)
+    pub url: String,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct TaskRemindersQuery {
+    /// the viewer's IANA timezone (default, also for an unknown one: UTC)
+    #[serde(default, deserialize_with = "crate::calendar::viewer_tz")]
+    #[param(value_type = Option<String>)]
+    tz: Option<chrono_tz::Tz>,
+}
+
+/// How far back and ahead `/tasks/reminders` goes: back for a page that slept over one, ahead for one that asks
+/// again every hour.
+const REMINDERS_BACK: i64 = 12 * 60 * 60;
+const REMINDERS_AHEAD: i64 = 24 * 60 * 60;
+/// At most this many reminders in an answer.
+const MAX_REMINDERS: usize = 200;
+
+/// The reminders of the open tasks of every active task list, from 12 hours ago to 24 hours ahead, by time: at a
+/// task's own alarms, else when it is due (a day without a time: at 9:00).
+#[utoipa::path(
+    get,
+    path = "/tasks/reminders",
+    params(TaskRemindersQuery),
+    responses((status = 200, body = Vec<TaskReminder>))
+)]
+pub async fn list_task_reminders(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(TaskRemindersQuery { tz }): Query<TaskRemindersQuery>,
+) -> Response {
+    let tz = tz.unwrap_or(chrono_tz::UTC);
+    let now = Utc::now().timestamp();
+    let lists = match task_lists(&state, &user.user_id).await {
+        Ok(l) => l,
+        Err(e) => return database_error(e),
+    };
+    let rows = match db::task_db::tasks_to_remind(&state.db, &user.user_id, now).await {
+        Ok(r) => r,
+        Err(e) => return database_error(e),
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let list = (row.account_id.clone(), row.calendar_href.clone());
+        if !lists.get(&list).is_some_and(|(_, active)| *active) {
+            continue;
+        }
+        let fires = task_reminders::fire_times(&row, tz);
+        for fire in fires.range(now - REMINDERS_BACK..=now + REMINDERS_AHEAD) {
+            out.push(TaskReminder {
+                tag: task_reminders::tag(&row.uid, *fire),
+                summary: row.summary.clone(),
+                fire_at: *fire,
+                due: row
+                    .due()
+                    .or_else(|| row.dtstart())
+                    .map(|t| time_json(&t, tz)),
+                url: task_reminders::url(&row.uid),
+            });
+        }
+    }
+    out.sort_by_key(|r| r.fire_at);
+    // the ones ahead matter most: of too many, the oldest go
+    let past = out.partition_point(|r| r.fire_at < now);
+    out.drain(..out.len().saturating_sub(MAX_REMINDERS).min(past));
+    out.truncate(MAX_REMINDERS);
+    Json(out).into_response()
 }
 
 // ── Keys ──────────────────────────────────────────────────────────────────────
@@ -1812,6 +1895,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_tasks))
         .routes(routes!(list_task_days))
+        .routes(routes!(list_task_reminders))
         .routes(routes!(save_task, delete_task))
         .routes(routes!(set_task_status))
         .routes(routes!(order_tasks))
