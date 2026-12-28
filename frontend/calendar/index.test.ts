@@ -44,6 +44,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
+    'GET /api/linked-pages': [],
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true, has_events: true, has_tasks: true }], addressbooks: [] }] },
     'GET /api/events': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;

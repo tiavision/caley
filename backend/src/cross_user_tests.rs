@@ -728,7 +728,7 @@ fn cases() -> Vec<Case> {
             format!("/api/contact/vcf?account_id={A_CAL}&uid=c1&addressbook_href=%2Fbook%2F"),
             Payload::None,
         ),
-        case("GET", "/api/contact/pages?uid=c1", Payload::None),
+        case("GET", "/api/linked-pages?kind=contact&id=c1", Payload::None),
         case(
             "GET",
             "/api/contact/events?email=guest%40alice.example",

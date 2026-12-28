@@ -68,6 +68,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
     'GET /api/caldav/accounts': { accounts: [] },
     'GET /api/calendars': calendars,
     'GET /api/tasks': [],
+    'GET /api/linked-pages': [],
     ...routes,
   });
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
@@ -532,4 +533,19 @@ test("the sender in the contacts: shown, or offered to be added; not for the use
   expect(await link({ ...from, sender: { ...sender, known: 'new' } })).toEqual([m.mail_addContact(), expect.stringMatching(/^\?email=grace(@|%40)x\.example&name=Grace(%20|\+)Hopper$/)]);
   expect(await link({ ...from, sender: { ...sender, known: 'contact' } })).toEqual([m.mail_showContact(), expect.stringMatching(/^\?email=grace(@|%40)x\.example$/)]);
   expect(await link({ ...from, sender: { ...sender, known: 'self' } })).toBeNull();
+});
+
+test('the wiki pages that link to this mail are listed under the sender; none, no line', async () => {
+  const { root, requests } = await show(message(), { 'GET /api/linked-pages': [
+    { id: 'p1', space: '', wiki: '', title: 'Budget', path: 'work/budget', changed: '2026-12-02T10:00:00Z' },
+    { id: 'p2', space: 'S1', wiki: 'Family', title: 'Trip', path: 'trip', changed: '2026-12-01T10:00:00Z' },
+  ] });
+  const asked = new URL(requests.calls.find((c) => c.path === '/api/linked-pages')!.url, 'http://x').searchParams;
+  expect([asked.get('kind'), asked.get('id')]).toEqual(['mail', '15@x']);
+  const line = root.querySelector('.mail-pages')!;
+  expect([...line.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Budget', '/wiki/?path=work/budget'], ['Trip', '/wiki/?space=S1&path=trip'],
+  ]);
+  expect(line.querySelector('li:last-child')!.textContent).toContain('Family');
+  expect((await show(message())).root.querySelector('.mail-pages')).toBeNull();
 });

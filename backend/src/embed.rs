@@ -70,18 +70,21 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         embed = embed.skip(format!("{dir}mail/index.html:located"));
         // A link to an event or a task by its UID (?uid=): the same.
         embed = embed.skip(format!("{dir}calendar/index.html:located"));
-        // (the task's is <task-form>'s, which the mail and contacts pages have too)
+        // (the task's is <task-form>'s, which the mail, contacts and wiki pages have too)
         for page in [
             "tasks/index.html",
             "mail/index.html",
             "mail/view/index.html",
             "contacts/index.html",
+            "wiki/index.html",
         ] {
             embed = embed.skip(format!("{dir}{page}:linkedTask"));
         }
         // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
         // helper), which only the browser knows.
         embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));
+        // The wiki page's reminders, for the same reason.
+        embed = embed.skip(format!("{dir}wiki/index.html:pageTasks"));
         // A shared wiki the user is not in (`?space=`) is a 404: the page's note, not a failed page.
         for resource in ["wikiPages", "recent", "hits"] {
             let wiki_api = api.clone();

@@ -6,13 +6,14 @@
 // shared page, and opens for each of them who has the thing too. The page it leads to finds it (`/mail/?mid=`,
 // `/calendar/?uid=`, `/contacts/?uid=`, `/tasks/?uid=`) or says that it is not there.
 import { m } from '@tiaforge-ui/sinter/messages';
-import type { ContactJson, EventJson } from '../types/calendar.ts';
-import { eventDateLong, eventDay } from './events.ts';
+import type { CalendarJson, ContactJson, EventJson } from '../types/calendar.ts';
+import { eventDateLong, eventDay, shiftIso } from './events.ts';
 import { formatEventTimes } from './format.ts';
 import type { Message } from './MailTypes.ts';
 import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
-import type { Task } from './tasks.ts';
+import { newTaskDraft, type Task, type TaskDraft } from './tasks.ts';
+import { pagePath } from './locale-path.ts';
 import { wikiHref, wikiSpace, wikiTemplates, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
@@ -130,6 +131,40 @@ export function contactShown<T extends { uid: string }>(contacts: readonly T[], 
   uid: string | null | undefined, paramOf: (c: T) => string): T | undefined {
   if (param) return contacts.find((c) => paramOf(c) === param);
   return uid ? contacts.find((c) => c.uid === uid) : undefined;
+}
+
+// ── Tasks about a page ─────────────────────────────────────────────────────────────────────────────────────
+
+/** The link to a page by its id, which it keeps wherever it is moved; the wiki page goes on to its path. */
+export function wikiPageUrl(id: string, space: string): string {
+  return `/wiki/?${space ? `space=${inUrl(space)}&` : ''}id=${inUrl(id)}`;
+}
+
+/** The page a task's URL leads to; null for any other. */
+export function taskPage(t: { url?: string | null }): { id: string; space: string } | null {
+  const query = /^https?:\/\/[^/?#]+(?:\/[a-z-]+)?\/wiki\/\?([^#]+)$/i.exec(t.url ?? '')?.[1];
+  const params = new URLSearchParams(query ?? ''), id = params.get('id');
+  return id ? { id, space: params.get('space') ?? '' } : null;
+}
+
+/** Where a task about a page leads, in this page's language; '' for any other task. */
+export function taskPageHref(t: { url?: string | null }): string {
+  const page = taskPage(t);
+  return page ? pagePath(wikiPageUrl(page.id, page.space)) : '';
+}
+
+/** The tasks about the page. */
+export function tasksOfPage<T extends { url?: string | null }>(tasks: readonly T[] | null | undefined, id: string): T[] {
+  return (tasks ?? []).filter((t) => taskPage(t)?.id === id);
+}
+
+/** A task to get back to the page, due tomorrow, in the task list used last. */
+export function pageTaskDraft(page: { id: string; title: string }, space: string, lists: readonly CalendarJson[], today: string, last: string,
+  origin: string): TaskDraft {
+  return {
+    ...newTaskDraft(null, lists, today, last),
+    summary: page.title, dueDate: shiftIso(today, 1), url: `${origin}${wikiPageUrl(page.id, space)}`,
+  };
 }
 
 // ── Pages made from a mail or an event ─────────────────────────────────────────────────────────────────────

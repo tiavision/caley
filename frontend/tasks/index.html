@@ -212,6 +212,9 @@
                     <a class="task-mail" data-tm-icon="user" data-sn-href="/contacts/?uid={taskContact(c)}"
                        data-sn-attr="{ 'aria-label': m.tasks_openContact({ title: c.summary }), title: m.tasks_openContact({ title: c.summary }) }"></a>
                   </template>
+                  <template data-sn-if="taskPageHref(c)">
+                    <a class="task-mail" data-tm-icon="book-open" data-sn-attr="{ href: taskPageHref(c), 'aria-label': m.tasks_openPage({ title: c.summary }), title: m.tasks_openPage({ title: c.summary }) }"></a>
+                  </template>
                 </div>
                 <template data-sn-if="hasRing(c)">
                   <progress max="100" data-sn-attr="{ value: c.percent, 'aria-label': m.tasks_progress({ percent: c.percent }) }"></progress>

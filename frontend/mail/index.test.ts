@@ -77,6 +77,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     'GET /api/caldav/accounts': { accounts: [] },
     'GET /api/calendars': calendars,
     'GET /api/tasks': [],
+    'GET /api/linked-pages': [],
     ...routes,
   });
   const stream = mockStream();

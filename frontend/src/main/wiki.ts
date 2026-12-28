@@ -2,4 +2,5 @@
 import '../styles/temper.ts';
 import '@tiaforge-ui/temper/prose.css';
 import '@tiaforge-ui/sinter-markdown/highlight.css';
+import '../styles/calendar-tasks.scss';   // <calendar-task>: a page's reminders
 import '../styles/wiki.scss';

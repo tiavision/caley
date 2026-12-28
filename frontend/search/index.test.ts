@@ -30,6 +30,7 @@ async function show(routes: Record<string, RouteResponse> = {}, url?: string) {
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
+    'GET /api/linked-pages': [],
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
     'GET /api/search': (call) => {
       const cals = new URL(call.url, 'http://x').searchParams.getAll('cal');
@@ -184,4 +185,14 @@ test('belongs to the calendar: marked there in the rail, with a way back', async
   const { root } = await show();
   expect(root.querySelector('nav[data-tm-rail] a[aria-current="page"]')!.getAttribute('href')).toBe('/calendar/');
   expect(root.querySelector('main a[href="/calendar/"]')!.getAttribute('aria-label')).toBe('Back to calendar');
+});
+
+test("an event's detail lists the wiki pages that link to it", async () => {
+  const { root, settle, requests } = await show({ 'GET /api/linked-pages': [{ id: 'p', space: '', wiki: '', title: 'Dinner plans', path: 'dinner', changed: '' }] });
+  await search(root, settle, 'din');
+  expect(requests.calls.some((c) => c.path === '/api/linked-pages')).toBe(false);
+  root.querySelector<HTMLElement>('.search-result')!.click();
+  await settle();
+  expect([...root.querySelectorAll('#event-detail .event-pages a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Dinner plans', '/wiki/?path=dinner']]);
+  expect(requests.calls.filter((c) => c.path === '/api/linked-pages').map((c) => c.url)).toEqual([`/api/linked-pages?kind=event&id=${encodeURIComponent(dinner.uid)}`]);
 });

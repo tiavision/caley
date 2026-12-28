@@ -7,6 +7,8 @@
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
      downloads the wiki as a zip archive of Markdown files and reads one (<wiki-import>), and
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
+     `id`: a link to a page by its id, as a reminder has ("Remind me": a task, <task-form>, src/lib/wiki-links.ts), goes on
+     to its path (`byId`); a page's open reminders (`pageTasks`) are listed below it.
      A bar between the two sets the tree's width (`sideW`, kept in the browser). On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
      Reading: the page's Markdown comes parsed (`md=tree`), its `entry:` links as `/wiki/?path=…`, a link to a page
      that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
@@ -21,8 +23,19 @@
   <!-- (its 404 is the page's note: embed.rs leaves it to the browser) -->
   <sn-resource name="current" when="$url.path" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"
                then="$url.edit && run('wiki-edit')"></sn-resource>
+  <sn-resource name="byId" when="$url.id && !$url.path" call="wiki.stored($url.id, $url.space ?? '')"
+               then="$result.path && navigate(wikiHref($result.path, $url.space ?? ''), { replace: true })"></sn-resource>
+  <sn-resource name="pageTasks" when="$url.path" src="/tasks?tz={userTz()}"></sn-resource>
+  <sn-resource name="taskCalendars" src="/calendars"></sn-resource>
+  <sn-sync src="/events/stream" heartbeat="30s">
+    <sn-event name="task_updated" resource="pageTasks" op="refresh"></sn-event>
+    <sn-event name="task_removed" resource="pageTasks" op="refresh"></sn-event>
+    <sn-event name="tasks_refetch" resource="pageTasks" op="refresh"></sn-event>
+    <sn-event name="calendars_changed" resource="taskCalendars" op="refresh"></sn-event>
+    <sn-event name="calendars_changed" resource="pageTasks" op="refresh"></sn-event>
+  </sn-sync>
   <sn-resource name="linkedFrom" when="$url.path && current" src="wiki:/admin/api/collections/pages/entries/{current?.id}/backlinks?space={$url.space}"></sn-resource>
-  <sn-resource name="recent" when="!$url.path" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
+  <sn-resource name="recent" when="!$url.path && !$url.id" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
   <sn-resource name="hits" when="$url.q" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
   <sn-sync src="wiki:/admin/api/events?space={$url.space}" heartbeat="30s">
     <sn-event name="content" resource="wikiPages" op="refresh"></sn-event>
@@ -38,6 +51,9 @@
           data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
     <wiki-agents>
+    <!-- the list a reminder goes to: the one used last here -->
+    <div class="wiki-around" data-sn-state="{ taskList: '' }" data-sn-persist="wiki-task-list">
+    <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(pageTasks)">
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
@@ -48,7 +64,7 @@
                  data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
                  data-sn-on-wiki-deleted="wikiError = ''; refresh(wikiPages); navigate(wikiHref($event.detail, inSpace), { replace: true })">
       <div class="wiki-layout" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch" data-tm-grow
-           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path }">
+           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id }">
         <!-- (value + change, not data-sn-model: the fields' own `change` events bubble here too) -->
         <alloy-split class="wiki-columns" data-tm-grow data-sn-on-change="$event.target === $el && (sideW = $event.detail)"
                      data-sn-with="{ value: sideW, initial: 288, min: 200, max: 560, label: m.wiki_resize() }">
@@ -130,7 +146,7 @@
         </section>
 
         <section slot="end" class="wiki-content" data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
-          <template data-sn-if="!$url.path">
+          <template data-sn-if="!$url.path && !$url.id">
             <h2 data-sn-text="m.wiki_recent()"></h2>
             <ul data-tm-list class="wiki-recent">
               <template data-sn-for="p in recent" data-sn-key="p.id">
@@ -153,11 +169,11 @@
           </template>
 
           <!-- (not while the page is edited: moved or deleted from elsewhere, its draft stays) -->
-          <template data-sn-else data-sn-if="$meta.current.error && !(editing && editing.id === current?.id && current.path === at)">
+          <template data-sn-else data-sn-if="$meta.byId.error || $meta.current.error && !(editing && editing.id === current?.id && current.path === at)">
             <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_pages()"></a>
             <div data-tm-callout role="alert"
-                 data-sn-attr="{ 'data-tm-tone': $meta.current.error.status === 404 ? 'warning' : 'danger' }"
-                 data-sn-text="$meta.current.error.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
+                 data-sn-attr="{ 'data-tm-tone': ($meta.byId.error ?? $meta.current.error)?.status === 404 ? 'warning' : 'danger' }"
+                 data-sn-text="($meta.byId.error ?? $meta.current.error)?.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
           </template>
 
           <!-- (on the way to another page the one before stays until that is loaded, so its head and buttons do not flash) -->
@@ -215,6 +231,12 @@
                                   data-sn-text="m.wiki_templateSave()"></button>
                         </template>
                       </template>
+                      <!-- (the reader's own task, so also in a wiki they only read) -->
+                      <button type="button" data-tm-icon="list-checks"
+                              data-sn-let="{ lists: writableLists(taskCalendars ?? []) }"
+                              data-sn-attr="{ disabled: !lists.length, title: !!$meta.taskCalendars.loadedAt && !lists.length ? m.mail_makeTaskNoLists() : null }"
+                              data-sn-on-click="closePopover(); emit('task-new', pageTaskDraft({ id: current.id, title: wikiTitle(current.data) }, inSpace, lists, todayIso($now), taskList, pageOrigin()))"
+                              data-sn-text="m.wiki_remind()"></button>
                       <button type="button" data-tm-icon="history" data-sn-on-click="closePopover(); emit('wiki-versions', { id: current.id, rev: current.rev })" data-sn-text="m.wiki_history()"></button>
                       <template data-sn-if="writable">
                         <hr>
@@ -257,6 +279,21 @@
                 <template data-sn-else>
                   <p data-tm-muted data-sn-text="m.wiki_emptyPage()"></p>
                 </template>
+                <template data-sn-if="tasksOfPage(pageTasks, current.id).length">
+                  <section class="wiki-related wiki-reminders" data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="wiki-reminders"
+                           data-sn-state="{ taskError: false }" data-sn-on-task-saved="taskError = false; refresh(pageTasks)" data-sn-on-task-error="taskError = true">
+                    <h2 id="wiki-reminders" data-tm-caption data-sn-text="m.wiki_reminders()"></h2>
+                    <ul>
+                      <template data-sn-for="t in tasksOfPage(pageTasks, current.id)" data-sn-key="t.key">
+                        <li data-tm-layout="row" data-tm-gap="sm">
+                          <calendar-task data-sn-with="{ task: t }"></calendar-task>
+                          <small data-tm-muted data-sn-text="dueText(t, todayIso($now), $locale)"></small>
+                        </li>
+                      </template>
+                    </ul>
+                    <template data-sn-if="taskError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
+                  </section>
+                </template>
                 <template data-sn-if="wikiChildren(wikiPages, current.id).length">
                   <section class="wiki-related" data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="wiki-below">
                     <h2 id="wiki-below" data-tm-caption data-sn-text="m.wiki_below()"></h2>
@@ -295,6 +332,8 @@
     </wiki-history>
     </wiki-insert>
     </wiki-import>
+    </task-form>
+    </div>
     </wiki-agents>
     </wiki-spaces>
   </main>

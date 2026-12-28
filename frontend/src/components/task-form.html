@@ -8,7 +8,7 @@
      (`parentTasks`, loaded while the form is open). An edit posts only the fields changed (taskBody(): an unchanged
      due time sent back would move its zone to the viewer's); a rule the select does not offer is shown as it is and
      kept unless another is chosen. A task of a read-only list (`draft.readOnly`, Task.read_only) is shown in a disabled
-     fieldset with only a Close button. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
+     fieldset with only a Close button. The wiki pages that link to an existing task stand above its fields. Events: `task-saved` (the task), `task-deleted` (the draft) after the server
      accepted it. Leaving the page while the form has been edited is refused (event-form's `edited`). -->
 <template data-sn-props="{ lists: readonly CalendarJson[]; uid?: string | null }"
           data-sn-emits="{ 'task-new': TaskDraft; 'task-edit': Task; 'task-saved': Task; 'task-deleted': TaskDraft }">
@@ -16,6 +16,7 @@
        data-sn-on-task-new="draft = structuredClone($event.detail); openDialog('task-form')"
        data-sn-on-task-edit="draft = editTaskDraft($event.detail); openDialog('task-form')">
     <sn-resource name="parentTasks" when="draft && draft.list" src="/tasks?list={draft?.list}&tz={userTz()}"></sn-resource>
+    <sn-resource name="taskPages" when="draft && draft.key" src="/linked-pages?kind=task&id={draft?.uid}" key="id"></sn-resource>
     <sn-resource name="linkedTask" when="uid" src="/tasks?uid={uid}&tz={userTz()}"
                  then="$result[0] && navigate(tasksHref(taskListKey($result[0])), { replace: true }); $result[0] && (draft = editTaskDraft($result[0])); $result[0] && openDialog('task-form')"></sn-resource>
     <slot></slot>
@@ -43,6 +44,12 @@
           </template>
           <template data-sn-if="draft.readOnly">
             <p class="read-only-note" data-tm-muted data-tm-layout="row" data-tm-gap="xs" data-tm-align="center"><span data-tm-icon="lock" aria-hidden="true"></span><span data-sn-text="m.tasks_readOnly()"></span></p>
+          </template>
+          <template data-sn-if="!!draft.key && !$meta.taskPages.loading && taskPages.length > 0">
+            <section class="task-pages" data-tm-layout="stack" data-tm-gap="xs" aria-labelledby="task-pages-title">
+              <h3 id="task-pages-title" data-tm-caption data-sn-text="m.wiki_linkedPages()"></h3>
+              <linked-pages data-sn-with="{ pages: taskPages }"></linked-pages>
+            </section>
           </template>
           <!-- a task of a read-only list: every field shown, none editable -->
           <fieldset class="task-fields" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ disabled: draft.readOnly }">

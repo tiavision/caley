@@ -956,53 +956,6 @@
         }
       }
     },
-    "/contact/pages": {
-      "get": {
-        "summary": "The pages of the user's wikis that link to one of the contacts, each once, the last changed first: the notes about\nthem. A link names the contact by its UID, so the caller needs no such contact.",
-        "operationId": "get_contact_pages",
-        "parameters": [
-          {
-            "name": "uid",
-            "in": "query",
-            "description": "the UIDs of the contacts (a company's and its people's), at most 200",
-            "required": false,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LinkingPage"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "more than 200 contacts",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "the wiki could not be read (plain text)"
-          }
-        }
-      }
-    },
     "/contact/photo": {
       "get": {
         "summary": "The contact's embedded photo, if its bytes are a PNG, JPEG, GIF, WebP or AVIF: served as that type\n(never SVG, the declared type or a remote URL). With `v` the current version it is cached for good,\nelse revalidated by `ETag` (`If-None-Match` → 304).",
@@ -3670,6 +3623,68 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/linked-pages": {
+      "get": {
+        "summary": "The pages of the user's wikis that link to one of these mails, events, tasks or contacts, each once, the last changed\nfirst. A link names the thing by an id of its own, so the caller needs no such thing.",
+        "operationId": "get_linked_pages",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "What a link leads to.",
+              "enum": [
+                "mail",
+                "event",
+                "task",
+                "contact"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "the mails' Message-IDs (without `<>`), or the UIDs of the events, tasks or contacts; at most 200",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkingPage"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "more than 200 ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the wiki could not be read (plain text)"
           }
         }
       }

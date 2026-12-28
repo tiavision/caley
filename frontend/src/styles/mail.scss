@@ -584,7 +584,8 @@ $phone: 639px;
 }
 
 // The tasks made from this mail (src/components/email-reader.html): a compact line of <calendar-task>s.
-.mail-tasks {
+.mail-pages { font-size: var(--tm-text-sm); }
+.mail-tasks, .mail-pages {
   min-inline-size: 0;
   .cal-task { max-inline-size: 100%; }
 }

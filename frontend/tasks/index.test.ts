@@ -46,6 +46,7 @@ async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {})
   const requests = mockRequests({
     'GET /api/user': user,
     'GET /api/calendars': calendars,
+    'GET /api/linked-pages': [],
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
     'GET /api/tasks': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
@@ -375,4 +376,17 @@ test('a task about a contact links to them, in the list and on the board', async
     const { root } = await show(`/tasks/?list=${encodeURIComponent('acc|/cal/work/')}&view=${view}`, { 'GET /api/tasks': [about] });
     expect([...root.querySelectorAll('a.task-mail')].map((a) => a.getAttribute('href'))).toEqual(['/contacts/?uid=a%20b']);
   }
+});
+
+test('a task shows the wiki pages that link to it; one about a page leads there by its id', async () => {
+  const about = task('/cal/work/lisbon.ics', 'Lisbon', { url: 'https://c.example/wiki/?space=S1&id=p1', sort_order: 1 });
+  for (const view of ['list', 'board']) {
+    const { root } = await show(`/tasks/?list=${encodeURIComponent('acc|/cal/work/')}&view=${view}`, { 'GET /api/tasks': [about] });
+    expect([...root.querySelectorAll('a.task-mail')].map((a) => a.getAttribute('href'))).toEqual(['/wiki/?space=S1&id=p1']);
+  }
+  const r = await show(`/tasks/?uid=${report.uid}`, {
+    'GET /api/tasks': [report], 'GET /api/linked-pages': [{ id: 'p', space: '', wiki: '', title: 'Numbers', path: 'numbers', changed: '' }],
+  });
+  expect([...r.root.querySelectorAll('#task-form .task-pages a')].map((a) => a.getAttribute('href'))).toEqual(['/wiki/?path=numbers']);
+  expect(r.requests.calls.filter((c) => c.path === '/api/linked-pages').map((c) => c.url)).toEqual([`/api/linked-pages?kind=task&id=${encodeURIComponent(report.uid)}`]);
 });

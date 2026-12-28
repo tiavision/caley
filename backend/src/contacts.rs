@@ -536,47 +536,6 @@ pub async fn get_contact_vcf(
         .into_response()
 }
 
-/// How many contacts one request may ask the notes of.
-const MAX_CONTACTS: usize = 200;
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ContactPagesQuery {
-    /// the UIDs of the contacts (a company's and its people's), at most 200
-    #[serde(default)]
-    pub uid: Vec<String>,
-}
-
-/// The pages of the user's wikis that link to one of the contacts, each once, the last changed first: the notes about
-/// them. A link names the contact by its UID, so the caller needs no such contact.
-#[utoipa::path(
-    get,
-    path = "/contact/pages",
-    params(ContactPagesQuery),
-    responses(
-        (status = 200, body = Vec<crate::wiki::LinkingPage>),
-        (status = 400, body = crate::api::ApiError, description = "more than 200 contacts"),
-        (status = 500, description = "the wiki could not be read (plain text)")
-    )
-)]
-pub async fn get_contact_pages(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    axum_extra::extract::Query(q): axum_extra::extract::Query<ContactPagesQuery>,
-) -> Response {
-    if q.uid.len() > MAX_CONTACTS {
-        return crate::calendar::bad_request("too many contacts");
-    }
-    let link = crate::wiki::CONTACT_LINK;
-    match crate::wiki::pages_linking_to(&state.wiki, &user.user_id, link, &q.uid).await {
-        Ok(pages) => Json(pages).into_response(),
-        Err(e) => {
-            eprintln!("[contacts] pages of a contact: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "Wiki error").into_response()
-        }
-    }
-}
-
 /// This module's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -584,7 +543,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(save_contact, delete_contact))
         .routes(routes!(get_contact_photo))
         .routes(routes!(get_contact_vcf))
-        .routes(routes!(get_contact_pages))
 }
 
 #[cfg(test)]

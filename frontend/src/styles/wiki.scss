@@ -217,6 +217,7 @@
   padding-block-start: var(--tm-space-md);
   border-block-start: 1px solid var(--tm-border);
   ul { list-style: none; padding: 0; }
+  .cal-task { padding-inline: 0; }
 }
 
 // a checklist's box stands where a list's dot would (the page, an old version, the Markdown preview); one that only shows
