@@ -32,6 +32,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - **`backend/`** — Rust 2024 Axum server. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, sync tasks, Web Push, WebAuthn/OpenPGP endpoints, SSE, and static frontend serving. The JSON API is described by OpenAPI (`frontend/openapi.json`, generated).
 - **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`), Sass, TypeScript, and sinter's messages (an inlang project) for i18n.
 - **`native/`** — Tauri 2 desktop app shell (Linux, Windows): a server picker that opens a Caley server's own pages in the app's webview.
+- **`android/`** — the native Android app (Kotlin, Jetpack Compose).
 
 There is no root-level package manager or workspace. Run backend, frontend, and app commands from their own directories.
 
@@ -292,6 +293,10 @@ Podman works with the same build/run flags.
 `native/` is a Tauri 2 shell around your Caley server: add a server's URL once, and the app opens its pages (sign-in, session, and data stay on the server). Each [release](https://github.com/tiavision/caley/releases) carries a Windows `.exe` and installer.
 
 To build it yourself, see the requirements and commands in `native/` (`npm run dev`).
+
+## The Android App
+
+`android/` is a native app for Android 8 and later: mail, calendar, tasks, the wiki and people, with swipes, an offline copy and light and dark. Every push that changes it builds an APK (Actions → App, the artifact `caley-app`). On the server, set up [the phone app's sign-in](#phone-app-sign-in). To build it yourself: a JDK (17 or later) and the Android SDK, then `./gradlew :app:assembleDebug` in `android/`.
 
 ## Authentication Modes
 

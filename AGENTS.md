@@ -9,6 +9,7 @@ Three independent packages, no root-level tooling:
 - **`backend/`** — Rust 2024 Axum binary. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, background sync, SSE, Web Push, WebAuthn/OpenPGP endpoints, and static frontend serving.
 - **`frontend/`** — Vite static multi-page app of sinter-compiled HTML pages (`@tiaforge-ui/sinter`). temper CSS (`@tiaforge-ui/temper`, `data-tm-*` attributes) + Sass for app-specific rules, TypeScript strict mode, sinter's messages (`messages/{locale}.json`, an inlang project) for i18n.
 - **`native/`** — Tauri 2 app shell (Android, desktop): a server picker that opens a Caley server's own pages in the app's webview.
+- **`android/`** — the native Android app (Kotlin, Jetpack Compose): its own screens over the same API, to replace the shell on Android. See Native Android App.
 
 There is no root `package.json`, Cargo workspace, or shared command runner. Work inside the package directory.
 
@@ -86,6 +87,21 @@ OIDC is the only sign-in. There is no sign-in with CalDAV credentials (it would 
 ## Account Deletion
 
 `DELETE /api/account` deletes all user data from the database and clears the session.
+
+## Native Android App
+
+`android/` is the native app (Kotlin, Jetpack Compose, Material 3; Android 8 and later): its own screens over the server's API, not its pages. It installs beside the shell of `native/` (`app.caley.android`) until it replaces it on Android. A Gradle build of its own (`./gradlew`, versions in `gradle/libs.versions.toml`): `core` is plain Kotlin that knows no Android (its tests are ordinary JVM tests), `app` the screens and what touches the phone.
+
+- Sign-in (`core`'s `SignIn.kt`, `Caley.kt`): `GET /api/auth/app` says where; the phone's browser with PKCE, back at `app.caley://signed-in`; the access token goes with every request as `X-Auth-Token` (what authward in front of Caley takes) and is exchanged at `POST /auth/app` for a session cookie, anew when the session or the token is over. A demo server signs in with `POST /auth/login`. Tokens and the cookie are encrypted with a key of the Android Keystore (`Keys.kt`), nothing of the app is in the phone's backups.
+- Offline (`core`'s `Offline.kt`, `Repository.kt`): every answer is kept in SQLite under its `Query`'s key and shown at once; the server is asked meanwhile. Every change is a `Change` in a line that is kept, sent in order and again once there is a connection; a move or deletion waits 5 s for its Undo, and hides its item (`hidden`) from then on. A change the server refuses is dropped, said, and the lists are read again. Screens read through `load(query, topics)` (`ui/Data.kt`); a `Topic` is what the event stream (while the app is open) says has changed. Queries are made anew at each composition: compare keys, never the objects.
+- Mail is parsed on the phone from its source, cut as the web page reads it (`MailContent.kt`). HTML bodies are the app's one web view (`HtmlView` in `ReadScreen.kt`): no scripts, no storage; the HTML is cleaned, a policy allows images alone, and the app answers each image request itself (the mail's own, or through the server's image proxy from allowed origins). A link that does not go where its text says asks first. Encrypted mail opens in the browser for now.
+- Links between things are the web's addresses (`Target` in `Wiki.kt` reads and writes them: `/mail/?mid=`, `/calendar/?uid=`, `/tasks/?uid=`, `/contacts/?uid=`, `entry:<id>`), so what one makes the other opens.
+- Folder kinds, colours by name and dates follow the web page's rules (`src/lib/` of the frontend); change both.
+- Notifications as in the shell: UnifiedPush, `Push.kt`. `SyncWorker` refreshes every hour and sends what waits.
+- Strings: `res/values/strings.xml` and `values-de`; both need every name. Icons: `ui/Icons.kt`, lucide's paths, as temper's.
+- Left to the web for now: encrypted mail, others' cursors in the wiki's editor (a save is merged or asks), the task board, wiki import/export, editing an event that exists, guests, setting up accounts, AI agents, drawn diagrams and formulas (shown as their text).
+- Tests: `./gradlew :core:test :app:testDebugUnitTest`. With `CALEY_TEST_URL=http://localhost:3000` (a `DEMO_MODE` server) core's live tests run too, and `LiveScreensTest` goes through every screen on Robolectric and leaves pictures in `app/build/screens`: look at them after changing a screen. Robolectric's web view shows nothing.
+- `./gradlew :app:assembleRelease` signs with `android/keystore.properties` (as the shell's), else unsigned; `.github/workflows/app.yml` makes the APK on every push that changes `android/`. The release workflow does not build it yet.
 
 ## Demo Mode
 

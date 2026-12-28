@@ -324,7 +324,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
                     isVerticalScrollBarEnabled = false
                     setBackgroundColor(if (onLight) AndroidColor.WHITE else AndroidColor.TRANSPARENT)
                     webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { go(request.url.toString()); return true }
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { if (request.hasGesture()) go(request.url.toString()); return true }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                             if (request.isForMainFrame) return null
                             return image(caley, ref, request.url.toString(), origins)
