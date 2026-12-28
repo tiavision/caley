@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entryBefore, without } from './history-back.ts';
+import { entryBefore, entryLast, without } from './history-back.ts';
 
 const at = (urls: string[]) => urls.map((url, i) => ({ key: `k${i}`, url: 'https://c.example/en/mail/' + url }));
 
@@ -21,6 +21,26 @@ describe('history-back', () => {
     expect(entryBefore(at(['?a=1&m=Sent', '?a=1&m=INBOX&uid=3']), 1, 'uid')).toBeNull();
     const other = [{ key: 'k0', url: 'https://c.example/en/calendar/' }, ...at(['?a=1&m=INBOX&uid=3']).map((e) => ({ ...e, key: 'k1' }))];
     expect(entryBefore(other, 1, 'uid')).toBeNull();
+  });
+
+  it('leaves for the page whose link opened the message, when asked to', () => {
+    const from = (path: string) => [{ key: 'k0', url: `https://c.example${path}` },
+      ...at(['?a=1&m=INBOX&uid=3', '?a=1&m=INBOX&uid=4']).map((e, i) => ({ ...e, key: `k${i + 1}` }))];
+    expect(entryBefore(from('/en/wiki/?path=home'), 2, 'uid', true)).toBe('k0');
+    expect(entryBefore(from('/en/wiki/?path=home'), 2, 'uid')).toBeNull();
+    // the login page would only lead here again
+    expect(entryBefore(from('/en/?next=%2Fen%2Fmail%2F'), 2, 'uid', true)).toBeNull();
+    // the list still comes first
+    expect(entryBefore(at(['?a=1&m=INBOX', '?a=1&m=INBOX&uid=3']), 1, 'uid', true)).toBe('k0');
+  });
+
+  it('finds what was shown before, one step at a time', () => {
+    const urls = ['/en/wiki/?path=home', '/en/contacts/?uid=acme', '/en/contacts/?contact=ada', '/en/contacts/?contact=ada'];
+    const entries = urls.map((url, i) => ({ key: `k${i}`, url: 'https://c.example' + url }));
+    expect(entryLast(entries, 3)).toBe('k1');
+    expect(entryLast(entries, 1)).toBe('k0');
+    expect(entryLast(entries, 0)).toBeNull();
+    expect(entryLast([{ key: 'k0', url: 'https://c.example/en/' }, entries[1]!], 1)).toBeNull();
   });
 
   it('drops the parameter for a replace', () => {
