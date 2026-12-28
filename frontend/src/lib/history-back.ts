@@ -58,6 +58,23 @@ export function entryLast(entries: { key: string; url: string | null }[], at: nu
   return null;
 }
 
+/** The entry of the other page of the app whose link led to what `entries[at]` shows (one of `params` set, as in the
+ *  entries since: pages followed one after another), or null: opened from this page without them, or from nowhere. */
+export function entryOutside(entries: { key: string; url: string | null }[], at: number, params: readonly string[]): string | null {
+  const cur = entries[at]?.url;
+  if (!cur) return null;
+  const here = new URL(cur);
+  for (let i = at; i >= 0; i--) {
+    const url = entries[i]?.url;
+    if (!url) return null;
+    const u = new URL(url);
+    if (u.origin !== here.origin) return null;
+    if (u.pathname !== here.pathname) return APP_PAGE.test(u.pathname) ? entries[i]!.key : null;
+    if (!params.some((p) => u.searchParams.has(p))) return null;
+  }
+  return null;
+}
+
 /** This page's query without `param` (`?…`, a same-page URL for `navigate()`). */
 export function without(href: string, param: string): string {
   const u = new URL(href);
@@ -76,6 +93,15 @@ export function backTo(param: string, leave = false): string | null {
   if (!n || !key) return without(location.href, param);
   n.traverseTo(key);
   return null;
+}
+
+/** Goes back to the other page whose link led here (entryOutside()); false when there is none. */
+export function backOutside(params: readonly string[]): boolean {
+  const n = nav(), cur = n?.currentEntry;
+  const key = n && cur ? entryOutside(n.entries(), cur.index, params) : null;
+  if (!n || !key) return false;
+  n.traverseTo(key);
+  return true;
 }
 
 /** Goes back to what was shown before this entry, on this page or another of the app; false when there is nothing. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entryBefore, entryLast, without } from './history-back.ts';
+import { entryBefore, entryLast, entryOutside, without } from './history-back.ts';
 
 const at = (urls: string[]) => urls.map((url, i) => ({ key: `k${i}`, url: 'https://c.example/en/mail/' + url }));
 
@@ -41,6 +41,16 @@ describe('history-back', () => {
     expect(entryLast(entries, 1)).toBe('k0');
     expect(entryLast(entries, 0)).toBeNull();
     expect(entryLast([{ key: 'k0', url: 'https://c.example/en/' }, entries[1]!], 1)).toBeNull();
+  });
+
+  it('finds the page a wiki page was opened from, past the wiki pages followed since', () => {
+    const outside = (...urls: string[]) =>
+      entryOutside(urls.map((url, i) => ({ key: `k${i}`, url: 'https://c.example' + url })), urls.length - 1, ['path', 'id']);
+    expect(outside('/en/contacts/?contact=ada', '/en/wiki/?path=a', '/en/wiki/?space=s&path=b')).toBe('k0');
+    // from the wiki's own list, or from nowhere
+    expect(outside('/en/contacts/', '/en/wiki/', '/en/wiki/?path=a')).toBeNull();
+    expect(outside('/en/wiki/?path=a')).toBeNull();
+    expect(outside('/en/?next=%2Fen%2Fwiki%2F', '/en/wiki/?path=a')).toBeNull();
   });
 
   it('drops the parameter for a replace', () => {
