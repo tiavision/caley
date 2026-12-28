@@ -49,7 +49,7 @@ fn occurrences(raw: &str, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Vec
 
 /// The occurrence a link means: the one on `on` (or, seen from another timezone, a day beside it), else the next one,
 /// else the last one, else the one the event starts with (`first`). An event that does not repeat has only that.
-fn occurrence(
+pub(super) fn occurrence(
     raw: &str,
     recurring: bool,
     first: Option<NaiveDate>,
@@ -149,4 +149,4 @@ pub async fn locate_event(
 
 #[cfg(test)]
 #[path = "locate_tests.rs"]
-mod tests;
+pub(super) mod tests;

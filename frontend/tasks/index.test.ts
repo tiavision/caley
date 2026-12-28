@@ -368,3 +368,11 @@ test('a link to a task by its UID shows its list and opens it; one that is gone 
   const gone = await show('/tasks/?uid=gone', routes);
   expect(gone.root.querySelector('.tasks-content [role=alert]')!.textContent).toBe(messages.en.tasks_linkNotFound);
 });
+
+test('a task about a contact links to them, in the list and on the board', async () => {
+  const about = task('/cal/work/ada.ics', 'Get back to Ada', { url: 'https://c.example/de/contacts/?uid=a%20b', sort_order: 1 });
+  for (const view of ['list', 'board']) {
+    const { root } = await show(`/tasks/?list=${encodeURIComponent('acc|/cal/work/')}&view=${view}`, { 'GET /api/tasks': [about] });
+    expect([...root.querySelectorAll('a.task-mail')].map((a) => a.getAttribute('href'))).toEqual(['/contacts/?uid=a%20b']);
+  }
+});

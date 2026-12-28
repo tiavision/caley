@@ -15,5 +15,7 @@ export * as wiki from './actions/wiki.ts';
 export * as wikiNote from './actions/wiki-note.ts';
 // texts for mails, kept in the wiki
 export * as mailTemplates from './actions/mail-templates.ts';
+// Contacts page: closing a contact, a mail's sender to show or add.
+export * as contacts from './actions/contacts.ts';
 // Mail pages: reading (MIME, OpenPGP), compose and send, bulk actions.
 export * as mail from './actions/mail.ts';

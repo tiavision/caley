@@ -953,6 +953,38 @@ pub async fn events_with_uid(
     .await?)
 }
 
+/// The user's cached events whose text names one of `addresses` (lowercase) anywhere, at most `limit`: recurring ones,
+/// whose first day says nothing of the next, then the latest. Lines are unfolded first, since an address may be cut by
+/// a line's end; whether it is a guest's is for the caller to see.
+pub async fn events_naming(
+    pool: &SqlitePool,
+    user_id: &str,
+    addresses: &[String],
+    limit: i64,
+) -> anyhow::Result<Vec<EventCopy>> {
+    if addresses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let addresses = serde_json::to_string(addresses)?;
+    Ok(sqlx::query_as(
+        "SELECT e.account_id, e.calendar_href, c.color, e.dtstart, e.is_recurring, e.raw_ical
+         FROM caldav_accounts ca
+         JOIN cached_calendars c ON c.account_id = ca.account_id
+         JOIN cached_events e ON e.account_id = c.account_id AND e.calendar_href = c.href
+         WHERE ca.user_id = ? AND EXISTS (
+             SELECT 1 FROM json_each(?) a
+             WHERE instr(lower(replace(replace(replace(e.raw_ical, char(13), ''), char(10) || ' ', ''), char(10) || char(9), '')),
+                         a.value) > 0)
+         ORDER BY e.is_recurring DESC, e.dtstart DESC
+         LIMIT ?",
+    )
+    .bind(user_id)
+    .bind(addresses)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Whether `calendar_href` has the event `uid` cached (keyed as `get_event_href`, with or without an
 /// href): importing a file with that UID into the calendar replaces it.
 pub async fn has_cached_event(

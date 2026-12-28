@@ -1,10 +1,11 @@
 <!doctype html>
-<!-- The detail dialog shows the contact the URL's `contact` names (contactParam(); looked up in `contacts`, so it
-     follows server events): Back closes it, a reload opens it again (<dialog-shown>).
-     A link's `uid` (from a wiki page, src/lib/wiki-links.ts) opens the contact with that UID, in whichever address book it is.
+<!-- The list, or in its place the contact the URL's `contact` names (contactParam(); looked up in `contacts`, so it
+     follows server events) on a page of their own (<contact-page>): Back leads to the list as it was left, a reload shows
+     the contact again. A link's `uid` (from a wiki page or a task, src/lib/wiki-links.ts) shows the contact with that UID, in
+     whichever address book it is. A mail's sender (`email`, `name`; contacts.wanted()) is shown, or offered in the form.
      draft: the form dialog's ContactDraft (src/lib/contacts.ts); hiddenBooks: addressbookKey()s filtered out.
      Shortcuts: c = new contact, e = edit the open contact (data-shortcut on those buttons).
-     `contact-saved` {detail: the contact}: the form saved it, the detail dialog shows it. -->
+     `contact-saved` {detail: the contact}: the form saved it, its page is shown. -->
 <app-layout data-sn-with="{ here: '/contacts/', title: 'Caley - Contacts' }"
             data-sn-state="{
               q: '',
@@ -13,7 +14,8 @@
               formError: '',
               saving: false,
               edited: false,
-            }">
+            }"
+            data-sn-on-keydown="($url.contact || $url.uid) && leavesContact($event) && run('contact-close')">
   <!-- One request for both (preloaded in the head); `cache`: a return visit in this tab shows the last list at once. -->
   <sn-resource name="contacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" order="fn_name" cache></sn-resource>
   <sn-resource name="addressbooks" src="/contacts" select="addressbooks" key="account_id,href" cache></sn-resource>
@@ -22,26 +24,35 @@
     <!-- An update without the contact (it could not be read back) reloads the list. -->
     <sn-event name="contact_updated" resource="contacts" op="upsert" value="$event.contact" when="$event.contact" type="ContactUpdatedEvent"></sn-event>
     <sn-event name="contact_updated" resource="contacts" op="refresh" when="!$event.contact" type="ContactUpdatedEvent"></sn-event>
-    <!-- Removed elsewhere while its detail dialog is open: close the dialog. -->
+    <!-- Removed elsewhere while its page is shown: back to the list. -->
     <sn-event name="contact_removed" resource="contacts" op="remove" type="ContactRemovedEvent"
-              then="$url.contact === contactParam($event) && ($url.contact = null)"></sn-event>
+              then="$url.contact === contactParam($event) && run('contact-close')"></sn-event>
     <sn-event name="contacts_refetch" resource="contacts" op="refresh"></sn-event>
     <sn-event name="contacts_refetch" resource="addressbooks" op="refresh"></sn-event>
   </sn-sync>
+  <!-- a mail's sender: shown when they are a contact, else the form with their name and address -->
+  <sn-resource name="wanted" call="contacts.wanted()" when="!!$meta.contacts.loadedAt && !!$meta.addressbooks.loadedAt" type="WantedContact | null"
+               then="$result && contactOfEmail(contacts, $result.email) && navigate('?contact=' + encodeURIComponent(contactParam(contactOfEmail(contacts, $result.email) ?? contacts[0])), { replace: true });
+                     $result && !contactOfEmail(contacts, $result.email) && (draft = wantedDraft($result, addressbooks));
+                     $result && !contactOfEmail(contacts, $result.email) && openDialog('contact-form')"></sn-resource>
   <!-- a .vcf the app was opened with (`launch-file`, src/islands/launch.ts): the form, as a new contact -->
-  <main data-tm-gutter data-sn-on-contact-saved="$url.contact = contactParam($event.detail)" data-launch-files
+  <main class="contacts-main" data-launch-files
+        data-sn-on-contact-saved="contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && navigate('?contact=' + encodeURIComponent(contactParam($event.detail)))"
         data-sn-on-launch-file="launchedVcard($event, addressbooks) && (draft = launchedVcard($event, addressbooks) ?? draft); launchedVcard($event, addressbooks) && (formError = ''); launchedVcard($event, addressbooks) && openDialog('contact-form')">
-    <div data-tm-density="compact"
+    <!-- the list a follow-up goes to: the one used last here -->
+    <div class="contacts-around" data-sn-state="{ taskList: '' }" data-sn-persist="contact-task-list">
+    <sn-resource name="calendars" src="/calendars"></sn-resource>
+    <task-form data-sn-with="{ lists: writableLists(calendars) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(contactTasks)">
+    <wiki-note>
+    <div class="contacts-around" data-tm-density="compact"
          data-sn-let="{
            open: contactShown(contacts, $url.contact, $url.uid, contactParam),
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
            nBooks: addressbooks.filter(ab => !hiddenBooks.includes(addressbookKey(ab))).length,
-           types: {
-             home: m.contacts_type_home(), work: m.contacts_type_work(), mobile: m.contacts_type_mobile(),
-             fax: m.contacts_type_fax(), pager: m.contacts_type_pager(), other: m.contacts_type_other(),
-           },
          }">
-      <div class="contacts-page" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm">
+      <span hidden id="contact-close" data-sn-call="contacts.close()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
+      <!-- (kept under the contact's page, so that Back finds it where it was scrolled to) -->
+      <div class="contacts-page" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-gutter data-sn-attr="{ inert: !!open }" data-sn-class="{ under: !!open }">
         <div class="contacts-toolbar" data-tm-layout="row" data-tm-gap="sm">
           <nav-toggle></nav-toggle>
           <div data-tm-field data-tm-grow style="--tm-grow-basis: 12rem">
@@ -133,99 +144,14 @@
         </template>
       </div>
 
-      <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c" data-sn-attr="{'aria-label': m.contacts_new()}"
+      <contact-page data-sn-with="{ contact: open ?? null, books: addressbooks, taskList }"
+                    data-sn-on-contact-close="run('contact-close')"
+                    data-sn-on-contact-edit="draft = editDraft($event.detail); formError = ''; openDialog('contact-form')"
+                    data-sn-on-contact-removed="run('contact-close'); remove($event.detail)"></contact-page>
+
+      <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c" data-sn-show="!open" data-sn-attr="{'aria-label': m.contacts_new()}"
               commandfor="contact-form" command="show-modal"
               data-sn-on-click="draft = newDraft(addressbooks); formError = ''"></button>
-
-      <dialog-shown data-sn-with="{ dialog: 'contact-detail', open: !!open }"
-                    data-sn-on-dialog-dismiss="$url.contact = null; $url.uid = null"></dialog-shown>
-      <dialog id="contact-detail" closedby="any"
-              data-sn-let="{ c: open }">
-        <header>
-          <h2 data-sn-text="c?.fn_name || ''"></h2>
-          <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-            <share-menu data-sn-with="{ item: c ? contactShare(c) : null }"></share-menu>
-            <template data-sn-if="c">
-              <button type="button" data-tm-icon="pencil" data-tm-variant="ghost" data-tm-tooltip data-shortcut="e"
-                      data-sn-attr="{'aria-label': m.contacts_edit()}"
-                      data-sn-on-click="draft = editDraft(c); formError = ''; closeDialog(); openDialog('contact-form')"></button>
-            </template>
-            <button type="button" commandfor="contact-detail" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
-          </div>
-        </header>
-
-        <template data-sn-if="c">
-          <span data-tm-avatar data-tm-self="center" style="--tm-avatar-size: 4rem" data-sn-attr="{'data-hue': contactSeed(c)}">
-            <template data-sn-if="c.has_photo"><img alt="" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
-            <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
-          </span>
-
-          <dl data-tm-pairs>
-            <template data-sn-if="c.org">
-              <dt data-sn-text="m.contacts_org()"></dt>
-              <dd data-sn-text="c.org"></dd>
-            </template>
-
-            <template data-sn-if="c.emails.length">
-              <dt data-sn-text="m.contacts_email()"></dt>
-              <dd data-tm-layout="stack" data-tm-gap="xs">
-                <template data-sn-for="(e, i) in c.emails" data-sn-key="i">
-                  <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-                    <span data-tm-badge data-sn-text="types[e.type_label] ?? e.type_label"></span>
-                    <a data-tm-truncate data-sn-attr="{href: mailtoHref(e.value)}" data-sn-text="e.value"></a>
-                  </span>
-                </template>
-              </dd>
-            </template>
-
-            <template data-sn-if="c.phones.length">
-              <dt data-sn-text="m.contacts_phone()"></dt>
-              <dd data-tm-layout="stack" data-tm-gap="xs">
-                <template data-sn-for="(p, i) in c.phones" data-sn-key="i">
-                  <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-                    <span data-tm-badge data-sn-text="types[p.type_label] ?? p.type_label"></span>
-                    <a data-sn-attr="{href: telHref(p.value)}" data-sn-text="p.value"></a>
-                  </span>
-                </template>
-              </dd>
-            </template>
-
-            <template data-sn-if="c.addresses.length">
-              <dt data-sn-text="m.contacts_address()"></dt>
-              <dd data-tm-layout="stack" data-tm-gap="sm">
-                <template data-sn-for="(a, i) in c.addresses" data-sn-key="i">
-                  <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-align="start"
-                        data-sn-let="{ lines: addressLines(a) }">
-                    <span data-tm-badge data-sn-text="types[a.type_label] ?? a.type_label"></span>
-                    <!-- The device's map app, else the web map of the user's settings (src/actions/maps.ts). -->
-                    <a rel="noopener noreferrer" data-sn-attr="{href: geoUrl(addressQuery(a))}"
-                       data-sn-call="maps.open(addressQuery(a), user.map_url)">
-                      <template data-sn-for="(line, j) in lines" data-sn-key="j">
-                        <span data-sn-text="line"></span><br data-sn-show="j < lines.length - 1">
-                      </template>
-                    </a>
-                  </span>
-                </template>
-              </dd>
-            </template>
-
-            <template data-sn-if="addressbooks.length > 1">
-              <dt data-sn-text="m.contacts_addressbook()"></dt>
-              <dd data-sn-text="addressbookName(addressbooks, c)"></dd>
-            </template>
-          </dl>
-
-          <footer>
-            <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-icon="trash-2"
-                    data-sn-delete="/contact"
-                    data-sn-body="{account_id: c.account_id, uid: c.uid, addressbook_href: c.addressbook_href}"
-                    data-sn-confirm="m.contacts_deleteConfirm()"
-                    data-sn-then="closeDialog('contact-detail'); remove(c)"
-                    data-sn-catch="closeDialog('contact-detail')"
-                    data-sn-text="m.contacts_delete()"></button>
-          </footer>
-        </template>
-      </dialog>
 
       <!-- Leaving the page while the open form has been edited (Back or Forward) is refused, with a note. -->
       <dialog id="contact-form" closedby="any" style="--tm-dialog-width: 36rem"
@@ -360,6 +286,9 @@
           </footer>
         </form>
       </dialog>
+    </div>
+    </wiki-note>
+    </task-form>
     </div>
   </main>
   <script type="module" src="/src/main/contacts.ts"></script>

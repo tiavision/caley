@@ -520,3 +520,16 @@ test('a page from an encrypted mail: the form says the wiki stores it unencrypte
   expect(dialog.querySelector('[role=note]')!.textContent).toBe(m.wiki_noteEncrypted());
   expect(dialog.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked ?? false).toBe(false);
 });
+
+test("the sender in the contacts: shown, or offered to be added; not for the user's own mail", async () => {
+  const link = async (extra: object) => {
+    const r = await show(message(extra));
+    const a = r.root.querySelector('[role=menuitem][data-tm-icon=user]');
+    return a && [a.textContent, new URL(a.getAttribute('href')!, 'http://localhost').search];
+  };
+  const from = { from: 'Grace Hopper <grace@x.example>', from_address: 'grace@x.example' };
+  const sender = { impersonates: [], resembles: null, auth: null };
+  expect(await link({ ...from, sender: { ...sender, known: 'new' } })).toEqual([m.mail_addContact(), expect.stringMatching(/^\?email=grace(@|%40)x\.example&name=Grace(%20|\+)Hopper$/)]);
+  expect(await link({ ...from, sender: { ...sender, known: 'contact' } })).toEqual([m.mail_showContact(), expect.stringMatching(/^\?email=grace(@|%40)x\.example$/)]);
+  expect(await link({ ...from, sender: { ...sender, known: 'self' } })).toBeNull();
+});
