@@ -535,6 +535,60 @@ async fn old_addresses_lead_to_the_page_until_it_is_deleted() {
     assert_eq!(own["items"].as_array().unwrap().len(), 1, "{own}");
     let (_, others) = ask(&app, MALLORY, "GET", trash, None).await;
     assert_eq!(others["items"], json!([]));
+
+    // it comes back for readers at once, but not for the public
+    let restore = format!(
+        "{trash}/{}/restore",
+        own["items"][0]["id"].as_str().unwrap()
+    );
+    let (status, _) = ask(&app, MALLORY, "POST", &restore, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, back) = ask(&app, ALICE, "POST", &restore, None).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(
+        (&back["id"], &back["status"]),
+        (&page["id"], &json!("published"))
+    );
+    let (status, read) = ask(&app, ALICE, "GET", old, None).await;
+    assert_eq!((status, &read["path"]), (StatusCode::OK, &json!("log")));
+    assert_eq!(read["public"], false);
+    let (status, _) = ask(&app, MALLORY, "GET", &public, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The trash of a shared wiki is for who may write there.
+#[tokio::test]
+async fn the_trash_of_a_shared_wiki_is_its_writers() {
+    const TRASH: &str = "/wiki-api/admin/api/collections/pages/trash";
+    for (role, may) in [("viewer", false), ("editor", true)] {
+        let state = app_state().await;
+        let app = app_as(&state);
+        let space = shared_space(&state, &app, role).await;
+        let body = json!({ "data": { "title": "Plan", "body": "" } });
+        let new = format!("{ENTRIES}?space={space}");
+        let (_, page) = ask(&app, ALICE, "POST", &new, Some(body)).await;
+        let page = format!("{ENTRIES}/{}?space={space}", page["id"].as_str().unwrap());
+        assert_eq!(
+            ask(&app, ALICE, "DELETE", &page, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let list = format!("{TRASH}?space={space}");
+        let (_, own) = ask(&app, ALICE, "GET", &list, None).await;
+        let id = own["items"][0]["id"].as_str().unwrap();
+        let restore = format!("{TRASH}/{id}/restore?space={space}");
+        for user in [MALLORY, BOB] {
+            let may = may && user == BOB;
+            assert_eq!(
+                ask(&app, user, "GET", &list, None).await.0.is_success(),
+                may
+            );
+            let (status, back) = ask(&app, user, "POST", &restore, None).await;
+            assert_eq!(status.is_success(), may, "{user} as {role}: {back}");
+            if may {
+                assert_eq!(back["status"], "published", "{back}");
+            }
+        }
+    }
 }
 
 /// A wiki goes into another one as a zip archive of Markdown files, and its pages are there for readers at once.
@@ -609,7 +663,14 @@ fn what_is_a_save() {
         is(Method::POST, &format!("{there}/a/live")).as_deref(),
         Some(there)
     );
+    let trash = "/admin/api/collections/pages/trash";
+    assert_eq!(
+        is(Method::POST, &format!("{trash}/a/restore")).as_deref(),
+        Some(pages)
+    );
     for (method, path) in [
+        (Method::GET, trash.to_owned()),
+        (Method::DELETE, format!("{trash}/a")),
         (Method::GET, pages.to_owned()),
         (Method::DELETE, format!("{pages}/a")),
         (Method::DELETE, format!("{pages}/a/live")),
@@ -1181,7 +1242,7 @@ async fn the_demo_has_pages() {
     assert_eq!(pages["items"].as_array().unwrap().len(), 2, "{pages}");
 }
 
-/// A deleted page is erased after a day, and an uploaded file a day after the last page that used it is, or when it never got into one.
+/// A deleted page is erased after 30 days, and an uploaded file a day after the last page that used it is, or when it never got into one.
 #[tokio::test]
 async fn unused_files_are_deleted_after_a_day() {
     let state = app_state().await;
@@ -1207,7 +1268,7 @@ async fn unused_files_are_deleted_after_a_day() {
         |key: &str| chrono::DateTime::parse_from_rfc3339(deleted[key].as_str().unwrap()).unwrap();
     assert_eq!(
         time("purge_at") - time("deleted_at"),
-        chrono::Duration::days(1)
+        chrono::Duration::days(30)
     );
     let erased = format!("{trash}/{}", deleted["id"].as_str().unwrap());
     let (status, _) = ask(&app, ALICE, "DELETE", &erased, None).await;

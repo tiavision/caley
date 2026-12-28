@@ -180,6 +180,8 @@ export {
   wikiChildren,
   wikiNode,
   wikiSubtree,
+  wikiTrashedBelow,
+  wikiTrashedWhen,
   wikiFlipped,
   wikiOpen,
   wikiParents,

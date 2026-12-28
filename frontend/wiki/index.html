@@ -12,7 +12,7 @@
      that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
      Editing (`editing`: the page as stored, read when Edit is pressed: its `entry:` links follow a page wherever it is moved,
      the addresses in `current` do not, so `current` is never saved): <wiki-editor> in the page's place. A save is what everyone reads at once and is kept
-     in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs; pages also move in
+     in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs, deleted pages are in <wiki-trash>; pages also move in
      the tree (<wiki-tree>). A page moved since its link was made is still found at the old path; `at` is where it is now. Changes made in another tab come through the CMS's own events. -->
 <app-layout data-sn-with="{ here: '/wiki/', title: 'Caley - ' + ($url.path && current ? wikiTitle(current.data) : m.nav_wiki()) }">
   <sn-resource name="spaces" src="wiki:/admin/api/spaces"></sn-resource>
@@ -41,6 +41,8 @@
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
+    <wiki-trash data-sn-with="{ space: inSpace }" data-sn-on-wiki-trash-changed="refresh(wikiPages, current)"
+                data-sn-on-wiki-trash-restored="wikiError = ''; refresh(wikiPages, current); navigate(wikiHref($event.detail, inSpace))">
     <wiki-manage data-sn-with="{ pages: wikiPages, space: inSpace }" data-sn-on-wiki-shared="refresh(current, wikiPages)"
                  data-sn-on-wiki-created="wikiError = ''; editing = $event.detail; refresh(wikiPages); navigate(wikiHref($event.detail.path, inSpace))"
                  data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
@@ -70,6 +72,7 @@
               </template>
               <template data-sn-if="here && writable">
                 <button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button>
+                <button type="button" data-tm-icon="trash-2" data-sn-on-click="closePopover(); emit('wiki-trash', null)" data-sn-text="m.wiki_trashItem()"></button>
               </template>
               <template data-sn-if="here && !here.personal">
                 <hr>
@@ -281,6 +284,7 @@
         </template>
       </div>
     </wiki-manage>
+    </wiki-trash>
     </wiki-history>
     </wiki-insert>
     </wiki-import>

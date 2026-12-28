@@ -319,6 +319,15 @@
 .wiki-version-of { display: flex; flex-direction: column; align-items: start; min-inline-size: 0; }
 .wiki-version { min-inline-size: 0; }
 
+.wiki-trash-list {
+  display: grid;
+  gap: var(--tm-space-md);
+  list-style: none;
+  padding: 0;
+  li { display: flex; flex-wrap: wrap; gap: var(--tm-space-sm); align-items: center; justify-content: space-between; }
+}
+.wiki-trash-of { display: grid; flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
+
 // ── Diagrams (<wiki-diagram>) ──────────────────────────────────────────────────────────────────────────────
 
 .wiki-diagram {
