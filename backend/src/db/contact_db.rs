@@ -250,6 +250,18 @@ pub async fn get_contacts(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Ve
     Ok(contacts)
 }
 
+/// The email addresses of the user's contacts, as stored: a JSON list per contact.
+pub async fn contact_emails(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT c.emails FROM cached_contacts c
+         JOIN caldav_accounts ca ON ca.account_id = c.account_id
+         WHERE ca.user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn get_contact(
     pool: &SqlitePool,
     account: CalDavAccountId<'_>,

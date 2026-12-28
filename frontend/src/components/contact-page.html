@@ -151,7 +151,7 @@
                   <template data-sn-for="p in contactPages" data-sn-key="p.id">
                     <li>
                       <a data-sn-attr="{ href: wikiHref(p.path, p.space) }" data-sn-text="p.title"></a>
-                      <small data-tm-muted data-sn-text="[p.wiki, date(p.changed, 'medium')].filter(Boolean).join(' · ')"></small>
+                      <small data-tm-muted data-sn-text="[wikiStageName(p.stage), p.wiki, date(p.changed, 'medium')].filter(Boolean).join(' · ')"></small>
                     </li>
                   </template>
                 </ul>

@@ -53,6 +53,8 @@ pub struct LinkingPage {
     pub path: String,
     /// when it was saved last (RFC 3339)
     pub changed: String,
+    /// its status on the wiki's board (`stage`); empty for none
+    pub stage: String,
 }
 
 /// A page with links out of the wiki.
@@ -61,6 +63,7 @@ struct Page {
     title: String,
     path: String,
     changed: String,
+    stage: String,
     links: HashSet<(Linked, String)>,
 }
 
@@ -106,6 +109,7 @@ impl Links {
                         title: p.title.clone(),
                         path: p.path.clone(),
                         changed: p.changed.clone(),
+                        stage: p.stage.clone(),
                     }),
             );
         }
@@ -165,7 +169,7 @@ async fn read(cms: &Cms, user: &str, wiki: &Wiki) -> anyhow::Result<Vec<Page>> {
     let mut cursor = String::new();
     loop {
         let path = format!(
-            "/admin/api/collections/pages/entries?limit=50&fields=title,body&space={}&cursor={cursor}",
+            "/admin/api/collections/pages/entries?limit=50&fields=title,body,stage&space={}&cursor={cursor}",
             wiki.space
         );
         let listed = call_as(cms, user, Method::GET, &path, None).await?;
@@ -178,6 +182,7 @@ async fn read(cms: &Cms, user: &str, wiki: &Wiki) -> anyhow::Result<Vec<Page>> {
                     title: text(&page["data"]["title"]),
                     path: text(&page["path"]),
                     changed: text(&page["updated_at"]),
+                    stage: text(&page["data"]["stage"]),
                     links,
                 });
             }

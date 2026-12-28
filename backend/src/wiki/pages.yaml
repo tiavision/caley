@@ -29,3 +29,9 @@ fields:
     x-cms-widget: markdown
     x-cms-label: Body
     x-cms-search: true
+  # Where the thing a page is about stands, for those that have it on the board (frontend/src/lib/wiki.ts, `WIKI_STAGES`).
+  # Not called `status`: notes brought in from other programs often have one of their own in their front matter.
+  stage:
+    type: string
+    enum: [open, talking, waiting, done, rejected]
+    x-cms-label: Status

@@ -1,3 +1,5 @@
+mod last_touch;
+
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
@@ -542,6 +544,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_contacts))
         .routes(routes!(save_contact, delete_contact))
+        .routes(routes!(last_touch::last_touch))
         .routes(routes!(get_contact_photo))
         .routes(routes!(get_contact_vcf))
 }

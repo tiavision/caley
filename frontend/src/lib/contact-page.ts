@@ -2,8 +2,8 @@
 // the wiki pages that link to them (src/lib/wiki-links.ts), their follow-ups the tasks whose URL does. Pure helpers.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { AddressbookJson, CalendarJson, ContactJson, EventJson } from '../types/calendar.ts';
-import { contactAddressbookKey, entryDraft, newDraft, type ContactDraft } from './contacts.ts';
-import { eventDateLong, shiftIso } from './events.ts';
+import { contactAddressbookKey, contactKey, entryDraft, groupByLetter, newDraft, type ContactDraft } from './contacts.ts';
+import { daysBetween, eventDateLong, shiftIso } from './events.ts';
 import type { Message } from './MailTypes.ts';
 import { senderName } from './mailUtils.ts';
 import { newTaskDraft, type TaskDraft } from './tasks.ts';
@@ -134,4 +134,43 @@ export function leavesContact(e: KeyboardEvent): boolean {
   if (e.key !== 'Escape' || e.defaultPrevented) return false;
   const at = e.target as HTMLElement | null;
   return !!at && !at.closest('input, textarea, select') && !at.ownerDocument.querySelector('dialog[open], :popover-open');
+}
+
+// ── Last in touch ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** How the list is sorted: by name, or by when the user was last in touch, the latest or the longest ago first. */
+export type ContactSort = 'name' | 'recent' | 'quiet';
+
+/** The last day in touch (`YYYY-MM-DD`) by `contactKey`: the latest of a contact's addresses, for a company also of its
+ *  people. */
+export function touchDays(contacts: readonly ContactJson[], touches: readonly { email: string; day: string }[]): Map<string, string> {
+  const byEmail = new Map(touches.map((t) => [t.email, t.day]));
+  const days = new Map<string, string>(), byOrg = new Map<string, string>();
+  const latest = (into: Map<string, string>, key: string, day: string) => {
+    if (day && day > (into.get(key) ?? '')) into.set(key, day);
+  };
+  for (const c of contacts) {
+    for (const e of c.emails) latest(days, contactKey(c), byEmail.get(lower(e.value)) ?? '');
+    if (!c.company && orgKey(c.org)) latest(byOrg, orgKey(c.org), days.get(contactKey(c)) ?? '');
+  }
+  for (const c of contacts) {
+    if (c.company) for (const name of orgNames(c)) latest(days, contactKey(c), byOrg.get(name) ?? '');
+  }
+  return days;
+}
+
+/** The list in its groups: by first letter, or by how long ago the last contact was; those without any always last. */
+export function contactGroups(contacts: readonly ContactJson[], sort: ContactSort, days: ReadonlyMap<string, string>, today: string): { letter: string; items: ContactJson[] }[] {
+  if (sort === 'name') return groupByLetter(contacts);
+  const spans = [
+    { until: 7, letter: m.contacts_touchWeek() }, { until: 30, letter: m.contacts_touchMonth() }, { until: 91, letter: m.contacts_touchQuarter() },
+    { until: 365, letter: m.contacts_touchYear() }, { until: Infinity, letter: m.contacts_touchOlder() },
+  ];
+  const dayOf = (c: ContactJson) => days.get(contactKey(c)) ?? '';
+  const sign = sort === 'recent' ? -1 : 1;
+  const known = contacts.filter(dayOf).sort((a, b) => sign * dayOf(a).localeCompare(dayOf(b)) || a.fn_name.localeCompare(b.fn_name));
+  const groups = spans.map((s) => ({ letter: s.letter, items: [] as ContactJson[] }));
+  for (const c of known) groups[spans.findIndex((s) => daysBetween(dayOf(c), today) <= s.until)]!.items.push(c);
+  if (sort === 'quiet') groups.reverse();
+  return [...groups, { letter: m.contacts_touchNever(), items: contacts.filter((c) => !dayOf(c)) }].filter((g) => g.items.length);
 }
