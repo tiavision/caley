@@ -342,7 +342,7 @@ If Caley's host in authward has a `required_group`, the app's token must name th
 
 1. Turn on the feature Claim mappings, duplicate the built-in policy, and in the copy edit the claim `groups`: under "Included in", also tick the access token.
 2. Choose that policy in the settings of `Caley app` (Claim mapping policy). Other clients keep theirs.
-3. Have the app ask for the groups: `APP_SCOPES=caley groups`.
+3. Have the app ask for the groups: `APP_SCOPES="caley groups"`.
 
 Then sign in to the app again: a token from before does not have them.
 
