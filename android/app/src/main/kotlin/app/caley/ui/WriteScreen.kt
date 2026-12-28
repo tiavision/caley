@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -276,7 +277,8 @@ import java.io.IOException
                 )
                 Field(
                     typed, { if (it.endsWith(",") || it.endsWith(";") || (it.endsWith(" ") && MailAddress.bare(it) != null)) add(it) else type(it) }, "",
-                    Modifier.widthIn(min = 90.dp).focusRequester(requester).onFocusChanged { if (!it.isFocused && MailAddress.bare(typed) != null) add(typed) }.semantics { contentDescription = label },
+                    // beside the last recipient until something is typed
+                    Modifier.width(if (typed.isEmpty() && list.isNotEmpty()) 48.dp else 200.dp).focusRequester(requester).onFocusChanged { if (!it.isFocused && MailAddress.bare(typed) != null) add(typed) }.semantics { contentDescription = label },
                     KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false), KeyboardActions(onNext = { if (typed.isNotBlank()) add(typed) else defaultKeyboardAction(ImeAction.Next) }),
                 )
             }

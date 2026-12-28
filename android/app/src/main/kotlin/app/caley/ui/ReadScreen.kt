@@ -2,6 +2,7 @@ package app.caley.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -277,8 +278,11 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     content.parts.forEachIndexed { i, part ->
         if (i > 0) HorizontalDivider(Modifier.padding(20.dp))
         val html = part.html
-        if (html != null) { if (near) HtmlView(ref, html, allowed, open) else Spacer(Modifier.height(400.dp)) }
-        else SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text.orEmpty(), open) }
+        // (the page's process ended, by a fault in it or for want of memory: the mail's text then)
+        var gone by remember(html) { mutableStateOf(false) }
+        if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty()), open) }
+        else if (near) HtmlView(ref, html, allowed, open) { gone = true }
+        else Spacer(Modifier.height(400.dp))
     }
     if (content.parts.isEmpty()) Empty(stringResource(R.string.empty_mail))
     asked?.let { (url, says) ->
@@ -296,11 +300,12 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
  * answered with what the server or the phone has (the mail's own ones, remote ones from the origins allowed).
  */
 @SuppressLint("SetJavaScriptEnabled")
-@Composable private fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (String) -> Unit) {
+@Composable private fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (String) -> Unit, lost: () -> Unit) {
     val caley = LocalCaley.current
     val dark = LocalDark.current && remember(html) { !Html.wantsLight(html) }
     val page = remember(html, dark) { Html.page(html, dark) }
     val go by rememberUpdatedState(open)
+    val end by rememberUpdatedState(lost)
     val origins by rememberUpdatedState(allowed)
     val onLight = LocalDark.current && !dark
     key(page, allowed) {
@@ -325,6 +330,8 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
                     setBackgroundColor(if (onLight) AndroidColor.WHITE else AndroidColor.TRANSPARENT)
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { if (request.hasGesture()) go(request.url.toString()); return true }
+                        // unanswered, it would take the app with it
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { end(); return true }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                             if (request.isForMainFrame) return null
                             return image(caley, ref, request.url.toString(), origins)

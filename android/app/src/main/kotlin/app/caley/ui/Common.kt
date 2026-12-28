@@ -1,5 +1,7 @@
 package app.caley.ui
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.animation.core.animateDpAsState
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.core.Animatable
@@ -133,11 +135,17 @@ import kotlin.math.roundToInt
     }
 }
 
+/** A notice with its Undo is at the bottom: what floats there makes room. */
+val LocalNotice = compositionLocalOf { false }
+
 /** The one thing to make on a screen. */
-@Composable fun Fab(icon: ImageVector, text: String, label: String, modifier: Modifier = Modifier, expanded: Boolean = true, act: () -> Unit) = ExtendedFloatingActionButton(
-    text = { Text(text) }, icon = { Icon(icon, label, Modifier.size(22.dp)) }, onClick = act, modifier = modifier.padding(16.dp), expanded = expanded,
-    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-)
+@Composable fun Fab(icon: ImageVector, text: String, label: String, modifier: Modifier = Modifier, expanded: Boolean = true, act: () -> Unit) {
+    val below by animateDpAsState(if (LocalNotice.current) 60.dp else 0.dp)
+    ExtendedFloatingActionButton(
+        text = { Text(text) }, icon = { Icon(icon, label, Modifier.size(22.dp)) }, onClick = act, modifier = modifier.padding(bottom = below).padding(16.dp), expanded = expanded,
+        containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+    )
+}
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 

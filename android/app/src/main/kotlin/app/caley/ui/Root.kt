@@ -98,7 +98,7 @@ private val tabs = listOf(
     }
     val entry by controller.currentBackStackEntryAsState()
     val here = tabs.firstOrNull { t -> entry?.destination?.hasRoute(t.type) == true }
-    CompositionLocalProvider(LocalNav provides nav) {
+    CompositionLocalProvider(LocalNotice provides (snacks.currentSnackbarData != null), LocalNav provides nav) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             containerColor = MaterialTheme.colorScheme.background,
