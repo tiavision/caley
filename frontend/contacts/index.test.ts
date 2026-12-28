@@ -509,3 +509,18 @@ test('Add person fills in the company; a person whose company is no contact offe
   expect(s.requests.calls.find((c) => c.method === 'POST')!.body).toMatchObject({ fn_name: 'Engines Ltd', org: 'Engines Ltd', company: true });
   expect(shown(s.root).querySelector('h1')!.textContent).toBe('Engines Ltd');
 });
+
+test('the list can be sorted by when the user was last in touch', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const { root, settle, requests } = await show({ 'GET /api/contacts/last-touch': [{ email: 'ada@example.com', day }] });
+  const asked = () => requests.calls.filter((c) => c.url.includes('/last-touch'));
+  expect(letters(root)).toEqual(['A', 'B']);
+  expect(asked()).toEqual([]); // only when it is sorted by it
+  const sort = root.querySelector<HTMLSelectElement>(`select[aria-label="${m.contacts_sort()}"]`)!;
+  sort.value = 'quiet';
+  sort.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(asked()).toHaveLength(1);
+  expect(letters(root)).toEqual([m.contacts_touchWeek(), m.contacts_touchNever()]);
+  expect(names(root)).toEqual(['Ada Lovelace', 'Alan Turing', 'Bob Babbage']);
+});

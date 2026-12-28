@@ -4,7 +4,7 @@
 .wiki-page, .wiki-layout { min-block-size: 0; min-inline-size: 0; }
 .wiki-layout { block-size: 100%; }
 // the components around the page that hold its dialogs
-.wiki-root { display: contents; }
+.wiki-root, .wiki-around { display: contents; }
 
 .wiki-side {
   block-size: 100%;
@@ -354,3 +354,13 @@
 }
 .wiki-formula-wait { visibility: hidden; }
 .wiki-formula-note { color: var(--tm-danger); overflow-wrap: anywhere; }
+
+// ── The board ──────────────────────────────────────────────────────────────────────────────────────────────
+
+// The columns share the width; past their minimum the board scrolls sideways (sinter-alloy's own scroller).
+.wiki-board {
+  min-inline-size: 0;
+
+  .al-column { flex: 1 1 0; min-inline-size: 11rem; }
+}
+.wiki-card { min-inline-size: 0; padding: var(--tm-space-xs); overflow-wrap: anywhere; }

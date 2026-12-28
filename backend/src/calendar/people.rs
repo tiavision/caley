@@ -1,17 +1,19 @@
 //! The events with a person (`GET /contact/events`): those that name one of their addresses as a guest or organizer,
 //! for the contact's page.
 
+use std::collections::HashSet;
+
 use axum::{
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json, Response},
 };
 use axum_extra::extract::Query;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::locate::occurrence;
+use super::locate::{occurrence, occurrences};
 use super::{EventJson, bad_request, build_event_json, mark_read_only, viewer_today, viewer_tz};
 use crate::api::ApiError;
 use crate::db;
@@ -46,26 +48,67 @@ pub(crate) struct ContactEvents {
     past: Vec<EventJson>,
 }
 
-/// Whether a line of the event names one of `addresses` (lowercase) as a guest or the organizer. An address is only
-/// that address: `ann@x.org` is neither `joann@x.org` nor `ann@x.org.example`.
-fn is_with(raw: &str, addresses: &[String]) -> bool {
+/// The event's lines about its guests and organizer, lowercase and unfolded.
+fn people_lines(raw: &str) -> String {
     let unfolded = raw
         .replace('\r', "")
         .replace("\n ", "")
         .replace("\n\t", "")
         .to_lowercase();
-    let of_address = |c: char| c.is_alphanumeric() || "._%+-@".contains(c);
     unfolded
         .lines()
         .filter(|l| l.starts_with("attendee") || l.starts_with("organizer"))
-        .any(|line| {
-            addresses.iter().any(|address| {
-                line.match_indices(address.as_str()).any(|(at, _)| {
-                    !line[..at].ends_with(of_address)
-                        && !line[at + address.len()..].starts_with(of_address)
-                })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn of_address(c: char) -> bool {
+    c.is_alphanumeric() || "._%+-@".contains(c)
+}
+
+/// The addresses (lowercase) of an event's guests and its organizer.
+pub(crate) fn people_in(raw: &str) -> HashSet<String> {
+    people_lines(raw)
+        .split(|c: char| !of_address(c) && c != '\'')
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| word.contains('@'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The last day up to `today` on which an event took place (began); none for one that is only to come. A recurring one is looked
+/// at for the last two months, then for the last year.
+pub(crate) fn last_occurrence_day(
+    event: &db::calendar_db::EventCopy,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    let first = event
+        .dtstart
+        .as_deref()
+        .and_then(|d| NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok());
+    if event.is_recurring {
+        for days in [62, 366] {
+            let since = today.checked_sub_signed(TimeDelta::days(days));
+            let past = occurrences(&event.raw_ical, since, Some(today));
+            if let Some(day) = past.iter().map(|e| e.date).filter(|d| *d <= today).max() {
+                return Some(day);
+            }
+        }
+    }
+    first.filter(|day| *day <= today)
+}
+
+/// Whether a line of the event names one of `addresses` (lowercase) as a guest or the organizer. An address is only
+/// that address: `ann@x.org` is neither `joann@x.org` nor `ann@x.org.example`.
+fn is_with(raw: &str, addresses: &[String]) -> bool {
+    people_lines(raw).lines().any(|line| {
+        addresses.iter().any(|address| {
+            line.match_indices(address.as_str()).any(|(at, _)| {
+                !line[..at].ends_with(of_address)
+                    && !line[at + address.len()..].starts_with(of_address)
             })
         })
+    })
 }
 
 /// The caller's events in the calendars that are shown with one of the addresses among the guests, or as organizer.
@@ -164,7 +207,7 @@ mod tests {
     use super::*;
     use crate::calendar::locate::tests::{CAL, OTHER, account, put};
     use crate::jmap::api_tests::{USER, app_state, user};
-    use chrono::{TimeDelta, Utc};
+    use chrono::Utc;
     use serde_json::Value;
 
     #[test]

@@ -985,6 +985,31 @@ pub async fn events_naming(
     .await?)
 }
 
+/// How many events [`events_with_people`] gives.
+const MAX_WITH_PEOPLE: i64 = 5000;
+
+/// The user's cached events that began by tomorrow and name guests or an organizer: recurring ones first, then the
+/// latest.
+pub async fn events_with_people(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> anyhow::Result<Vec<EventCopy>> {
+    Ok(sqlx::query_as(
+        "SELECT e.account_id, e.calendar_href, c.color, e.dtstart, e.is_recurring, e.raw_ical
+         FROM caldav_accounts ca
+         JOIN cached_calendars c ON c.account_id = ca.account_id
+         JOIN cached_events e ON e.account_id = c.account_id AND e.calendar_href = c.href
+         WHERE ca.user_id = ? AND substr(e.dtstart, 1, 10) <= date('now', '+1 day')
+           AND (instr(upper(e.raw_ical), 'ATTENDEE') > 0 OR instr(upper(e.raw_ical), 'ORGANIZER') > 0)
+         ORDER BY e.is_recurring DESC, e.dtstart DESC
+         LIMIT ?",
+    )
+    .bind(user_id)
+    .bind(MAX_WITH_PEOPLE)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Whether `calendar_href` has the event `uid` cached (keyed as `get_event_href`, with or without an
 /// href): importing a file with that UID into the calendar replaces it.
 pub async fn has_cached_event(

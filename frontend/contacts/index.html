@@ -45,8 +45,11 @@
     <sn-resource name="calendars" src="/calendars"></sn-resource>
     <task-form data-sn-with="{ lists: writableLists(calendars) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(contactTasks)">
     <wiki-note>
-    <div class="contacts-around" data-tm-density="compact"
+    <div class="contacts-around" data-tm-density="compact" data-sn-state="{ sort: /** @type {ContactSort} */ ('name') }" data-sn-persist="contact-sort">
+    <sn-resource name="touches" when="sort !== 'name'" src="/contacts/last-touch?tz={userTz()}" key="email"></sn-resource>
+    <div class="contacts-around"
          data-sn-let="{
+           days: touchDays(contacts, touches),
            open: contactShown(contacts, $url.contact, $url.uid, contactParam),
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
            nBooks: addressbooks.filter(ab => !hiddenBooks.includes(addressbookKey(ab))).length,
@@ -82,6 +85,11 @@
               </template>
             </div>
           </template>
+          <select class="contacts-sort" data-sn-model="sort" data-sn-attr="{ 'aria-label': m.contacts_sort(), title: m.contacts_sort() }">
+            <option value="name" data-sn-text="m.contacts_sortName()"></option>
+            <option value="recent" data-sn-text="m.contacts_sortRecent()"></option>
+            <option value="quiet" data-sn-text="m.contacts_sortQuiet()"></option>
+          </select>
           <!-- While a list already shown reloads (a cached list revalidating, a live update): a bar under the toolbar. -->
           <template data-sn-if="$meta.contacts.loading && contacts.length > 0">
             <progress class="contacts-progress" data-sn-attr="{'aria-label': m.contacts_loading()}"></progress>
@@ -111,7 +119,11 @@
 
         <!-- A list, one row per contact (avatar, name with organisation and address book, email, phone), under its
              letter; rows on rules, no cards. The name opens the contact (data-tm-stretch: the whole row). -->
-        <template data-sn-for="g in groupByLetter(shown)" data-sn-key="g.letter">
+        <template data-sn-if="sort !== 'name' && $meta.touches.error">
+          <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.contacts_touchError()"></div>
+        </template>
+        <!-- (by letter until it is known when the user was last in touch) -->
+        <template data-sn-for="g in contactGroups(shown, $meta.touches.loadedAt ? sort : 'name', days, todayIso($now))" data-sn-key="g.letter">
           <section class="contact-group" data-tm-layout="stack" data-tm-gap="none">
             <h2 class="contact-letter" data-tm-caption data-sn-text="g.letter"></h2>
             <div class="contact-list">
@@ -129,6 +141,9 @@
                     <template data-sn-else data-sn-if="c.org">
                       <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
                     </template>
+                    <template data-sn-if="sort !== 'name' && days.get(contactKey(c))">
+                      <small data-tm-muted data-sn-text="m.contacts_touchDay({ day: date(days.get(contactKey(c)), 'medium') })"></small>
+                    </template>
                     <template data-sn-if="addressbooks.length > 1">
                       <small data-tm-muted data-tm-truncate data-sn-text="addressbookName(addressbooks, c)"></small>
                     </template>
@@ -144,8 +159,9 @@
             </div>
           </section>
         </template>
-        <!-- the list's empty state: no contact (or none the search finds), once the contacts have loaded -->
-        <template data-sn-else>
+        <!-- the list's empty state: no contact (or none the search finds), once the contacts have loaded
+             (no data-sn-else: that would also wait for `touches`, which only some sortings load) -->
+        <template data-sn-if="!!$meta.contacts.loadedAt && !shown.length">
           <p data-tm-muted data-sn-text="m.contacts_noContacts()"></p>
         </template>
       </div>
@@ -310,6 +326,7 @@
           </footer>
         </form>
       </dialog>
+    </div>
     </div>
     </wiki-note>
     </task-form>

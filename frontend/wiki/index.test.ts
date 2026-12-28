@@ -735,3 +735,52 @@ test('a link to a page by its id goes on to where it is; one that is gone says s
   const gone = await show('/wiki/?id=x', { [`GET ${PAGES}/entries/x`]: { status: 404, body: { code: 'not_found', message: 'no' } } });
   expect(words(gone.root.querySelector('.wiki-content [role=alert]'))).toBe(messages.en.wiki_noPage);
 });
+
+test('a page is given a status, another one, and none again', async () => {
+  let stage: string | null = null, rev = 3;
+  const data = (e: { data: object }) => ({ ...e, rev, data: { ...e.data, stage } });
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/by-path`]: () => data(lisbon), [`GET ${PAGES}/entries/l`]: () => data(entry('l')),
+    [`PATCH ${PAGES}/entries/l`]: (call) => { stage = (call.body as { data: { stage: string | null } }).data.stage; rev++; return data(entry('l')); },
+  });
+  expect(r.root.querySelector('.wiki-stage')).toBeNull();
+  await menu(r, 'Add status');
+  expect(words(r.root.querySelector('.wiki-stage'))).toBe('Open');
+  await click(r, '#wiki-stage-menu button', 'Waiting');
+  expect(words(r.root.querySelector('.wiki-stage'))).toBe('Waiting');
+  await click(r, '#wiki-stage-menu button', 'Remove status');
+  expect(r.root.querySelector('.wiki-stage')).toBeNull();
+  // (the status alone is sent, over the revision just read)
+  expect(sent(r, 'PATCH').map((c) => [c.body, new Headers(c.headers as HeadersInit).get('If-Match')])).toEqual([
+    [{ data: { stage: 'open' } }, '"3"'], [{ data: { stage: 'waiting' } }, '"4"'], [{ data: { stage: null } }, '"5"'],
+  ]);
+});
+
+const listed = (id: string, stage: string | null, day: number) => ({ ...entry(id, { updated_at: `2026-12-0${day}T10:00:00Z` }), data: { title: tree.find((n) => n.id === id)!.title, stage }, cursor: id });
+
+test('the board shows the pages with a status, a column for each; dragging a card changes it', async () => {
+  const r = await show('/wiki/?view=board', {
+    [`GET ${PAGES}/entries`]: (call) => (new URL(call.url, 'http://x').searchParams.get('cursor')
+      ? { items: [listed('l', 'open', 5), listed('t', null, 6)], next: 'more' } : { items: [listed('h', 'waiting', 2), listed('p', 'open', 1)], next: 'p' }),
+    [`GET ${PAGES}/entries/p`]: entry('p'),
+    [`PATCH ${PAGES}/entries/p`]: { status: 500, body: {} },
+  });
+  const cards = () => [...r.root.querySelectorAll('.wiki-card')].map((c) => words(c.querySelector('a')));
+  expect(cards()).toEqual(['Lisbon', 'Packing', 'Home']); // the last changed first in each column
+  expect(sent(r, 'GET').filter((c) => c.url.includes('/entries?'))).toHaveLength(2); // no further than the pages with one
+  expect(words(r.root.querySelector('.wiki-card small'))).toContain('Travel');
+  r.root.querySelector('alloy-board, [data-sn-component="alloy-board"], .wiki-board > :last-child')!
+    .dispatchEvent(new CustomEvent('move', { bubbles: true, cancelable: true, detail: { key: 'p', group: 'open', toGroup: 'done', before: null, after: null } }));
+  await r.settle();
+  expect(sent(r, 'PATCH').map((c) => c.body)).toEqual([{ data: { stage: 'done' } }]);
+  expect(words(r.root.querySelector('.wiki-board [role=alert]'))).toBe('The status could not be saved.');
+  expect(cards()).toEqual(['Lisbon', 'Packing', 'Home']);
+});
+
+test('a board without a page says how one gets there; who only reads has nothing to move', async () => {
+  const r = await show('/wiki/?view=board');
+  expect(words(r.root.querySelector('.wiki-content, main'))).toContain('No page has a status yet');
+  const viewer = await show('/wiki/?space=S1&view=board', { [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }] }, [`GET ${PAGES}/entries`]: { items: [listed('h', 'open', 1)], next: null } });
+  expect(viewer.root.querySelector('.wiki-card a')!.getAttribute('href')).toBe('/wiki/?space=S1&path=home');
+  expect(viewer.root.querySelector('.wiki-board button')).toBeNull();
+});
