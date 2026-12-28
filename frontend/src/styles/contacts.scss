@@ -11,6 +11,9 @@
   border-radius: 0;
 }
 
+// As wide before its options are written as after, so the toolbar wraps once and nothing below moves.
+.contacts-sort { inline-size: 11.5rem; }
+
 // The list: one row per contact on rules (no cards), columns for the name (with organisation and address book), the
 // email and the phone; below 40rem the email and phone columns go (the contact's dialog has them). The name's button
 // stretches over the row (temper's data-tm-stretch on an article); the links stay above it.

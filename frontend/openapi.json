@@ -1091,6 +1091,40 @@
         }
       }
     },
+    "/contacts/last-touch": {
+      "get": {
+        "summary": "The day of the latest mail or event with each address of the user's contacts; addresses without either are left out.\nMail in junk, trash and drafts does not count, nor do events of hidden calendars or events to come.",
+        "operationId": "last_touch",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: the server's)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LastTouch"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
     "/diagram": {
       "post": {
         "summary": "Draws a D2 diagram.",
@@ -7333,6 +7367,25 @@
           }
         }
       },
+      "LastTouch": {
+        "type": "object",
+        "description": "The last day the user was in touch with one of their contacts' addresses.",
+        "required": [
+          "email",
+          "day"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "lowercase"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "description": "`YYYY-MM-DD` in the viewer's timezone, never after today"
+          }
+        }
+      },
       "LinkingPage": {
         "type": "object",
         "description": "A page of the wiki that links to something else in Caley.",
@@ -7342,7 +7395,8 @@
           "wiki",
           "title",
           "path",
-          "changed"
+          "changed",
+          "stage"
         ],
         "properties": {
           "id": {
@@ -7365,6 +7419,10 @@
           "changed": {
             "type": "string",
             "description": "when it was saved last (RFC 3339)"
+          },
+          "stage": {
+            "type": "string",
+            "description": "its status on the wiki's board (`stage`); empty for none"
           }
         }
       },

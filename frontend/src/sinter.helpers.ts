@@ -32,7 +32,6 @@ export {
   addressbookKey,
   sameContact,
   filterContacts,
-  groupByLetter,
   contactKey,
   contactParam,
   addressbookName,
@@ -57,7 +56,7 @@ export {
 // A contact's page (src/components/contact-page.html), and the mail reader's and tasks' ways to it.
 export {
   contactEmails, contactOfEmail, wantedDraft, senderContact, taskContact, tasksOfContact, contactTaskDraft, contactEventWhen, isFrom, leavesContact,
-  peopleOf, companyOf, orgSuggestions, personDraft, companyDraft, renameNote,
+  peopleOf, companyOf, orgSuggestions, personDraft, companyDraft, renameNote, touchDays, contactGroups,
 } from './lib/contact-page.ts';
 
 export { geoUrl } from './actions/maps.ts';
@@ -185,6 +184,7 @@ export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfM
 export {
   wikiHref,
   wikiTitle,
+  wikiStages, wikiStage, wikiStageName, wikiBoardHref, wikiAbove,
   wikiChildren,
   wikiNode,
   wikiSubtree,

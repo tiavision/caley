@@ -2,7 +2,7 @@
 <!-- The user's own wiki (hazel-cms embedded in the backend, backend/src/wiki.rs; its API is `wiki:` in apis.ts): the
      tree of pages beside the page shown.
      The URL holds what is shown: `path` (a page's path in the tree, `travel/lisbon`; none: the wiki's start, the pages
-     changed last) and `q` (the search, whose results stand in the tree's place). `edit`: a page just made from a mail or an event
+     changed last), `view=board` (the pages with a status, <wiki-board>) and `q` (the search, whose results stand in the tree's place). `edit`: a page just made from a mail or an event
      (<wiki-note> on their pages) opens in the editor (#wiki-edit), which takes the parameter out. `space`: a wiki shared with others,
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
      downloads the wiki as a zip archive of Markdown files and reads one (<wiki-import>), and
@@ -35,13 +35,15 @@
     <sn-event name="calendars_changed" resource="pageTasks" op="refresh"></sn-event>
   </sn-sync>
   <sn-resource name="linkedFrom" when="$url.path && current" src="wiki:/admin/api/collections/pages/entries/{current?.id}/backlinks?space={$url.space}"></sn-resource>
-  <sn-resource name="recent" when="!$url.path && !$url.id" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
+  <sn-resource name="board" when="$url.view === 'board' && !$url.path" call="wiki.board($url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="recent" when="!$url.path && !$url.id && $url.view !== 'board'" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
   <sn-resource name="hits" when="$url.q" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
   <sn-sync src="wiki:/admin/api/events?space={$url.space}" heartbeat="30s">
     <sn-event name="content" resource="wikiPages" op="refresh"></sn-event>
     <sn-event name="content" resource="current" op="refresh"></sn-event>
     <sn-event name="content" resource="linkedFrom" op="refresh"></sn-event>
     <sn-event name="content" resource="recent" op="refresh"></sn-event>
+    <sn-event name="content" resource="board" op="refresh"></sn-event>
   </sn-sync>
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
@@ -64,7 +66,7 @@
                  data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
                  data-sn-on-wiki-deleted="wikiError = ''; refresh(wikiPages); navigate(wikiHref($event.detail, inSpace), { replace: true })">
       <div class="wiki-layout" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch" data-tm-grow
-           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id }">
+           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id || $url.view === 'board' }">
         <!-- (value + change, not data-sn-model: the fields' own `change` events bubble here too) -->
         <alloy-split class="wiki-columns" data-tm-grow data-sn-on-change="$event.target === $el && (sideW = $event.detail)"
                      data-sn-with="{ value: sideW, initial: 288, min: 200, max: 560, label: m.wiki_resize() }">
@@ -76,6 +78,10 @@
                 <span data-tm-truncate data-tm-grow data-sn-text="wikiSpaceName(here)"></span>
               </button>
             </h1>
+            <template data-sn-if="here">
+              <a role="button" class="wiki-board-link" data-tm-variant="ghost" data-tm-icon="square-kanban" data-tm-tooltip
+                 data-sn-attr="{ href: wikiBoardHref(inSpace), 'aria-label': m.wiki_board(), 'aria-current': $url.view === 'board' && !$url.path ? 'page' : null }"></a>
+            </template>
             <div popover id="wiki-space-menu" data-tm-menu>
               <template data-sn-for="s in spaces" data-sn-key="s.id">
                 <a data-sn-attr="{ href: wikiHref('', s.personal ? '' : s.id), 'aria-current': s.id === here?.id ? 'page' : null, 'data-tm-icon': s.personal ? 'user' : 'users' }"
@@ -146,7 +152,25 @@
         </section>
 
         <section slot="end" class="wiki-content" data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
-          <template data-sn-if="!$url.path && !$url.id">
+          <template data-sn-if="$url.view === 'board' && !$url.path">
+            <header data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
+              <h2 data-sn-text="m.wiki_board()"></h2>
+            </header>
+            <template data-sn-if="$meta.board.error">
+              <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.wiki_loadError()"></div>
+            </template>
+            <template data-sn-else data-sn-if="board.length">
+              <wiki-board data-sn-with="{ cards: board, pages: wikiPages, space: inSpace, writable }"></wiki-board>
+            </template>
+            <template data-sn-else data-sn-if="$meta.board.loadedAt">
+              <p data-tm-muted data-sn-text="m.wiki_boardEmpty()"></p>
+            </template>
+            <template data-sn-else>
+              <progress data-sn-attr="{ 'aria-label': m.wiki_loading() }"></progress>
+            </template>
+          </template>
+          <template data-sn-else data-sn-if="!$url.path && !$url.id">
             <h2 data-sn-text="m.wiki_recent()"></h2>
             <ul data-tm-list class="wiki-recent">
               <template data-sn-for="p in recent" data-sn-key="p.id">
@@ -196,6 +220,26 @@
                   <div class="wiki-heads" data-tm-layout="stack" data-tm-gap="xs">
                     <h1 class="wiki-title" data-sn-text="wikiTitle(current.data)"></h1>
                     <small class="wiki-facts" data-tm-muted>
+                      <template data-sn-if="current.data.stage && writable">
+                        <button type="button" class="wiki-stage" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="square-kanban" popovertarget="wiki-stage-menu"
+                                data-sn-attr="{ 'aria-label': m.wiki_stage() + ': ' + wikiStageName(current.data.stage) }" data-sn-text="wikiStageName(current.data.stage)"></button>
+                        <div popover id="wiki-stage-menu" data-tm-menu data-sn-attr="{ 'aria-label': m.wiki_stage() }">
+                          <template data-sn-for="s in wikiStages()" data-sn-key="s.id">
+                            <button type="button" data-sn-attr="{ 'aria-pressed': s.id === current?.data.stage ? 'true' : 'false', 'data-tm-icon': s.id === current?.data.stage ? 'check' : 'circle' }"
+                                    data-sn-on-click="closePopover()"
+                                    data-sn-call="wiki.setStage(current?.id ?? '', s.id, inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                    data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="s.name"></button>
+                          </template>
+                          <hr>
+                          <a data-tm-icon="square-kanban" data-sn-attr="{ href: wikiBoardHref(inSpace) }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_board()"></a>
+                          <button type="button" data-tm-icon="x" data-sn-on-click="closePopover()"
+                                  data-sn-call="wiki.setStage(current.id, null, inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                  data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="m.wiki_stageNone()"></button>
+                        </div>
+                      </template>
+                      <template data-sn-else data-sn-if="current.data.stage">
+                        <span data-tm-badge data-sn-text="wikiStageName(current.data.stage)"></span>
+                      </template>
                       <span data-sn-text="m.wiki_changed({ when: date(current.published_at, 'medium', 'short') })"></span>
                       <template data-sn-if="current.public">
                         <!-- (for who may end it, the way to that) -->
@@ -223,6 +267,11 @@
                         <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="m.wiki_rename()"></button>
                         <button type="button" data-tm-icon="folder-input" data-sn-on-click="closePopover(); emit('wiki-move', current.id)" data-sn-text="m.wiki_move()"></button>
                         <button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button>
+                        <template data-sn-if="!current.data.stage && !wikiAmongTemplates(wikiPages, current.id)">
+                          <button type="button" data-tm-icon="square-kanban" data-sn-on-click="closePopover()"
+                                  data-sn-call="wiki.setStage(current.id, 'open', inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                  data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="m.wiki_stageAdd()"></button>
+                        </template>
                         <template data-sn-if="!wikiAmongTemplates(wikiPages, current.id)">
                           <button type="button" data-tm-icon="copy-plus" data-sn-on-click="closePopover()"
                                   data-sn-call="wiki.saveTemplate(current.id, wikiTemplatesPage(wikiPages), inSpace)"

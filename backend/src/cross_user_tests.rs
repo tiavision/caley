@@ -734,6 +734,7 @@ fn cases() -> Vec<Case> {
             "/api/contact/events?email=guest%40alice.example",
             Payload::None,
         ),
+        case("GET", "/api/contacts/last-touch", Payload::None),
         // ── passkeys, OpenPGP ──
         case("GET", "/api/webauthn/credentials", Payload::None),
         case(

@@ -1393,3 +1393,27 @@ mod tests {
         assert_eq!(trash(&["INBOX", "Papierkorb"]), None);
     }
 }
+
+/// The latest mail from or to each of `addresses` (lowercase) in each mailbox that has one: address, mailbox, when it
+/// was sent (seconds). A date after `now` is a wrong one and does not count.
+pub async fn last_mail_with(
+    pool: &SqlitePool,
+    user_id: &str,
+    addresses: &std::collections::HashSet<String>,
+    now: i64,
+) -> Result<Vec<(String, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT ma.addr, m.mailbox, MAX(m.sent_at)
+           FROM json_each(?) wanted
+           JOIN message_addresses ma ON ma.addr = wanted.value
+           JOIN imap_accounts a ON a.account_id = ma.account_id AND a.user_id = ?
+           JOIN cached_messages m ON m.account_id = ma.account_id AND m.mailbox = ma.mailbox AND m.uid = ma.uid
+          WHERE m.sent_at <= ?
+          GROUP BY ma.addr, m.account_id, m.mailbox",
+    )
+    .bind(serde_json::to_string(addresses)?)
+    .bind(user_id)
+    .bind(now)
+    .fetch_all(pool)
+    .await?)
+}

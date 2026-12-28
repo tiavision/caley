@@ -1219,7 +1219,7 @@ async fn the_demo_has_pages() {
     seed_demo(&state.wiki, ALICE).await.unwrap();
     let uri = "/wiki-api/admin/api/collections/pages/tree";
     let (_, first) = ask(&app, ALICE, "GET", uri, None).await;
-    assert_eq!(first["items"].as_array().unwrap().len(), 8, "{first}");
+    assert_eq!(first["items"].as_array().unwrap().len(), 12, "{first}");
     seed_demo(&state.wiki, ALICE).await.unwrap();
     let (_, second) = ask(&app, ALICE, "GET", uri, None).await;
     assert_eq!(first, second);
@@ -1419,4 +1419,56 @@ async fn pages_that_link_to_something() {
     // the id is one of its kind
     let other = "/api/linked-pages?kind=mail&id=ann%401";
     assert_eq!(ask(&app, ALICE, "GET", other, None).await.1, json!([]));
+}
+
+/// A page's status is a field of its own: set and taken away without touching the text, listed for the board, kept by
+/// a save of the text, exported and imported, and none of a visitor's business.
+#[tokio::test]
+async fn a_page_has_a_status() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let plain = new_page(&app, ALICE, "Plain", "x").await;
+    let link = "[Ann](/contacts/?uid=ann%401)";
+    let page = new_page(&app, ALICE, "Job", link).await;
+    let id = page["id"].as_str().unwrap();
+    let uri = format!("{ENTRIES}/{id}");
+    let set = async |data: Value| {
+        let (_, now) = ask(&app, ALICE, "GET", &uri, None).await;
+        let body = Some(json!({ "data": data }));
+        ask_at(&app, ALICE, "PATCH", &uri, body, now["rev"].as_i64()).await
+    };
+    let (status, saved) = set(json!({ "stage": "waiting" })).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["data"]["stage"], "waiting");
+    assert_eq!(saved["data"]["body"], link);
+    let (status, _) = set(json!({ "stage": "in review" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, saved) = set(json!({ "title": "Job!", "body": format!("{link}, called") })).await;
+    assert_eq!(saved["data"]["stage"], "waiting");
+
+    // the board: those with a status come first
+    let list = format!("{ENTRIES}?sort=-stage&limit=100&fields=title,stage");
+    let (status, listed) = ask(&app, ALICE, "GET", &list, None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["items"][0]["id"], page["id"]);
+    assert_eq!(listed["items"][1]["id"], plain["id"]);
+    assert!(listed["items"][1]["data"]["stage"].is_null());
+
+    let linked = "/api/linked-pages?kind=contact&id=ann%401";
+    let (_, pages) = ask(&app, ALICE, "GET", linked, None).await;
+    assert_eq!(pages[0]["stage"], "waiting");
+
+    let (status, _) = ask(&app, ALICE, "POST", &format!("{uri}/share"), None).await;
+    assert!(status.is_success());
+    let public = Request::get(format!("/wiki-api/api/v1/pages/{id}"));
+    let (status, shown) = send(&app, public.body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8(shown).unwrap().contains("waiting"));
+
+    let (status, saved) = set(json!({ "stage": null })).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(saved["data"]["stage"].is_null());
+    let (_, pages) = ask(&app, ALICE, "GET", linked, None).await;
+    assert_eq!(pages[0]["stage"], "");
 }

@@ -38,7 +38,7 @@ pub(crate) struct LocateEventQuery {
 }
 
 /// The occurrences between two days, in order; none at the edge of the dates the server knows.
-fn occurrences(raw: &str, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Vec<Event> {
+pub(super) fn occurrences(raw: &str, from: Option<NaiveDate>, to: Option<NaiveDate>) -> Vec<Event> {
     let (Some(from), Some(to)) = (from, to) else {
         return Vec::new();
     };
@@ -149,4 +149,4 @@ pub async fn locate_event(
 
 #[cfg(test)]
 #[path = "locate_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;
