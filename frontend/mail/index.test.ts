@@ -1102,6 +1102,16 @@ test('a remembered folder that is gone gives way to the inbox', async () => {
   expect(remembered(storage)).toEqual({ account_id: 'work', mailbox: 'INBOX', folder_id: null });
 });
 
+test('a mailbox picked in the sidebar is remembered for the next visit', async () => {
+  const storage = memoryStorage();
+  storage.setItem('sn:mail', JSON.stringify({ view: { account_id: 'work', mailbox: 'Archive', folder_id: null }, collapsed: [] }));
+  const { root, flush } = await show({}, null, storage);
+  const inbox = [...root.querySelectorAll<HTMLButtonElement>('.sidebar-item')].find((b) => b.textContent!.includes('Inbox'))!;
+  inbox.click();
+  await flush();
+  expect(remembered(storage)).toEqual({ account_id: 'work', mailbox: 'INBOX', folder_id: null });
+});
+
 // The URL holds what is shown: the view, the message open, the page and the search (src/lib/mail.ts).
 const query = (url: string) => Object.fromEntries(new URL(url).searchParams);
 

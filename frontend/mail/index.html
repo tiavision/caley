@@ -30,7 +30,8 @@
   <!-- cur: the list shown, the URL's view, else `view`, the one remembered from the last visit (persisted). The
        lists' `then` check it once they have arrived (currentView(): it while it exists, else the first inbox) and
        put a view the URL does not name into it, in place (replace: no history entry). The message list's URL reads
-       only the URL and `view`, so the early file requests it before the page script. collapsed: account ids.
+       only the URL and `view`, so the early file requests it before the page script. A folder picked is remembered at
+       once, one shown another way (Back, a message of another mailbox) when its messages have loaded. collapsed: account ids.
        The lists are declared here, in cur's scope, for those `then`s; their names are page-wide. -->
   <main data-tm-layout="stack" data-tm-gap="none"
         data-sn-state="{ view: noView(), collapsed: /** @type {string[]} */ ([]) }"
@@ -146,7 +147,7 @@
          data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; run('reader-close')">
       <sn-resource name="messages"
                    src="/email/messages?account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}"
-                   when="(cur.mailbox || cur.folder_id) && !searching" cache
+                   when="(cur.mailbox || cur.folder_id) && !searching" cache then="view = cur"
                    paginate="{ numbered: 'offset', size: 50, model: $url.page }"></sn-resource>
       <sn-resource name="results"
                    src="/email/search?q={search.q.trim()}&account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}&addrs={$url.sender.length ? $url.sender.join(',') : null}&date_from={search.filter.from || null}&date_to={search.filter.to || null}&unread_only={search.filter.unread ? 'true' : null}"
@@ -244,7 +245,7 @@
                      data-sn-let="{ f: $slot.item, n: unread?.folders?.[$slot.item.folder_id] ?? 0 }">
                   <button type="button" class="sidebar-item" data-tm-variant="item" data-tm-size="sm" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-grow
                           data-sn-attr="{'aria-current': cur.folder_id === f.folder_id ? 'true' : null}"
-                          data-sn-on-click="navigate(viewHref(folderView(f.folder_id)), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
+                          data-sn-on-click="view = folderView(f.folder_id); navigate(viewHref(view), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
                     <span class="vfolder-icon" data-tm-icon="layers" aria-hidden="true"></span>
                     <span data-tm-truncate data-tm-grow data-sn-text="f.display_name"></span>
                     <template data-sn-if="n > 0"><span class="unread-count" data-sn-text="badgeCount(n)"></span></template>
@@ -306,7 +307,7 @@
                           data-sn-class="{'drag-target': canDrop}"
                           data-sn-attr="{'data-al-drop': item.key, 'aria-disabled': drag.msgs.length && !canDrop ? 'true' : null, 'aria-busy': busy ? 'true' : null, 'aria-current': cur.account_id === mb.account_id && cur.mailbox === mb.name ? 'true' : null}"
                           data-sn-post="/email/sync?account_id={mb.account_id}&mailbox={mb.name}" data-sn-catch="sel.error = sel.error"
-                          data-sn-on-click="navigate(viewHref(mailboxView(mb.account_id, mb.name)), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
+                          data-sn-on-click="view = mailboxView(mb.account_id, mb.name); navigate(viewHref(view), { replace: sidebarOpen }); sidebarOpen = false; emit('mail-view')">
                     <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                     <span data-tm-truncate data-tm-grow data-sn-text="folderName(mb.name)"></span>
                     <template data-sn-if="!busy && item.unread > 0"><span class="unread-count" data-sn-text="badgeCount(item.unread)"></span></template>
