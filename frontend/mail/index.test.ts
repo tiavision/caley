@@ -236,6 +236,8 @@ test('a search page offers the next one only when the server says there are more
 });
 
 const ref = (uid: number) => ({ account_id: 'work', mailbox: 'INBOX', uid });
+/** The last request but for the unread counts, which every bulk action asks for once it has answered. */
+const lastAction = (requests: ReturnType<typeof mockRequests>) => requests.calls.filter((c) => c.path !== '/api/email/unread-counts').at(-1)!;
 
 test('marks rows with Ctrl and Shift, and runs a bulk action in one request; the server events update the list', async () => {
   const { root, settle, requests, stream } = await show({ 'PATCH /api/email/messages/flags': { failed: [] } });
@@ -248,8 +250,8 @@ test('marks rows with Ctrl and Shift, and runs a bulk action in one request; the
 
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="mail"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: false });
+  expect(lastAction(requests)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: false });
   expect(root.querySelectorAll('.message-row[aria-pressed="true"]')).toHaveLength(0);
   stream.emit('email_updated', { account_id: 'work', mailbox: 'INBOX', uid: 2, flags: [] });
   await settle();
@@ -264,8 +266,8 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
   await settle();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="archive"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/email/messages/move' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] });
+  expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/move' });
+  expect(lastAction(requests).body).toEqual({ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] });
   expect(rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.querySelector('.subject')!.textContent)).toEqual(['First']);
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
@@ -297,6 +299,43 @@ test('dragging a marked row onto a mailbox moves the marked ones in one request;
   expect(moves().at(-1)!.body).toEqual({ messages: [{ ...ref(2), dest_mailbox: 'Archive' }] });
 });
 
+test('a bulk delete asks for the unread counts once, when it has answered, not once per message', async () => {
+  let left = 3;
+  const { root, settle, flush, requests, stream } = await show({
+    'GET /api/email/unread-counts': () => ({ mailboxes: { work: { INBOX: left } }, folders: {} }),
+    'POST /api/email/messages/delete': { failed: [] },
+  });
+  const counted = () => requests.calls.filter((c) => c.path === '/api/email/unread-counts').length;
+  const badge = () => root.querySelector('[data-al-drop="work|INBOX"] .unread-count')?.textContent;
+  expect(badge()).toBe('3');
+  const r = rows(root);
+  r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  r[1].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+  await settle();
+  const before = counted();
+  root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="trash-2"]')!.click();
+  await flush();
+  // the request is out: the server reports each message as it goes
+  for (const uid of [3, 2]) {
+    left--;
+    stream.emit('email_removed', { account_id: 'work', mailbox: 'INBOX', uid });
+    await flush();
+  }
+  stream.emit('emails_refetch', { account_id: 'work', mailbox: 'Trash' });
+  await flush();
+  expect(counted()).toBe(before);
+  await settle();
+  expect(subjects(root)).toEqual(['First']);
+  expect(counted()).toBe(before + 1);
+  expect(badge()).toBe('1');
+  // no bulk action running: each change is counted at once
+  left = 0;
+  stream.emit('email_updated', { account_id: 'work', mailbox: 'INBOX', uid: 1, flags: ['\\Seen'] });
+  await settle();
+  expect(counted()).toBe(before + 2);
+  expect(badge()).toBeUndefined();
+});
+
 test('a bulk delete that fails keeps every message marked, with the error', async () => {
   const { root, settle, requests } = await show({ 'POST /api/email/messages/delete': { status: 500 } });
   const r = rows(root);
@@ -305,7 +344,7 @@ test('a bulk delete that fails keeps every message marked, with the error', asyn
   await settle();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="trash-2"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2)] });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2)] });
   expect(rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true')).toHaveLength(2);
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
@@ -399,8 +438,8 @@ test('selection mode (the Select button): taps mark rows without opening them, t
 
   root.querySelector<HTMLButtonElement>('.selection-bar button[data-tm-icon="mail-open"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
-  expect(requests.calls.at(-1)!.body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: true });
+  expect(lastAction(requests)).toMatchObject({ method: 'PATCH', path: '/api/email/messages/flags' });
+  expect(lastAction(requests).body).toEqual({ messages: [ref(3), ref(2), ref(1)], flags: ['\\Seen'], set: true });
   expect(marked()).toEqual([]);
   expect(root.querySelector('.selection-bar')).toBeNull();
   expect(root.querySelector('.pagination-bar')).not.toBeNull();
@@ -1536,7 +1575,7 @@ test('marked messages are reported as spam together from the bulk menu', async (
   expect(root.querySelector('.bulk-menu button[data-tm-icon="shield-check"]')).toBeNull();
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="shield-alert"]')!.click();
   await settle();
-  expect(requests.calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
+  expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
 });
 
 test('a draft is saved from compose, says so, and is saved again and sent under the same Message-ID', async () => {
