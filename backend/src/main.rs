@@ -98,7 +98,7 @@ struct Cli {
     #[arg(long, env = "OIDC_USER_ID_CLAIM", default_value = "sub")]
     oidc_user_id_claim: UserIdClaim,
     /// The phone app's sign-in (app_auth.rs, android/): the public OIDC client the identity provider has for the app
-    /// (redirect URI `app.caley:/signed-in`), and the resource (RFC 8707) its access tokens are asked for: the same
+    /// (redirect URI `app.caley://signed-in`), and the resource (RFC 8707) its access tokens are asked for: the same
     /// as the proxy's in front of Caley, when it takes such tokens (authward's `resource`). Both or neither.
     #[arg(long, env = "APP_CLIENT_ID", requires = "app_resource")]
     app_client_id: Option<String>,

@@ -303,8 +303,8 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 
 The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider. It asks for an access token meant for Caley and exchanges it for a session (`POST /auth/app`). With [authward](https://github.com/tiaforge/authward) in front, that one token opens the proxy too.
 
-1. At the provider, define an API (resource) for Caley, e.g. `https://calendar.example.com/api`. With Pocket ID, give it a permission, e.g. `use`.
-2. At the provider, add a **public** client with PKCE and the callback URL `app.caley:/signed-in`, allowed to use that API.
+1. At the provider, define an API (resource) for Caley, e.g. `https://calendar.example.com/api`. With Pocket ID, give it a permission, e.g. `caley`, and under its Clients allow the client below to use it on behalf of people.
+2. At the provider, add a **public** client with PKCE and the callback URL `app.caley://signed-in`, allowed to use that API.
 3. Start Caley with `APP_CLIENT_ID`, `APP_RESOURCE` and, if the API has a permission, `APP_SCOPES`.
 4. With authward, set the same resource on Caley's host. The app must learn where to sign in before it has a token, so one path is open:
 
