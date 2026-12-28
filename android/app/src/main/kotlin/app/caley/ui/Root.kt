@@ -2,14 +2,18 @@ package app.caley.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Badge
@@ -102,34 +106,44 @@ private val tabs = listOf(
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = { if (here != null) Tabs(here, nav) },
-            snackbarHost = { SnackbarHost(snacks, Modifier.imePadding().padding(bottom = if (here == null) 88.dp else 0.dp)) },
+            // (above the tabs, or what a screen without them has at the bottom)
+            snackbarHost = { SnackbarHost(snacks, Modifier.imePadding().navigationBarsPadding().padding(bottom = if (here == null) 88.dp else 80.dp)) },
         ) { room ->
             NavHost(
                 controller, MailRoute, Modifier.fillMaxSize().padding(room),
-                enterTransition = { if (isTab(targetState.destination)) fadeIn() else slideInHorizontally { it / 4 } + fadeIn() },
-                exitTransition = { if (isTab(targetState.destination)) fadeOut() else ExitTransition.KeepUntilTransitionsFinished },
-                popEnterTransition = { if (isTab(initialState.destination)) fadeIn() else EnterTransition.None },
-                popExitTransition = { if (isTab(initialState.destination)) fadeOut() else slideOutHorizontally { it / 3 } + fadeOut() },
+                // each screen has a ground of its own (Ground): one comes over the other, or goes and leaves it as it was.
+                // Between tabs only the new one fades in, so the bar they both have does not blink
+                enterTransition = { if (isTab(targetState.destination)) fadeIn(tween(120)) else slideInHorizontally { it } },
+                exitTransition = { ExitTransition.KeepUntilTransitionsFinished },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { if (isTab(initialState.destination)) fadeOut(tween(120)) else slideOutHorizontally { it } },
             ) {
-                composable<TodayRoute> { TodayScreen() }
-                composable<MailRoute> { MailScreen() }
-                composable<CalendarRoute> { CalendarScreen() }
-                composable<TasksRoute> { TasksScreen() }
-                composable<WikiRoute> { WikiScreen() }
-                composable<ReadRoute> { val r = it.toRoute<ReadRoute>(); ReadScreen(MailRef(r.account, r.mailbox, r.uid)) }
-                composable<WriteRoute> { WriteScreen(it.toRoute<WriteRoute>().id) }
-                composable<PageRoute> { val r = it.toRoute<PageRoute>(); PageScreen(r.space, r.id) }
-                composable<EditRoute> { val r = it.toRoute<EditRoute>(); EditScreen(r.space, r.id) }
-                composable<PeopleRoute> { PeopleScreen() }
-                composable<PersonRoute> { PersonScreen(it.toRoute()) }
-                composable<SearchRoute> { SearchScreen() }
-                composable<SettingsRoute> { SettingsScreen() }
+                composable<TodayRoute> { WithTabs(TodayRoute, nav) { TodayScreen() } }
+                composable<MailRoute> { WithTabs(MailRoute, nav) { MailScreen() } }
+                composable<CalendarRoute> { WithTabs(CalendarRoute, nav) { CalendarScreen() } }
+                composable<TasksRoute> { WithTabs(TasksRoute, nav) { TasksScreen() } }
+                composable<WikiRoute> { WithTabs(WikiRoute, nav) { WikiScreen() } }
+                composable<ReadRoute> { val r = it.toRoute<ReadRoute>(); Ground { ReadScreen(MailRef(r.account, r.mailbox, r.uid)) } }
+                composable<WriteRoute> { e -> Ground { WriteScreen(e.toRoute<WriteRoute>().id) } }
+                composable<PageRoute> { val r = it.toRoute<PageRoute>(); Ground { PageScreen(r.space, r.id) } }
+                composable<EditRoute> { val r = it.toRoute<EditRoute>(); Ground { EditScreen(r.space, r.id) } }
+                composable<PeopleRoute> { Ground { PeopleScreen() } }
+                composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
+                composable<SearchRoute> { Ground { SearchScreen() } }
+                composable<SettingsRoute> { Ground { SettingsScreen() } }
             }
         }
         nav.over?.let { Overs(it) { nav.over = null } }
         if (signedIn == SignedIn.AGAIN) Box(Modifier.fillMaxSize(), Alignment.Center) { SignInAgain() }
     }
+}
+
+/** A screen covers the one it comes over. */
+@Composable private fun Ground(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
+
+// (the bar belongs to the tabs' screens, not to the frame around all: it does not come or go under a moving screen)
+@Composable private fun WithTabs(route: Any, nav: Nav, content: @Composable () -> Unit) = Ground {
+    Column { Box(Modifier.weight(1f)) { content() }; Tabs(tabs.first { it.route == route }, nav) }
 }
 
 private fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }

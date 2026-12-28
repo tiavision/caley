@@ -80,7 +80,7 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
             val line = MaterialTheme.colorScheme.outlineVariant
             Column(Modifier.drawBehind { drawRect(line, size = Size(3.dp.toPx(), size.height)) }.padding(start = 14.dp), Arrangement.spacedBy(10.dp)) { children(n).forEach { Block(it, show) } }
         }
-        is FencedCodeBlock -> CodeBlock(n.literal)
+        is FencedCodeBlock -> if (n.info.orEmpty().trim().substringBefore(' ').equals("d2", ignoreCase = true)) Diagram(n.literal) else CodeBlock(n.literal)
         is IndentedCodeBlock -> CodeBlock(n.literal)
         is ThematicBreak -> HorizontalDivider(Modifier.padding(vertical = 6.dp))
         is TableBlock -> Table(n, show)
@@ -100,7 +100,7 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
     }
 }
 
-@Composable private fun CodeBlock(text: String) = Text(
+@Composable internal fun CodeBlock(text: String) = Text(
     text.trimEnd('\n'), Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).horizontalScroll(rememberScrollState()).padding(14.dp),
     style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface), softWrap = false,
 )

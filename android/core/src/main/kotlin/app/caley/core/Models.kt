@@ -265,3 +265,20 @@ val json = Json {
 @Serializable data class LinkedPage(
     val id: String, val space: String = "", val wiki: String = "", val title: String = "", val path: String = "",
 )
+
+/** A diagram as the server drew it, or what is wrong with its text (in D2's words) and in which line (0: in no one line). */
+@Serializable data class Drawing(val svg: String? = null, val mistake: String? = null, val line: Int = 0) {
+    /** width and height of the picture */
+    val size: Pair<Float, Float>? by lazy {
+        val root = svg?.substringBefore('>').orEmpty()
+        fun of(name: String) = Regex("\\s$name=\"([\\d.]+)").find(root)?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it > 0 }
+        of("width")?.let { w -> of("height")?.let { h -> w to h } }
+    }
+
+    /** what it says, for who cannot see it */
+    val words: String by lazy { Regex("<text\\b[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL).findAll(svg.orEmpty()).map { org.jsoup.Jsoup.parse(it.groupValues[1]).text() }.filter { it.isNotBlank() }.joinToString(", ") }
+
+    companion object {
+        fun key(text: String, dark: Boolean) = "d2:$dark:" + java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+    }
+}

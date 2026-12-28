@@ -305,4 +305,8 @@
         <item quantity="one">%d page below</item>
         <item quantity="other">%d pages below</item>
     </plurals>
+    <string name="diagram">Diagram</string>
+    <string name="diagram_mistake">This diagram cannot be drawn: %1$s</string>
+    <string name="diagram_mistake_at">This diagram cannot be drawn. Line %1$d: %2$s</string>
+    <string name="diagram_error">The diagram could not be loaded.</string>
 </resources>

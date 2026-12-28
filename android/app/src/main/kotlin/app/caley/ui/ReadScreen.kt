@@ -2,6 +2,7 @@ package app.caley.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.view.ContextThemeWrapper
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -46,13 +47,16 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -183,9 +187,10 @@ private sealed interface Reading {
     val loaded = load(repo.mail(ref), Topic.MAIL)
     val mail = loaded.value
     var again by remember { mutableIntStateOf(0) }
-    val content by produceState<Reading>(Reading.Busy, ref, again) {
+    val content by produceState<Reading>((caley.lately.get("content:${ref.key}") as? MailContent)?.let { Reading.Here(it) } ?: Reading.Busy, ref, again) {
+        (value as? Reading.Here)?.let { read(it.content); return@produceState }
         value = try {
-            Reading.Here(repo.content(ref).also(read))
+            Reading.Here(repo.content(ref).also { caley.lately.put("content:${ref.key}", it) }.also(read))
         } catch (e: HttpError) {
             Reading.Failed(false)
         } catch (_: IOException) {
@@ -296,7 +301,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
 }
 
 /**
- * The one web view of the app: a mail's own HTML. No script, no storage, no network: every image is asked for here and
+ * A mail's own HTML. No script, no storage, no network: every image is asked for here and
  * answered with what the server or the phone has (the mail's own ones, remote ones from the origins allowed).
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -308,10 +313,15 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val end by rememberUpdatedState(lost)
     val origins by rememberUpdatedState(allowed)
     val onLight = LocalDark.current && !dark
+    // as high as it was until it is drawn again: gone back to, the screen is where it was scrolled to
+    var height by rememberSaveable(ref.key) { mutableIntStateOf(0) }
+    var drawn by remember { mutableStateOf(false) }
+    val room = if (drawn) 40.dp else with(LocalDensity.current) { height.toDp() }.coerceAtLeast(40.dp)
     key(page, allowed) {
         AndroidView(
             { context ->
-                WebView(context).apply {
+                // the theme of its context is what the web view tells a mail's `prefers-color-scheme` rules
+                WebView(ContextThemeWrapper(context, if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)).apply {
                     settings.apply {
                         javaScriptEnabled = false
                         domStorageEnabled = false
@@ -330,6 +340,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
                     setBackgroundColor(if (onLight) AndroidColor.WHITE else AndroidColor.TRANSPARENT)
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean { if (request.hasGesture()) go(request.url.toString()); return true }
+                        override fun onPageFinished(view: WebView, url: String?) { view.postDelayed({ drawn = true }, 400) }
                         // unanswered, it would take the app with it
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { end(); return true }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -340,7 +351,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
                     loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
                 }
             },
-            Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = if (onLight) 10.dp else 0.dp)
+            Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (drawn) height = it.height }.padding(horizontal = if (onLight) 10.dp else 0.dp)
                 .then(if (onLight) Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White) else Modifier).padding(horizontal = if (onLight) 10.dp else 20.dp, vertical = 8.dp),
             onRelease = { it.destroy() },
         )

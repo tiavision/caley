@@ -134,6 +134,18 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
 
     private fun addressArray(list: List<String>) = buildJsonArray { list.forEach { a -> MailAddress.bare(a)?.let { add(it) } } }.toString()
 
+    // ── Diagrams ─────────────────────────────────────────────────────────────
+
+    /** A D2 diagram drawn by the server (its diagrams.rs), or what is wrong with it; kept on the phone. */
+    suspend fun diagram(text: String, dark: Boolean): Drawing {
+        val key = Drawing.key(text, dark)
+        offline.note(key)?.let { return json.decodeFromString(it) }
+        val answer = client.send("POST", client.url("/api/diagram"), buildJsonObject { put("text", text); put("dark", dark) })
+        offline.note(key, answer)
+        offline.trim("note:d2:", 100)
+        return json.decodeFromString(answer)
+    }
+
     // ── Calendar ─────────────────────────────────────────────────────────────
 
     val calendars = Query("calendars", ListSerializer(Calendar.serializer()), "/api/calendars")

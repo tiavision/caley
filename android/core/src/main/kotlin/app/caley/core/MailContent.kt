@@ -110,18 +110,23 @@ object Html {
         val doc = cleaned(html)
         val style = doc.head().select("style").joinToString("\n") { it.outerHtml() }
         // the user's own text size; wide mails are fitted by the web view (loadWithOverviewMode)
-        val base = "body{margin:0;padding:0;font-family:sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere;" +
-            "${if (dark) "color-scheme:dark;" else ""}}img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .2em;padding-left:.8em;border-left:2px solid #9997}"
+        // (the ground's scheme and colours are said outright, on the root, so nothing hangs on what the phone is set to)
+        val scheme = if (dark) "html{color-scheme:dark;color:#ebe9f5}a{color:#beb6ff}" else "html{color-scheme:light;color:#1d1b29}"
+        val base = "$scheme body{margin:0;padding:0;font-family:sans-serif;font-size:16px;line-height:1.5;overflow-wrap:anywhere}" +
+            "img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .2em;padding-left:.8em;border-left:2px solid #9997}"
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http: https: data: cid:; style-src 'unsafe-inline'\">" +
             "<meta name=\"viewport\" content=\"width=device-width\"><style>$base</style>$style</head>${doc.body().outerHtml()}</html>"
     }
 
-    /** Whether a mail sets colours of its own without saying it works on a dark page: it is shown on a light one then. */
+    /**
+     * Whether a mail is shown on a light page also where the app is dark: it sets colours of its own and has no rules for
+     * a dark page. That it only says it works on one (`color-scheme: light dark`) is not enough: its text may be black.
+     */
     fun wantsLight(html: String): Boolean {
         val doc = Jsoup.parse(html)
-        val styles = doc.select("style").joinToString("\n") { it.data() }
-        if (doc.select("meta[name=color-scheme]").any { "dark" in it.attr("content") } || Regex("color-scheme\\s*:[^;}]*dark").containsMatchIn(styles)) return false
+        val styles = doc.select("style").joinToString("\n") { "@media ${it.attr("media")}{${it.data()}}" }
+        if (Regex("prefers-color-scheme\\s*:\\s*dark", RegexOption.IGNORE_CASE).containsMatchIn(styles)) return false
         val colour = Regex("(?:^|[;{\\s])(?:color|background|background-color)\\s*:", RegexOption.IGNORE_CASE)
         return doc.select("[bgcolor],[background],font[color],body[text]").isNotEmpty() || colour.containsMatchIn(styles) || doc.select("[style]").any { colour.containsMatchIn(it.attr("style")) }
     }

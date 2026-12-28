@@ -9,7 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
+import androidx.navigation.toRoute
 import app.caley.Caley
 import app.caley.R
 import app.caley.Writing
@@ -90,7 +92,9 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
 
     fun page(space: String, id: String, title: String = "") {
         opened("page", title, "/wiki/?space=${Uri.encode(space)}&id=${Uri.encode(id)}")
-        controller.navigate(PageRoute(space, id)) { launchSingleTop = true }
+        // (not `launchSingleTop`, which puts a page below in the place of the one it was opened from: Back goes there)
+        val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
+        if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))
     }
 
     fun person(contact: Contact) {

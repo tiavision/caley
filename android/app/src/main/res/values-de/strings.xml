@@ -304,4 +304,8 @@
         <item quantity="one">%d Seite darunter</item>
         <item quantity="other">%d Seiten darunter</item>
     </plurals>
+    <string name="diagram">Diagramm</string>
+    <string name="diagram_mistake">Dieses Diagramm kann nicht gezeichnet werden: %1$s</string>
+    <string name="diagram_mistake_at">Dieses Diagramm kann nicht gezeichnet werden. Zeile %1$d: %2$s</string>
+    <string name="diagram_error">Das Diagramm konnte nicht geladen werden.</string>
 </resources>

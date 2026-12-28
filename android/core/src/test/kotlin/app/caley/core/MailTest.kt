@@ -78,6 +78,22 @@ class MailTest {
         assertEquals(setOf("https://t.example", "http://b.example:8080"), Html.imageOrigins("<img src='https://t.example:443/a'><div style=\"background:url(http://b.example:8080/x)\">"))
     }
 
+    @Test fun `a mail with colours of its own is shown on a light page, unless it has rules for a dark one`() {
+        val claims = "<meta name='color-scheme' content='light dark'>"
+        assertEquals(false, Html.wantsLight("<p>Hi</p>"))
+        assertEquals(true, Html.wantsLight("$claims<div style='color:#000'>Hi</div>"))
+        assertEquals(true, Html.wantsLight("<style>p{color:#222}</style><p>Hi</p>"))
+        assertEquals(false, Html.wantsLight("$claims<style>p{color:#222}@media (prefers-color-scheme: dark){p{color:#eee}}</style><p>Hi</p>"))
+        assertEquals(false, Html.wantsLight("<style media='(prefers-color-scheme:dark)'>p{color:#eee}</style><p>Hi</p>"))
+    }
+
+    @Test fun `a drawing says how large it is and what is in it`() {
+        val d = Drawing("<svg viewBox=\"0 0 57 367\" width=\"57\" height=\"367\"><svg width=\"1\"><text x=\"3\">a &amp; <tspan>b</tspan></text><text>c</text></svg></svg>")
+        assertEquals(57f to 367f, d.size)
+        assertEquals("a & b, c", d.words)
+        assertEquals(null, Drawing(mistake = "no").size)
+    }
+
     @Test fun `links that claim another site are found`() {
         val found = Html.misleading(
             """<a href="https://evil.example/confirm">https://portal.acme.example</a><a href="https://bank.example@evil.example/">log in</a>
