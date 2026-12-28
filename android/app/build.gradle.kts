@@ -20,6 +20,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = providers.gradleProperty("caley.versionCode").getOrElse("1").toInt()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionName = providers.gradleProperty("caley.version").getOrElse("dev")
     }
     signingConfigs {
@@ -69,6 +70,8 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.robolectric)
     testImplementation(libs.compose.ui.test)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test)
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
 }

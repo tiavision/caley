@@ -300,7 +300,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
  * answered with what the server or the phone has (the mail's own ones, remote ones from the origins allowed).
  */
 @SuppressLint("SetJavaScriptEnabled")
-@Composable private fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (String) -> Unit, lost: () -> Unit) {
+@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (String) -> Unit, lost: () -> Unit) {
     val caley = LocalCaley.current
     val dark = LocalDark.current && remember(html) { !Html.wantsLight(html) }
     val page = remember(html, dark) { Html.page(html, dark) }

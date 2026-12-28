@@ -439,7 +439,7 @@ Encryption/settings:
 - Notifications as in the shell: UnifiedPush, `Push.kt`. `SyncWorker` refreshes every hour and sends what waits.
 - Strings: `res/values/strings.xml` and `values-de`; both need every name. Icons: `ui/Icons.kt`, lucide's paths, as temper's.
 - Left to the web for now: encrypted mail, others' cursors in the wiki's editor (a save is merged or asks), the task board, wiki import/export, editing an event that exists, guests, setting up accounts, AI agents, drawn diagrams and formulas (shown as their text).
-- Tests: `./gradlew :core:test :app:testDebugUnitTest`. With `CALEY_TEST_URL=http://localhost:3000` (a `DEMO_MODE` server) core's live tests run too, and `LiveScreensTest` goes through every screen on Robolectric and leaves pictures in `app/build/screens`: look at them after changing a screen. Robolectric's web view shows nothing.
+- Tests: `./gradlew :core:test :app:testDebugUnitTest`. With `CALEY_TEST_URL=http://localhost:3000` (a `DEMO_MODE` server) core's live tests run too, and `LiveScreensTest` goes through every screen on Robolectric and leaves pictures in `app/build/screens`: look at them after changing a screen. Robolectric's web view shows nothing: `HtmlViewTest` (`:app:connectedDebugAndroidTest`, on a phone or emulator; the App workflow runs it) checks a mail's HTML and leaves pictures.
 - `./gradlew :app:assembleRelease` signs with `android/keystore.properties` (as the shell's), else unsigned; `.github/workflows/app.yml` makes the APK on every push that changes `android/`. The release workflow does not build it yet.
 
 ## Demo Mode
