@@ -308,21 +308,39 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 
 ## Phone App Sign-In
 
-The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider. It asks for an access token meant for Caley and exchanges it for a session (`POST /auth/app`). With [authward](https://github.com/tiaforge/authward) in front, that one token opens the proxy too.
+The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider as the web pages. With [authward](https://github.com/tiaforge/authward) in front of Caley, that one sign-in opens the proxy too.
 
-1. At the provider, define an API (resource) for Caley, e.g. `https://calendar.example.com/api`. With Pocket ID, give it a permission, e.g. `caley`, and under its Clients allow the client below to use it on behalf of people.
-2. At the provider, add a **public** client with PKCE and the callback URL `app.caley://signed-in`, allowed to use that API.
-3. Start Caley with `APP_CLIENT_ID`, `APP_RESOURCE` and, if the API has a permission, `APP_SCOPES`.
-4. With authward, set the same resource on Caley's host. The app must learn where to sign in before it has a token, so one path is open:
+The app needs a client of its own at the provider. Keep the client the web pages sign in with (`OIDC_CLIENT_ID`) as it is. The steps below use Pocket ID's words; another provider needs the same things.
+
+1. **Make an API for Caley** at the provider, e.g. `https://calendar.example.com/api`, with a permission, e.g. `caley`. The address is only a name and need not open anything, but it must be written exactly the same in every step.
+2. **Make a second client** for the app, e.g. `Caley app`:
+   - callback URL `app.caley://signed-in`
+   - public client (no secret), with PKCE
+   - open to the people who use the app, if clients are limited to groups
+3. **Connect the two:** in the API, under its Clients, allow `Caley app` the permission `caley` on behalf of people.
+4. **Tell Caley** and restart it:
+
+   ```bash
+   APP_CLIENT_ID=<the client ID of "Caley app", not OIDC_CLIENT_ID>
+   APP_RESOURCE=https://calendar.example.com/api
+   APP_SCOPES=caley   # the API's permission; leave it out if there is none
+   ```
+
+5. **Tell authward**, if it is in front of Caley, on Caley's host, and restart it:
 
    ```toml
+   [host."calendar.example.com"]
    resource = "https://calendar.example.com/api"
    bypass_paths = ["/api/auth/app"]
    ```
 
-   Caley answers there only with the provider's address, the client ID, the resource and the scopes, none of which is secret. The app sends its token in the header `X-Auth-Token`, authward's default. Another proxy must accept such tokens itself, or let the app's requests through.
+   The open path is where the app learns how to sign in. It says only the provider's address, the client ID, the resource and the scopes, none of which is secret.
+6. **Check it:** `https://calendar.example.com/api/auth/app`, opened in a private browser window, shows `"enabled":true` and your client ID. A sign-in page instead means that step 5 is missing; `"enabled":false` that step 4 is.
+7. **Install the app** ([The Android App](#the-android-app)), enter Caley's address and sign in.
 
-The provider must sign the token as a JWT whose audience is the resource and which names the client (`client_id` or `azp`). Whose data the app reaches follows `OIDC_USER_ID_CLAIM`, as in the browser.
+authward checks a host's `required_group` for the app too, and the app does not ask for groups: with that setting it refuses the app unless the provider puts the groups into its access tokens anyway.
+
+For other setups: the app sends its token in the header `X-Auth-Token` (authward's default), and a proxy with a sign-in of its own must accept such tokens or let the app's requests through. The provider must sign the token as a JWT whose audience is the resource and which names the client (`client_id` or `azp`). Whose data the app reaches follows `OIDC_USER_ID_CLAIM`, as in the browser.
 
 ## AI Agents (MCP)
 
