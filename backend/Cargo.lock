@@ -2143,9 +2143,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c51608b4d24ef3aaec2b1e9edf9773677724f9dd6e838684d852bb160385ac0"
+checksum = "f00e6137b33ecbccdca102d41ba4cdf1dc63735d8a5ac4a7ab67cbb2c81af018"
 dependencies = [
  "axum",
  "figment",
@@ -2165,9 +2165,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a3b5c2bc36dee90842edb0fe10fd3bc4c867fb556e1b4f5ba19eb987b06ff8f"
+checksum = "a1ef440b52b6d0d534f22c63be2407e1f6d1521f630b709eab287d7da58576fc"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2185,9 +2185,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95e1b658cee7c6758491bbd9dde058e00b12ee40724534a36cf180230157ab73"
+checksum = "1374fe29921e576d555dc8998a2ef04cb6e2156ce1c55ac2ee7f949ddcb8d270"
 dependencies = [
  "async-trait",
  "axum",
@@ -2217,6 +2217,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tower",
+ "tower-http 0.6.11",
  "tracing",
  "utoipa",
  "yrs",
@@ -2225,9 +2226,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc27d7435d7cd2cbda35647438a8fe910af3f0213e22dae8295ea44cc8bf0ece"
+checksum = "f83ce7d055c85b11e81a14b695277607edd61ac4c81ef9890302d4dcea700f34"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2241,9 +2242,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ea97ffc88417355e26df9813ea403fc23fe7008b8977e7df91ef45c021032a6"
+checksum = "ca08a5eb239ce08833de94f9c77d0953fb0b848821d6fb36c6e46ed1392b8942"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5898,12 +5899,16 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
+ "async-compression",
  "bitflags",
  "bytes",
+ "futures-core",
  "futures-util",
  "http",
  "http-body",
  "pin-project-lite",
+ "tokio",
+ "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",

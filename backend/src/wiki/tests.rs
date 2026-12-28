@@ -461,6 +461,82 @@ async fn a_save_is_published() {
     assert_eq!(page["data"]["body"], "one");
 }
 
+/// Browsers accept compressed answers, which hazel-cms then sends: a save is published and a public page read all the
+/// same.
+#[tokio::test]
+async fn a_browser_that_accepts_compression_saves_and_reads() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let long = "A line of the page.\n\n".repeat(200);
+    let as_browser = |method: &str, uri: &str, body: Body| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-test-user", ALICE)
+            .header("x-cms-request", "1")
+            .header("content-type", "application/json")
+            .header("accept-encoding", "gzip, deflate, br, zstd")
+            .body(body)
+            .unwrap()
+    };
+    let new = json!({ "data": { "title": "Long", "body": long } }).to_string();
+    let (status, saved) = send(&app, as_browser("POST", ENTRIES, Body::from(new))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["status"], "published", "{saved}");
+    let id = saved["id"].as_str().unwrap();
+    let share = format!("{ENTRIES}/{id}/share");
+    let (status, _) = send(&app, as_browser("POST", &share, Body::empty())).await;
+    assert!(status.is_success(), "{status}");
+    let public = format!("/wiki-api/api/v1/pages/{id}");
+    let (status, page) = send(&app, as_browser("GET", &public, Body::empty())).await;
+    assert_eq!(status, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&page).unwrap();
+    assert_eq!(page["data"]["title"], "Long");
+}
+
+/// A page that was moved is found at its old address, by its owner alone; one that was deleted is not, not even by who
+/// has its public link.
+#[tokio::test]
+async fn old_addresses_lead_to_the_page_until_it_is_deleted() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let page = new_page(&app, ALICE, "Diary", "one").await;
+    let id = page["id"].as_str().unwrap();
+    let uri = format!("{ENTRIES}/{id}");
+    let edit = json!({ "data": { "slug": "log" } });
+    let (status, page) = ask_at(&app, ALICE, "PATCH", &uri, Some(edit), page["rev"].as_i64()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let old = "/wiki-api/admin/api/collections/pages/by-path?path=diary";
+    let (status, read) = ask(&app, ALICE, "GET", old, None).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(
+        (&read["path"], &read["moved_from"]),
+        (&json!("log"), &json!("diary"))
+    );
+    let (status, _) = ask(&app, MALLORY, "GET", old, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = ask(&app, ALICE, "POST", &format!("{uri}/share"), None).await;
+    assert!(status.is_success(), "{status}");
+    let public = format!("/wiki-api/api/v1/pages/{id}");
+    assert_eq!(
+        ask(&app, MALLORY, "GET", &public, None).await.0,
+        StatusCode::OK
+    );
+    let (status, _) = ask(&app, ALICE, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for uri in [old, &uri, &public] {
+        let (status, _) = ask(&app, ALICE, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let trash = "/wiki-api/admin/api/collections/pages/trash";
+    let (_, own) = ask(&app, ALICE, "GET", trash, None).await;
+    assert_eq!(own["items"].as_array().unwrap().len(), 1, "{own}");
+    let (_, others) = ask(&app, MALLORY, "GET", trash, None).await;
+    assert_eq!(others["items"], json!([]));
+}
+
 /// A wiki goes into another one as a zip archive of Markdown files, and its pages are there for readers at once.
 #[tokio::test]
 async fn a_wiki_is_exported_and_imported() {
@@ -1105,7 +1181,7 @@ async fn the_demo_has_pages() {
     assert_eq!(pages["items"].as_array().unwrap().len(), 2, "{pages}");
 }
 
-/// An uploaded file goes a day after the last page that used it, or when it never got into one.
+/// A deleted page is erased after a day, and an uploaded file a day after the last page that used it is, or when it never got into one.
 #[tokio::test]
 async fn unused_files_are_deleted_after_a_day() {
     let state = app_state().await;
@@ -1122,6 +1198,19 @@ async fn unused_files_are_deleted_after_a_day() {
     let goes = new_page(&app, ALICE, "Goes", &goes).await;
     let page = format!("{ENTRIES}/{}", goes["id"].as_str().unwrap());
     let (status, _) = ask(&app, ALICE, "DELETE", &page, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let trash = "/wiki-api/admin/api/collections/pages/trash";
+    let (_, deleted) = ask(&app, ALICE, "GET", trash, None).await;
+    let deleted = &deleted["items"][0];
+    let time =
+        |key: &str| chrono::DateTime::parse_from_rfc3339(deleted[key].as_str().unwrap()).unwrap();
+    assert_eq!(
+        time("purge_at") - time("deleted_at"),
+        chrono::Duration::days(1)
+    );
+    let erased = format!("{trash}/{}", deleted["id"].as_str().unwrap());
+    let (status, _) = ask(&app, ALICE, "DELETE", &erased, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     assert_eq!(state.wiki.delete_unused_media().await, 0);

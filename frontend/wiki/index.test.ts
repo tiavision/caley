@@ -376,6 +376,20 @@ test('a change elsewhere reloads the tree and the page', async () => {
   expect(again.some((u) => u.includes('/by-path'))).toBe(true);
 });
 
+test('an old address shows the page where it is now, and a draft written there outlives a failed reload', async () => {
+  let gone = false;
+  const r = await show('/wiki/?path=old/lisbon', {
+    [`GET ${PAGES}/by-path`]: () => (gone ? { status: 404, body: { code: 'not_found', message: 'no' } } : { ...lisbon, moved_from: 'old/lisbon' }),
+  });
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+  expect(words(r.root.querySelector('wiki-tree [aria-current=page], .wiki-tree [aria-current=page]'))).toContain('Lisbon');
+  await edit(r, 'Mine');
+  gone = true;
+  r.stream.emit('content', { seq: 1, at: '', op: 'delete', collection: 'pages', id: 'l' });
+  await r.settle();
+  expect(r.root.querySelector('.wiki-editor')).not.toBeNull();
+});
+
 test('a page moved while it is edited keeps the draft, and the save goes to its new address', async () => {
   let moved = false;
   const r = await show('/wiki/?path=travel/lisbon', {
