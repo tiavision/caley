@@ -1,8 +1,8 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { render, mockRequests, mockStream, memoryStorage } from '@tiaforge-ui/sinter/testing';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../test-messages.ts';
-import { app } from '../test-components.ts';
+import { app, scripts as components } from '../test-components.ts';
 import type { NotificationStatus } from '../actions/notify.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
@@ -14,7 +14,7 @@ const page = (here: string) => `
 
 // <email-notifier>'s script listens to server events: here it only keeps the live instances.
 const live = new Set<object>();
-const scripts = { 'email-notifier': class { connected() { live.add(this); } disconnected() { live.delete(this); } } };
+const scripts = { 'task-reminders': components['task-reminders'], 'email-notifier': class { connected() { live.add(this); } disconnected() { live.delete(this); } } };
 
 const user = {
   display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false,
@@ -29,15 +29,15 @@ function notify(initial: NotificationStatus) {
   };
 }
 
-async function show(here: string, options: { status?: NotificationStatus; storage?: Storage; userResponse?: unknown } = {}) {
-  const requests = mockRequests({ 'GET /api/user': options.userResponse ?? user });
+async function show(here: string, options: { status?: NotificationStatus; storage?: Storage; userResponse?: unknown; reminders?: unknown } = {}) {
+  const requests = mockRequests({ 'GET /api/user': options.userResponse ?? user, 'GET /api/tasks/reminders': options.reminders ?? [] });
   const actions = { notify: notify(options.status ?? { supported: true, permission: 'default', enabled: false }) };
   const r = await render(page(here), {
-    ...app, scripts, requests, actions, messages, storage: options.storage,
+    ...app, scripts, requests, actions, messages, storage: options.storage, helpers: { userTz: () => 'UTC' },
     streams: { '/api/events/stream': mockStream() },
   });
   await r.settle();
-  return r;
+  return Object.assign(r, { requests });
 }
 
 test('shows the rail for the signed-in user, with the current page marked', async () => {
@@ -97,8 +97,28 @@ test('blocked or unsupported notifications', async () => {
   const blocked = await show('/calendar/', { status: { supported: true, permission: 'denied', enabled: false } });
   const bell = blocked.root.querySelector<HTMLButtonElement>('button[data-tm-icon="bell"]')!;
   expect(bell.disabled).toBe(true);
-  expect(bell.getAttribute('data-tm-tooltip')).toBe('Mail notifications blocked');
+  expect(bell.getAttribute('data-tm-tooltip')).toBe('Notifications blocked');
 
   const none = await show('/calendar/', { status: { supported: false, permission: 'default', enabled: false } });
   expect(none.root.querySelector('button[data-tm-icon="bell"]')).toBeNull();
+});
+
+test('a task reminds on every page while notifications are on', async () => {
+  const shown: { title: string; body?: string; tag?: string }[] = [];
+  vi.stubGlobal('Notification', class {
+    static permission = 'granted';
+    constructor(title: string, o: NotificationOptions) { shown.push({ title, body: o.body, tag: o.tag }); }
+  });
+  // (seconds to spare: a reminder from before the page was there is not shown)
+  const now = Date.now() / 1000;
+  const reminder = (tag: string, fire_at: number) => ({ tag, summary: tag, fire_at, due: { date: '2020-01-01', time: '17:00', tz: null }, url: `/tasks/?uid=${tag}` });
+  const reminders = [reminder('before the page', now - 60), reminder('soon', now + 4), reminder('later', now + 3600)];
+  const off = await show('/wiki/', { reminders });
+  expect(off.requests.calls.some((c) => c.path.includes('/tasks/reminders'))).toBe(false);
+
+  await show('/mail/', { reminders, status: { supported: true, permission: 'granted', enabled: true } });
+  await vi.waitFor(() => expect(shown).toHaveLength(1), 8000);
+  expect(shown[0]).toMatchObject({ title: 'soon', tag: 'soon' });
+  expect(shown[0]!.body).toContain('2020');
+  vi.unstubAllGlobals();
 });

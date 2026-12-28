@@ -79,6 +79,9 @@
               <input type="time" data-sn-model="draft.dueTime" data-sn-attr="{ disabled: !draft.dueDate }">
             </label>
           </div>
+          <template data-sn-if="reminderHint(draft, $locale)">
+            <p class="reminder-hint" data-tm-caption data-sn-text="reminderHint(draft, $locale)"></p>
+          </template>
           <div data-tm-layout="grid" data-tm-cols="2" data-tm-gap="sm">
             <label>
               <span data-sn-text="m.tasks_fieldStart()"></span>

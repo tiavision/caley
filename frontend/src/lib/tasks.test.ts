@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import '../test-messages.ts';
 import {
-  byOrder, editTaskDraft, listCounts, newTaskDraft, parentChoices, priorityMark, repeatChoice, smartOf, realListOf, taskBody,
+  byOrder, editTaskDraft, listCounts, newTaskDraft, parentChoices, priorityMark, repeatChoice, reminderHint, smartOf, realListOf, taskBody,
   taskView, treeOf, withView, writableLists, type Task,
 } from './tasks.ts';
 import { eventCalendars } from './events.ts';
@@ -133,4 +133,12 @@ test('read-only collections are shown but are no target: neither a task list to 
   const d = editTaskDraft(task('x', { read_only: true, list_name: 'Shared' }));
   expect([d.readOnly, d.listName]).toEqual([true, 'Shared']);
   expect(newTaskDraft('acc|/shared/', writableLists([...lists, shared]), '2026-12-01').list).toBe('acc|/work/');
+});
+
+test('the form says when a task reminds', () => {
+  const d = { dueDate: '2026-12-29', dueTime: '', readOnly: false };
+  expect(reminderHint(d, 'en-GB')).toContain('9:00');
+  expect(reminderHint({ ...d, dueTime: '17:30' }, 'en-GB')).toContain('17:30');
+  expect(reminderHint({ ...d, dueDate: '' }, 'en-GB')).toBe('');
+  expect(reminderHint({ ...d, hasAlarm: true }, 'en-GB')).toBe('');
 });
