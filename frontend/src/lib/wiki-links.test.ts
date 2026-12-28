@@ -3,7 +3,7 @@ import { parse, text, type Root } from '@tiaforge-ui/sinter-markdown';
 import type { EventJson } from '../types/calendar.ts';
 import type { Message } from './MailTypes.ts';
 import type { Task } from './tasks.ts';
-import { contactNote, eventNote, mailNote, noteBody, noteParent, noteSpace, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
+import { contactNote, eventNote, mailNote, noteBody, noteFileLink, noteFiles, noteForm, notePages, noteParent, noteSpace, withNote, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
 import { wikiLinkHref, wikiPublicLink, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const event = (over: Partial<EventJson> = {}): EventJson => ({
@@ -73,6 +73,34 @@ test('a mail\'s page quotes its text only when asked', () => {
   expect(quote.type).toBe('blockquote');
   expect(quote.children!.map((n) => n.type)).toEqual(['paragraph', 'paragraph']);
   expect(text(parse(noteBody(note, true)))).toContain('- one');
+});
+
+test('attachments for the wiki: those it takes, but for what the mail shows itself; none of an encrypted mail unasked', () => {
+  const att = (filename: string, content_type: string, more: object = {}) => ({ filename, content_type, size: 10, content_id: null, ...more });
+  const ref = { account_id: 'a', mailbox: 'INBOX', uid: 1 };
+  const files = noteFiles(ref, [att('a.pdf', 'application/octet-stream'), att('b.docx', 'application/msword'), att('huge.png', 'image/png', { size: 30 << 20 }),
+    att('logo.png', 'image/png', { content_id: 'Logo@x' })], [att('secret.pdf', 'application/pdf')], '<img src="cid:logo@x">');
+  expect(files.map((f) => [f.fits, f.inline, !!f.url])).toEqual([[true, false, true], [false, false, true], [false, false, true], [true, true, true], [true, false, false]]);
+  const note = (encrypted: boolean) => mailNote({ message_id: 'm@x' }, { subject: 'Hi', from: 'Ada', date: 'today', encrypted }, 'Dear all', files);
+  expect(noteForm(note(false))).toEqual({ title: 'Hi', withText: true, files: [0, 4], page: '' });
+  expect(noteForm(note(true))).toMatchObject({ withText: false, files: [] });
+});
+
+test('added to a page, a mail is a section at its end, whatever its subject and file names hold', () => {
+  const note = mailNote({ message_id: 'm@x' }, { subject: '# a [b](c)', from: 'Ada', date: 'today', encrypted: false }, 'Dear all');
+  const file = noteFileLink('x](http://evil)\n![.png', { url: '/wiki-api/media/f/x.png', mime_type: 'image/png' });
+  const doc = parse(withNote('- one\n- two\n\n\n', note, true, [file]));
+  expect((doc as unknown as Node).children!.map((n) => n.type)).toEqual(['list', 'heading', 'paragraph', 'blockquote', 'paragraph']);
+  expect(nodes(doc, 'image').map((n) => n.url)).toEqual(['/wiki-api/media/f/x.png']);
+  expect(nodes(doc, 'link').map((n) => n.url)).toEqual(['/mail/?mid=m%40x']);
+  expect(withNote('', note, false, [])).toMatch(/^## /);
+});
+
+test('the page added to last comes first, templates never', () => {
+  const page = (id: string, parent_id: string | null = null) => ({ id, slug: id, path: id, title: id, parent_id, depth: 1, children: 0 });
+  const pages = [page('home'), page('templates'), page('t', 'templates'), page('mail-templates'), page('mt', 'mail-templates'), page('work')];
+  expect(notePages(pages, '', 'work').map((p) => p.id)).toEqual(['work', 'home']);
+  expect(notePages(pages, 'HO', 'work').map((p) => p.id)).toEqual(['home']);
 });
 
 test('the place remembered counts while it is there and may be written to', () => {

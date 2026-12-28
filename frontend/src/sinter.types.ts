@@ -27,6 +27,15 @@ export interface ContactRemovedEvent {
   addressbook_href: string;
 }
 
+/** GET /api/tasks/reminders: when a task's notification is due (`fire_at`, epoch seconds). */
+export interface TaskReminder {
+  tag: string;
+  summary: string;
+  fire_at: number;
+  due: import('./lib/tasks.ts').TaskTime | null;
+  url: string;
+}
+
 // Event components, search and calendar pages.
 export type { MovingChip } from './lib/events.ts';
 export type { EventJson, CalendarJson, CalDavAccountJson, SourceEmailJson, MessageEventGroupJson } from './types/calendar.ts';
@@ -75,7 +84,7 @@ export interface EventRemovedEvent {
 export type { Task, TaskDraft, ListDraft } from './lib/tasks.ts';
 
 // Wiki page (wiki/, src/components/wiki-*.html).
-export type { WikiNote, WikiNotePlace, WikiFinds } from './lib/wiki-links.ts';
+export type { WikiNote, WikiNoted, WikiNotePlace, WikiFinds } from './lib/wiki-links.ts';
 export type { WikiNode, WikiSaved, WikiImport, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing, WikiTask, WikiTick, WikiTicked, WikiTrashed } from './lib/wiki.ts';
 export type { LiveCursor, LiveState } from '@tiavision/hazel-cms-live';
 import type { Root } from '@tiaforge-ui/sinter-markdown';

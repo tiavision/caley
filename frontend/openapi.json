@@ -4804,6 +4804,37 @@
         }
       }
     },
+    "/tasks/reminders": {
+      "get": {
+        "summary": "The reminders of the open tasks of every active task list, from 12 hours ago to 24 hours ahead, by time: at a\ntask's own alarms, else when it is due (a day without a time: at 9:00).",
+        "operationId": "list_task_reminders",
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "description": "the viewer's IANA timezone (default, also for an unknown one: UTC)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskReminder"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/user": {
       "get": {
         "summary": "The signed-in user; starts the user's sync task.",
@@ -8820,6 +8851,46 @@
           }
         }
       },
+      "TaskReminder": {
+        "type": "object",
+        "description": "A task's reminder: when its notification is due.",
+        "required": [
+          "tag",
+          "summary",
+          "fire_at",
+          "due",
+          "url"
+        ],
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "the notification's tag, the one a device's pushed reminder has too"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "fire_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "when it is due to be shown, epoch seconds"
+          },
+          "due": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskTimeJson",
+                "description": "the task's DUE, else its DTSTART, in the viewer's zone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "the Tasks page with the task open (a path without the language)"
+          }
+        }
+      },
       "TaskStatusBody": {
         "type": "object",
         "description": "A task's new status.",
@@ -9020,6 +9091,10 @@
           },
           "type_label": {
             "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "a phone number's name of the user's own (\"Front desk\"), shown in place of its type (Apple's\n`X-ABLabel`); left out for none, and for an email"
           }
         }
       },

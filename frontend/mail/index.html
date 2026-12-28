@@ -83,7 +83,7 @@
   <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
   <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"
              data-sn-on-task-saved="taskList = $event.detail.mail_mid ? taskListKey($event.detail) : taskList; refresh(mailTasks)">
-  <wiki-note>
+  <wiki-note data-sn-on-wiki-noted="refresh(mailPages)">
   <email-link-check>
   <email-compose data-sn-with="{ pending: true }">
   <email-origins>

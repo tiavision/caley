@@ -12,7 +12,7 @@
        `mail-removed` (MessageRef): moved or deleted, the reader closes;
        `decrypt`: decrypt again a message whose content was dropped;
        `task-new` (TaskDraft): "Make a task", a task linked to this mail (<task-form>; src/lib/mail-tasks.ts);
-       `wiki-note` (WikiNote): "Make a wiki page", with a link to this mail and its text (<wiki-note>; src/lib/wiki-links.ts);
+       `wiki-note` (WikiNote): "Add to the wiki", a link to this mail, its text and attachments (<wiki-note>; src/lib/wiki-links.ts);
        `mail-link` (LinkInfo): a link of a text body that asks before it opens (ReaderBody.linkChecks; <email-link-check>
        around the reader takes it; an HTML body's links are reported by sinter-mail's <mail-body> itself).
      What it warns of (src/lib/mail-checks.ts), for received messages only: the sender (the server's Message.sender and
@@ -128,8 +128,8 @@
                             from: sent ? (msg.from || '') : (b?.sender || msg.from || ''),
                             date: messageDateTime(msg.sent_at),
                             encrypted: encrypted,
-                          }, b?.quotable ? b.text : ''))"
-                          data-sn-text="m.wiki_noteMake()"></button>
+                          }, b?.quotable ? b.text : '', noteFiles(msg, shown, encrypted && b ? b.files : [], b?.html ?? '')))"
+                          data-sn-text="m.wiki_noteAdd()"></button>
                   <!-- the sender in the contacts: shown, or the form to add them -->
                   <template data-sn-if="asContact">
                     <a role="menuitem" data-tm-icon="user" data-sn-href="/contacts/?email={asContact.email}&name={asContact.known ? null : asContact.name || null}"

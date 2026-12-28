@@ -32,7 +32,7 @@ import java.util.concurrent.Executors
  * res/raw/shell_bridge.js reports) and Android allows notifications. The endpoint and the device's Web Push
  * keys (the connector makes them and decrypts what arrives) go to the server's
  * `/api/notifications/subscription` with the page's session cookie, with the phone's timezone; the server sends
- * new mail (backend/src/notifications.rs) and calendar reminders (backend/src/reminders.rs) there. No distributor on the phone: nothing changes, the pages notify while open.
+ * new mail (backend/src/notifications.rs) and calendar and task reminders (backend/src/reminders.rs) there. No distributor on the phone: nothing changes, the pages notify while open.
  */
 object Push {
   private const val TAG = "CaleyPush"
@@ -143,8 +143,10 @@ object Push {
       "reminder" -> listOf(
         // the tag the calendar page gives its own reminder (event-reminders.ts)
         message.optString("tag"),
-        message.optString("summary").ifEmpty { context.getString(R.string.push_no_title) },
-        listOf(eventTime(context, message), message.optString("location")).filter { it.isNotEmpty() }.joinToString("\n"),
+        message.optString("summary").ifEmpty {
+          context.getString(if (message.optBoolean("task")) R.string.push_no_task_title else R.string.push_no_title)
+        },
+        listOf(if (message.optBoolean("task")) taskDue(context, message) else eventTime(context, message), message.optString("location")).filter { it.isNotEmpty() }.joinToString("\n"),
         message.optString("url"),
       )
       "test" -> listOf("test", "Caley", context.getString(R.string.push_test), "/")
@@ -215,6 +217,22 @@ object Push {
     val format = android.text.format.DateFormat.getTimeFormat(context)
     val time = { key: String -> if (message.isNull(key)) null else format.format(java.util.Date(message.getLong(key) * 1000)) }
     return listOfNotNull(time("start"), time("end")).joinToString(" – ")
+  }
+
+  // when a task is due: "Due today", "Due 17:00", or with its day when that is another one
+  private fun taskDue(context: Context, message: JSONObject): String {
+    val timed = !message.isNull("start")
+    val at = if (timed) message.getLong("start") * 1000 else runCatching {
+      java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(message.getString("date"))!!.time
+    }.getOrNull() ?: return ""
+    val today = android.text.format.DateUtils.isToday(at)
+    if (today && !timed) return context.getString(R.string.push_due_today)
+    val day = if (today) null else android.text.format.DateUtils.formatDateTime(
+      context, at, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or
+        android.text.format.DateUtils.FORMAT_ABBREV_ALL,
+    )
+    val time = if (timed) android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(at)) else null
+    return context.getString(R.string.push_due, listOfNotNull(day, time).joinToString(" "))
   }
 
   private fun unsubscribeAt(origin: String, endpoint: String) =

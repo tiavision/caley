@@ -56,7 +56,7 @@ async function show(routes: Record<string, RouteResponse> = {}, books = [book('/
       wanted: () => { const who = !asked && email ? { email, name: here.searchParams.get('name') ?? '' } : null; asked = true; return who; },
       close: () => '?',
     },
-    wikiNote: { create: async (...args: unknown[]) => { calls.push(['wikiNote.create', args.slice(0, 2)]); return { id: 'n', rev: 1, path: 'ada', data: { title: 'Ada' } }; } },
+    wikiNote: { save: async (...args: unknown[]) => { calls.push(['wikiNote.save', args.slice(0, 2)]); return { id: 'n', path: 'ada', title: 'Ada', failed: [] }; } },
     maps: { open: async (...args: unknown[]) => { calls.push(['maps.open', args.slice(0, 2)]); } },
   };
   const r = await render(page, { ...app,
@@ -202,6 +202,36 @@ test('creates a contact: empty rows are left out, then the new contact is shown'
   expect(shown(r.root).querySelector('h1')!.textContent).toBe('contacts-Zed');
 });
 
+test('a phone number has a name of its own in place of a type', async () => {
+  const ada = contact('1', 'Ada Lovelace', { phones: [{ value: '+44 1', type_label: 'mobile' }, { value: '+44 2', type_label: 'work', name: 'Front desk' }] });
+  const r = await show({ 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada] }, 'POST /api/contact': (call) => ({ ...ada, ...(call.body as object) }) });
+  const detail = await openDetail(r, 'Ada Lovelace');
+  const numbers = () => [...detail.querySelectorAll('dd a[href^="tel:"]')].map((a) => a.parentElement!.textContent!.replace(/\s+/g, ' ').trim());
+  expect(numbers()).toEqual(['Mobile +44 1', 'Front desk +44 2']);
+  detail.querySelector<HTMLButtonElement>('button.contact-edit')!.click();
+  const form = await opened(r.root.querySelector<HTMLDialogElement>('#contact-form')!, r.flush);
+  const picks = () => [...form.querySelectorAll<HTMLSelectElement>('fieldset:nth-of-type(2) select')];
+  const nameFields = () => [...form.querySelectorAll<HTMLInputElement>('.phone-name')];
+  expect(picks().map((s) => s.value)).toEqual(['mobile', 'custom']);
+  expect(nameFields().map((i) => i.value)).toEqual(['Front desk']);
+  const pick = async (i: number, value: string) => {
+    picks()[i]!.value = value;
+    picks()[i]!.dispatchEvent(new Event('input', { bubbles: true }));
+    picks()[i]!.dispatchEvent(new Event('change', { bubbles: true }));
+    await r.flush();
+  };
+  await pick(1, 'home');
+  expect(nameFields()).toEqual([]);
+  await pick(0, 'custom');
+  type(nameFields()[0]!, ' Assistant ');
+  form.querySelector('form')!.requestSubmit();
+  await r.settle();
+  const body = r.requests.calls.find((c) => c.method === 'POST')!.body as { phones: unknown; base: { phones: unknown } };
+  expect(body.phones).toEqual([{ value: '+44 1', type_label: 'mobile', name: 'Assistant' }, { value: '+44 2', type_label: 'home' }]);
+  expect(body.base.phones).toEqual(ada.phones);
+  expect(numbers()).toEqual(['Assistant +44 1', 'Home +44 2']);
+});
+
 test('leaving the page is refused while the open contact form has been edited, with a note; closed, it goes', async () => {
   const r = await show();
   const root = r.root, settle = r.settle;
@@ -339,7 +369,7 @@ test('placeholder cards until the contacts arrive; a failed load says so', async
       share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
       maps: { open: async () => {} },
       contacts: { wanted: () => null, close: () => null },
-      wikiNote: { create: async () => null },
+      wikiNote: { save: async () => null },
     },
   });
   expect(requests.pending).toBeGreaterThan(0);
@@ -417,7 +447,7 @@ test('New note asks where it goes and links the page to the contact; Remind me m
   expect(note.querySelector<HTMLInputElement>('input')!.value).toBe('Ada Lovelace');
   note.querySelector('form')!.requestSubmit();
   await r.settle();
-  expect(JSON.stringify(r.calls.find(([name]) => name === 'wikiNote.create'))).toContain('/contacts/?uid=1');
+  expect(JSON.stringify(r.calls.find(([name]) => name === 'wikiNote.save'))).toContain('/contacts/?uid=1');
 
   const again = await show();
   const page = await openDetail(again, 'Ada Lovelace');

@@ -29,7 +29,7 @@ interface Nav extends EventTarget {
   currentEntry: Entry | null;
   entries(): Entry[];
   canGoBack: boolean;
-  back(): unknown;
+  back(): { committed: Promise<unknown>; finished: Promise<unknown> };
 }
 
 interface Tracked {
@@ -119,7 +119,11 @@ function closed(d: Element): void {
     const p = pending;
     pending = null;
     if (!p || n.currentEntry?.key !== p.key || (p.id && n.currentEntry.id !== p.id) || n.currentEntry.url !== p.url) return;
-    if (p.back && n.canGoBack) n.back();
+    if (p.back && n.canGoBack) {
+      // (another navigation that starts meanwhile takes over: its promises then reject, which is no error)
+      const { committed, finished } = n.back();
+      for (const done of [committed, finished]) done.catch(() => {});
+    }
     else p.dismiss?.();
   }) };
 }
