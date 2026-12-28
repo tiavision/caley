@@ -350,6 +350,23 @@
         }
       }
     },
+    "/auth/app": {
+      "get": {
+        "summary": "Public: what the phone app needs to know before anyone is signed in.",
+        "operationId": "config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/config": {
       "get": {
         "summary": "Public endpoint so the login page can decide what to offer: OIDC, the demo's sign-in.",
@@ -6141,6 +6158,53 @@
         "properties": {
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "AppConfig": {
+        "type": "object",
+        "description": "How the phone app signs in here: at `issuer`, as the public client `client_id`, asking for a token for `resource`.",
+        "required": [
+          "enabled",
+          "demo_mode",
+          "issuer",
+          "client_id",
+          "resource",
+          "scopes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "whether the app can sign in (`APP_CLIENT_ID` and `APP_RESOURCE` are set); the fields below are null otherwise"
+          },
+          "demo_mode": {
+            "type": "boolean",
+            "description": "whether this is the demo, which signs in without credentials (`POST /auth/login`)"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "scopes to ask for besides `openid profile email offline_access` (`APP_SCOPES`)"
           }
         }
       },

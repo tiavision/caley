@@ -91,6 +91,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
         ),
         demo_mode: false,
         oidc_provider: None,
+        app_auth: None,
         origin: Arc::new(crate::public_origin::OriginConfig::new(origin.as_str(), &[]).unwrap()),
         oidc_tokens: tokens,
         oidc_scopes: Vec::new(),

@@ -33,6 +33,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - **`backend/`** — Rust 2024 Axum server. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, sync tasks, Web Push, WebAuthn/OpenPGP endpoints, SSE, and static frontend serving. The JSON API is described by OpenAPI (`frontend/openapi.json`, generated).
 - **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`), Sass, TypeScript, and sinter's messages (an inlang project) for i18n.
 - **`native/`** — Tauri 2 desktop app shell (Linux, Windows): a server picker that opens a Caley server's own pages in the app's webview.
+- **`android/`** — the native Android app (Kotlin, Jetpack Compose).
 
 There is no root-level package manager or workspace. Run backend, frontend, and app commands from their own directories.
 
@@ -60,6 +61,9 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
 | `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |
 | `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile email`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
+| `APP_CLIENT_ID` | The OIDC client your provider has for the phone app: a public client (PKCE). See [Phone App Sign-In](#phone-app-sign-in). | For the phone app |
+| `APP_RESOURCE` | The resource (audience) the app's access tokens are made for, e.g. `https://calendar.example.com/api`. | With `APP_CLIENT_ID` |
+| `APP_SCOPES` | Scopes the app asks for besides `openid profile email offline_access`, space-separated: with Pocket ID a permission of the API above. | No |
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
@@ -292,11 +296,51 @@ Podman works with the same build/run flags.
 
 To build it yourself, see the requirements and commands in `native/` (`npm run dev`).
 
+## The Android App
+
+`android/` is a native app for Android 8 and later: mail, calendar, tasks, the wiki and people, with swipes, an offline copy and light and dark. Every push that changes it builds an APK (Actions → App, the artifact `caley-app`). On the server, set up [the phone app's sign-in](#phone-app-sign-in). To build it yourself: a JDK (17 or later) and the Android SDK, then `./gradlew :app:assembleDebug` in `android/`.
+
 ## Authentication Modes
 
 OIDC is the only sign-in: the login page offers the OIDC provider, and the backend does not start without the three OIDC variables. Users configure CalDAV, email, and encryption settings after signing in.
 
 There is no sign-in with CalDAV credentials: it would let anyone create an account by pointing it at a CalDAV server of their own. The demo (`DEMO_MODE=true`) is the exception: its login page has an "Enter the demo" button that signs in as the fixed demo user, without credentials.
+
+## Phone App Sign-In
+
+The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider as the web pages. With [authward](https://github.com/tiaforge/authward) in front of Caley, that one sign-in opens the proxy too.
+
+The app needs a client of its own at the provider. Keep the client the web pages sign in with (`OIDC_CLIENT_ID`) as it is. The steps below use Pocket ID's words; another provider needs the same things.
+
+1. **Make an API for Caley** at the provider, e.g. `https://calendar.example.com/api`, with a permission, e.g. `caley`. The address is only a name and need not open anything, but it must be written exactly the same in every step.
+2. **Make a second client** for the app, e.g. `Caley app`:
+   - callback URL `app.caley://signed-in`
+   - public client (no secret), with PKCE
+   - open to the people who use the app, if clients are limited to groups
+3. **Connect the two:** in the API, under its Clients, allow `Caley app` the permission `caley` on behalf of people.
+4. **Tell Caley** and restart it:
+
+   ```bash
+   APP_CLIENT_ID=<the client ID of "Caley app", not OIDC_CLIENT_ID>
+   APP_RESOURCE=https://calendar.example.com/api
+   APP_SCOPES=caley   # the API's permission; leave it out if there is none
+   ```
+
+5. **Tell authward**, if it is in front of Caley, on Caley's host, and restart it:
+
+   ```toml
+   [host."calendar.example.com"]
+   resource = "https://calendar.example.com/api"
+   bypass_paths = ["/api/auth/app"]
+   ```
+
+   The open path is where the app learns how to sign in. It says only the provider's address, the client ID, the resource and the scopes, none of which is secret.
+6. **Check it:** `https://calendar.example.com/api/auth/app`, opened in a private browser window, shows `"enabled":true` and your client ID. A sign-in page instead means that step 5 is missing; `"enabled":false` that step 4 is.
+7. **Install the app** ([The Android App](#the-android-app)), enter Caley's address and sign in.
+
+authward checks a host's `required_group` for the app too, and the app does not ask for groups: with that setting it refuses the app unless the provider puts the groups into its access tokens anyway.
+
+For other setups: the app sends its token in the header `X-Auth-Token` (authward's default), and a proxy with a sign-in of its own must accept such tokens or let the app's requests through. The provider must sign the token as a JWT whose audience is the resource and which names the client (`client_id` or `azp`). Whose data the app reaches follows `OIDC_USER_ID_CLAIM`, as in the browser.
 
 ## AI Agents (MCP)
 

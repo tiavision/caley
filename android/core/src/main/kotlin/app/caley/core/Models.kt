@@ -1,0 +1,267 @@
+package app.caley.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** What the server's API answers (frontend/openapi.json, frontend/wiki-openapi.json), as far as the app reads it. */
+val json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    explicitNulls = false
+    encodeDefaults = true
+}
+
+@Serializable data class User(
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("map_url") val mapUrl: String = "",
+)
+
+// ── Mail ─────────────────────────────────────────────────────────────────────
+
+@Serializable data class Accounts(val accounts: List<Account> = emptyList())
+@Serializable data class Account(
+    @SerialName("account_id") val id: String,
+    @SerialName("display_name") val name: String = "",
+    val username: String = "",
+)
+
+@Serializable data class Mailboxes(val mailboxes: List<Mailbox> = emptyList())
+@Serializable data class Mailbox(
+    @SerialName("account_id") val account: String,
+    val name: String,
+    val subscribed: Boolean = true,
+)
+
+@Serializable data class Folders(val folders: List<Folder> = emptyList())
+@Serializable data class Folder(@SerialName("folder_id") val id: String, @SerialName("display_name") val name: String = "")
+
+@Serializable data class UnreadCounts(
+    val mailboxes: Map<String, Map<String, Int>> = emptyMap(),
+    val folders: Map<String, Int> = emptyMap(),
+)
+
+@Serializable data class Identities(val identities: List<Identity> = emptyList())
+@Serializable data class Identity(
+    @SerialName("identity_id") val id: String,
+    @SerialName("account_id") val account: String,
+    val name: String = "",
+    val email: String,
+    @SerialName("is_default") val isDefault: Boolean = false,
+)
+
+/** What names a mail: every request about one takes these three. */
+@Serializable data class MailRef(
+    @SerialName("account_id") val account: String,
+    val mailbox: String,
+    val uid: Long,
+) {
+    /** also the tag its notification has on the server */
+    val key get() = "$account|$mailbox|$uid"
+}
+
+@Serializable data class MailList(val messages: List<Mail> = emptyList(), val total: Int = 0)
+@Serializable data class MailFound(val messages: List<Mail> = emptyList(), @SerialName("has_more") val hasMore: Boolean = false)
+@Serializable data class Mail(
+    val uid: Long,
+    @SerialName("account_id") val account: String,
+    val mailbox: String,
+    @SerialName("message_id") val messageId: String? = null,
+    val from: String? = null,
+    @SerialName("from_address") val fromAddress: String? = null,
+    val sender: Sender? = null,
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    @SerialName("reply_to") val replyTo: List<String> = emptyList(),
+    val subject: String? = null,
+    @SerialName("sent_at") val sentAt: Long? = null,
+    val flags: List<String> = emptyList(),
+    @SerialName("has_attachments") val hasAttachments: Boolean = false,
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("is_flagged") val isFlagged: Boolean = false,
+    @SerialName("is_encrypted") val isEncrypted: Boolean = false,
+    val attachments: List<Attachment> = emptyList(),
+    val draft: DraftFields? = null,
+) {
+    val ref get() = MailRef(account, mailbox, uid)
+}
+
+@Serializable data class DraftFields(
+    val bcc: List<String> = emptyList(),
+    @SerialName("in_reply_to") val inReplyTo: String? = null,
+    val references: String? = null,
+)
+
+/** What the user's own data says of a mail's sender (backend email/sender.rs). */
+@Serializable data class Sender(
+    val known: String = "",
+    val impersonates: Impersonation? = null,
+    val resembles: String? = null,
+    val auth: SenderAuth? = null,
+)
+@Serializable data class Impersonation(val name: String = "", val own: Boolean = false, val addresses: List<String> = emptyList())
+@Serializable data class SenderAuth(val result: String = "", val domain: String? = null)
+
+@Serializable data class Attachment(
+    val filename: String,
+    @SerialName("content_type") val contentType: String = "application/octet-stream",
+    val size: Long = 0,
+    @SerialName("content_id") val contentId: String? = null,
+)
+
+@Serializable data class Thread(val messages: List<ThreadNode> = emptyList())
+@Serializable data class ThreadNode(
+    val uid: Long,
+    @SerialName("account_id") val account: String,
+    val mailbox: String,
+    val from: String? = null,
+    val subject: String? = null,
+    @SerialName("sent_at") val sentAt: Long? = null,
+    @SerialName("is_read") val isRead: Boolean = true,
+) {
+    val ref get() = MailRef(account, mailbox, uid)
+}
+
+@Serializable data class BulkResult(val failed: List<MailRef> = emptyList())
+@Serializable data class DraftSaved(val mailbox: String, @SerialName("message_id") val messageId: String)
+@Serializable data class ImageOrigins(val origins: List<String> = emptyList())
+@Serializable data class Addresses(val addrs: List<String> = emptyList())
+
+// ── Calendar ─────────────────────────────────────────────────────────────────
+
+@Serializable data class Calendar(
+    @SerialName("account_id") val account: String,
+    val href: String,
+    val name: String = "",
+    val color: String? = null,
+    @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("has_events") val hasEvents: Boolean = true,
+    @SerialName("has_tasks") val hasTasks: Boolean = false,
+    @SerialName("read_only") val readOnly: Boolean = false,
+    val shared: Boolean = false,
+) {
+    val key get() = "$account|$href"
+}
+
+@Serializable data class DayEvents(@SerialName("date_iso") val date: String, val events: List<Event> = emptyList())
+@Serializable data class Event(
+    @SerialName("account_id") val account: String,
+    val uid: String,
+    val summary: String = "",
+    val color: String = "",
+    /** local date and time in the zone the app asked for; a date alone for an all-day event */
+    val dtstart: String = "",
+    val dtend: String = "",
+    @SerialName("start_date") val startDate: String = "",
+    @SerialName("end_date") val endDate: String = "",
+    @SerialName("is_all_day") val isAllDay: Boolean = false,
+    val location: String = "",
+    val description: String = "",
+    @SerialName("is_recurring") val isRecurring: Boolean = false,
+    @SerialName("calendar_href") val calendar: String = "",
+    @SerialName("recurrence_id") val recurrenceId: String = "",
+    val attendees: List<Attendee> = emptyList(),
+    val alarms: List<Alarm> = emptyList(),
+    @SerialName("read_only") val readOnly: Boolean = false,
+) {
+    val key get() = "$account|$calendar|$uid|$recurrenceId"
+}
+@Serializable data class Attendee(val cn: String = "", val email: String = "", val partstat: String = "NEEDS-ACTION")
+@Serializable data class Alarm(val direction: String = "", val value: String = "", val unit: String = "", val datetime: String = "")
+@Serializable data class ContactEvents(val upcoming: List<Event> = emptyList(), val past: List<Event> = emptyList())
+
+// ── Tasks ────────────────────────────────────────────────────────────────────
+
+@Serializable data class TaskTime(val date: String, val time: String? = null, val tz: String? = null)
+@Serializable data class Task(
+    val key: String,
+    val uid: String,
+    @SerialName("account_id") val account: String,
+    @SerialName("calendar_href") val list: String,
+    val href: String,
+    val summary: String = "",
+    val description: String = "",
+    val status: String = "needs-action",
+    val priority: Int = 0,
+    val percent: Int = 0,
+    val due: TaskTime? = null,
+    val dtstart: TaskTime? = null,
+    @SerialName("parent_uid") val parent: String? = null,
+    @SerialName("sort_order") val sortOrder: Long? = null,
+    val repeats: String? = null,
+    val color: String = "",
+    @SerialName("list_name") val listName: String = "",
+    @SerialName("read_only") val readOnly: Boolean = false,
+    @SerialName("days_late") val daysLate: Int = 0,
+    val url: String? = null,
+    @SerialName("mail_mid") val mailId: String? = null,
+) {
+    val isDone get() = status == "completed"
+    /** the day it counts for: when it is due, else when it starts */
+    val day get() = (due ?: dtstart)?.date
+}
+
+// ── People ───────────────────────────────────────────────────────────────────
+
+@Serializable data class Contacts(val contacts: List<Contact> = emptyList())
+@Serializable data class Contact(
+    @SerialName("account_id") val account: String,
+    val uid: String,
+    @SerialName("addressbook_href") val book: String = "",
+    @SerialName("fn_name") val name: String = "",
+    val emails: List<Typed> = emptyList(),
+    val phones: List<Typed> = emptyList(),
+    val addresses: List<PostalAddress> = emptyList(),
+    val org: String = "",
+    val company: Boolean = false,
+    @SerialName("has_photo") val hasPhoto: Boolean = false,
+    @SerialName("photo_rev") val photoRev: String? = null,
+) {
+    val key get() = "$account|$uid"
+}
+@Serializable data class Typed(val value: String, @SerialName("type_label") val type: String = "", val name: String = "")
+@Serializable data class PostalAddress(
+    val street: String = "", val city: String = "", val region: String = "", val postal: String = "", val country: String = "",
+) {
+    val oneLine get() = listOf(street, "$postal $city".trim(), region, country).filter { it.isNotBlank() }.joinToString(", ")
+}
+
+// ── Wiki ─────────────────────────────────────────────────────────────────────
+
+@Serializable data class Spaces(val items: List<Space> = emptyList())
+@Serializable data class Space(val id: String, val name: String = "", val personal: Boolean = false, val role: String? = null) {
+    /** what requests name it as: nothing for the user's own */
+    val param get() = if (personal) "" else id
+    val writable get() = role == "owner" || role == "editor"
+}
+
+@Serializable data class Tree(val items: List<TreeNode> = emptyList())
+@Serializable data class TreeNode(
+    val id: String,
+    @SerialName("parent_id") val parent: String? = null,
+    val title: String = "",
+    val slug: String = "",
+    val path: String = "",
+)
+
+@Serializable data class PageData(val title: String = "", val body: String = "", val stage: String? = null)
+@Serializable data class Crumb(val id: String, val title: String = "", val path: String = "")
+@Serializable data class Page(
+    val id: String,
+    val rev: Long = 0,
+    @SerialName("parent_id") val parent: String? = null,
+    val path: String = "",
+    val data: PageData = PageData(),
+    val breadcrumbs: List<Crumb> = emptyList(),
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+@Serializable data class Pages(val items: List<Page> = emptyList())
+@Serializable data class WikiFound(val items: List<WikiHit> = emptyList())
+@Serializable data class WikiHit(val id: String, val title: String = "", val path: String = "", val snippet: Snippet? = null)
+@Serializable data class Snippet(val parts: List<SnippetPart> = emptyList())
+@Serializable data class SnippetPart(val text: String = "", val hit: Boolean = false)
+
+/** A wiki page that links to a mail, an event, a task or a contact. */
+@Serializable data class LinkedPage(
+    val id: String, val space: String = "", val wiki: String = "", val title: String = "", val path: String = "",
+)

@@ -1,5 +1,6 @@
 mod agents;
 mod api;
+mod app_auth;
 mod caldav;
 mod calendar;
 mod carddav;
@@ -97,6 +98,16 @@ struct Cli {
     oidc_scopes: String,
     #[arg(long, env = "OIDC_USER_ID_CLAIM", default_value = "sub")]
     oidc_user_id_claim: UserIdClaim,
+    /// The phone app's sign-in (app_auth.rs, android/): the public OIDC client the identity provider has for the app
+    /// (redirect URI `app.caley://signed-in`), and the resource (RFC 8707) its access tokens are asked for: the same
+    /// as the proxy's in front of Caley, when it takes such tokens (authward's `resource`). Both or neither.
+    #[arg(long, env = "APP_CLIENT_ID", requires = "app_resource")]
+    app_client_id: Option<String>,
+    #[arg(long, env = "APP_RESOURCE", requires = "app_client_id")]
+    app_resource: Option<String>,
+    /// Scopes the app asks for besides `openid profile email offline_access`, space-separated
+    #[arg(long, env = "APP_SCOPES", default_value = "")]
+    app_scopes: String,
     #[arg(long, env = "ENCRYPTION_KEY")]
     encryption_key: String,
     #[arg(long, env = "SYNC_INTERVAL_MINS", default_value = "5")]
@@ -258,6 +269,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut token_url: Option<String> = None;
+    let mut app_auth = None;
     let oidc_provider: Option<Arc<OidcProvider>> = if use_oidc {
         let http_client = oidc::OidcHttpClient(
             reqwest::Client::builder()
@@ -275,6 +287,17 @@ async fn main() -> anyhow::Result<()> {
             .end_session_endpoint
             .clone();
         token_url = provider_meta.token_endpoint().map(|u| u.to_string());
+        if let (Some(client_id), Some(resource)) = (&args.app_client_id, &args.app_resource) {
+            app_auth = Some(Arc::new(app_auth::AppAuth::new(
+                provider_meta.issuer().to_string(),
+                client_id.clone(),
+                resource.clone(),
+                &args.app_scopes,
+                provider_meta.jwks_uri().to_string(),
+                provider_meta.userinfo_endpoint().map(|u| u.to_string()),
+                oidc_tokens::provider_http_client()?,
+            )));
+        }
         let client = CoreClient::from_provider_metadata(
             provider_meta,
             ClientId::new(args.oidc_client_id.clone().unwrap()),
@@ -344,6 +367,7 @@ async fn main() -> anyhow::Result<()> {
         webauthn,
         demo_mode: args.demo_mode,
         oidc_provider,
+        app_auth,
         origin: Arc::new(public_origin::OriginConfig::new(
             &args.app_base_url,
             &args.trusted_proxies,
@@ -487,6 +511,7 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         .layer(session_layer.clone());
     let mut private = shared_private
         .route("/auth/oidc", get(oidc::oidc_handler))
+        .route("/auth/app", post(app_auth::sign_in))
         .route("/auth/jmap", get(jmap::oauth::callback))
         .route("/logout", get(oidc::logout_handler))
         .route("/s/{id}", get(landing::public_page));

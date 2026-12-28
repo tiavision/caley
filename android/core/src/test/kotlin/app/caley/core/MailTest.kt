@@ -1,0 +1,182 @@
+package app.caley.core
+
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MailTest {
+    private val me = Identity("i1", "a", "Jörg Müller", "me@work.example", true)
+    private val mail = Mail(
+        7, "a", "INBOX", messageId = "<q1@acme.example>", from = "\"Alice Brennan\" <alice@acme.example>", fromAddress = "alice@acme.example",
+        to = listOf("me@work.example", "Bob <bob@acme.example>"), cc = listOf("Carol <carol@acme.example>", "bob@acme.example"), subject = "Plans",
+    )
+
+    private fun eml(s: String) = MailContent.read(s.trimIndent().replace("\n", "\r\n").toByteArray())
+
+    @Test fun `reads the HTML of an alternative, and text in any charset`() {
+        val both = eml("""
+            Content-Type: multipart/alternative; boundary=x
+
+            --x
+            Content-Type: text/plain
+
+            plain
+            --x
+            Content-Type: text/html; charset=utf-8
+            Content-Transfer-Encoding: quoted-printable
+
+            <p>Gr=C3=BC=C3=9Fe</p><p>zwei</p>
+            --x--
+        """)
+        assertEquals("Grüße\n\nzwei", both.text)
+        assertEquals("Grüße", eml("Content-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: quoted-printable\n\nGr=FC=DFe").text)
+        assertEquals("Grüße", eml("Content-Type: text/plain\nContent-Transfer-Encoding: 8bit\n\nGrüße").text)
+        assertEquals("hello", eml("Subject: no type\n\nhello").text)
+    }
+
+    @Test fun `an attached text is no part of the mail, a forwarded mail is`() {
+        val c = eml("""
+            Content-Type: multipart/mixed; boundary=x
+
+            --x
+            Content-Type: text/plain
+
+            see below
+            --x
+            Content-Type: text/plain; name=log.txt
+            Content-Disposition: attachment; filename=log.txt
+
+            LOG
+            --x
+            Content-Type: message/rfc822
+
+            Subject: inner
+
+            inner text
+            --x--
+        """)
+        assertEquals("see below\n\ninner text", c.text)
+        assertFalse(c.encrypted)
+        assertTrue(eml("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=x\n\n--x\nContent-Type: application/pgp-encrypted\n\nVersion: 1\n--x--").encrypted)
+        assertTrue(eml("Content-Type: text/plain\n\n-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----").encrypted)
+    }
+
+    @Test fun `nothing in a mail runs or loads by itself`() {
+        val page = Html.page(
+            """<html><head><meta http-equiv=refresh content="0;url=https://evil.example"><style>p{color:red}</style></head><body onload=x()>
+            <script>x()</script><iframe src=https://evil.example></iframe><a href="java&#10;script:x()" onclick=x()>a</a><a href="https://ok.example">b</a>
+            <img src="file:///data/x"><img src="cid:logo"><img src="https://t.example/p.gif" srcset="https://u.example/q 2x"><form action=https://evil.example><b>kept</b><input></form></body></html>""",
+            dark = false,
+        )
+        for (bad in listOf("<script", "x()", "refresh", "iframe", "file:", "srcset", "<form", "<input", "java", "evil")) assertFalse(bad in page, bad)
+        for (good in listOf("p{color:red}", "https://ok.example", "cid:logo", "kept", "default-src 'none'")) assertContains(page, good)
+        assertEquals(setOf("https://t.example", "http://b.example:8080"), Html.imageOrigins("<img src='https://t.example:443/a'><div style=\"background:url(http://b.example:8080/x)\">"))
+    }
+
+    @Test fun `links that claim another site are found`() {
+        val found = Html.misleading(
+            """<a href="https://evil.example/confirm">https://portal.acme.example</a><a href="https://bank.example@evil.example/">log in</a>
+            <a href="https://www.acme.example/x">acme.example</a><a href="https://mail.acme.example/">acme.example</a><a href="https://t.example/1">Read more</a>""",
+        )
+        assertEquals(mapOf("https://evil.example/confirm" to "https://portal.acme.example", "https://bank.example@evil.example/" to "log in"), found)
+    }
+
+    @Test fun `a reply goes to the right people`() {
+        val content = MailContent(listOf(MailContent.Part(html = "<style>p{color:red}</style><p>Lunch?</p>")))
+        val reply = OutgoingMail.answer(ComposeMode.REPLY, mail, content, listOf(me), "yesterday")
+        assertEquals(listOf(mail.from), reply.to)
+        assertEquals(emptyList(), reply.cc)
+        assertEquals("Re: Plans", reply.subject)
+        assertEquals("i1", reply.identity)
+        assertFalse("color:red" in reply.originalHtml!!)
+        val all = OutgoingMail.answer(ComposeMode.REPLY_ALL, mail, content, listOf(me), "yesterday")
+        assertEquals(listOf("Bob <bob@acme.example>", "Carol <carol@acme.example>"), all.cc)
+        val list = OutgoingMail.answer(ComposeMode.REPLY, mail.copy(replyTo = listOf("list@acme.example"), subject = "RE: Plans"), content, listOf(me), "")
+        assertEquals(listOf("list@acme.example") to "RE: Plans", list.to to list.subject)
+        // to one's own sent mail: whom it went to
+        val sent = mail.copy(mailbox = "Sent", from = "me@work.example", fromAddress = "me@work.example", to = listOf("bob@acme.example"))
+        assertEquals(listOf("bob@acme.example"), OutgoingMail.answer(ComposeMode.REPLY, sent, content, listOf(me), "").to)
+        val forward = OutgoingMail.answer(ComposeMode.FORWARD, mail, content, listOf(me), "yesterday")
+        assertEquals(emptyList<String>() to "Fwd: Plans", forward.to to forward.subject)
+        assertContains(forward.originalText!!, "Subject: Plans\n\nLunch?")
+        assertNull(forward.inReplyTo)
+    }
+
+    @Test fun `what is written is what is read`() {
+        val original = MailContent(listOf(MailContent.Part(html = "<p>Lunch? <img src=\"cid:logo\"></p>")))
+        val out = OutgoingMail.answer(ComposeMode.REPLY, mail, original, listOf(me), "yesterday").copy(
+            body = "Ja, **gerne** 👍\n\n- eins\n- zwei", subject = "Re: Pläne für den Sommer und noch einiges mehr, das lang ist 👍",
+            files = listOf(OutgoingFile("Größe \"1\".txt", "text/plain", 3) { "abc".toByteArray() }),
+            inline = listOf(OutgoingFile("", "image/png", 2, "logo") { byteArrayOf(1, 2) }, OutgoingFile("", "image/png", 2, "unused") { byteArrayOf(1, 2) }),
+            bcc = listOf("secret@x.example"),
+        )
+        val source = out.mime(me, draft = false, at = Instant.EPOCH)
+        val text = source.decodeToString()
+        assertTrue(source.all { it >= 0 }, "ASCII only")
+        assertTrue(text.split("\r\n").all { it.length <= 78 || it.startsWith("Content-") }, text.split("\r\n").maxBy { it.length })
+        assertFalse(Regex("(?<!\r)\n").containsMatchIn(text))
+        assertFalse("secret" in text)
+        assertFalse("unused" in text)
+        assertContains(text, "In-Reply-To: <q1@acme.example>")
+        assertContains(text, "Date: Thu, 1 Jan 1970 00:00:00 +0000")
+        assertContains(text, "filename*=UTF-8''Gr%C3%B6%C3%9Fe%20%221%22.txt")
+        val parsed = org.apache.james.mime4j.message.DefaultMessageBuilder().parseMessage(source.inputStream())
+        assertEquals(out.subject, parsed.subject)
+        assertEquals("Jörg Müller", parsed.from.single().name)
+        assertContains(MailContent.read(source).html!!, "<strong>gerne</strong>")
+        // plain words go as plain text alone
+        assertFalse("text/html" in OutgoingMail(to = listOf("a@b.example"), body = "Hi\n\nBye").mime(me, false).decodeToString())
+        assertEquals("Hi\n\nBye", MailContent.read(OutgoingMail(body = "Hi\n\nBye").mime(me, false)).text)
+        // no header can be added through a field
+        assertFalse(Regex("(?m)^Evil:").containsMatchIn(OutgoingMail(subject = "a\r\nEvil: 1", to = listOf("a@b.example\r\nEvil: 1")).mime(me, false).decodeToString()))
+    }
+
+    @Test fun `a draft is found again as it was`() {
+        val original = MailContent(listOf(MailContent.Part(html = "<p>Lunch &amp; more?</p>")))
+        for (mode in listOf(ComposeMode.REPLY, ComposeMode.FORWARD)) for (content in listOf(original, MailContent(listOf(MailContent.Part(text = "Lunch <now>?\n> older"))))) {
+            val out = OutgoingMail.answer(mode, mail, content, listOf(me), "yesterday").copy(body = "Hi *there*\n\n1. a\n2. b", bcc = listOf("c@x.example")).named()
+            val source = out.mime(me, draft = true)
+            assertContains(source.decodeToString(), "Bcc: c@x.example")
+            val kept = mail.copy(mailbox = "Drafts", messageId = "<${out.draftId}>", fromAddress = me.email, subject = out.subject, draft = DraftFields(out.bcc))
+            val back = Drafts.read(kept, MailContent.read(source), listOf(me), emptyList())
+            assertEquals(out.body, back.body)
+            assertEquals(out.originalText, back.originalText)
+            assertEquals(out.originalHtml == null, back.originalHtml == null)
+            assertEquals(out.draftId, back.draftId)
+            assertEquals(out.bcc, back.bcc)
+        }
+        // another program's, or one it changed, is its text
+        val foreign = Drafts.read(mail, MailContent(listOf(MailContent.Part(html = "<div data-caley-text=\"old\">new</div>"))), listOf(me), emptyList())
+        assertEquals("new" to null, foreign.body to foreign.originalText)
+    }
+
+    @Test fun `plain text as Markdown reads as that text`() {
+        for (s in listOf("a *b* _c_ [d](e) <f> `g` #h", "- no list\n1. nor this\n\n# nor a heading", "> quoted\n>\n> > twice\n\nend", "a\nb\n\n\nc")) {
+            val expected = s.replace(Regex("\n{3,}"), "\n\n")
+            assertEquals(expected, Markdown.mail(Markdown.ofText(s)).text)
+        }
+    }
+
+    @Test fun `ticks one box and nothing else`() {
+        val page = "Before\n\n```\n- [ ] code\n```\n\n- [ ] one\n  - [x] two\n- [ ] three\r\n"
+        assertEquals(page.replace("[x] two", "[ ] two"), Markdown.tick(page, 1, false))
+        assertEquals(page.replace("[ ] three", "[x] three"), Markdown.tick(page, 2, true))
+        assertNull(Markdown.tick(page, 3, true))
+    }
+
+    @Test fun `mailto and addresses`() {
+        val m = assertNotNull(OutgoingMail.mailto("mailto:a@b.example,c@d.example?subject=Hi%20you&body=x%2By%0Az&cc=e@f.example"))
+        assertEquals(listOf("a@b.example", "c@d.example"), m.to)
+        assertEquals("Hi you", m.subject)
+        assertEquals("x+y\nz", Markdown.mail(m.body).text)
+        assertEquals(listOf("\"Doe, Jane\" <j@d.example>", "k@d.example"), MailAddress.split("\"Doe, Jane\" <j@d.example>, k@d.example,"))
+        assertEquals("Doe, Jane", MailAddress.name("\"Doe, Jane\" <j@d.example>"))
+        assertNull(MailAddress.bare("nobody"))
+        assertEquals("AB", initials("Alice Mary Brennan"))
+    }
+}

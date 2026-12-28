@@ -1,0 +1,125 @@
+package app.caley
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import app.caley.core.ComposeMode
+import app.caley.core.Html
+import app.caley.core.Identity
+import app.caley.core.Mail
+import app.caley.core.MailContent
+import app.caley.core.OutgoingFile
+import app.caley.core.OutgoingMail
+import app.caley.core.Drafts
+import app.caley.core.json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+/** A file of a mail being written, copied into the app's storage: what it was picked from may be gone when it is sent. */
+@Serializable data class Attached(val name: String, val type: String, val size: Long, val path: String, val contentId: String? = null) {
+    fun outgoing() = OutgoingFile(name, type, size, contentId) { File(path).readBytes() }
+}
+
+/** A mail being written, kept on the phone from the first letter until it is sent or a draft on the server. */
+@Serializable data class Writing(val mail: OutgoingMail, val files: List<Attached> = emptyList(), val id: String = UUID.randomUUID().toString()) {
+    val isEmpty get() = mail.isEmpty && files.none { it.contentId == null }
+    fun outgoing() = mail.copy(files = files.filter { it.contentId == null }.map { it.outgoing() }, inline = files.filter { it.contentId != null }.map { it.outgoing() })
+}
+
+class Writings(private val context: Context, private val caley: Caley) {
+    private val folder get() = File(context.filesDir, "writing")
+    private val lock = Mutex()
+
+    /** null until read */
+    val list = MutableStateFlow<List<Writing>?>(null)
+
+    init { caley.scope.launch { all() } }
+
+    private suspend fun read() = list.value ?: (caley.offline.note(KEY)?.let { runCatching { json.decodeFromString<List<Writing>>(it) }.getOrNull() }.orEmpty()).also { list.value = it }
+    suspend fun all() = lock.withLock { read() }
+    suspend fun get(id: String) = all().firstOrNull { it.id == id }
+
+    suspend fun put(w: Writing) = lock.withLock { save(read().let { old -> if (old.any { it.id == w.id }) old.map { if (it.id == w.id) w else it } else old + w }) }
+
+    suspend fun remove(id: String) = lock.withLock {
+        save(read().filter { it.id != id })
+        withContext(Dispatchers.IO) { File(folder, id).deleteRecursively() }
+    }
+
+    fun forget() { list.value = emptyList(); folder.deleteRecursively() }
+
+    private suspend fun save(new: List<Writing>) {
+        list.value = new
+        caley.offline.note(KEY, json.encodeToString(new))
+    }
+
+    /** Copies what was picked; an [IOException] when it cannot be read. */
+    suspend fun attach(id: String, uri: Uri): Attached = withContext(Dispatchers.IO) {
+        // another app names the file and may point at this app's own storage
+        if (uri.scheme != "content" || uri.authority?.startsWith(context.packageName) == true) throw IOException("not a shared file")
+        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+        val file = new(id)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { from -> file.outputStream().use { to -> from.copyTo(to) } } ?: throw IOException("no content")
+        } catch (e: SecurityException) {
+            throw IOException(e)
+        }
+        Attached(name, context.contentResolver.getType(uri) ?: "application/octet-stream", file.length(), file.path)
+    }
+
+    private suspend fun store(id: String, name: String, type: String, bytes: ByteArray, contentId: String? = null): Attached = withContext(Dispatchers.IO) {
+        val file = new(id)
+        file.writeBytes(bytes)
+        Attached(name, type, bytes.size.toLong(), file.path, contentId)
+    }
+
+    private fun new(id: String) = File(File(folder, id).apply { mkdirs() }, UUID.randomUUID().toString())
+
+    /** An answer to a mail, or a mail passed on with its attachments; throws when those cannot be loaded. */
+    suspend fun answer(mode: ComposeMode, mail: Mail, content: MailContent, identities: List<Identity>, date: String): Writing {
+        val out = OutgoingMail.answer(mode, mail, content, identities, date)
+        val writing = Writing(out)
+        return writing.copy(files = inline(writing.id, mail, out.originalHtml) + if (mode == ComposeMode.FORWARD) attachments(writing.id, mail) else emptyList())
+    }
+
+    /** A draft of the drafts folder, to go on with. */
+    suspend fun draft(mail: Mail, content: MailContent, identities: List<Identity>): Writing {
+        val writing = Writing(Drafts.read(mail, content, identities, emptyList()))
+        return writing.copy(files = inline(writing.id, mail, writing.mail.originalHtml) + attachments(writing.id, mail))
+    }
+
+    private suspend fun attachments(id: String, mail: Mail) = mail.attachments.filter { it.contentId == null || !it.contentType.startsWith("image/") }.map {
+        store(id, it.filename, it.contentType, caley.client.get(caley.repo.attachmentUrl(mail.ref, it.filename))!!.first)
+    }
+
+    private suspend fun inline(id: String, mail: Mail, html: String?) = html?.let { Html.contentIds(it) }.orEmpty().mapNotNull { cid ->
+        val bytes = runCatching { caley.repo.mailImage(mail.ref, cid) }.getOrNull() ?: return@mapNotNull null
+        val type = imageType(bytes) ?: return@mapNotNull null
+        store(id, cid, type, bytes, cid)
+    }
+
+    private companion object { const val KEY = "writings" }
+}
+
+/** What an image is by its first bytes; null when it is none the app shows. */
+fun imageType(b: ByteArray): String? {
+    fun at(i: Int, s: String) = b.size >= i + s.length && s.indices.all { b[i + it] == s[it].code.toByte() }
+    return when {
+        b.size > 3 && b[0] == 0x89.toByte() && at(1, "PNG") -> "image/png"
+        b.size > 2 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() -> "image/jpeg"
+        at(0, "GIF8") -> "image/gif"
+        at(0, "RIFF") && at(8, "WEBP") -> "image/webp"
+        at(4, "ftypavif") -> "image/avif"
+        at(0, "<svg") || at(0, "<?xml") -> "image/svg+xml"
+        else -> null
+    }
+}

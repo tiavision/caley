@@ -1,0 +1,192 @@
+package app.caley.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation.NavHostController
+import app.caley.Caley
+import app.caley.R
+import app.caley.Writing
+import app.caley.core.Contact
+import app.caley.core.Event
+import app.caley.core.HttpError
+import app.caley.core.Mail
+import app.caley.core.MailContent
+import app.caley.core.MailRef
+import app.caley.core.SignedOut
+import app.caley.core.Target
+import app.caley.core.Task
+import app.caley.core.byAddress
+import app.caley.core.json
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import java.io.IOException
+import java.time.LocalDate
+import java.time.LocalTime
+
+@Serializable object TodayRoute
+@Serializable object MailRoute
+@Serializable object CalendarRoute
+@Serializable object TasksRoute
+@Serializable object WikiRoute
+@Serializable data class ReadRoute(val account: String, val mailbox: String, val uid: Long)
+@Serializable data class WriteRoute(val id: String)
+@Serializable data class PageRoute(val space: String, val id: String)
+@Serializable data class EditRoute(val space: String, val id: String)
+@Serializable object PeopleRoute
+/** a contact by its key, or somebody who is not in the contacts by their address */
+@Serializable data class PersonRoute(val key: String? = null, val address: String? = null, val name: String = "")
+@Serializable object SearchRoute
+@Serializable object SettingsRoute
+
+/** What comes up over a screen. */
+sealed interface Over {
+    data object NewAny : Over
+    data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "") : Over
+    data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "") : Over
+    /** `start` is what the page begins with */
+    data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "") : Over
+    data class TurnInto(val mail: Mail, val content: MailContent?) : Over
+    data class ToWiki(val mail: Mail, val content: MailContent?) : Over
+    data class AnotherDay(val task: Task) : Over
+    data class OneTask(val task: Task) : Over
+    data class OneEvent(val event: Event) : Over
+    data class Place(val space: String, val id: String) : Over
+}
+
+/** Something opened lately, for the search screen before a word is typed. */
+@Serializable data class Opened(val kind: String, val title: String, val link: String)
+
+val LocalNav = staticCompositionLocalOf<Nav> { error("no Nav") }
+
+/** Goes to things, whatever they are and wherever they are linked from. */
+class Nav(val controller: NavHostController, private val caley: Caley, val scope: CoroutineScope, private val context: Context) {
+    var over by mutableStateOf<Over?>(null)
+    /** the day the calendar shows next */
+    var day by mutableStateOf<LocalDate?>(null)
+
+    fun back() { controller.popBackStack() }
+
+    fun tab(route: Any) = controller.navigate(route) {
+        popUpTo(MailRoute) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+
+    fun mail(mail: Mail, among: List<Mail> = emptyList()) = mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref })
+    fun mail(ref: MailRef, title: String = "", among: List<MailRef> = emptyList()) {
+        caley.reading = if (ref in among) among else listOf(ref)
+        opened("mail", title, "/mail/?account_id=${Uri.encode(ref.account)}&mailbox=${Uri.encode(ref.mailbox)}&uid=${ref.uid}")
+        controller.navigate(ReadRoute(ref.account, ref.mailbox, ref.uid))
+    }
+
+    fun page(space: String, id: String, title: String = "") {
+        opened("page", title, "/wiki/?space=${Uri.encode(space)}&id=${Uri.encode(id)}")
+        controller.navigate(PageRoute(space, id)) { launchSingleTop = true }
+    }
+
+    fun person(contact: Contact) {
+        opened("person", contact.name, Target.personLink(contact.uid))
+        controller.navigate(PersonRoute(key = contact.key))
+    }
+
+    /** the person of an address: their contact, or the address alone */
+    fun person(address: String?, name: String) = scope.launch {
+        val contact = caley.offline.kept(caley.repo.contacts)?.contacts?.byAddress(address)
+        if (contact != null) person(contact) else controller.navigate(PersonRoute(address = address, name = name))
+    }
+
+    fun write(writing: Writing) = scope.launch {
+        caley.writings.put(writing)
+        controller.navigate(WriteRoute(writing.id))
+    }
+
+    private fun opened(kind: String, title: String, link: String) {
+        if (title.isBlank()) return
+        scope.launch {
+            val list = openedLately(caley)
+            caley.offline.note(OPENED, json.encodeToString((listOf(Opened(kind, title, link)) + list.filter { it.link != link }).take(12)))
+        }
+    }
+
+    fun link(link: String, space: String = "") { Target.of(link, caley.client.server, space)?.let(::open) }
+
+    fun open(target: Target) {
+        when (target) {
+            is Target.OpenMail -> mail(target.ref)
+            is Target.Web -> browse(target.url)
+            else -> scope.launch {
+                try {
+                    find(target)
+                } catch (e: HttpError) {
+                    caley.say(if (e.status == 404) R.string.not_here else R.string.server_trouble)
+                } catch (_: IOException) {
+                    caley.say(R.string.needs_connection)
+                } catch (_: SignedOut) {
+                    caley.signedIn.value = app.caley.SignedIn.AGAIN
+                }
+            }
+        }
+    }
+
+    private suspend fun find(target: Target) {
+        when (target) {
+            is Target.MailMessage -> mail(caley.repo.locate(target.messageId))
+            is Target.CalendarEvent -> over = Over.OneEvent(caley.repo.findEvent(target.uid, target.on))
+            is Target.OneTask -> {
+                val task = listOf(caley.repo.tasks(), caley.repo.tasks(done = true)).firstNotNullOfOrNull { q ->
+                    (caley.offline.kept(q) ?: run { caley.offline.refresh(q); caley.offline.kept(q) })?.firstOrNull { it.uid == target.uid }
+                }
+                if (task != null) over = Over.OneTask(task) else caley.say(R.string.not_here)
+            }
+            is Target.Person -> {
+                val contact = caley.offline.kept(caley.repo.contacts)?.contacts?.firstOrNull { it.uid == target.uid }
+                if (contact != null) person(contact) else caley.say(R.string.not_here)
+            }
+            is Target.WikiPage -> {
+                val space = if (target.space in ownSpaces()) "" else target.space
+                val q = caley.repo.tree(space)
+                fun node() = caley.offline.kept(q)?.items?.firstOrNull { it.id == target.id || (target.id == null && it.path == target.path) }
+                val node = node() ?: run { caley.offline.refresh(q); node() }
+                if (node != null) page(space, node.id, node.title) else caley.say(R.string.not_here)
+            }
+            else -> {}
+        }
+    }
+
+    private fun ownSpaces() = caley.offline.kept(caley.repo.spaces)?.items.orEmpty().filter { it.personal }.map { it.id }
+
+    fun browse(url: String) {
+        val uri = Uri.parse(url)
+        try {
+            if (uri.scheme == "http" || uri.scheme == "https") CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
+            else if (uri.scheme == "mailto") app.caley.core.OutgoingMail.mailto(url)?.let { write(Writing(it)) }
+            else if (uri.scheme == "tel" || uri.scheme == "geo") context.startActivity(Intent(if (uri.scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            caley.say(R.string.no_app)
+        }
+    }
+
+    /** the place in the phone's map app; false when there is none */
+    fun map(place: String): Boolean = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place))))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    fun call(number: String) = browse("tel:" + Uri.encode(number))
+
+    companion object {
+        const val OPENED = "opened"
+        suspend fun openedLately(caley: Caley): List<Opened> = caley.offline.note(OPENED)?.let { runCatching { json.decodeFromString<List<Opened>>(it) }.getOrNull() }.orEmpty()
+    }
+}

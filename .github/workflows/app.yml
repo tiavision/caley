@@ -1,0 +1,113 @@
+name: App
+
+# The native Android app (android/): its tests, and the APK ready to install as an artifact of the run ("caley-app"), on
+# every push that changes android/ and from Actions → App → Run workflow. The web view shell (native/) has its own
+# workflow, android.yml, whose signing this one shares: the release key when the repository has it (the secrets are
+# described there), else the stand-in key kept in the Actions cache. A build signed with another key does not install over
+# the one before: uninstall the app first (nothing is lost, it is all on the server, except changes not sent yet).
+
+on:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the version code is the number of commits, so that a later build installs over an earlier one
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :core:test :app:testDebugUnitTest
+      - id: signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; else echo "release=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.signing.outputs.release == 'false'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/stand-in
+          key: android-stand-in-key-v1
+      - name: the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE: ${{ steps.signing.outputs.release }}
+        run: |
+          if [ "$RELEASE" = true ]; then
+            store="$RUNNER_TEMP/caley.jks"
+            echo "$KEYSTORE" | base64 -d > "$store"
+          else
+            echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a stand-in key (see .github/workflows/android.yml)"
+            store="$RUNNER_TEMP/stand-in/caley.jks"
+            PASSWORD=stand-in-key
+            ALIAS=caley
+            if [ ! -f "$store" ]; then
+              mkdir -p "$(dirname "$store")"
+              keytool -genkeypair -noprompt -keystore "$store" -storepass "$PASSWORD" -keypass "$PASSWORD" \
+                -alias "$ALIAS" -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Caley stand-in"
+            fi
+          fi
+          # read by app/build.gradle.kts (a .properties file: no backslashes in the password)
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$store" "$PASSWORD" "$ALIAS" > keystore.properties
+      - env:
+          RELEASE: ${{ steps.signing.outputs.release }}
+        run: |
+          version="0.1.0-$(git rev-parse --short HEAD)"
+          ./gradlew :app:assembleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
+          suffix=""
+          if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/caley-app-$version$suffix.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caley-app
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  # what only a phone has: a mail's HTML in Android's web view (HtmlViewTest), with pictures of it
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          working-directory: android
+          script: ./gradlew :app:connectedDebugAndroidTest
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caley-app-pictures
+          path: android/app/build/outputs/connected_android_test_additional_output/**
+          if-no-files-found: ignore

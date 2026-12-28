@@ -69,6 +69,7 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
         "the caller's own session (its last failed sign-in at a mail server)",
     ),
     ("GET", "/auth/config", "public, no user data"),
+    ("GET", "/auth/app", "public, no user data"),
     ("POST", "/diagram", "draws the text sent, no user data"),
     (
         "POST",

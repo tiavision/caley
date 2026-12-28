@@ -6,11 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Caley** is a personal groupware web app. It is no longer only a CalDAV calendar viewer: the app now includes calendar management, CardDAV contacts, IMAP/SMTP and JMAP email, full-text search, a personal wiki, email identities, image privacy controls, and WebAuthn-backed OpenPGP key management.
 
-The repository is a monorepo of independent packages (frontend, backend, and the app shell), each with its own tooling:
+The repository is a monorepo of independent packages (frontend, backend, the Android app and the app shell), each with its own tooling:
 
 - **`backend/`** — Rust 2024 Axum binary. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, sync tasks, SSE, and static frontend serving.
 - **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`, `data-tm-*` attributes) + Sass for app-specific rules, sinter's messages (the inlang project, read by the content module `src/sinter.content.ts`) for i18n.
 - **`native/`** — Tauri 2 app shell (Android first, also desktop; iOS possible): a server picker that opens a Caley server's own pages in the app's webview. See Native App.
+- **`android/`** — the native Android app (Kotlin, Jetpack Compose): its own screens over the same API, to replace the shell on Android. See Native Android App.
 
 There is no root-level package manager or Cargo workspace.
 
@@ -29,6 +30,11 @@ OIDC is the **only** sign-in; there is no sign-in with CalDAV credentials (it wo
 - CalDAV, email, and encryption settings are configured inside the app after OIDC login.
 - User ID comes from `OIDC_USER_ID_CLAIM` (`sub` by default). The ID decides whose data a sign-in reaches, so only that claim counts: a sign-in whose ID token lacks it is refused (no fallback to `sub`), `email` only with `email_verified`; `name` and `preferred-username` (claims users can often change) get a warning at startup.
 - The callback keeps the sign-in's access and refresh tokens, encrypted (`oidc_tokens.rs`, table `oidc_tokens`), for JMAP accounts that sign in with the user's own OIDC login (`auth = 'oidc'`): the sync sends the access token as its bearer token and renews it at the provider's token endpoint when it expires (no refresh token, or a refused one: the user signs in again). `OIDC_SCOPES` adds scopes to the sign-in: `offline_access` for the refresh token, and what the mail server wants (Stalwart 1.x as the identity provider: `urn:ietf:params:oauth:scope:mail`, without which its session lists no mail account; an external IdP that Stalwart trusts: its audience/scope). `/api/user`'s `oidc_signed_in` says whether tokens are kept (the account dialog offers the OIDC sign-in then).
+
+**The phone app's sign-in** (`app_auth.rs`; only with `APP_CLIENT_ID` and `APP_RESOURCE`):
+
+- The app signs in once in the phone's browser with a public client of its own (PKCE) and asks for an access token whose audience is `APP_RESOURCE` (RFC 8707). authward in front of Caley takes the same token (`X-Auth-Token`), so one sign-in opens both. `GET /api/auth/app` (public; the proxy must let it through, README) says where to sign in; `POST /auth/app` with the token as bearer makes an ordinary session, so everything after it is what the pages do.
+- The token is checked against the provider's keys (kept an hour, read at most every 10 s for an unknown one): signature (no `none`, no HMAC), issuer, audience, client (`client_id`, else `azp`: a token another client got is refused) and expiry. The user ID follows `OIDC_USER_ID_CLAIM`: `sub` from the token, the others only from the provider's userinfo of that same `sub`. When userinfo cannot be read, a `sub` sign-in still works and leaves the stored `verified_email` as it was.
 
 `CurrentUser` in `oidc.rs` is the unified extractor for protected handlers. It tries OIDC claims first, then the server-side session. Do not use `OidcClaims` directly in handlers.
 
@@ -108,6 +114,7 @@ Optional variables:
 - `DEMO_MODE` — `true` for the demo (see Demo Mode).
 - `OIDC_LOGOUT` — default `true`.
 - `OIDC_USER_ID_CLAIM` — default `sub` (`email` needs `email_verified`; see Authentication).
+- `APP_CLIENT_ID`, `APP_RESOURCE`, `APP_SCOPES` — the phone app's sign-in (both first ones, or neither; `app_auth.rs`).
 - `OIDC_SCOPES` — scopes asked for besides `openid profile email`, space-separated (`offline_access urn:ietf:params:oauth:scope:mail` for Stalwart as the identity provider; see Authentication).
 - `DATABASE_PATH` — default `./data/caley.db`; parent directory is created automatically.
 - `STATIC_DIR` — default `../frontend/dist`.
@@ -150,6 +157,7 @@ Auth/account:
 - `GET /auth/oidc`
 - `GET /logout`
 - `GET /api/auth/config`
+- `GET /api/auth/app`, `POST /auth/app` (the phone app's sign-in)
 - `GET /api/user`
 - `PUT /api/last-page` (the page swapped in, for where `/` goes)
 - `DELETE /api/account`
@@ -419,6 +427,21 @@ Encryption/settings:
 - Requirements: Node, Rust with the Android targets, JDK 17, the Android SDK (platform-tools, a platform, build-tools) and NDK, `JAVA_HOME`/`ANDROID_HOME`/`NDK_HOME`; Linux desktop builds also need WebKitGTK 4.1. A Windows build is cross-compiled from Linux/WSL with `npm run build:windows` (`cargo install cargo-xwin`, clang and lld; cargo-xwin downloads the MSVC CRT and Windows SDK on first use): `src-tauri/target/x86_64-pc-windows-msvc/release/caley-native.exe`, which needs the WebView2 runtime (part of Windows 11); an installer (`--bundles nsis`) would also need NSIS. The desktop window is made hidden and shown once it has Caley's page background for the system's theme (`show_window` in `src-tauri/src/lib.rs`): WebView2 takes most of a second to paint first, which was a white window. On Windows the pages run in WebView2 (Edge), whose own passkeys (Windows Hello), notifications and downloads apply; notification requests from a server's pages are allowed (`permission` in `src-tauri/src/lib.rs`), since WebView2 without a handler denies them without asking, and keeps that denial in its profile; a WSL backend is at `http://localhost:3000` from Windows. `npm run android:init` once generates `src-tauri/gen/android` (committed), then `npm run android:dev` / `android:build`. Icons: `npx tauri icon app-icon.json` (in `native/`) writes every platform's from `app-icon.png` (the logo, shifted 2% left: centred by its outline the glyphs inside the C make it look right of centre, 4% looked left of centre) and the Android adaptive foreground `app-icon-fg.png` (the same on a larger transparent canvas, so the C fits the launcher's mask; the CLI ignores `android_fg_scale`), over white; the picker's `ui/logo.png` is the generated `icons/128x128@2x.png`. `identifier` (`app.caley`) is a placeholder until the app is published. Release builds (`npm run android:build`, https only, R8, ~15 MB for arm64 against ~340 MB debug) are signed with the key `keystore.properties` names (`storeFile`, `password`, `keyAlias`; beside `gen/android`, ignored by git; the key itself outside the repository), else unsigned; a phone with the debug build (the debug key) must uninstall it first, losing the app's data (its passkeys among it).
 - Testing on a phone against a local backend: `adb reverse tcp:3000 tcp:3000` and add `http://localhost:3000`. The phone's localhost then reaches the PC: a secure context, so the session cookie (tower-sessions' default `Secure`) is kept, which it is not over `http://<LAN IP>`; debug builds allow cleartext http, release builds only https.
 
+## Native Android App
+
+`android/` is the native app (Kotlin, Jetpack Compose, Material 3; Android 8 and later): its own screens over the server's API, not its pages. It installs beside the shell of `native/` (`app.caley.android`) until it replaces it on Android. A Gradle build of its own (`./gradlew`, versions in `gradle/libs.versions.toml`): `core` is plain Kotlin that knows no Android (its tests are ordinary JVM tests), `app` the screens and what touches the phone.
+
+- Sign-in (`core`'s `SignIn.kt`, `Caley.kt`): `GET /api/auth/app` says where; the phone's browser with PKCE, back at `app.caley://signed-in`; the access token goes with every request as `X-Auth-Token` (what authward in front of Caley takes) and is exchanged at `POST /auth/app` for a session cookie, anew when the session or the token is over. A demo server signs in with `POST /auth/login`. Tokens and the cookie are encrypted with a key of the Android Keystore (`Keys.kt`), nothing of the app is in the phone's backups.
+- Offline (`core`'s `Offline.kt`, `Repository.kt`): every answer is kept in SQLite under its `Query`'s key and shown at once; the server is asked meanwhile. Every change is a `Change` in a line that is kept, sent in order and again once there is a connection; a move or deletion waits 5 s for its Undo, and hides its item (`hidden`) from then on. A change the server refuses is dropped, said, and the lists are read again. Screens read through `load(query, topics)` (`ui/Data.kt`); a `Topic` is what the event stream (while the app is open) says has changed. Queries are made anew at each composition: compare keys, never the objects.
+- Mail is parsed on the phone from its source, cut as the web page reads it (`MailContent.kt`). HTML bodies are the app's one web view (`HtmlView` in `ReadScreen.kt`): no scripts, no storage; the HTML is cleaned, a policy allows images alone, and the app answers each image request itself (the mail's own, or through the server's image proxy from allowed origins). A link that does not go where its text says asks first. Encrypted mail opens in the browser for now.
+- Links between things are the web's addresses (`Target` in `Wiki.kt` reads and writes them: `/mail/?mid=`, `/calendar/?uid=`, `/tasks/?uid=`, `/contacts/?uid=`, `entry:<id>`), so what one makes the other opens.
+- Folder kinds, colours by name and dates follow the web page's rules (`src/lib/` of the frontend); change both.
+- Notifications as in the shell: UnifiedPush, `Push.kt`. `SyncWorker` refreshes every hour and sends what waits.
+- Strings: `res/values/strings.xml` and `values-de`; both need every name. Icons: `ui/Icons.kt`, lucide's paths, as temper's.
+- Left to the web for now: encrypted mail, others' cursors in the wiki's editor (a save is merged or asks), the task board, wiki import/export, editing an event that exists, guests, setting up accounts, AI agents, drawn diagrams and formulas (shown as their text).
+- Tests: `./gradlew :core:test :app:testDebugUnitTest`. With `CALEY_TEST_URL=http://localhost:3000` (a `DEMO_MODE` server) core's live tests run too, and `LiveScreensTest` goes through every screen on Robolectric and leaves pictures in `app/build/screens`: look at them after changing a screen. Robolectric's web view shows nothing: `HtmlViewTest` (`:app:connectedDebugAndroidTest`, on a phone or emulator; the App workflow runs it) checks a mail's HTML and leaves pictures.
+- `./gradlew :app:assembleRelease` signs with `android/keystore.properties` (as the shell's), else unsigned; `.github/workflows/app.yml` makes the APK on every push that changes `android/`. The release workflow does not build it yet.
+
 ## Demo Mode
 
 Set `DEMO_MODE=true` to start the backend in a fully self-contained demo mode — no external network calls are made. Use this to test the full UI end-to-end without any CalDAV, CardDAV, IMAP, or SMTP infrastructure.
@@ -504,6 +527,7 @@ The image builds the frontend with Node, builds the Rust backend, and serves the
 - `.github/workflows/ci.yml`: on every push and pull request: backend `cargo fmt --check` and `cargo test --locked`, `backend/d2` `gofmt`, `go vet` and `go test`, frontend `npm test` and `npm run build`.
 - Merging a pull request: wait for its CI to pass first, unless the user explicitly says not to.
 - `.github/workflows/image.yml`: the image on GitHub's registry, `ghcr.io/tiavision/caley`: `:main` on every push to main; the release's tags when the Release workflow calls it.
+- `.github/workflows/app.yml`: the native app (`android/`): its tests and the APK as the artifact `caley-app`, on every push that changes `android/` or by hand; signed as `android.yml` does.
 - `.github/workflows/android.yml`: the APK (arm64) as the run's artifact `app-android`, on every push that changes `native/`, by hand (Actions → Android) and for the Release workflow; signed with the `ANDROID_KEYSTORE`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS` secrets, without them with a stand-in key kept in the Actions cache (installable, but a build with another key does not install over it).
 - `.github/workflows/release.yml`, run from GitHub's UI (Actions → Release → Run workflow on main, a version such as `1.3.0`; `1.3.0-rc.1` is a pre-release): writes the version everywhere (`.github/scripts/set-version.sh`: both crates, both packages, their lockfiles; Tauri reads the app's version from `native/src-tauri/Cargo.toml`), commits "Release <version>" on `release/v<version>`, runs CI there and builds the Android APK (`android.yml`) and the Windows `.exe` and NSIS installer; then tags, pushes `:v<version>` (and `:latest` unless a pre-release), makes the GitHub release with those files, and moves main to the release commit. Pull main from GitHub afterwards.
 - `.forgejo/workflows/main.yml` still builds `:main` on Forgejo; its presence also keeps Forgejo from running the `.github` workflows.

@@ -1,0 +1,270 @@
+package app.caley.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import java.io.ByteArrayOutputStream
+import java.net.IDN
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.UUID
+
+/** A file that goes with a mail; its bytes are read when it is sent. */
+class OutgoingFile(val name: String, val type: String, val size: Long, val contentId: String? = null, val bytes: () -> ByteArray)
+
+@Serializable enum class ComposeMode { NEW, REPLY, REPLY_ALL, FORWARD }
+
+/**
+ * A mail being written: what the web's compose holds (`ComposeDraft`), so a draft begun on one goes on on the other.
+ * `body` is Markdown; `original*` is the mail below it that is answered or passed on.
+ */
+@Serializable data class OutgoingMail(
+    val mode: ComposeMode = ComposeMode.NEW,
+    val identity: String = "",
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val bcc: List<String> = emptyList(),
+    val subject: String = "",
+    val body: String = "",
+    val inReplyTo: String? = null,
+    val references: String? = null,
+    val originalHtml: String? = null,
+    val originalText: String? = null,
+    /** the mail the original's inline images are read from */
+    val originalRef: MailRef? = null,
+    @Transient val inline: List<OutgoingFile> = emptyList(),
+    @Transient val files: List<OutgoingFile> = emptyList(),
+    /** the Message-ID (bare) of the draft this is kept as */
+    val draftId: String? = null,
+) {
+    val isEmpty get() = to.isEmpty() && cc.isEmpty() && bcc.isEmpty() && subject.isBlank() && body.isBlank() && files.isEmpty()
+
+    /** What kept drafts are named by: the same one each time, so a newer copy replaces the older. */
+    fun named() = if (draftId != null) this else copy(draftId = "${UUID.randomUUID()}@caley.local")
+
+    fun mime(from: Identity, draft: Boolean, at: Instant = Instant.now()): ByteArray {
+        val own = Markdown.mail(body)
+        val text = own.text + originalText.orEmpty()
+        val html = when {
+            draft -> Drafts.html(this, own.html)
+            own.plain && originalHtml == null -> null
+            else -> "<div>${own.html}</div>${originalHtml ?: originalText?.let { Markdown.textAsHtml(it) }.orEmpty()}"
+        }
+        return Mime.write(this, from, text, html, if (draft) bcc else emptyList(), at)
+    }
+
+    companion object {
+        /** `lines` says who wrote the original and when, in the phone's language and time. */
+        fun answer(mode: ComposeMode, mail: Mail, content: MailContent, identities: List<Identity>, date: String): OutgoingMail {
+            val own = identities.filter { it.account == mail.account }
+            val addressed = mail.to.mapNotNull { MailAddress.bare(it)?.lowercase() } + mail.cc.mapNotNull { MailAddress.bare(it)?.lowercase() }
+            val identity = own.firstOrNull { it.email.lowercase() in addressed } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull() ?: identities.firstOrNull()
+            val head = listOfNotNull(
+                "Date: $date", mail.from?.let { "From: $it" },
+                mail.to.takeIf { it.isNotEmpty() }?.let { "To: ${it.joinToString(", ")}" }, mail.cc.takeIf { it.isNotEmpty() }?.let { "Cc: ${it.joinToString(", ")}" },
+            )
+            val html = content.html?.let { Html.quotable(it) }
+            val base = OutgoingMail(mode = mode, identity = identity?.id.orEmpty(), originalRef = mail.ref)
+            if (mode == ComposeMode.FORWARD) {
+                val lines = head + "Subject: ${mail.subject.orEmpty()}"
+                return base.copy(
+                    subject = mail.subject.orEmpty().let { if (it.startsWith("fwd:", ignoreCase = true)) it else "Fwd: $it" },
+                    originalText = "\n\n--- Forwarded message ---\n${lines.joinToString("\n")}\n\n${content.text}".trimEnd(),
+                    originalHtml = html?.let { h -> "<br><div style=\"border-left:2px solid #ccc;padding-left:8px;margin:8px 0\"><div>---------- Forwarded message ---------</div>${lines.joinToString("") { "<div>${Html.escape(it)}</div>" }}<br>$h</div>" },
+                )
+            }
+            val to = mail.replyTo.ifEmpty { listOfNotNull(mail.from) }
+            // one's own sent mail is answered to whom it went
+            val mine = own.map { it.email.lowercase() }.toSet()
+            val answered = if (mail.isSent() && to.all { MailAddress.bare(it)?.lowercase() in mine }) mail.to else to
+            val taken = answered.mapNotNullTo(HashSet()) { MailAddress.bare(it)?.lowercase() } + mine + listOfNotNull(mail.fromAddress?.lowercase())
+            return base.copy(
+                to = answered,
+                cc = if (mode != ComposeMode.REPLY_ALL) emptyList() else (mail.to + mail.cc).filter { MailAddress.bare(it)?.lowercase() !in taken }.distinctBy { MailAddress.bare(it)?.lowercase() },
+                subject = mail.subject.orEmpty().let { if (it.startsWith("re:", ignoreCase = true)) it else "Re: $it" },
+                inReplyTo = mail.messageId,
+                references = mail.messageId,
+                originalText = "\n\n" + (head + "" + content.text).joinToString("\n").lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" },
+                originalHtml = html?.let { h -> "<blockquote type=\"cite\" style=\"margin:0;padding:0 0 0 0.8em;border-left:2px solid #999\">${head.joinToString("") { "<div>${Html.escape(it)}</div>" }}<br>$h</blockquote>" },
+            )
+        }
+
+        /** A `mailto:` link as a mail. */
+        fun mailto(link: String): OutgoingMail? {
+            if (!link.startsWith("mailto:", ignoreCase = true)) return null
+            val decode = { s: String -> runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s) }
+            val rest = link.substring(7)
+            val fields = rest.substringAfter('?', "").split('&').filter { '=' in it }.groupBy({ it.substringBefore('=').lowercase() }, { decode(it.substringAfter('=')) })
+            fun list(name: String) = fields[name].orEmpty().flatMap { MailAddress.split(it) }
+            return OutgoingMail(
+                to = MailAddress.split(decode(rest.substringBefore('?'))) + list("to"), cc = list("cc"), bcc = list("bcc"),
+                subject = fields["subject"]?.first()?.replace(Regex("\\s+"), " ").orEmpty(), body = Markdown.ofText(fields["body"]?.first().orEmpty()),
+            )
+        }
+    }
+}
+
+/** A draft as it is kept in the drafts folder, for the web and the app alike (the web's src/lib/mail-html.ts). */
+object Drafts {
+    fun html(mail: OutgoingMail, own: String): String {
+        val original = mail.originalText?.let {
+            "<div data-caley-original=\"${Html.escape(it)}\"${if (mail.originalHtml == null) " data-caley-plain=\"\"" else ""}>${mail.originalHtml ?: Markdown.textAsHtml(it)}</div>"
+        }
+        return "<div data-caley-text=\"${Html.escape(mail.body)}\">$own</div>${original.orEmpty()}"
+    }
+
+    /** A message of the drafts folder to go on with; `files` its attachments. */
+    fun read(mail: Mail, content: MailContent, identities: List<Identity>, files: List<OutgoingFile>): OutgoingMail {
+        val own = identities.filter { it.account == mail.account }
+        val from = own.firstOrNull { it.email.equals(mail.fromAddress, ignoreCase = true) } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull()
+        val base = OutgoingMail(
+            identity = from?.id.orEmpty(), to = mail.to, cc = mail.cc, bcc = mail.draft?.bcc.orEmpty(), subject = mail.subject.orEmpty(),
+            body = Markdown.ofText(content.text), inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
+            draftId = mail.messageId?.trim('<', '>', ' ')?.takeIf { '@' in it && it.length <= 250 && it.all { c -> c in '!'..'~' && c !in "\"\\<>" } },
+        )
+        return content.html?.let { kept(it, base) }?.copy(originalRef = mail.ref) ?: base
+    }
+
+    /** null for a draft that is not from Caley, or that another program changed: what it shows is not what it says it holds */
+    private fun kept(html: String, base: OutgoingMail): OutgoingMail? {
+        val blocks = org.jsoup.Jsoup.parse(html).apply { outputSettings().prettyPrint(false) }.body().children()
+        val own = blocks.getOrNull(0) ?: return null
+        val original = blocks.getOrNull(1)
+        if (!own.hasAttr("data-caley-text") || blocks.size > 2 || (original != null && !original.hasAttr("data-caley-original"))) return null
+        val body = own.attr("data-caley-text")
+        val text = original?.attr("data-caley-original")
+        val plain = original?.hasAttr("data-caley-plain") == true
+        fun same(e: org.jsoup.nodes.Element, now: String) = Html.says(e.outerHtml()) == Html.says(now)
+        if (!same(own, Markdown.mail(body).html) || (plain && !same(original, Markdown.textAsHtml(text!!)))) return null
+        return base.copy(body = body, originalText = text, originalHtml = if (original != null && !plain) original.html() else null)
+    }
+}
+
+/** Writes a mail's source: ASCII only, as the server asks. */
+object Mime {
+    fun write(mail: OutgoingMail, from: Identity, text: String, html: String?, bcc: List<String>, at: Instant): ByteArray {
+        val id = mail.draftId ?: "${UUID.randomUUID()}@caley.local"
+        val out = Out()
+        out.line("Date: " + DateTimeFormatter.RFC_1123_DATE_TIME.format(at.atOffset(ZoneOffset.UTC)).replace("GMT", "+0000"))
+        out.line("Message-ID: <$id>")
+        out.line("From: " + word(from.name).let { if (it.isEmpty()) ascii(from.email) else "$it <${address(from.email) ?: ascii(from.email)}>" })
+        out.line("To: ${addresses(mail.to)}")
+        if (mail.cc.isNotEmpty()) out.line("Cc: ${addresses(mail.cc)}")
+        if (bcc.isNotEmpty()) out.line("Bcc: ${addresses(bcc)}")
+        out.line("Subject: ${text(mail.subject)}")
+        out.line("MIME-Version: 1.0")
+        mail.inReplyTo?.let { out.line("In-Reply-To: ${ascii(it)}") }
+        mail.references?.let { out.line("References: ${ascii(it)}") }
+        if (mail.files.isEmpty()) body(out, mail, text, html) else multi(out, "mixed") { next ->
+            next(); body(out, mail, text, html)
+            for (f in mail.files) { next(); file(out, f, "attachment") }
+        }
+        return out.bytes()
+    }
+
+    private fun body(out: Out, mail: OutgoingMail, text: String, html: String?) {
+        if (html == null) return part(out, "text/plain", text)
+        val used = Html.contentIds(html)
+        val images = mail.inline.filter { it.contentId in used }
+        multi(out, "alternative") { next ->
+            next(); part(out, "text/plain", text)
+            next()
+            if (images.isEmpty()) part(out, "text/html", html) else multi(out, "related") { inner ->
+                inner(); part(out, "text/html", html)
+                for (f in images) { inner(); file(out, f, "inline") }
+            }
+        }
+    }
+
+    private fun part(out: Out, type: String, text: String) {
+        out.line("Content-Type: $type; charset=utf-8")
+        out.line("Content-Transfer-Encoding: quoted-printable")
+        out.line("")
+        out.line(quotedPrintable(text))
+    }
+
+    private fun file(out: Out, f: OutgoingFile, disposition: String) {
+        val type = f.type.takeIf { Regex("^[\\w.+-]+/[\\w.+-]+$").matches(it) } ?: "application/octet-stream"
+        out.line("Content-Type: $type${if (f.contentId == null) "; ${parameter("name", f.name)}" else ""}")
+        out.line("Content-Transfer-Encoding: base64")
+        if (f.contentId != null) out.line("Content-ID: <${ascii(f.contentId).filterNot { it in "<> " }}>")
+        out.line("Content-Disposition: $disposition${if (f.contentId == null) "; ${parameter("filename", f.name)}" else ""}")
+        out.line("")
+        out.raw(Base64.getMimeEncoder(76, "\r\n".toByteArray()).encode(f.bytes()))
+        out.line("")
+    }
+
+    private fun multi(out: Out, kind: String, parts: (() -> Unit) -> Unit) {
+        val boundary = "----caley-$kind-${UUID.randomUUID().toString().replace("-", "")}"
+        out.line("Content-Type: multipart/$kind; boundary=\"$boundary\"")
+        out.line("")
+        parts { out.line("--$boundary") }
+        out.line("--$boundary--")
+    }
+
+    private class Out {
+        private val to = ByteArrayOutputStream()
+        fun line(s: String) { to.write(s.toByteArray(Charsets.US_ASCII)); to.write(13); to.write(10) }
+        fun raw(b: ByteArray) = to.write(b)
+        fun bytes(): ByteArray = to.toByteArray()
+    }
+
+    private fun oneLine(s: String) = s.replace(Regex("[\\r\\n]+"), " ").filterNot { it < ' ' || it == '\u007f' }.trim()
+    private fun ascii(s: String) = oneLine(s).filter { it in ' '..'~' }
+
+    /** a subject, or a name that needs no quotes: as encoded words when it is not ASCII */
+    internal fun text(s: String): String {
+        val line = oneLine(s)
+        if (line.all { it in ' '..'~' } && !line.contains("=?")) return line
+        // at most 75 characters a word, never through the middle of a character
+        val words = mutableListOf<String>()
+        val part = StringBuilder()
+        for (c in line.codePoints().toArray()) {
+            val next = String(Character.toChars(c))
+            if ((part.toString() + next).toByteArray().size > 42) { words += part.toString(); part.clear() }
+            part.append(next)
+        }
+        words += part.toString()
+        return words.joinToString("\r\n ") { "=?UTF-8?B?${Base64.getEncoder().encodeToString(it.toByteArray())}?=" }
+    }
+
+    /** a person's name before an address */
+    private fun word(s: String): String {
+        val line = oneLine(s)
+        return if (line.all { it in ' '..'~' } && line.any { it in "()<>[]:;@\\,.\"" }) "\"${line.replace("\\", "\\\\").replace("\"", "\\\"")}\"" else text(line)
+    }
+
+    /** null for one that cannot be written: a name before the @ outside ASCII, no domain */
+    internal fun address(value: String): String? {
+        val bare = MailAddress.bare(oneLine(value)) ?: return null
+        val local = bare.substringBeforeLast('@')
+        val domain = runCatching { IDN.toASCII(bare.substringAfterLast('@')) }.getOrNull()
+        return if (domain.isNullOrEmpty() || local.any { it !in '!'..'~' }) null else "$local@$domain"
+    }
+
+    private fun addresses(list: List<String>) = list.mapNotNull { address(it) }.joinToString(",\r\n ").ifEmpty { "undisclosed-recipients:;" }
+
+    private fun parameter(name: String, value: String): String {
+        val safe = oneLine(value)
+        return if (safe.all { it in ' '..'~' }) "$name=\"${safe.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        else "$name*=UTF-8''" + safe.toByteArray().joinToString("") { b -> val c = b.toInt().toChar(); if (b > 0 && (c.isLetterOrDigit() || c in "-._~")) "$c" else "%%%02X".format(b) }
+    }
+
+    internal fun quotedPrintable(text: String): String {
+        val out = StringBuilder()
+        for ((i, line) in text.replace("\r\n", "\n").split('\n').withIndex()) {
+            if (i > 0) out.append("\r\n")
+            var width = 0
+            val bytes = line.toByteArray()
+            for ((j, b) in bytes.withIndex()) {
+                val c = b.toInt() and 0xff
+                val chunk = if (c in 33..126 && c != 61 || (c == 32 || c == 9) && j < bytes.size - 1) "${c.toChar()}" else "=%02X".format(c)
+                if (width + chunk.length > 75) { out.append("=\r\n"); width = 0 }
+                out.append(chunk)
+                width += chunk.length
+            }
+        }
+        return out.toString()
+    }
+}
