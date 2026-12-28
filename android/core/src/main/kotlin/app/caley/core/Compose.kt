@@ -1,5 +1,7 @@
 package app.caley.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.io.ByteArrayOutputStream
 import java.net.IDN
 import java.time.Instant
@@ -11,13 +13,13 @@ import java.util.UUID
 /** A file that goes with a mail; its bytes are read when it is sent. */
 class OutgoingFile(val name: String, val type: String, val size: Long, val contentId: String? = null, val bytes: () -> ByteArray)
 
-enum class ComposeMode { NEW, REPLY, REPLY_ALL, FORWARD }
+@Serializable enum class ComposeMode { NEW, REPLY, REPLY_ALL, FORWARD }
 
 /**
  * A mail being written: what the web's compose holds (`ComposeDraft`), so a draft begun on one goes on on the other.
  * `body` is Markdown; `original*` is the mail below it that is answered or passed on.
  */
-data class OutgoingMail(
+@Serializable data class OutgoingMail(
     val mode: ComposeMode = ComposeMode.NEW,
     val identity: String = "",
     val to: List<String> = emptyList(),
@@ -31,8 +33,8 @@ data class OutgoingMail(
     val originalText: String? = null,
     /** the mail the original's inline images are read from */
     val originalRef: MailRef? = null,
-    val inline: List<OutgoingFile> = emptyList(),
-    val files: List<OutgoingFile> = emptyList(),
+    @Transient val inline: List<OutgoingFile> = emptyList(),
+    @Transient val files: List<OutgoingFile> = emptyList(),
     /** the Message-ID (bare) of the draft this is kept as */
     val draftId: String? = null,
 ) {

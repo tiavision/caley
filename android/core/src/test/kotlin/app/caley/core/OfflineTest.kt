@@ -81,7 +81,8 @@ class OfflineTest {
         clock += Repository.UNDO_MS + 1
         offline.refresh(repo.mails(view))
         assertTrue("POST /api/email/messages/delete" in seen)
-        assertEquals(emptySet(), offline.hidden.first())
+        // sent, and still left out: the list on the phone may name it until it is read again
+        assertEquals(setOf("a|INBOX|1"), offline.hidden.first())
     }
 
     @Test fun `a refused change is dropped, said, and what the server has comes back`() = runBlocking {

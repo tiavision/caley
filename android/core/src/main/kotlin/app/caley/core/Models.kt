@@ -138,6 +138,7 @@ val json = Json {
     @SerialName("has_events") val hasEvents: Boolean = true,
     @SerialName("has_tasks") val hasTasks: Boolean = false,
     @SerialName("read_only") val readOnly: Boolean = false,
+    val shared: Boolean = false,
 ) {
     val key get() = "$account|$href"
 }

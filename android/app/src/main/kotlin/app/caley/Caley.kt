@@ -1,0 +1,275 @@
+package app.caley
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.annotation.StringRes
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.caley.core.Client
+import app.caley.core.Fetched
+import app.caley.core.MailRef
+import app.caley.core.Offline
+import app.caley.core.OutgoingMail
+import app.caley.core.Repository
+import app.caley.core.SignIn
+import app.caley.core.SignInError
+import app.caley.core.SignedOut
+import app.caley.core.Target
+import app.caley.core.Tokens
+import app.caley.core.User
+import app.caley.core.Vault
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+
+open class CaleyApp : Application(), SingletonImageLoader.Factory {
+    lateinit var caley: Caley
+        private set
+
+    // photos and the wiki's images come from the server, with the sign-in; nothing else is asked for
+    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context).components { add(OkHttpNetworkFetcherFactory(callFactory = { caley.client.http })) }.crossfade(true).build()
+
+    /** (tests have no Keystore) */
+    protected open fun vault(): Vault = Keys(this)
+
+    override fun onCreate() {
+        super.onCreate()
+        caley = Caley(this, vault())
+        Push.channels(this)
+    }
+}
+
+val Context.caley get() = (applicationContext as CaleyApp).caley
+
+/** What the server's event stream says has changed. */
+enum class Topic { MAIL, EVENTS, TASKS, CONTACTS }
+
+/** A line at the bottom of the screen; with `undo`, a change that can be taken back. */
+class Notice(@param:StringRes val text: Int, val args: List<Any> = emptyList(), val undo: Long? = null)
+
+enum class SignedIn { NO, YES, /** the offline copy is there, the sign-in ran out */ AGAIN }
+
+/** The sign-in screen's state. */
+sealed interface Entering {
+    data object Idle : Entering
+    data object Busy : Entering
+    data class Failed(val why: SignInError.Why) : Entering
+}
+
+/** Something to open: a tapped notification, a shared text, a link. */
+sealed interface Opening {
+    data class To(val target: Target) : Opening
+    data class Write(val mail: OutgoingMail) : Opening
+}
+
+/** The app's one of everything. */
+class Caley(private val context: Context, val keys: Vault) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val signIn = SignIn()
+    val client = Client(keys, OkHttpClient(), signIn)
+    val offline = Offline(client, Database(context))
+    val repo = Repository(client, offline)
+    val settings = Settings(context)
+    val writings = Writings(context, this)
+
+    val signedIn = MutableStateFlow(if (keys.tokens == null) SignedIn.NO else SignedIn.YES)
+    val isOffline = MutableStateFlow(false)
+    val notices = Channel<Notice>(Channel.BUFFERED)
+    val topics = MutableSharedFlow<Topic>(extraBufferCapacity = 64)
+    val openings = Channel<Opening>(Channel.BUFFERED)
+
+    /** the list the mail being read was opened from, to swipe through */
+    var reading: List<MailRef> = emptyList()
+
+    private var live: Job? = null
+
+    init {
+        scope.launch {
+            offline.refused.collect { say(R.string.change_refused) }
+        }
+        scope.launch(Dispatchers.Main) {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) = start()
+                override fun onStop(owner: LifecycleOwner) { live?.cancel(); SyncWorker.soon(context) }
+            })
+        }
+        // what waits goes out as soon as there is a connection
+        context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { if (live?.isActive == true) start() }
+        })
+    }
+
+    fun say(@StringRes text: Int, vararg args: Any, undo: Long? = null) { notices.trySend(Notice(text, args.toList(), undo)) }
+
+    /** a change that can be undone for a moment: said, and sent when the moment is over */
+    fun undoable(@StringRes text: Int, vararg args: Any, change: suspend () -> Long) = scope.launch {
+        say(text, *args, undo = change())
+        delay(Repository.UNDO_MS + 50)
+        sendWaiting()
+    }
+
+    suspend fun sendWaiting() {
+        try {
+            offline.send()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SignedOut) {
+            signedIn.value = SignedIn.AGAIN
+        } catch (_: Exception) {
+            SyncWorker.soon(context)
+        }
+    }
+
+    /** What reading something again came to, for the whole app: the line that says it is offline, the sign-in. */
+    fun note(f: Fetched) {
+        when (f) {
+            Fetched.Fresh -> isOffline.value = false
+            Fetched.Offline -> isOffline.value = true
+            Fetched.SignedOut -> if (signedIn.value == SignedIn.YES) signedIn.value = SignedIn.AGAIN
+            is Fetched.Failed -> {}
+        }
+    }
+
+    val entering = MutableStateFlow<Entering>(Entering.Idle)
+
+    /** Starts signing in at a server; `browse` opens the provider's page in the phone's browser. */
+    fun enterAt(address: String, browse: (String) -> Boolean) = entering {
+        val (server, config) = signIn.find(address)
+        settings.server = server
+        if (config.demo) enter(Tokens(server, demo = true)) else {
+            val pending = signIn.start(server, config)
+            keys.pending = pending
+            if (!withContext(Dispatchers.Main) { browse(pending.url) }) throw SignInError(SignInError.Why.PROVIDER)
+        }
+    }
+
+    /** The browser came back from the provider. */
+    fun cameBack(redirect: String) {
+        val pending = keys.pending ?: return
+        entering {
+            val tokens = signIn.finish(pending, redirect)
+            keys.pending = null
+            enter(tokens)
+        }
+    }
+
+    private fun entering(block: suspend () -> Unit) {
+        if (entering.value == Entering.Busy) return
+        entering.value = Entering.Busy
+        scope.launch {
+            entering.value = try {
+                block()
+                Entering.Idle
+            } catch (e: SignInError) {
+                Entering.Failed(e.why)
+            }
+        }
+    }
+
+    private suspend fun enter(tokens: Tokens) {
+        val old = keys.tokens
+        keys.session = null
+        keys.tokens = tokens
+        // Caley itself must take the token, not only the provider give it
+        val user = try {
+            client.read<User>(client.url(repo.user.path))
+        } catch (e: Exception) {
+            keys.tokens = old
+            throw if (e is IOException) SignInError(SignInError.Why.UNREACHABLE, cause = e) else if (e is CancellationException) e else SignInError(SignInError.Why.REFUSED, e.message, e)
+        }
+        // another server, or another person: nothing of the one before stays, and nothing of theirs is sent
+        if (old?.server != tokens.server || old.demo != tokens.demo || offline.kept(repo.user)?.displayName != user.displayName) forget()
+        offline.refresh(repo.user)
+        signedIn.value = SignedIn.YES
+        SyncWorker.every(context)
+        start()
+    }
+
+    private suspend fun forget() { offline.clear(); writings.forget() }
+
+    suspend fun signOut() {
+        live?.cancel()
+        Push.off(context)
+        SyncWorker.stop(context)
+        keys.session = null
+        keys.tokens = null
+        forget()
+        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        signedIn.value = SignedIn.NO
+    }
+
+    /** While the app is open: everything read once, then the server's event stream. */
+    private fun start() {
+        live?.cancel()
+        if (signedIn.value != SignedIn.YES) return
+        live = scope.launch {
+            launch { note(repo.sync()); Push.follow(context) }
+            var wait = 1000L
+            while (isActive) {
+                try {
+                    listen { wait = 1000 }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SignedOut) {
+                    signedIn.value = SignedIn.AGAIN
+                    return@launch
+                } catch (_: Exception) {
+                }
+                delay(wait)
+                wait = minOf(wait * 2, 60_000)
+                // what happened between two streams was not said
+                Topic.entries.forEach { topics.emit(it) }
+            }
+        }
+    }
+
+    private suspend fun listen(connected: () -> Unit) = coroutineScope {
+        val call = client.http.newCall(Request.Builder().url(client.url("/api/events/stream")).header("Accept", "text/event-stream").build())
+        // a blocking read ends only when its call does
+        val end = launch { try { awaitCancellation() } finally { call.cancel() } }
+        try {
+            runInterruptible(Dispatchers.IO) { call.execute() }.use { answer ->
+                if (!answer.isSuccessful) return@use
+                connected()
+                val source = answer.body.source()
+                while (true) {
+                    val line = runInterruptible(Dispatchers.IO) { source.readUtf8Line() } ?: break
+                    if (line.startsWith("event:")) topicOf(line.removePrefix("event:").trim())?.let { topics.emit(it) }
+                }
+            }
+        } finally {
+            end.cancel()
+        }
+    }
+
+    private fun topicOf(event: String): Topic? = when {
+        event.startsWith("event_") || event == "events_refetch" || event == "calendars_changed" -> Topic.EVENTS
+        event.startsWith("task") -> Topic.TASKS
+        event.startsWith("contact") -> Topic.CONTACTS
+        event.startsWith("email") || event == "new_email" || event == "mailboxes_changed" || event == "accounts_changed" || event == "folders_changed" -> Topic.MAIL
+        else -> null
+    }
+}

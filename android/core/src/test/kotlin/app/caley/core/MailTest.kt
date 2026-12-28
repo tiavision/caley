@@ -78,6 +78,14 @@ class MailTest {
         assertEquals(setOf("https://t.example", "http://b.example:8080"), Html.imageOrigins("<img src='https://t.example:443/a'><div style=\"background:url(http://b.example:8080/x)\">"))
     }
 
+    @Test fun `links that claim another site are found`() {
+        val found = Html.misleading(
+            """<a href="https://evil.example/confirm">https://portal.acme.example</a><a href="https://bank.example@evil.example/">log in</a>
+            <a href="https://www.acme.example/x">acme.example</a><a href="https://mail.acme.example/">acme.example</a><a href="https://t.example/1">Read more</a>""",
+        )
+        assertEquals(mapOf("https://evil.example/confirm" to "https://portal.acme.example", "https://bank.example@evil.example/" to "log in"), found)
+    }
+
     @Test fun `a reply goes to the right people`() {
         val content = MailContent(listOf(MailContent.Part(html = "<style>p{color:red}</style><p>Lunch?</p>")))
         val reply = OutgoingMail.answer(ComposeMode.REPLY, mail, content, listOf(me), "yesterday")

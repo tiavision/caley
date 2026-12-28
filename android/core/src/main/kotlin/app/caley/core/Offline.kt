@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -98,8 +99,14 @@ class Offline(private val client: Client, private val store: Store, private val 
     /** changes the server refused for good */
     val refused = MutableSharedFlow<Refused>(extraBufferCapacity = 16)
 
+    // what a sent change removed: the lists on the phone still name it until they are read again
+    private val gone = MutableStateFlow(emptySet<String>())
+
     /** the items the lists leave out */
-    val hidden: Flow<Set<String>> = _waiting.map { list -> list.flatMapTo(HashSet()) { it.hides } }
+    val hidden: Flow<Set<String>> = combine(_waiting, gone) { list, gone -> list.flatMapTo(HashSet(gone)) { it.hides } }
+
+    /** the beginnings of the keys a change the server took has made old */
+    val sent = MutableSharedFlow<List<String>>(extraBufferCapacity = 16)
 
     /** what the phone has, now and after each change; null while it has nothing */
     fun <T> watch(q: Query<T>): Flow<T?> = changed.filter { it == q.key || it.isEmpty() }.onStart { emit(q.key) }.conflate().map { io { kept(q) } }
@@ -154,6 +161,7 @@ class Offline(private val client: Client, private val store: Store, private val 
             if (c.after > now()) continue
             try {
                 client.send(c.method, url(c.path, c.params), c.body, c.headers)
+                gone.value += c.hides
             } catch (e: HttpError) {
                 if (e.passing && c.tries < MAX_TRIES) {
                     io { store.replace(c.copy(tries = c.tries + 1)) }
@@ -165,6 +173,7 @@ class Offline(private val client: Client, private val store: Store, private val 
             io { store.remove(c.id) }
             list()
             c.touches.forEach { stale(it) }
+            sent.emit(c.touches)
         }
     }
 
@@ -200,12 +209,17 @@ class Offline(private val client: Client, private val store: Store, private val 
 
     suspend fun has(key: String) = io { store.read(key) != null }
 
+    /** What the app notes for itself (the mail being written, what was opened last); null forgets it. */
+    suspend fun note(key: String, text: String?) = io { if (text == null) store.delete("note:$key") else store.write("note:$key", Kept(text.encodeToByteArray(), null, now())) }
+    suspend fun note(key: String): String? = io { store.read("note:$key")?.body?.decodeToString() }
+
     /** Forgets all but the newest of what a prefix keeps. */
     suspend fun trim(prefix: String, newest: Int) = io { store.trim(prefix, newest) }
 
     /** Everything on the phone goes (signing out). */
     suspend fun clear() {
         io { store.clear() }
+        gone.value = emptySet()
         list()
         changed.emit("")
     }

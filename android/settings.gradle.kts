@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "caley-android"
-include(":core")
+include(":core", ":app")

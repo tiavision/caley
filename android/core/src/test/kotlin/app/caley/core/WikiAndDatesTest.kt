@@ -51,17 +51,6 @@ class WikiAndDatesTest {
         assertEquals(LocalDate.parse("2026-11-30"), MonthGrid(YearMonth.parse("2026-12")).first)
     }
 
-    @Test fun `events that overlap stand side by side`() {
-        val day = LocalDate.parse("2026-12-28")
-        fun e(id: String, a: String, b: String) = Event("a", id, dtstart = "2026-12-${a}:00", dtend = "2026-12-${b}:00")
-        val p = placed(listOf(e("1", "28T09:00", "28T10:00"), e("2", "28T09:30", "28T11:00"), e("3", "28T10:00", "28T10:30"), e("4", "28T12:00", "28T12:05"), e("5", "27T20:00", "28T01:00")), day)
-            .associateBy { it.event.uid }
-        assertEquals(listOf(0, 1, 0), listOf("1", "2", "3").map { p[it]!!.column })
-        assertEquals(listOf(2, 2, 2, 1, 1), listOf("1", "2", "3", "4", "5").map { p[it]!!.columns })
-        assertEquals(720 to 750, p["4"]!!.let { it.from to it.to })
-        assertEquals(0 to 60, p["5"]!!.let { it.from to it.to })
-    }
-
     @Test fun `tasks by day`() {
         val today = LocalDate.parse("2026-12-28")
         fun t(id: String, day: String?, status: String = "needs-action") = Task(id, id, "a", "l", id, status = status, due = day?.let { TaskTime(it) })

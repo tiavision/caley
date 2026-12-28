@@ -3,7 +3,6 @@ package app.caley.core
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
 
@@ -25,35 +24,6 @@ val Event.end: LocalDateTime get() = at(dtend, endDate)
 private fun at(text: String, day: String): LocalDateTime =
     runCatching { if ('T' in text) LocalDateTime.parse(text.take(19)) else LocalDate.parse(text.ifEmpty { day }.take(10)).atStartOfDay() }
         .getOrDefault(LocalDate.EPOCH.atStartOfDay())
-
-/** The part of an event that lies on `day`, of one that spans several. */
-fun Event.on(day: LocalDate): Pair<LocalTime?, LocalTime?> =
-    (if (start.toLocalDate() == day) start.toLocalTime() else null) to (if (end.toLocalDate() == day) end.toLocalTime() else null)
-
-/** A day's events side by side: each with its column and how many share the width. */
-data class Placed(val event: Event, val from: Int, val to: Int, val column: Int, val columns: Int)
-
-/** The timed events of a day in minutes of it, those that overlap next to each other. */
-fun placed(events: List<Event>, day: LocalDate): List<Placed> {
-    val spans = events.filter { !it.isAllDay }.map { e ->
-        val (a, b) = e.on(day)
-        val from = a?.let { it.hour * 60 + it.minute } ?: 0
-        // (a short event keeps a height that can be read and tapped)
-        Triple(e, from, maxOf(b?.let { it.hour * 60 + it.minute } ?: 1440, from + 30))
-    }.sortedWith(compareBy({ it.second }, { -it.third }))
-    val out = mutableListOf<Placed>()
-    var group = mutableListOf<Placed>()
-    val ends = mutableListOf<Int>()
-    fun close() { out += group.map { it.copy(columns = ends.size) }; group = mutableListOf(); ends.clear() }
-    for ((e, from, to) in spans) {
-        if (ends.isNotEmpty() && ends.all { it <= from }) close()
-        val free = ends.indexOfFirst { it <= from }
-        val column = if (free >= 0) free.also { ends[it] = to } else ends.size.also { ends += to }
-        group += Placed(e, from, to, column, 0)
-    }
-    close()
-    return out
-}
 
 enum class TaskGroup { OVERDUE, TODAY, NEXT, NO_DATE, DONE }
 

@@ -64,9 +64,9 @@ sealed interface Target {
             if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) return Web(url.toString())
             val parts = url.pathSegments.filter { it.isNotEmpty() }.let { if (it.firstOrNull() in setOf("en", "de")) it.drop(1) else it }
             fun q(name: String) = url.queryParameter(name)?.ifEmpty { null }
-            return when (parts.singleOrNull()) {
+            return when (parts.joinToString("/")) {
                 "wiki" -> if (q("id") != null || q("path") != null) WikiPage(q("space").orEmpty(), q("id"), q("path")) else null
-                "mail" -> {
+                "mail", "mail/view" -> {
                     val account = q("account_id"); val box = q("mailbox"); val uid = q("uid")?.toLongOrNull()
                     q("mid")?.let { MailMessage(it) } ?: if (account != null && box != null && uid != null) OpenMail(MailRef(account, box, uid)) else null
                 }

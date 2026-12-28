@@ -32,9 +32,11 @@ interface Vault {
     var tokens: Tokens?
     /** the session's cookie, `name=value` */
     var session: String?
+    /** a sign-in the browser is busy with: Android may end the app meanwhile */
+    var pending: Pending?
 }
 
-class MemoryVault(override var tokens: Tokens? = null, override var session: String? = null) : Vault
+class MemoryVault(override var tokens: Tokens? = null, override var session: String? = null, override var pending: Pending? = null) : Vault
 
 /**
  * Requests to the signed-in server. Each carries the provider's token (`X-Auth-Token`, for a proxy such as authward) and

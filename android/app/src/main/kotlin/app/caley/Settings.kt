@@ -1,0 +1,35 @@
+package app.caley
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+
+enum class Look { PHONE, LIGHT, DARK }
+
+/** What the app remembers of how it is used on this phone. */
+class Settings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    val look = MutableStateFlow(runCatching { Look.valueOf(prefs.getString("look", null)!!) }.getOrDefault(Look.PHONE))
+    fun setLook(value: Look) { look.value = value; prefs.edit { putString("look", value.name) } }
+
+    /** the server signed in at last, to sign in at again */
+    var server: String
+        get() = prefs.getString("server", null).orEmpty()
+        set(value) = prefs.edit { putString("server", value) }
+
+    var notifications: Boolean
+        get() = prefs.getBoolean("notifications", false)
+        set(value) = prefs.edit { putBoolean("notifications", value) }
+
+    /** the list new tasks went to last, the calendar for events, the wiki shown */
+    var taskList: String?
+        get() = prefs.getString("task-list", null)
+        set(value) = prefs.edit { putString("task-list", value) }
+    var calendar: String?
+        get() = prefs.getString("calendar", null)
+        set(value) = prefs.edit { putString("calendar", value) }
+    var space: String
+        get() = prefs.getString("space", null).orEmpty()
+        set(value) = prefs.edit { putString("space", value) }
+}
