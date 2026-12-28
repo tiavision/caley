@@ -32,8 +32,8 @@ pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
             fn_name: "Acme Corp",
             org: "Acme Corp",
             emails: r#"[{"value":"hello@acme.example","type_label":"work"}]"#,
-            phones: r#"[{"value":"+1 555 010 1000","type_label":"work"}]"#,
-            vcard: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:demo-acme-corp\r\nFN:Acme Corp\r\nN:;;;;\r\nORG:Acme Corp\r\nEMAIL;TYPE=WORK:hello@acme.example\r\nTEL;TYPE=WORK:+1 555 010 1000\r\nX-ABShowAs:COMPANY\r\nEND:VCARD",
+            phones: r#"[{"value":"+1 555 010 1000","type_label":"work","name":"Front desk"}]"#,
+            vcard: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:demo-acme-corp\r\nFN:Acme Corp\r\nN:;;;;\r\nORG:Acme Corp\r\nEMAIL;TYPE=WORK:hello@acme.example\r\nitem1.TEL;TYPE=WORK:+1 555 010 1000\r\nitem1.X-ABLabel:Front desk\r\nX-ABShowAs:COMPANY\r\nEND:VCARD",
         },
         ContactSeed {
             uid: "demo-alice-brennan",

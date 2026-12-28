@@ -125,7 +125,7 @@ export interface ContactDraft {
   uid: string | null;
   fn_name: string;
   emails: TypedEntry[];
-  phones: TypedEntry[];
+  phones: PhoneDraft[];
   addresses: AddressEntry[];
   org: string;
   company: boolean;
@@ -135,9 +135,25 @@ export interface ContactDraft {
   base: ContactValues | null;
 }
 
+/** A phone row of the form. */
+export interface PhoneDraft extends TypedEntry {
+  name: string;
+  /** what the type field shows: a type, or `custom` while the number goes by `name` */
+  pick: string;
+}
+
 type ContactValues = Pick<ContactJson, 'fn_name' | 'emails' | 'phones' | 'addresses' | 'org' | 'company'>;
 
 export const emptyEntry = (): TypedEntry => ({ value: '', type_label: 'other' });
+/** The form's row for a phone number; without one an empty row. */
+export const phoneDraft = (p: TypedEntry = emptyEntry()): PhoneDraft => ({ ...p, name: p.name ?? '', pick: p.name ? 'custom' : p.type_label });
+
+/** The number a row stands for. One with a name of its own keeps its type besides, for what reads only that. */
+function phoneEntry({ value, type_label, name, pick }: PhoneDraft): TypedEntry {
+  if (pick !== 'custom') return { value, type_label: pick };
+  return name.trim() ? { value, type_label, name: name.trim() } : { value, type_label };
+}
+
 export const emptyAddress = (): AddressEntry => ({ street: '', city: '', region: '', postal: '', country: '', type_label: 'home' });
 
 /** The identity of no contact (contactParam()). */
@@ -147,7 +163,7 @@ export const noContact = (): ContactId => ({ account_id: '', uid: '', addressboo
 export function newDraft(addressbooks: readonly AddressbookJson[]): ContactDraft {
   const ab = addressbooks[0];
   return {
-    uid: null, fn_name: '', emails: [emptyEntry()], phones: [emptyEntry()], addresses: [], org: '', company: false,
+    uid: null, fn_name: '', emails: [emptyEntry()], phones: [phoneDraft()], addresses: [], org: '', company: false,
     addressbook: ab ? addressbookKey(ab) : '\n', base: null,
   };
 }
@@ -158,7 +174,7 @@ export function editDraft(c: ContactJson): ContactDraft {
     uid: c.uid,
     fn_name: c.fn_name,
     emails: c.emails.length ? c.emails.map((e) => ({ ...e })) : [emptyEntry()],
-    phones: c.phones.length ? c.phones.map((p) => ({ ...p })) : [emptyEntry()],
+    phones: c.phones.length ? c.phones.map((p) => phoneDraft(p)) : [phoneDraft()],
     addresses: c.addresses.map((a) => ({ ...a })),
     org: c.org,
     company: c.company,
@@ -181,7 +197,7 @@ export function draftBody(d: ContactDraft) {
     addressbook_href,
     fn_name: d.fn_name.trim(),
     emails: d.emails.filter((e) => e.value.trim()),
-    phones: d.phones.filter((p) => p.value.trim()),
+    phones: d.phones.filter((p) => p.value.trim()).map(phoneEntry),
     addresses: d.addresses.filter((a) => addressLines(a).join('').trim()),
     org: (named ? d.fn_name : d.org).trim(),
     company: d.company,

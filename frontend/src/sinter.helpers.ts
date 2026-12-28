@@ -49,6 +49,7 @@ export {
   editDraft,
   draftBody,
   emptyEntry,
+  phoneDraft,
   emptyAddress,
   addressbooksLabel,
   noContact,

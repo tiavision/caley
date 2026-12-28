@@ -258,6 +258,7 @@ async fn grouped_properties_survive_and_are_shown() {
     ));
     assert!(saved.contains("\r\nitem1.TEL:+49 2\r\nitem1.X-ABLabel:Front desk\r\n"));
     assert_eq!(shown["phones"][1]["value"], "+49 2");
+    assert_eq!(shown["phones"][1]["name"], "Front desk");
     assert_eq!(shown["addresses"][0]["street"], "Main St 1");
 }
 
