@@ -338,7 +338,13 @@ The app needs a client of its own at the provider. Keep the client the web pages
 6. **Check it:** `https://calendar.example.com/api/auth/app`, opened in a private browser window, shows `"enabled":true` and your client ID. A sign-in page instead means that step 5 is missing; `"enabled":false` that step 4 is.
 7. **Install the app** ([The Android App](#the-android-app)), enter Caley's address and sign in.
 
-authward checks a host's `required_group` for the app too, and the app does not ask for groups: with that setting it refuses the app unless the provider puts the groups into its access tokens anyway.
+If Caley's host in authward has a `required_group`, the app's token must name the person's groups too. Pocket ID (3.0 or later) leaves them out of access tokens unless told otherwise:
+
+1. Turn on the feature Claim mappings, duplicate the built-in policy, and in the copy edit the claim `groups`: under "Included in", also tick the access token.
+2. Choose that policy in the settings of `Caley app` (Claim mapping policy). Other clients keep theirs.
+3. Have the app ask for the groups: `APP_SCOPES=caley groups`.
+
+Then sign in to the app again: a token from before does not have them.
 
 For other setups: the app sends its token in the header `X-Auth-Token` (authward's default), and a proxy with a sign-in of its own must accept such tokens or let the app's requests through. The provider must sign the token as a JWT whose audience is the resource and which names the client (`client_id` or `azp`). Whose data the app reaches follows `OIDC_USER_ID_CLAIM`, as in the browser.
 
