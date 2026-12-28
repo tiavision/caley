@@ -16,7 +16,7 @@
               saving: false,
               edited: false,
             }"
-            data-sn-on-keydown="($url.contact || $url.uid) && leavesContact($event) && run('contact-close')">
+            data-sn-on-keydown="($url.contact || $url.uid) && leavesContact($event) && run('contact-back')">
   <!-- One request for both (preloaded in the head); `cache`: a return visit in this tab shows the last list at once. -->
   <sn-resource name="contacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" order="fn_name" cache></sn-resource>
   <sn-resource name="addressbooks" src="/contacts" select="addressbooks" key="account_id,href" cache></sn-resource>
@@ -54,6 +54,9 @@
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
            nBooks: addressbooks.filter(ab => !hiddenBooks.includes(addressbookKey(ab))).length,
          }">
+      <!-- contact-back: the back button and Escape, to what led to the contact (the list, a company, a wiki page's link);
+           contact-close: the contact is gone, to the list -->
+      <span hidden id="contact-back" data-sn-call="contacts.close(true)" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <span hidden id="contact-close" data-sn-call="contacts.close()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <!-- (kept under the contact's page, so that Back finds it where it was scrolled to) -->
       <div class="contacts-page" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-gutter data-sn-attr="{ inert: !!open }" data-sn-class="{ under: !!open }">
@@ -164,7 +167,7 @@
       </div>
 
       <contact-page data-sn-with="{ contact: open ?? null, people: peopleOf(contacts, open), company: companyOf(contacts, open), books: addressbooks, taskList }"
-                    data-sn-on-contact-close="run('contact-close')"
+                    data-sn-on-contact-close="run('contact-back')"
                     data-sn-on-contact-edit="draft = editDraft($event.detail); formError = ''; openDialog('contact-form')"
                     data-sn-on-contact-new="draft = $event.detail; formError = ''; openDialog('contact-form')"
                     data-sn-on-contact-removed="run('contact-close'); remove($event.detail)"></contact-page>

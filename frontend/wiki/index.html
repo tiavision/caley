@@ -194,7 +194,8 @@
 
           <!-- (not while the page is edited: moved or deleted from elsewhere, its draft stays) -->
           <template data-sn-else data-sn-if="$meta.byId.error || $meta.current.error && !(editing && editing.id === current?.id && current.path === at)">
-            <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_pages()"></a>
+            <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_back()"
+               data-sn-call="wiki.leave()" data-sn-then="!$result && navigate(wikiHref('', inSpace))"></a>
             <div data-tm-callout role="alert"
                  data-sn-attr="{ 'data-tm-tone': ($meta.byId.error ?? $meta.current.error)?.status === 404 ? 'warning' : 'danger' }"
                  data-sn-text="($meta.byId.error ?? $meta.current.error)?.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
@@ -208,7 +209,8 @@
               <wiki-top data-sn-with="{ page: current.id }"></wiki-top>
               <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
               <div class="wiki-toolbar">
-                <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
+                <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_back() }"
+                   data-sn-call="wiki.leave()" data-sn-then="!$result && navigate(wikiHref('', inSpace))"></a>
                 <nav class="wiki-crumbs" data-sn-show="current.breadcrumbs.length > 0" data-sn-attr="{ 'aria-label': m.wiki_breadcrumbs() }">
                   <ol role="list">
                     <template data-sn-for="b in current.breadcrumbs" data-sn-key="b.id">

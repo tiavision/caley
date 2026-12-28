@@ -7,6 +7,7 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { wikiConflict, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type WikiCard, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
+import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
@@ -268,4 +269,10 @@ export async function setAgentLevels(agents: readonly AgentConnection[], wiki: s
     if (!level || level === agentWikiLevel(a.access, wiki)) continue;
     await ctx.request('/api/agent', { method: 'PUT', body: { id: a.id, access: withWikiLevel(a.access, wiki, level) } });
   }
+}
+
+/** The arrow over a page on phones: back to the contact, mail, event or task whose link opened it; false when it was not
+ *  opened from another page of the app (the arrow then leads to the list of pages). */
+export function leave(): boolean {
+  return backOutside(['path', 'id']);
 }

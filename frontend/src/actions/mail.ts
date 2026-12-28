@@ -458,10 +458,10 @@ export function wipe(): void {
 /**
  * Closes the open message as Back would (src/lib/history-back.ts): back to the list it was opened from (null), or,
  * when it was not opened from one (a link, a notification), the query without it, for the page to replace its entry
- * with.
+ * with. `leave` (the overlay's back button): a message that a link on another page opened leads back to that page.
  */
-export function closeMessage(): string | null {
-  return backTo('uid');
+export function closeMessage(leave = false): string | null {
+  return backTo('uid', leave);
 }
 
 /**
