@@ -79,8 +79,8 @@
               <dt data-sn-text="m.contacts_phone()"></dt>
               <dd data-tm-layout="stack" data-tm-gap="xs">
                 <template data-sn-for="(p, i) in c.phones" data-sn-key="i">
-                  <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-                    <span data-tm-badge data-sn-text="types[p.type_label] ?? p.type_label"></span>
+                  <span class="contact-number" data-tm-layout="row" data-tm-gap="sm">
+                    <span data-tm-badge data-sn-text="p.name || (types[p.type_label] ?? p.type_label)"></span>
                     <a data-sn-attr="{href: telHref(p.value)}" data-sn-text="p.value"></a>
                   </span>
                 </template>

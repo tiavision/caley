@@ -198,7 +198,33 @@ impl Line {
         TypedEntry {
             value: unescape_vcard(&self.value).trim().to_owned(),
             type_label: self.label().into(),
+            name: String::new(),
         }
+    }
+
+    /// A phone number, named by the label of its group (`labels`).
+    fn phone(&self, labels: &HashMap<String, &str>) -> TypedEntry {
+        let mut entry = self.typed();
+        let label = self.group_key().and_then(|g| labels.get(&g).copied());
+        let label = text(label.unwrap_or_default());
+        // Apple's own words, which its apps translate: a type where there is one
+        let Some(word) = label
+            .strip_prefix("_$!<")
+            .and_then(|l| l.strip_suffix(">!$_"))
+        else {
+            entry.name = label;
+            return entry;
+        };
+        let known = match word.to_ascii_uppercase().as_str() {
+            "OTHER" => Some("other"),
+            "HOMEFAX" | "WORKFAX" => Some("fax"),
+            word => label_of(word),
+        };
+        match known {
+            Some(known) => entry.type_label = known.into(),
+            None => entry.name = word.to_owned(),
+        }
+        entry
     }
 
     /// ADR: PO box; extended address; street; city; region; postal code; country
@@ -317,6 +343,18 @@ fn is_company(lines: &[Line]) -> bool {
 /// Apple's property for a company's card, as `Line::name` has it.
 const SHOW_AS: &str = "X-ABSHOWAS";
 
+/// Apple's property that names the others of its group, as `Line::name` has it.
+const LABEL: &str = "X-ABLABEL";
+
+/// The labels by their group.
+fn group_labels(lines: &[Line]) -> HashMap<String, &str> {
+    lines
+        .iter()
+        .filter(|l| l.name == LABEL)
+        .filter_map(|l| Some((l.group_key()?, l.value.as_str())))
+        .collect()
+}
+
 fn photo(line: &Line) -> Option<String> {
     let v = line.value.trim();
     let has = |key: &str, of: &[&str]| {
@@ -354,11 +392,12 @@ fn photo(line: &Line) -> Option<String> {
 /// What Caley shows of the first card in `raw`; everything empty when there is none.
 pub fn parse_vcard(raw: &str) -> ContactFields {
     let lines = card_lines(raw).unwrap_or_default();
-    let typed = |name: &str| {
+    let labels = group_labels(&lines);
+    let typed = |name: &str, read: &dyn Fn(&Line) -> TypedEntry| {
         lines
             .iter()
             .filter(|l| l.name == name)
-            .map(Line::typed)
+            .map(read)
             .filter(|e| !e.value.is_empty())
             .collect()
     };
@@ -366,8 +405,8 @@ pub fn parse_vcard(raw: &str) -> ContactFields {
         uid: last(&lines, "UID").map_or_else(String::new, |i| lines[i].value.trim().to_owned()),
         values: ContactValues {
             fn_name: full_name(&lines),
-            emails: typed("EMAIL"),
-            phones: typed("TEL"),
+            emails: typed("EMAIL", &Line::typed),
+            phones: typed("TEL", &|l| l.phone(&labels)),
             addresses: lines
                 .iter()
                 .filter(|l| l.name == "ADR")
@@ -393,6 +432,10 @@ trait Entry {
     /// what tells it from the list's other entries: all but its type
     fn key(&self) -> String;
     fn label(&self) -> &str;
+    /// a name of the user's own, in place of the type; empty for none
+    fn name(&self) -> &str {
+        ""
+    }
     fn read(line: &Line) -> Self;
     fn new_line(&self, property: &str) -> Line;
     fn write_to(&self, line: &mut Line);
@@ -404,6 +447,9 @@ impl Entry for TypedEntry {
     }
     fn label(&self) -> &str {
         &self.type_label
+    }
+    fn name(&self) -> &str {
+        self.name.trim()
     }
     fn read(line: &Line) -> Self {
         line.typed()
@@ -513,6 +559,39 @@ fn changes<T: Entry>(from: &[T], to: &[T]) -> Vec<(Option<usize>, Option<usize>)
     removed.chain(kept_or_new).collect()
 }
 
+/// A group no line is in yet: `item1`, …
+fn free_group(lines: &[Line]) -> String {
+    let taken: HashSet<String> = lines.iter().filter_map(Line::group_key).collect();
+    (1..)
+        .map(|n| format!("item{n}"))
+        .find(|g| !taken.contains(&g.to_uppercase()))
+        .unwrap_or_default()
+}
+
+/// Names `lines[at]` with the label of its group, a group of its own: one it shared, or none, is replaced.
+fn set_name(lines: &mut Vec<Line>, at: usize, name: &str) {
+    let group = lines[at].group_key();
+    let in_group = |l: &Line| group.is_some() && l.group_key() == group;
+    let shared = lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| i != at && in_group(l) && !l.name.starts_with("X-AB"));
+    let label = lines.iter().rposition(|l| l.name == LABEL && in_group(l));
+    let group = lines[at].group.clone().filter(|_| !shared);
+    let group = group.unwrap_or_else(|| {
+        let group = free_group(lines);
+        lines[at].group = Some(group.clone());
+        lines[at].write();
+        group
+    });
+    let raw = format!("{group}.X-ABLabel:{}", escape_vcard(name));
+    let new = Line::read(raw.clone(), &raw);
+    match label.filter(|_| !shared) {
+        Some(label) => lines[label] = new,
+        None => lines.insert(at + 1, new),
+    }
+}
+
 /// Brings the `property` lines from `from` to `to`. An entry of `from` that is no longer in the card (changed
 /// elsewhere meanwhile) is not brought back, unless it was changed here too: then it is added.
 fn edit_entries<T: Entry>(lines: &mut Vec<Line>, property: &str, from: &[T], to: &[T]) {
@@ -526,6 +605,7 @@ fn edit_entries<T: Entry>(lines: &mut Vec<Line>, property: &str, from: &[T], to:
     let mut removed = HashSet::new();
     let mut unlabelled = HashSet::new();
     let mut add = Vec::new();
+    let mut named = Vec::new();
     let mut changes = changes(from, to);
     // the unchanged ones first: each has its own line before a new one looks for its own
     changes.sort_by_key(|(i, j)| match (i, j) {
@@ -543,7 +623,13 @@ fn edit_entries<T: Entry>(lines: &mut Vec<Line>, property: &str, from: &[T], to:
                 }
                 if old.label() != new.label() {
                     lines[line].set_label(new.label());
-                    unlabelled.insert(line);
+                }
+                if new.name().is_empty() {
+                    if old.label() != new.label() || !old.name().is_empty() {
+                        unlabelled.insert(line);
+                    }
+                } else if old.name() != new.name() {
+                    named.push((line, new.name()));
                 }
             }
             (Some(_), None, Some(line)) => {
@@ -572,22 +658,41 @@ fn edit_entries<T: Entry>(lines: &mut Vec<Line>, property: &str, from: &[T], to:
         .filter(|g| !left.contains(g))
         .collect();
     let mut i = 0;
+    let mut kept = Vec::new();
     lines.retain(|l| {
         let describes =
             |groups: &HashSet<String>| l.group_key().is_some_and(|g| groups.contains(&g));
         let goes = removed.contains(&i)
-            || (l.name == "X-ABLABEL" && describes(&groups))
+            || (l.name == LABEL && describes(&groups))
             || (l.name.starts_with("X-AB") && describes(&gone));
+        if !goes {
+            kept.push(i);
+        }
         i += 1;
         !goes
     });
-    let mut end = last(lines, property).map_or(lines.len(), |i| i + 1);
+    // from the end, since each may add a line
+    named.sort_unstable_by_key(|(line, _)| std::cmp::Reverse(*line));
+    for (line, name) in named {
+        if let Ok(at) = kept.binary_search(&line) {
+            set_name(lines, at, name);
+        }
+    }
+    // after the last one and its label
+    let mut end = last(lines, property).map_or(lines.len(), |i| {
+        let label = lines.get(i + 1).filter(|l| l.name == LABEL);
+        i + 1 + usize::from(label.is_some_and(|l| l.group_key() == lines[i].group_key()))
+    });
     add.sort_unstable();
     for j in add {
         let mut line = to[j].new_line(property);
         line.set_label(to[j].label());
         lines.insert(end, line);
         end += 1;
+        if !to[j].name().is_empty() {
+            set_name(lines, end - 1, to[j].name());
+            end += 1;
+        }
     }
 }
 
