@@ -442,6 +442,7 @@ mod endpoint {
                 "[]",
                 "[]",
                 "",
+                false,
                 None,
             )
             .await

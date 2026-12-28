@@ -83,6 +83,8 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // The Tasks page's counts: every open task with its dates in the viewer's zone (`tz={userTz()}`, a
         // helper), which only the browser knows.
         embed = embed.skip(format!("{dir}tasks/index.html:openTasks"));
+        // The wiki page's reminders, for the same reason.
+        embed = embed.skip(format!("{dir}wiki/index.html:pageTasks"));
         // A shared wiki the user is not in (`?space=`) is a 404: the page's note, not a failed page.
         for resource in ["wikiPages", "recent", "hits"] {
             let wiki_api = api.clone();

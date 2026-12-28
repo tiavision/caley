@@ -23,7 +23,7 @@
   <!-- (its 404 is the page's note: embed.rs leaves it to the browser) -->
   <sn-resource name="current" when="$url.path" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"
                then="$url.edit && run('wiki-edit')"></sn-resource>
-  <sn-resource name="byId" when="$url.id && !$url.path" src="wiki:/admin/api/collections/pages/entries/{$url.id}"
+  <sn-resource name="byId" when="$url.id && !$url.path" call="wiki.stored($url.id, $url.space ?? '')"
                then="$result.path && navigate(wikiHref($result.path, $url.space ?? ''), { replace: true })"></sn-resource>
   <sn-resource name="pageTasks" when="$url.path" src="/tasks?tz={userTz()}"></sn-resource>
   <sn-resource name="taskCalendars" src="/calendars"></sn-resource>

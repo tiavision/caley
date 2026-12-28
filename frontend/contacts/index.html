@@ -5,7 +5,8 @@
      whichever address book it is. A mail's sender (`email`, `name`; contacts.wanted()) is shown, or offered in the form.
      draft: the form dialog's ContactDraft (src/lib/contacts.ts); hiddenBooks: addressbookKey()s filtered out.
      Shortcuts: c = new contact, e = edit the open contact (data-shortcut on those buttons).
-     `contact-saved` {detail: the contact}: the form saved it, its page is shown. -->
+     `contact-saved` {detail: the contact}: the form saved it, its page is shown. It takes the form's history entry (a
+     `$url` write in place): with a navigate() the closing form went Back over it (src/lib/dialog-history.ts). -->
 <app-layout data-sn-with="{ here: '/contacts/', title: 'Caley - Contacts' }"
             data-sn-state="{
               q: '',
@@ -37,7 +38,7 @@
                      $result && !contactOfEmail(contacts, $result.email) && openDialog('contact-form')"></sn-resource>
   <!-- a .vcf the app was opened with (`launch-file`, src/islands/launch.ts): the form, as a new contact -->
   <main class="contacts-main" data-launch-files
-        data-sn-on-contact-saved="contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && navigate('?contact=' + encodeURIComponent(contactParam($event.detail)))"
+        data-sn-on-contact-saved="contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.uid = null); contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.contact = contactParam($event.detail))"
         data-sn-on-launch-file="launchedVcard($event, addressbooks) && (draft = launchedVcard($event, addressbooks) ?? draft); launchedVcard($event, addressbooks) && (formError = ''); launchedVcard($event, addressbooks) && openDialog('contact-form')">
     <!-- the list a follow-up goes to: the one used last here -->
     <div class="contacts-around" data-sn-state="{ taskList: '' }" data-sn-persist="contact-task-list">
@@ -115,12 +116,14 @@
                 <article class="contact-row">
                   <span data-tm-avatar data-sn-attr="{'data-hue': contactSeed(c)}">
                     <template data-sn-if="c.has_photo"><img alt="" loading="lazy" decoding="async" data-sn-attr="{src: contactPhotoUrl(c)}"></template>
+                    <template data-sn-else data-sn-if="c.company"><span data-tm-icon="building-2"></span></template>
                     <template data-sn-else><span data-sn-text="contactInitial(c)"></span></template>
                   </span>
                   <span class="contact-who" data-tm-layout="stack" data-tm-gap="none">
                     <button type="button" data-tm-stretch data-tm-variant="link" data-tm-truncate
                             data-sn-on-click="$url.contact = contactParam(c)"><strong data-sn-text="c.fn_name || '—'"></strong></button>
-                    <template data-sn-if="c.org">
+                    <template data-sn-if="c.company"><small data-tm-muted data-sn-text="m.contacts_company()"></small></template>
+                    <template data-sn-else data-sn-if="c.org">
                       <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
                     </template>
                     <template data-sn-if="addressbooks.length > 1">
@@ -144,9 +147,10 @@
         </template>
       </div>
 
-      <contact-page data-sn-with="{ contact: open ?? null, books: addressbooks, taskList }"
+      <contact-page data-sn-with="{ contact: open ?? null, people: peopleOf(contacts, open), company: companyOf(contacts, open), books: addressbooks, taskList }"
                     data-sn-on-contact-close="run('contact-close')"
                     data-sn-on-contact-edit="draft = editDraft($event.detail); formError = ''; openDialog('contact-form')"
+                    data-sn-on-contact-new="draft = $event.detail; formError = ''; openDialog('contact-form')"
                     data-sn-on-contact-removed="run('contact-close'); remove($event.detail)"></contact-page>
 
       <button type="button" data-tm-fab data-tm-show="narrow" data-tm-icon="plus" data-shortcut="c" data-sn-show="!open" data-sn-attr="{'aria-label': m.contacts_new()}"
@@ -172,8 +176,13 @@
           </template>
 
           <label>
-            <span data-sn-text="m.contacts_name()"></span>
+            <span data-sn-text="draft.company ? m.contacts_companyName() : m.contacts_name()"></span>
             <input type="text" required autofocus data-sn-model="draft.fn_name">
+            <template data-sn-if="renameNote(contacts, draft)"><small data-tm-muted role="note" data-sn-text="renameNote(contacts, draft)"></small></template>
+          </label>
+          <label data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+            <input type="checkbox" name="company" data-sn-model="draft.company">
+            <span data-sn-text="m.contacts_isCompany()"></span>
           </label>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
@@ -263,10 +272,16 @@
                     data-sn-on-click="draft.addresses.push(emptyAddress())" data-sn-text="m.contacts_addAddress()"></button>
           </fieldset>
 
-          <label>
-            <span data-sn-text="m.contacts_org()"></span>
-            <input type="text" data-sn-model="draft.org">
-          </label>
+          <!-- (a company's is its name; a person's is what ties them to the company) -->
+          <template data-sn-if="!draft.company">
+            <label>
+              <span data-sn-text="m.contacts_org()"></span>
+              <input type="text" name="org" list="contact-orgs" autocomplete="off" data-sn-model="draft.org">
+              <datalist id="contact-orgs">
+                <template data-sn-for="name in orgSuggestions(contacts)" data-sn-key="name"><option data-sn-attr="{ value: name }"></option></template>
+              </datalist>
+            </label>
+          </template>
 
           <!-- A new contact's; an existing one stays where it is. -->
           <template data-sn-if="addressbooks.length > 1 && !draft.uid">

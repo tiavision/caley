@@ -34,6 +34,9 @@ pub struct ContactJson {
     pub phones: Vec<TypedEntry>,
     pub addresses: Vec<AddressEntry>,
     pub org: String,
+    /// a company, not a person (`X-ABShowAs:COMPANY` or `KIND:org` in its vCard); the people whose `org` is its name
+    /// belong to it
+    pub company: bool,
     pub has_photo: bool,
     /// Version of the photo (a hash of it), sent as `v` with the photo URL so the browser may keep the photo
     /// until it changes. None when there is no photo GET /api/contact/photo would serve.
@@ -98,6 +101,7 @@ fn cached_to_json(c: &db::CachedContact) -> ContactJson {
         phones,
         addresses,
         org: c.org.clone(),
+        company: c.company,
         has_photo: c.photo.as_deref().is_some_and(servable_photo),
         photo_rev: photo_rev(c.photo.as_deref()),
     }
@@ -116,6 +120,7 @@ fn list_row_to_json(c: db::ContactListRow) -> ContactJson {
         addressbook_href: c.addressbook_href,
         fn_name: c.fn_name,
         org: c.org,
+        company: c.company,
         has_photo: photo_rev.is_some(),
         photo_rev,
     }
@@ -245,6 +250,7 @@ pub async fn save_contact(
             phones: parse_typed_entries(&stored.phones),
             addresses: serde_json::from_str(&stored.addresses).unwrap_or_default(),
             org: stored.org,
+            company: stored.company,
         });
         let href = stored
             .href
@@ -292,6 +298,7 @@ pub async fn save_contact(
         &phones_json,
         &addresses_json,
         &values.org,
+        values.company,
         fields.photo.as_deref(),
     )
     .await
@@ -308,6 +315,7 @@ pub async fn save_contact(
         phones: values.phones,
         addresses: values.addresses,
         org: values.org,
+        company: values.company,
         has_photo: fields.photo.as_deref().is_some_and(servable_photo),
         photo_rev: photo_rev(fields.photo.as_deref()),
     };

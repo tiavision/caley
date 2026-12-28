@@ -1202,5 +1202,14 @@
   "wiki_linkedPages": "Wiki-Seiten",
   "wiki_remind": "Erinnern…",
   "wiki_reminders": "Erinnerungen",
-  "tasks_openPage": "Wiki-Seite zu „{title}“ öffnen"
+  "tasks_openPage": "Wiki-Seite zu „{title}“ öffnen",
+  "contacts_company": "Firma",
+  "contacts_isCompany": "Das ist eine Firma",
+  "contacts_companyName": "Name der Firma",
+  "contacts_newCompany": "{name} als Firma anlegen",
+  "contacts_people": "Personen",
+  "contacts_addPerson": "Person hinzufügen",
+  "contacts_noPeople": "Noch niemand. Hier stehen alle, deren Organisation „{name}“ ist.",
+  "contacts_renameOne": "Bei einer Person steht „{name}“ als Organisation. Das bleibt so, und sie steht erst wieder bei dieser Firma, wenn du es auch dort änderst.",
+  "contacts_renameMany": "Bei {count} Personen steht „{name}“ als Organisation. Das bleibt so, und sie stehen erst wieder bei dieser Firma, wenn du es auch dort änderst."
 }

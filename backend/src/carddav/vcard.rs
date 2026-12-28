@@ -306,6 +306,17 @@ fn full_name(lines: &[Line]) -> String {
     })
 }
 
+/// Whether the card is a company's: Apple's mark (`X-ABShowAs:COMPANY`) or vCard 4's (`KIND:org`).
+fn is_company(lines: &[Line]) -> bool {
+    let is = |name: &str, value: &str| {
+        last(lines, name).is_some_and(|i| lines[i].value.trim().eq_ignore_ascii_case(value))
+    };
+    is(SHOW_AS, "COMPANY") || is("KIND", "org")
+}
+
+/// Apple's property for a company's card, as `Line::name` has it.
+const SHOW_AS: &str = "X-ABSHOWAS";
+
 fn photo(line: &Line) -> Option<String> {
     let v = line.value.trim();
     let has = |key: &str, of: &[&str]| {
@@ -366,6 +377,7 @@ pub fn parse_vcard(raw: &str) -> ContactFields {
             org: last(&lines, "ORG").map_or_else(String::new, |i| {
                 text(split_unescaped(&lines[i].value, ';')[0])
             }),
+            company: is_company(&lines),
         },
         photo: last(&lines, "PHOTO")
             .and_then(|i| photo(&lines[i]))
@@ -686,9 +698,42 @@ fn edit_name(lines: &mut Vec<Line>, new: &str) {
         None => lines.insert(0, Line::new("FN", escape_vcard(new))),
     }
     if let Some(n) = last(lines, "N")
+        // a company has no name in parts
+        && !(is_company(lines) && has_no_parts(&lines[n]))
         && let Some(value) = renamed(&lines[n].value, &old, new)
     {
         lines[n].set_value(value);
+    }
+}
+
+/// Whether an N line is empty (`;;;;`).
+fn has_no_parts(n: &Line) -> bool {
+    split_unescaped(&n.value, ';')
+        .into_iter()
+        .all(|part| part.trim().is_empty())
+}
+
+/// Marks the card as a company's, in the way of its vCard version, or as a person's.
+fn edit_company(lines: &mut Vec<Line>, company: bool) {
+    if is_company(lines) == company {
+        return;
+    }
+    if company {
+        let v4 = last(lines, "VERSION").is_some_and(|i| lines[i].value.trim() == "4.0");
+        // (`KIND:individual` would say the opposite)
+        lines.retain(|l| l.name != SHOW_AS && l.name != "KIND");
+        lines.push(match v4 {
+            true => Line::new("KIND", "org".into()),
+            false => Line::new("X-ABShowAs", "COMPANY".into()),
+        });
+        return;
+    }
+    let is_mark = |l: &Line| l.name == SHOW_AS || l.name == "KIND";
+    lines.retain(|l| !is_mark(l));
+    // a person has a name in parts
+    let name = escape_vcard(&full_name(lines));
+    if let Some(n) = last(lines, "N").filter(|n| has_no_parts(&lines[*n])) {
+        lines[n].set_value(format!(";{name};;;"));
     }
 }
 
@@ -724,6 +769,9 @@ pub fn edit_vcard(raw: &str, uid: &str, from: &ContactValues, to: &ContactValues
     if from.org.trim() != to.org.trim() {
         edit_org(&mut lines, to.org.trim());
     }
+    if from.company != to.company {
+        edit_company(&mut lines, to.company);
+    }
     edit_entries(&mut lines, "EMAIL", &from.emails, &to.emails);
     edit_entries(&mut lines, "TEL", &from.phones, &to.phones);
     edit_entries(&mut lines, "ADR", &from.addresses, &to.addresses);
@@ -741,7 +789,10 @@ pub fn edit_vcard(raw: &str, uid: &str, from: &ContactValues, to: &ContactValues
         None => Line::new("VERSION", "3.0".into()),
     };
     if last(&lines, "N").is_none() && version.value.trim() != "4.0" {
-        let name = escape_vcard(&full_name(&lines));
+        let name = match is_company(&lines) {
+            true => String::new(),
+            false => escape_vcard(&full_name(&lines)),
+        };
         lines.push(Line::new("N", format!(";{name};;;")));
     }
     card_text(std::iter::once(&version).chain(&lines))
@@ -764,12 +815,19 @@ pub fn build_vcard(uid: &str, values: &ContactValues) -> String {
         Line::new("VERSION", "3.0".into()),
         Line::new("UID", without_controls(uid)),
         Line::new("FN", name.clone()),
-        Line::new("N", format!(";{name};;;")),
+        Line::new(
+            "N",
+            match values.company {
+                true => ";;;;".into(),
+                false => format!(";{name};;;"),
+            },
+        ),
     ];
     edit_entries(&mut lines, "EMAIL", &[], &values.emails);
     edit_entries(&mut lines, "TEL", &[], &values.phones);
     edit_entries(&mut lines, "ADR", &[], &values.addresses);
     edit_org(&mut lines, values.org.trim());
+    edit_company(&mut lines, values.company);
     card_text(lines.iter())
 }
 

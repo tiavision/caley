@@ -911,7 +911,7 @@
           {
             "name": "email",
             "in": "query",
-            "description": "the person's email addresses (at most 20)",
+            "description": "the person's email addresses (at most 200)",
             "required": false,
             "schema": {
               "type": "array",
@@ -941,7 +941,7 @@
             }
           },
           "400": {
-            "description": "more than 20 addresses",
+            "description": "more than 200 addresses",
             "content": {
               "application/json": {
                 "schema": {
@@ -6173,6 +6173,7 @@
           "phones",
           "addresses",
           "org",
+          "company",
           "has_photo",
           "photo_rev"
         ],
@@ -6209,6 +6210,10 @@
           },
           "org": {
             "type": "string"
+          },
+          "company": {
+            "type": "boolean",
+            "description": "a company, not a person (`X-ABShowAs:COMPANY` or `KIND:org` in its vCard); the people whose `org` is its name\nbelong to it"
           },
           "has_photo": {
             "type": "boolean"
@@ -6256,6 +6261,10 @@
           },
           "org": {
             "type": "string"
+          },
+          "company": {
+            "type": "boolean",
+            "description": "a company, not a person"
           }
         }
       },

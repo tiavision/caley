@@ -1080,6 +1080,7 @@ async fn seed(state: &AppState) {
         "[]",
         "[]",
         "",
+        false,
         Some("data:image/png;base64,QUxJQ0VTRUNSRVQ="),
     )
     .await

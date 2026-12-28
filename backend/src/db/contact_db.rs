@@ -139,6 +139,7 @@ pub struct CachedContact {
     pub phones: String,    // JSON array of TypedEntry
     pub addresses: String, // JSON array of AddressEntry
     pub org: String,
+    pub company: bool,
     pub photo: Option<String>,
 }
 
@@ -155,13 +156,14 @@ pub async fn upsert_contact(
     phones_json: &str,
     addresses_json: &str,
     org: &str,
+    company: bool,
     photo: Option<&str>,
 ) -> anyhow::Result<()> {
     let account_id = account.as_str();
     sqlx::query(
         "INSERT INTO cached_contacts
-             (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, photo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, company, photo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, addressbook_href, uid) DO UPDATE SET
              etag = excluded.etag,
              href = excluded.href,
@@ -171,6 +173,7 @@ pub async fn upsert_contact(
              phones = excluded.phones,
              addresses = excluded.addresses,
              org = excluded.org,
+             company = excluded.company,
              photo = excluded.photo",
     )
     .bind(account_id)
@@ -184,6 +187,7 @@ pub async fn upsert_contact(
     .bind(phones_json)
     .bind(addresses_json)
     .bind(org)
+    .bind(company)
     .bind(photo)
     .execute(pool)
     .await?;
@@ -201,6 +205,7 @@ pub struct ContactListRow {
     pub phones: String,
     pub addresses: String,
     pub org: String,
+    pub company: bool,
     /// `contacts::photo_rev`; empty for no photo the server serves
     pub photo_rev: String,
 }
@@ -232,7 +237,7 @@ pub async fn get_contacts(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Ve
             .await?;
     }
     let contacts = sqlx::query_as::<_, ContactListRow>(
-        "SELECT c.account_id, c.uid, c.addressbook_href, c.fn_name, c.emails, c.phones, c.addresses, c.org,
+        "SELECT c.account_id, c.uid, c.addressbook_href, c.fn_name, c.emails, c.phones, c.addresses, c.org, c.company,
                 COALESCE(c.photo_rev, '') AS photo_rev
          FROM cached_contacts c
          JOIN caldav_accounts ca ON ca.account_id = c.account_id
@@ -253,7 +258,7 @@ pub async fn get_contact(
 ) -> anyhow::Result<Option<CachedContact>> {
     let account_id = account.as_str();
     let contact = sqlx::query_as::<_, CachedContact>(
-        "SELECT account_id, uid, addressbook_href, href, etag, raw_vcard, fn_name, emails, phones, addresses, org, photo
+        "SELECT account_id, uid, addressbook_href, href, etag, raw_vcard, fn_name, emails, phones, addresses, org, company, photo
          FROM cached_contacts
          WHERE account_id = ? AND addressbook_href = ? AND uid = ?",
     )
@@ -322,8 +327,8 @@ pub async fn apply_incremental_contact_sync(
             serde_json::to_string(&fields.values.addresses).unwrap_or_else(|_| "[]".to_string());
         sqlx::query(
             "INSERT INTO cached_contacts
-                 (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, photo)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, company, photo)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(account_id, addressbook_href, uid) DO UPDATE SET
                  etag = excluded.etag,
                  href = excluded.href,
@@ -333,6 +338,7 @@ pub async fn apply_incremental_contact_sync(
                  phones = excluded.phones,
                  addresses = excluded.addresses,
                  org = excluded.org,
+                 company = excluded.company,
                  photo = excluded.photo",
         )
         .bind(account_id)
@@ -346,6 +352,7 @@ pub async fn apply_incremental_contact_sync(
         .bind(&phones_json)
         .bind(&addresses_json)
         .bind(&fields.values.org)
+        .bind(fields.values.company)
         .bind(fields.photo.as_deref())
         .execute(&mut *tx)
         .await?;
@@ -441,8 +448,8 @@ pub async fn replace_addressbook_contacts(
             serde_json::to_string(&fields.values.addresses).unwrap_or_else(|_| "[]".to_string());
         sqlx::query(
             "INSERT INTO cached_contacts
-                 (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, photo)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, addresses, org, company, photo)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(account_id, addressbook_href, uid) DO UPDATE SET
                  etag = excluded.etag,
                  href = excluded.href,
@@ -452,6 +459,7 @@ pub async fn replace_addressbook_contacts(
                  phones = excluded.phones,
                  addresses = excluded.addresses,
                  org = excluded.org,
+                 company = excluded.company,
                  photo = excluded.photo",
         )
         .bind(account_id)
@@ -465,6 +473,7 @@ pub async fn replace_addressbook_contacts(
         .bind(&phones_json)
         .bind(&addresses_json)
         .bind(&fields.values.org)
+        .bind(fields.values.company)
         .bind(fields.photo.as_deref())
         .execute(&mut *tx)
         .await?;

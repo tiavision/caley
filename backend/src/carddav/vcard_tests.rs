@@ -289,6 +289,7 @@ fn values_never_start_a_line() {
             type_label: evil.into(),
         }],
         org: evil.into(),
+        company: false,
     };
     let new = build_vcard("c\r\n1", &values);
     let edited = edit_vcard(
@@ -313,4 +314,92 @@ fn values_never_start_a_line() {
         );
         assert!(!out.replace("\r\n", "").contains(|c: char| c.is_control()));
     }
+}
+
+#[test]
+fn a_company_is_known_by_either_mark() {
+    let company = |lines: &str| parse_vcard(&card(lines)).values.company;
+    assert!(company("FN:Acme\nX-ABShowAs:COMPANY"));
+    assert!(company("FN:Acme\nx-abshowas:company"));
+    assert!(company("FN:Acme\nKIND:org"));
+    assert!(!company("FN:Ann\nORG:Acme"));
+    assert!(!company("FN:Friends\nKIND:group"));
+    assert!(!company("FN:Ann\nX-ABShowAs:"));
+}
+
+#[test]
+fn a_new_company_has_the_mark_and_no_name_in_parts() {
+    let values = ContactValues {
+        fn_name: "Acme, Inc.".into(),
+        org: "Acme, Inc.".into(),
+        company: true,
+        ..Default::default()
+    };
+    let raw = build_vcard("c1", &values);
+    assert_eq!(
+        raw,
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Acme\\, Inc.\r\nN:;;;;\r\nORG:Acme\\, Inc.\r\n\
+         X-ABShowAs:COMPANY\r\nEND:VCARD\r\n"
+    );
+    let read = parse_vcard(&raw).values;
+    assert!(read.company);
+    assert_eq!((&*read.fn_name, &*read.org), ("Acme, Inc.", "Acme, Inc."));
+}
+
+#[test]
+fn a_company_is_renamed_and_edited_with_its_mark_kept() {
+    let rename = |v: &mut ContactValues| {
+        v.fn_name = "Acme GmbH".into();
+        v.org = "Acme GmbH".into();
+    };
+    assert_eq!(
+        edited(
+            "FN:Acme\nN:;;;;\nORG:Acme;Sales\nX-ABShowAs:COMPANY",
+            rename
+        ),
+        [
+            "FN:Acme GmbH",
+            "N:;;;;",
+            "ORG:Acme GmbH;Sales",
+            "X-ABShowAs:COMPANY"
+        ]
+    );
+    assert_eq!(
+        edited("FN:Acme\nX-ABShowAs:COMPANY", |v| v.phones =
+            vec![entry("1", "other")]),
+        ["FN:Acme", "X-ABShowAs:COMPANY", "TEL:1", "N:;;;;"]
+    );
+}
+
+#[test]
+fn a_person_becomes_a_company_and_back() {
+    // the parts of the name stay: ticked by mistake, nothing is lost
+    let person = "FN:Ann Lee\nN:Lee;Ann;;;\nKIND:individual\nNOTE:x";
+    let company = edited(person, |v| v.company = true);
+    assert_eq!(
+        company,
+        ["FN:Ann Lee", "N:Lee;Ann;;;", "NOTE:x", "X-ABShowAs:COMPANY"]
+    );
+    assert_eq!(
+        edited(&company.join("\n"), |v| v.company = false),
+        ["FN:Ann Lee", "N:Lee;Ann;;;", "NOTE:x"]
+    );
+    // one made as a company gets a name
+    assert_eq!(
+        edited("FN:Acme\nN:;;;;\nKIND:org\nX-ABShowAs:COMPANY", |v| v
+            .company =
+            false),
+        ["FN:Acme", "N:;Acme;;;"]
+    );
+    // vCard 4 has a property of its own
+    let raw = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Acme\r\nEND:VCARD\r\n";
+    let from = parse_vcard(raw).values;
+    let to = ContactValues {
+        company: true,
+        ..from.clone()
+    };
+    assert_eq!(
+        edit_vcard(raw, "c1", &from, &to),
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Acme\r\nKIND:org\r\nEND:VCARD\r\n"
+    );
 }

@@ -1,10 +1,14 @@
 import { expect, test } from 'vitest';
+import { m } from '@tiaforge-ui/sinter/messages';
 import type { ContactJson } from '../types/calendar.ts';
-import { contactEmails, contactOfEmail, isFrom, senderContact, taskContact, tasksOfContact, wantedDraft } from './contact-page.ts';
+import {
+  companyDraft, companyOf, contactEmails, contactOfEmail, isFrom, orgSuggestions, peopleOf, personDraft, renameNote, senderContact, taskContact, tasksOfContact, wantedDraft,
+} from './contact-page.ts';
+import { draftBody, editDraft } from './contacts.ts';
 import { wikiContactUrl } from './wiki-links.ts';
 
 const contact = (uid: string, ...emails: string[]): ContactJson => ({
-  account_id: 'a', uid, addressbook_href: '/ab/', fn_name: uid, emails: emails.map((value) => ({ value, type_label: 'work' })), phones: [], addresses: [], org: '', has_photo: false,
+  account_id: 'a', uid, addressbook_href: '/ab/', fn_name: uid, emails: emails.map((value) => ({ value, type_label: 'work' })), phones: [], addresses: [], org: '', company: false, has_photo: false, photo_rev: null,
 });
 
 test("a contact's addresses: each once, whatever its case; found by any of them", () => {
@@ -43,5 +47,48 @@ test('a task belongs to the contact its URL leads to, in any language and of any
   expect(taskContact({ url: 'https://c.example/contacts/?uid=%E0' })).toBe('');
   expect(taskContact({ url: null })).toBe('');
   const tasks = [{ url: 'https://c.example/contacts/?uid=1' }, { url: 'https://c.example/contacts/?uid=12' }];
-  expect(tasksOfContact(tasks, { uid: '1' })).toEqual([tasks[0]]);
+  expect(tasksOfContact(tasks, [{ uid: '1' }])).toEqual([tasks[0]]);
+});
+
+const company = (uid: string, name: string, extra: Partial<ContactJson> = {}) => ({ ...contact(uid, `hello@${uid}.example`), fn_name: name, org: name, company: true, ...extra });
+const person = (uid: string, org: string, extra: Partial<ContactJson> = {}) => ({ ...contact(uid, `${uid}@x.example`), org, ...extra });
+
+test('people belong to the company their organization names, whatever its case and spaces', () => {
+  const acme = company('acme', 'Acme  GmbH'), ann = person('ann', ' acme gmbh'), ben = person('ben', 'Acme'), eve = person('eve', '');
+  const all = [ben, ann, acme, eve];
+  expect(peopleOf(all, acme)).toEqual([ann]);
+  expect(peopleOf(all, ann)).toEqual([]);
+  expect(companyOf(all, ann)).toBe(acme);
+  expect([companyOf(all, ben), companyOf(all, eve), companyOf(all, acme), companyOf(all, null)]).toEqual([null, null, null, null]);
+  // a card without a name for its people to share has none
+  expect(peopleOf([eve], company('x', ''))).toEqual([]);
+  // rather the company of the person's own address book
+  const other = company('acme2', 'Acme GmbH', { addressbook_href: '/other/' });
+  expect(companyOf([acme, other], person('dan', 'Acme GmbH', { addressbook_href: '/other/' }))).toBe(other);
+  expect(contactEmails([acme, ann])).toEqual(['hello@acme.example', 'ann@x.example']);
+});
+
+test('the organizations suggested: companies and those written before, each once', () => {
+  expect(orgSuggestions([person('a', 'acme'), company('c', 'Acme'), person('b', 'Zeta'), person('d', '')])).toEqual(['Acme', 'Zeta']);
+});
+
+test('the forms for a person of a company and for the company of a person', () => {
+  const acme = company('c', 'Acme'), ann = person('ann', 'Acme');
+  expect(draftBody({ ...personDraft(acme), fn_name: 'Ben' })).toMatchObject({ account_id: 'a', addressbook_href: '/ab/', fn_name: 'Ben', org: 'Acme', company: false });
+  expect(draftBody(companyDraft(ann))).toMatchObject({ account_id: 'a', addressbook_href: '/ab/', fn_name: 'Acme', org: 'Acme', company: true });
+});
+
+test("a company's organization is its name; one of another app's that differs is kept until it is renamed", () => {
+  const acme = company('c', 'Acme (Berlin)', { org: 'Acme' });
+  expect(draftBody(editDraft(acme)).org).toBe('Acme');
+  expect(draftBody({ ...editDraft(acme), fn_name: 'Acme AG' }).org).toBe('Acme AG');
+  expect(draftBody({ ...editDraft(person('p', 'Holding')), company: true }).org).toBe('p');
+});
+
+test('renaming a company says how many people keep the old name', () => {
+  const acme = company('c', 'Acme'), all = [acme, person('a', 'Acme'), person('b', 'Acme')];
+  expect(renameNote(all, editDraft(acme))).toBe('');
+  expect(renameNote(all, { ...editDraft(acme), fn_name: 'Acme AG' })).toBe(m.contacts_renameMany({ count: 2, name: 'Acme' }));
+  expect(renameNote(all.slice(0, 2), { ...editDraft(acme), fn_name: 'Acme AG' })).toBe(m.contacts_renameOne({ name: 'Acme' }));
+  expect(renameNote([acme], { ...editDraft(acme), fn_name: 'Acme AG' })).toBe('');
 });
