@@ -160,7 +160,9 @@
       <sn-sync src="/events/stream" heartbeat="30s">
         <sn-event name="emails_refetch" resource="messages" op="refresh" type="MailboxEvent"
                   when="!cur.folder_id && $event.account_id === cur.account_id && $event.mailbox === cur.mailbox"></sn-event>
-        <sn-event name="emails_refetch" resource="unread" op="refresh"></sn-event>
+        <!-- The unread counts: not once per message while a bulk action runs (each load would abort the one before, and
+             the count would hang on the last of a burst), but once when it has answered (its then and catch). -->
+        <sn-event name="emails_refetch" resource="unread" op="refresh" type="MailboxEvent" when="!sel.busy"></sn-event>
         <sn-event name="email_updated" resource="messages" op="merge" type="EmailUpdatedEvent"
                   value="{flags: $event.flags, is_read: $event.flags.includes('\\Seen'), is_flagged: $event.flags.includes('\\Flagged')}"></sn-event>
         <sn-event name="email_updated" resource="results" op="merge" type="EmailUpdatedEvent"
@@ -168,12 +170,12 @@
         <sn-event name="email_updated" resource="message" op="merge" type="EmailUpdatedEvent"
                   when="isRef(open, $event)"
                   value="{flags: $event.flags, is_read: $event.flags.includes('\\Seen'), is_flagged: $event.flags.includes('\\Flagged')}"></sn-event>
-        <sn-event name="email_updated" resource="unread" op="refresh"></sn-event>
+        <sn-event name="email_updated" resource="unread" op="refresh" type="EmailUpdatedEvent" when="!sel.busy"></sn-event>
         <sn-event name="email_removed" resource="messages" op="remove" type="EmailRemovedEvent"></sn-event>
         <sn-event name="email_removed" resource="results" op="remove" type="EmailRemovedEvent"></sn-event>
         <sn-event name="email_removed" resource="message" op="remove" type="EmailRemovedEvent" when="isRef(open, $event)"
                   then="run('reader-close')"></sn-event>
-        <sn-event name="email_removed" resource="unread" op="refresh"></sn-event>
+        <sn-event name="email_removed" resource="unread" op="refresh" type="EmailRemovedEvent" when="!sel.busy"></sn-event>
         <sn-event name="accounts_changed" resource="accounts" op="refresh"></sn-event>
         <sn-event name="folders_changed" resource="folders" op="refresh"></sn-event>
         <sn-event name="identities_changed" resource="identities" op="refresh"></sn-event>
@@ -564,19 +566,19 @@
                 <button type="button" data-tm-variant="ghost" data-tm-icon="archive" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.canArchive, 'aria-label': m.mail_archive()}"
                         data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"></button>
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.messages.length, 'aria-label': m.mail_delete()}"
                         data-sn-confirm="bulk.inTrash ? m.mail_bulkDeleteConfirm() : null"
                         data-sn-post="/email/messages/delete" data-sn-body="bulkBody(bulk.messages)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"></button>
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="mail-open" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.messages.length, 'aria-label': m.mail_markRead()}"
                         data-sn-patch="/email/messages/flags" data-sn-body="bulkFlagsBody(bulk.messages, '\\Seen', true)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"></button>
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="ellipsis" data-sn-on-click="sel.more = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.messages.length, 'aria-label': m.mail_more()}"></button>
               </div>
@@ -643,44 +645,44 @@
               <div class="bulk-menu" data-tm-menu data-tm-self="start">
                 <button type="button" data-tm-icon="mail-open" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-patch="/email/messages/flags" data-sn-body="bulkFlagsBody(bulk.messages, '\\Seen', true)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_markRead()"></button>
                 <button type="button" data-tm-icon="mail" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-patch="/email/messages/flags" data-sn-body="bulkFlagsBody(bulk.messages, '\\Seen', false)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_markUnread()"></button>
                 <button type="button" data-tm-icon="star" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-patch="/email/messages/flags" data-sn-body="bulkFlagsBody(bulk.messages, '\\Flagged', true)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_flag()"></button>
                 <button type="button" data-tm-icon="star-off" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-patch="/email/messages/flags" data-sn-body="bulkFlagsBody(bulk.messages, '\\Flagged', false)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_unflag()"></button>
                 <hr>
                 <template data-sn-if="bulk.canArchive">
                   <button type="button" data-tm-icon="archive" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed)"
-                          data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_archive()"></button>
                 </template>
                 <template data-sn-if="bulk.canSpam">
                   <button type="button" data-tm-icon="shield-alert" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/spam" data-sn-body="spamBody(bulk.messages, true)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed)"
-                          data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_reportSpam()"></button>
                 </template>
                 <template data-sn-if="bulk.canNotSpam">
                   <button type="button" data-tm-icon="shield-check" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/spam" data-sn-body="spamBody(bulk.messages, false)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed)"
-                          data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_notSpam()"></button>
                 </template>
                 <template data-sn-if="bulk.targets.length > 0">
@@ -693,8 +695,8 @@
                 <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-confirm="bulk.inTrash ? m.mail_bulkDeleteConfirm() : null"
                         data-sn-post="/email/messages/delete" data-sn-body="bulkBody(bulk.messages)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed)"
-                        data-sn-catch="sel = afterBulk(sel, bulk.messages)"
+                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_delete()"></button>
               </div>
               <template data-sn-if="sel.move && bulk.targets.length > 0">
@@ -702,8 +704,8 @@
                   <template data-sn-for="mb in bulk.targets">
                     <button type="button" data-sn-let="{ kind: folderKind(mb.name) }" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                             data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, mb.name, mailboxes)"
-                            data-sn-then="sel = afterBulk(sel, $result.failed)"
-                            data-sn-catch="sel = afterBulk(sel, bulk.messages)">
+                            data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                            data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)">
                       <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                       <span data-tm-truncate data-sn-text="folderName(mb.name)"></span>
                     </button>
