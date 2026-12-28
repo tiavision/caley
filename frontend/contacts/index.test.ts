@@ -56,7 +56,7 @@ async function show(routes: Record<string, RouteResponse> = {}, books = [book('/
       wanted: () => { const who = !asked && email ? { email, name: here.searchParams.get('name') ?? '' } : null; asked = true; return who; },
       close: () => '?',
     },
-    wikiNote: { create: async (...args: unknown[]) => { calls.push(['wikiNote.create', args.slice(0, 2)]); return { id: 'n', rev: 1, path: 'ada', data: { title: 'Ada' } }; } },
+    wikiNote: { save: async (...args: unknown[]) => { calls.push(['wikiNote.save', args.slice(0, 2)]); return { id: 'n', path: 'ada', title: 'Ada', failed: [] }; } },
     maps: { open: async (...args: unknown[]) => { calls.push(['maps.open', args.slice(0, 2)]); } },
   };
   const r = await render(page, { ...app,
@@ -339,7 +339,7 @@ test('placeholder cards until the contacts arrive; a failed load says so', async
       share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
       maps: { open: async () => {} },
       contacts: { wanted: () => null, close: () => null },
-      wikiNote: { create: async () => null },
+      wikiNote: { save: async () => null },
     },
   });
   expect(requests.pending).toBeGreaterThan(0);
@@ -417,7 +417,7 @@ test('New note asks where it goes and links the page to the contact; Remind me m
   expect(note.querySelector<HTMLInputElement>('input')!.value).toBe('Ada Lovelace');
   note.querySelector('form')!.requestSubmit();
   await r.settle();
-  expect(JSON.stringify(r.calls.find(([name]) => name === 'wikiNote.create'))).toContain('/contacts/?uid=1');
+  expect(JSON.stringify(r.calls.find(([name]) => name === 'wikiNote.save'))).toContain('/contacts/?uid=1');
 
   const again = await show();
   const page = await openDetail(again, 'Ada Lovelace');

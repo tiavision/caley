@@ -7,6 +7,7 @@ import { apiFetch } from '../lib/api.ts';
 import {
   attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
+import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { textAsMarkdown } from '../lib/mail-text.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
@@ -136,14 +137,12 @@ export interface ReaderBody {
   wholeSize: number;
 }
 
-// Bytes of the open message's decrypted attachments (for key import and calendar import), by file name.
-let decryptedData = new Map<string, Uint8Array>();
 let blobUrls: string[] = [];
 
 function forget() {
   for (const url of blobUrls) URL.revokeObjectURL(url);
   blobUrls = [];
-  decryptedData = new Map();
+  decryptedFiles.clear();
 }
 
 function blobUrl(bytes: Uint8Array, type: string): string {
@@ -185,7 +184,7 @@ async function importableKeys(msg: Message, files: { filename: string; content_t
   const out: Record<string, KeyCandidate> = {};
   for (const c of candidates) {
     try {
-      const data = decryptedData.get(c.filename) ?? await bytes(attachmentUrl(msg, c.filename));
+      const data = decryptedFiles.get(c.filename) ?? await bytes(attachmentUrl(msg, c.filename));
       const key = await parsePublicKey(new TextDecoder().decode(data));
       if (!trusted.has(key.getFingerprint().toUpperCase())) out[c.filename] = attachedKey(publicKeyBody(key, 'message_attachment'), keyFacts(key), msg.from_address, stored);
     } catch (e) {
@@ -353,7 +352,7 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   for (const a of mime.attachments) {
     if (!a.protection.encrypted || a.kind === 'related') continue;
     const { bytes: data, type } = await image(src, a.ref, r);
-    decryptedData.set(a.filename, data);
+    decryptedFiles.set(a.filename, data);
     const shownType = type ? `image/${type}` : 'application/octet-stream';
     out.files.push({ filename: a.filename, content_type: shownType, size: a.size, content_id: null, url: blobUrl(data, shownType), risk: a.risk });
   }
@@ -513,7 +512,7 @@ export function unlocked(): boolean {
 /** A calendar attachment as a File, for the import dialog (src/components/import-dialog.html). */
 export async function icsFile(msg: MessageRef, filename: string, contentType: string): Promise<File> {
   try {
-    const data = decryptedData.get(filename) ?? await bytes(attachmentUrl(msg, filename));
+    const data = decryptedFiles.get(filename) ?? await bytes(attachmentUrl(msg, filename));
     return new File([data as BlobPart], filename, { type: contentType || 'text/calendar' });
   } catch {
     throw new Error(m.cal_importError());
