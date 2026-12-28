@@ -86,12 +86,13 @@ export interface WikiVersion {
   rev: number;
 }
 
-/** A page made public, as anyone reads it (GET /wiki-api/api/v1/pages/{id}?md=tree; hazel-cms's spec has the signed-in API only). */
+/** A page made public, as anyone reads it (GET /wiki-api/api/v1/pages/{id}?md=tree; hazel-cms's spec has the signed-in API only): what the
+ *  page shows and no more (backend/src/wiki/visitors.rs). */
 export interface WikiPublicPage {
   id: string;
   published_at: string;
-  data: { title: string; body?: string | null };
-  md?: { body?: Root };
+  data: { title: string };
+  md?: { body?: Root | null };
 }
 
 /** A file of the user's wiki (POST /wiki-api/admin/api/media). */

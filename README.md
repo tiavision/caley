@@ -314,6 +314,12 @@ The agent opens a page of Caley where you, signed in as always, choose what it m
 - People are added to a shared wiki by the email address of their sign-in, so the identity provider must send `email` with `email_verified: true`; without it nobody finds them (signing in is not affected). They must have signed in once since the upgrade.
 - Editing a wiki page together needs WebSockets through the reverse proxy, and the original `Host`. Caddy and Traefik pass both; nginx needs `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;` for `/wiki-api/`. Without them pages are edited alone and merged when saved.
 - A wiki page made public can be read by anyone with its link (`/s/<id>`), without signing in.
+  If your proxy asks for a sign-in of its own, except the paths such a page needs; Caley answers there only for pages someone made public and the files those use, and still asks everything else for its own sign-in. With Caddy (the paths for AI agents, above, go in the same list):
+
+  ```
+  @people not path /s/* /en/s/* /de/s/* /assets/* /icons/* /favicon.ico /apple-touch-icon.png /site.webmanifest /wiki-api/api/v1/pages/* /wiki-api/media/* /wiki-api/img /api/public/diagram
+  forward_auth @people auth:9000 { ... }
+  ```
 - Use the public HTTPS URL as `APP_BASE_URL` in production, especially for OIDC and WebAuthn.
 
 ## Account Management

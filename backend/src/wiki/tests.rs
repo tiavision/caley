@@ -907,6 +907,89 @@ async fn a_public_page_is_open_and_nothing_else() {
     assert_eq!(visit(&public).await.0, StatusCode::NOT_FOUND);
 }
 
+/// A public page's answer holds what the page shows: not where its links into the owner's own data lead, nor the ids of
+/// other pages.
+#[tokio::test]
+async fn a_public_page_tells_only_what_it_shows() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let hidden = new_page(&app, ALICE, "Hidden", "").await;
+    let hidden = hidden["id"].as_str().unwrap();
+    let text = format!(
+        "[the mail](/mail/?mid=SECRET@corp.example) **[Bob](/de/contacts/?uid=SECRET)** [diary](/wiki/?path=SECRET) \
+         [more](entry:{hidden}) [site](https://example.org/)"
+    );
+    let page = new_page(&app, ALICE, "Open", &text).await;
+    let id = page["id"].as_str().unwrap();
+    ask(&app, ALICE, "POST", &format!("{ENTRIES}/{id}/share"), None).await;
+    for query in ["", "?md=tree", "?links=raw", "?md=tree&links=raw"] {
+        let uri = format!("/wiki-api/api/v1/pages/{id}{query}");
+        let response = app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["cache-control"], "private, no-cache");
+        assert!(response.headers().contains_key("etag"));
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            !body.contains("SECRET") && !body.contains(hidden),
+            "{query}: {body}"
+        );
+        let page: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(page["data"], json!({ "title": "Open" }));
+        assert!(body.contains("the mail") && body.contains("https://example.org/"));
+    }
+}
+
+/// A visitor cannot have an image made in sizes of their choice, nor fill the memory with files they do not read.
+#[tokio::test]
+async fn visitors_cannot_wear_the_server_out_with_files() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let mut file = PNG.to_vec();
+    file.resize(3 << 20, 0);
+    let (_, file) = upload(&app, ALICE, &[], &file).await;
+    let url = file["url"].as_str().unwrap();
+    let page = new_page(&app, ALICE, "Open", &format!("![x]({url})")).await;
+    let id = page["id"].as_str().unwrap();
+    ask(&app, ALICE, "POST", &format!("{ENTRIES}/{id}/share"), None).await;
+
+    let sized = format!("/wiki-api/img?url={url}&w=960");
+    assert_ne!(
+        ask(&app, "", "GET", &sized, None).await.1["error"],
+        "only_widths"
+    );
+    for more in ["&h=333&fit=cover", "&%68=333", "&quality=high", "&q=1"] {
+        let (status, answer) = ask(&app, "", "GET", &format!("{sized}{more}"), None).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (StatusCode::BAD_REQUEST, &json!("only_widths")),
+            "{more}"
+        );
+    }
+
+    let get = async || {
+        let request = Request::get(url).body(Body::empty()).unwrap();
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let mut unread = Vec::new();
+    for _ in 0..16 {
+        unread.push(get().await);
+    }
+    assert_eq!(unread[0].headers()["content-length"], (3 << 20).to_string());
+    let soon = std::time::Duration::from_millis(300);
+    assert!(tokio::time::timeout(soon, get()).await.is_err());
+    // one of them read to its end, or gone, makes room
+    let body = axum::body::to_bytes(unread.pop().unwrap().into_body(), 4 << 20);
+    assert_eq!(body.await.unwrap().len(), 3 << 20);
+    drop(get().await);
+    assert_eq!(get().await.status(), StatusCode::OK);
+}
+
 /// A wiki of hazel-cms 0.1.0 (the demo's, made by Caley's first wiki version) opens with every page, its history and links.
 #[tokio::test]
 async fn a_wiki_of_the_first_version_opens() {
