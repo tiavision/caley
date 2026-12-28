@@ -125,7 +125,7 @@
         <template data-sn-if="event.description">
           <div class="event-description-row">
             <dt data-sn-text="m.event_description()"></dt>
-            <dd class="event-description" data-sn-text="event.description"></dd>
+            <dd><note-text data-sn-with="{ text: event.description }"></note-text></dd>
           </div>
         </template>
         <template data-sn-if="event.alarms.length > 0">

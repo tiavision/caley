@@ -86,7 +86,7 @@
                 <strong data-sn-text="item.summary"></strong>
                 <small data-tm-muted data-sn-text="eventDateLong(item.dtstart, $locale) + (item.location ? ` · ${item.location}` : '')"></small>
                 <template data-sn-if="item.description">
-                  <small data-tm-muted data-tm-truncate data-sn-text="item.description"></small>
+                  <small data-tm-muted data-tm-truncate data-sn-text="noteLine(item.description)"></small>
                 </template>
                 <template data-sn-if="calendarName(calendars, item)">
                   <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
