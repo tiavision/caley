@@ -26,6 +26,15 @@ struct ContactSeed {
 
 pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
     let contacts: &[ContactSeed] = &[
+        // a company, with its people below (their organization is its name)
+        ContactSeed {
+            uid: "demo-acme-corp",
+            fn_name: "Acme Corp",
+            org: "Acme Corp",
+            emails: r#"[{"value":"hello@acme.example","type_label":"work"}]"#,
+            phones: r#"[{"value":"+1 555 010 1000","type_label":"work"}]"#,
+            vcard: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:demo-acme-corp\r\nFN:Acme Corp\r\nN:;;;;\r\nORG:Acme Corp\r\nEMAIL;TYPE=WORK:hello@acme.example\r\nTEL;TYPE=WORK:+1 555 010 1000\r\nX-ABShowAs:COMPANY\r\nEND:VCARD",
+        },
         ContactSeed {
             uid: "demo-alice-brennan",
             fn_name: "Alice Brennan",
@@ -279,8 +288,8 @@ pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
     for c in contacts {
         sqlx::query(
             "INSERT OR IGNORE INTO cached_contacts
-                (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, org)
-             VALUES (?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?)",
+                (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, org, company)
+             VALUES (?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(DEMO_CALDAV_ACCOUNT)
         .bind(DEMO_ADDRESSBOOK_HREF)
@@ -291,6 +300,7 @@ pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
         .bind(c.emails)
         .bind(c.phones)
         .bind(c.org)
+        .bind(crate::carddav::parse_vcard(c.vcard).values.company)
         .execute(pool)
         .await?;
     }

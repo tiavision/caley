@@ -18,7 +18,7 @@ use crate::db;
 use crate::oidc::{AppState, CurrentUser};
 
 /// How many addresses one request may name.
-const MAX_ADDRESSES: usize = 20;
+const MAX_ADDRESSES: usize = 200;
 /// How many events that name an address are looked at, the latest first.
 const MAX_LOOKED_AT: i64 = 300;
 /// How many are answered of those to come, and of those past.
@@ -27,7 +27,7 @@ const MAX_SHOWN: usize = 10;
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ContactEventsQuery {
-    /// the person's email addresses (at most 20)
+    /// the person's email addresses (at most 200)
     #[serde(default)]
     email: Vec<String>,
     /// the viewer's IANA timezone (default, also for an unknown one: the server's)
@@ -75,7 +75,7 @@ fn is_with(raw: &str, addresses: &[String]) -> bool {
     params(ContactEventsQuery),
     responses(
         (status = 200, body = ContactEvents),
-        (status = 400, body = ApiError, description = "more than 20 addresses"),
+        (status = 400, body = ApiError, description = "more than 200 addresses"),
         (status = 500, description = "database error (plain text)")
     )
 )]

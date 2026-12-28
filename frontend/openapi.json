@@ -911,7 +911,7 @@
           {
             "name": "email",
             "in": "query",
-            "description": "the person's email addresses (at most 20)",
+            "description": "the person's email addresses (at most 200)",
             "required": false,
             "schema": {
               "type": "array",
@@ -941,7 +941,7 @@
             }
           },
           "400": {
-            "description": "more than 20 addresses",
+            "description": "more than 200 addresses",
             "content": {
               "application/json": {
                 "schema": {
@@ -958,16 +958,19 @@
     },
     "/contact/pages": {
       "get": {
-        "summary": "The pages of the user's wikis that link to a contact, the last changed first: the notes about them. A link names\nthe contact by its UID, so the caller needs no such contact.",
+        "summary": "The pages of the user's wikis that link to one of the contacts, each once, the last changed first: the notes about\nthem. A link names the contact by its UID, so the caller needs no such contact.",
         "operationId": "get_contact_pages",
         "parameters": [
           {
             "name": "uid",
             "in": "query",
-            "description": "the contact's UID",
-            "required": true,
+            "description": "the UIDs of the contacts (a company's and its people's), at most 200",
+            "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -980,6 +983,16 @@
                   "items": {
                     "$ref": "#/components/schemas/LinkingPage"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "more than 200 contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -6145,6 +6158,7 @@
           "phones",
           "addresses",
           "org",
+          "company",
           "has_photo",
           "photo_rev"
         ],
@@ -6181,6 +6195,10 @@
           },
           "org": {
             "type": "string"
+          },
+          "company": {
+            "type": "boolean",
+            "description": "a company, not a person (`X-ABShowAs:COMPANY` or `KIND:org` in its vCard); the people whose `org` is its name\nbelong to it"
           },
           "has_photo": {
             "type": "boolean"
@@ -6228,6 +6246,10 @@
           },
           "org": {
             "type": "string"
+          },
+          "company": {
+            "type": "boolean",
+            "description": "a company, not a person"
           }
         }
       },

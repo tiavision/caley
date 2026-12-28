@@ -13,7 +13,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: 'https://maps.example/?q={q}' };
 const book = (href: string, name: string) => ({ account_id: 'acc', href, name });
 const contact = (uid: string, fn_name: string, extra: object = {}) => ({
-  account_id: 'acc', uid, addressbook_href: '/ab/personal/', fn_name, emails: [], phones: [], addresses: [], org: '', has_photo: false, ...extra,
+  account_id: 'acc', uid, addressbook_href: '/ab/personal/', fn_name, emails: [], phones: [], addresses: [], org: '', company: false, has_photo: false, ...extra,
 });
 const ada = contact('1', 'Ada Lovelace', {
   emails: [{ value: 'ada@example.com', type_label: 'work' }], phones: [{ value: '+44 1', type_label: 'mobile' }], org: 'Engines Ltd',
@@ -193,7 +193,7 @@ test('creates a contact: empty rows are left out, then the new contact is shown'
   await r.settle();
   const post = r.requests.calls.find((c) => c.method === 'POST')!;
   expect(post.body).toEqual({
-    account_id: 'acc', addressbook_href: '/ab/personal/', fn_name: 'contacts-Zed', org: '',
+    account_id: 'acc', addressbook_href: '/ab/personal/', fn_name: 'contacts-Zed', org: '', company: false,
     emails: [{ value: 'zed@example.com', type_label: 'other' }], phones: [],
     addresses: [{ street: '', city: 'Paris', region: '', postal: '', country: '', type_label: 'home' }],
   });
@@ -245,7 +245,7 @@ test("edits from the contact's page: rows can be added and removed, an error is 
   expect((r.requests.calls.at(-1)!.body as { uid: string; emails: unknown[] })).toMatchObject({ uid: '1', emails: [] });
   // what the form was opened with goes along: the server changes only what differs from it
   const { fn_name, emails, phones, addresses, org } = ada as typeof ada & Record<'emails' | 'phones' | 'addresses', unknown[]>;
-  expect((r.requests.calls.at(-1)!.body as { base: unknown }).base).toEqual({ fn_name, emails, phones, addresses, org });
+  expect((r.requests.calls.at(-1)!.body as { base: unknown }).base).toEqual({ fn_name, emails, phones, addresses, org, company: false });
   expect(form.open).toBe(false);
 });
 
@@ -375,7 +375,7 @@ test('the page gathers the notes, follow-ups, events and mail of the contact', a
   const event = (uid: string, summary: string, date: string) => ({
     uid, summary, start_date: date, end_date: date, time_range: '10:00-11:00', is_all_day: false, is_recurring: false, recurrence_id: null, account_id: 'acc', calendar_href: '/cal/p/',
   });
-  const mail = (uid: number, subject: string, from: string) => ({ account_id: 'm', mailbox: 'INBOX', uid, subject, from, to: '', sent_at: '2026-12-01T10:00:00Z', flags: [] });
+  const mail = (uid: number, subject: string, from: string) => ({ account_id: 'm', mailbox: 'INBOX', uid, subject, from, to: '', sent_at: 1796119200, flags: [] });
   const r = await show({
     'GET /api/contact/pages': [
       { id: 'p1', space: 'home', wiki: '', title: 'Call with Ada', path: 'call', changed: '2026-12-02T10:00:00Z' },
@@ -437,4 +437,45 @@ test("a mail's sender: shown when they are a contact, else the form with their n
   expect(form.open).toBe(true);
   expect(form.querySelector<HTMLInputElement>('input[required]')!.value).toBe('Grace Hopper');
   expect(form.querySelector<HTMLInputElement>('input[type=email]')!.value).toBe('grace@example.com');
+});
+
+const engines = contact('9', 'Engines Ltd', { company: true, org: 'Engines Ltd', emails: [{ value: 'hello@engines.example', type_label: 'work' }] });
+const withCompany = { 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, engines] } };
+
+test("a company's page lists its people and gathers what there is about them; each leads to the other", async () => {
+  const r = await show(withCompany);
+  const el = await openDetail(r, 'Engines Ltd');
+  expect(el.querySelector('header small')!.textContent).toBe(m.contacts_company());
+  expect([...el.querySelectorAll('.contact-people li a')].map((a) => a.textContent)).toEqual(['Ada Lovelace']);
+  const last = (path: string) => new URL(r.requests.calls.filter((c) => c.path === path).at(-1)!.url, 'http://localhost').searchParams;
+  expect(last('/api/contact/pages').getAll('uid')).toEqual(['9', '1']);
+  expect(last('/api/contact/events').getAll('email')).toEqual(['hello@engines.example', 'ada@example.com']);
+  expect(last('/api/email/search').get('addrs')).toBe('hello@engines.example,ada@example.com');
+  el.querySelector<HTMLAnchorElement>('.contact-people li a')!.click();
+  await r.settle();
+  expect(el.querySelector('h1')!.textContent).toBe('Ada Lovelace');
+  el.querySelector<HTMLAnchorElement>('.contact-org a')!.click();
+  await r.settle();
+  expect(el.querySelector('h1')!.textContent).toBe('Engines Ltd');
+});
+
+test('Add person fills in the company; a person whose company is no contact offers to add it', async () => {
+  const r = await show(withCompany);
+  const form = r.root.querySelector<HTMLDialogElement>('#contact-form')!;
+  (await openDetail(r, 'Engines Ltd')).querySelector<HTMLButtonElement>('.contact-people button')!.click();
+  await r.settle();
+  expect(form.open).toBe(true);
+  expect(form.querySelector<HTMLInputElement>('[name=org]')!.value).toBe('Engines Ltd');
+
+  const s = await show({ 'POST /api/contact': (call) => ({ ...engines, ...(call.body as object), uid: '9' }) });
+  (await openDetail(s, 'Ada Lovelace')).querySelector<HTMLButtonElement>('.contact-company-new')!.click();
+  await s.settle();
+  const add = s.root.querySelector<HTMLDialogElement>('#contact-form')!;
+  expect(add.querySelector<HTMLInputElement>('input[required]')!.value).toBe('Engines Ltd');
+  expect(add.querySelector<HTMLInputElement>('[name=company]')!.checked).toBe(true);
+  expect(add.querySelector('[name=org]')).toBeNull();
+  add.querySelector('form')!.requestSubmit();
+  await s.settle();
+  expect(s.requests.calls.find((c) => c.method === 'POST')!.body).toMatchObject({ fn_name: 'Engines Ltd', org: 'Engines Ltd', company: true });
+  expect(shown(s.root).querySelector('h1')!.textContent).toBe('Engines Ltd');
 });

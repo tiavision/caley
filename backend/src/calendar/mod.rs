@@ -25,7 +25,7 @@ pub(super) const NEUTRAL_DOT_COLOR: &str = "var(--tm-text-muted)";
 /// or a month grid, and each day of a range is an entry of the answer.
 pub(crate) const MAX_DAYS: i64 = 366;
 
-fn bad_request(msg: &str) -> Response {
+pub(crate) fn bad_request(msg: &str) -> Response {
     (
         StatusCode::BAD_REQUEST,
         Json(crate::api::ApiError::new(msg)),

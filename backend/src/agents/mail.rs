@@ -660,6 +660,7 @@ impl Tools {
             let entry = json!({
                 "name": name,
                 "company": plain(&c.org, MAX_LINE),
+                "is_company": c.company,
                 "emails": typed(&c.emails),
                 "phones": typed(&c.phones),
                 "addresses": addresses,
