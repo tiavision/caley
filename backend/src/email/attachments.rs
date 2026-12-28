@@ -344,7 +344,7 @@ fn serve_as(declared: Option<&str>, bytes: &[u8]) -> Served {
 /// `filename` is an ASCII stand-in (anything else `_`) and a name with other characters (`Bonität.pdf`) is
 /// given whole as `filename*` (RFC 8187, UTF-8 percent-encoded), which browsers prefer. Control characters,
 /// quotes and backslashes never reach the header: the name is a sender's (or the user's) text.
-fn attachment_disposition(inline: bool, filename: &str) -> String {
+pub(crate) fn attachment_disposition(inline: bool, filename: &str) -> String {
     let kind = if inline { "inline" } else { "attachment" };
     let clean: String = filename
         .chars()

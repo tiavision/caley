@@ -115,6 +115,8 @@ pub struct AppState {
     pub diagrams: Arc<crate::diagrams::Diagrams>,
     /// the AI agents connected over MCP (agents/)
     pub agents: Arc<crate::agents::Agents>,
+    /// what visitors with a file's link have under way (storage.rs)
+    pub visitors: Arc<crate::storage::Visitors>,
 }
 
 pub struct CurrentUser {

@@ -44,6 +44,11 @@ impl OriginConfig {
         })
     }
 
+    /// `APP_BASE_URL` without a trailing slash: the origin of links that others open.
+    pub fn public(&self) -> &str {
+        &self.fallback
+    }
+
     fn is_trusted(&self, peer: Option<IpAddr>) -> bool {
         peer.is_some_and(|ip| {
             let ip = ip.to_canonical();

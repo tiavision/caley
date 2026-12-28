@@ -45,12 +45,19 @@ const A_CRED: &str = "alice-cred";
 const A_TASK: &str = "/cal/t1.ics";
 const A_ENDPOINT: &str = "https://push.example/alice";
 const A_AGENT: &str = "alice-agent";
+const A_STORAGE: &str = "alice-storage";
+const A_LINK: &str = "alicelink";
 const M_MAIL: &str = "mallory-mail";
 const M_CAL: &str = "mallory-cal";
 
 /// The routes that take no id of anything a user owns: what they read or change is the caller's own by their user
 /// id alone. (Each with why; a route that takes an id belongs in [`cases`].)
 const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/storage/link",
+        "puts the file on the caller's own storage, named by none",
+    ),
     (
         "GET",
         "/email/account/error",
@@ -495,6 +502,42 @@ fn cases() -> Vec<Case> {
         case(
             "DELETE",
             "/api/email/image-blacklist?origin=https%3A%2F%2Fignored.example",
+            Payload::None,
+        ),
+        // ── file storages and links ──
+        case("GET", "/api/storages", Payload::None),
+        case(
+            "POST",
+            "/api/storage",
+            Payload::Json(json!({
+                "storage_id": A_STORAGE, "display_name": "Mine", "base_url": "http://127.0.0.1:1/", "username": "user",
+                "password": "", "link_folder": "",
+            })),
+        ),
+        case(
+            "DELETE",
+            format!("/api/storage?storage_id={A_STORAGE}"),
+            Payload::None,
+        ),
+        case(
+            "GET",
+            format!("/api/storage/files?storage_id={A_STORAGE}&path="),
+            Payload::None,
+        ),
+        case(
+            "GET",
+            format!("/api/storage/file?storage_id={A_STORAGE}&path=a.txt"),
+            Payload::None,
+        ),
+        case("GET", "/api/storage/links", Payload::None),
+        case(
+            "PATCH",
+            "/api/storage/link",
+            Payload::Json(json!({ "id": A_LINK, "days": 1, "password": "" })),
+        ),
+        case(
+            "DELETE",
+            format!("/api/storage/link?id={A_LINK}"),
             Payload::None,
         ),
         // ── CalDAV accounts, calendars, events ──
@@ -1149,6 +1192,29 @@ async fn seed(state: &AppState) {
     ] {
         sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
     }
+    let secret = |text: &str| crate::crypto::encrypt(text, key).unwrap();
+    sqlx::query(
+        "INSERT INTO storages(storage_id, user_id, display_name, base_url, username, password, link_folder, created_at)
+         VALUES (?, ?, 'ALICESECRET', ?, ?, ?, 'ALICESECRET', 0)",
+    )
+    .bind(A_STORAGE)
+    .bind(ALICE)
+    .bind(secret("http://127.0.0.1:1/"))
+    .bind(secret("user"))
+    .bind(secret(SECRET))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO shared_files(id, user_id, storage_id, folder, name, size, created_at, expires_at)
+         VALUES (?, ?, ?, 'ALICESECRET/x', 'ALICESECRET', 1, 0, 9999999999)",
+    )
+    .bind(A_LINK)
+    .bind(ALICE)
+    .bind(A_STORAGE)
+    .execute(pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, 0)",
     )
