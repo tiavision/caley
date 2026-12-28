@@ -117,6 +117,7 @@ pub fn public() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .merge(crate::sse::public_routes())
         .merge(crate::oidc::public_routes())
+        .merge(crate::app_auth::public_routes())
         .merge(crate::diagrams::public_routes())
 }
 

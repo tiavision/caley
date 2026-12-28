@@ -29,7 +29,7 @@ Caley is a personal groupware app, not just a calendar viewer:
 - Check/test: `cargo check`, `cargo test`, `cargo fmt --check` from `backend/`.
 - Configuration is via CLI/env vars; `backend/.env` is loaded automatically by `dotenvy`.
 - Required: `APP_BASE_URL`, `ENCRYPTION_KEY`, and the OIDC variables `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (OIDC is the only sign-in; without them the backend refuses to start unless `DEMO_MODE=true`).
-- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `OIDC_SCOPES`, `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`, `TRUSTED_PROXIES`, `NOTIFICATIONS_ALLOW_PRIVATE`, `ALLOW_PRIVATE_SERVERS` (the users' mail and calendar servers are reached only on public addresses; this lists the exceptions: IPs, CIDRs, exact host names).
+- Optional: `CALDAV_PORT` (default `3000`), `OIDC_LOGOUT` (default `true`), `OIDC_USER_ID_CLAIM` (default `sub`), `OIDC_SCOPES`, `APP_CLIENT_ID` with `APP_RESOURCE` and `APP_SCOPES` (the phone app's sign-in), `DATABASE_PATH` (default `./data/caley.db`), `STATIC_DIR` (default `../frontend/dist`), `SYNC_INTERVAL_MINS` (default `5`), `SEARCH_MODE` (`default`, `trigram`, or Snowball algorithm name such as `German`), `MAP_URL` (URL template with `{q}` placeholder), `WEBAUTHN_EXTRA_ORIGINS`, `TRUSTED_PROXIES`, `NOTIFICATIONS_ALLOW_PRIVATE`, `ALLOW_PRIVATE_SERVERS` (the users' mail and calendar servers are reached only on public addresses; this lists the exceptions: IPs, CIDRs, exact host names).
 - SQLite via `sqlx` with bundled SQLite; migrations live in `backend/migrations/`.
 - The JSON API is described by OpenAPI (utoipa); the spec is `frontend/openapi.json`. After changing a route run `UPDATE_OPENAPI=1 cargo test openapi`, then `npx sinter check --strict` in `frontend/`.
 - Sessions are stored in SQLite: a signed-in one is kept 7 days from its last change, one nobody signed in with an hour. Requests with an unsafe method from another site are refused (`cross_site.rs`, 403 `cross_site`).
@@ -43,6 +43,7 @@ OIDC is the only sign-in. There is no sign-in with CalDAV credentials (it would 
 - Login page: `/` (`/en/`, `/de/`).
 - `POST /auth/login`: the demo's sign-in, registered only with `DEMO_MODE=true` (no credentials, the fixed demo user).
 - `/auth/oidc`: OIDC login trigger/callback. Register `{origin}/auth/oidc` at the provider for every origin the app is opened at.
+- `POST /auth/app`: the phone app's access token exchanged for a session (`app_auth.rs`); `GET /api/auth/app` (public) says where the app signs in.
 - `GET /logout`: unified logout.
 - `GET /api/auth/config`: public endpoint reporting what the login page offers (`oidc_enabled`, `demo_mode`).
 - Protected handlers use `CurrentUser` from `oidc.rs`, which reads OIDC claims first and then the server-side session. Do not use `OidcClaims` directly in route handlers.

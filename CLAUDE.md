@@ -30,6 +30,11 @@ OIDC is the **only** sign-in; there is no sign-in with CalDAV credentials (it wo
 - User ID comes from `OIDC_USER_ID_CLAIM` (`sub` by default). The ID decides whose data a sign-in reaches, so only that claim counts: a sign-in whose ID token lacks it is refused (no fallback to `sub`), `email` only with `email_verified`; `name` and `preferred-username` (claims users can often change) get a warning at startup.
 - The callback keeps the sign-in's access and refresh tokens, encrypted (`oidc_tokens.rs`, table `oidc_tokens`), for JMAP accounts that sign in with the user's own OIDC login (`auth = 'oidc'`): the sync sends the access token as its bearer token and renews it at the provider's token endpoint when it expires (no refresh token, or a refused one: the user signs in again). `OIDC_SCOPES` adds scopes to the sign-in: `offline_access` for the refresh token, and what the mail server wants (Stalwart 1.x as the identity provider: `urn:ietf:params:oauth:scope:mail`, without which its session lists no mail account; an external IdP that Stalwart trusts: its audience/scope). `/api/user`'s `oidc_signed_in` says whether tokens are kept (the account dialog offers the OIDC sign-in then).
 
+**The phone app's sign-in** (`app_auth.rs`; only with `APP_CLIENT_ID` and `APP_RESOURCE`):
+
+- The app signs in once in the phone's browser with a public client of its own (PKCE) and asks for an access token whose audience is `APP_RESOURCE` (RFC 8707). authward in front of Caley takes the same token (`X-Auth-Token`), so one sign-in opens both. `GET /api/auth/app` (public; the proxy must let it through, README) says where to sign in; `POST /auth/app` with the token as bearer makes an ordinary session, so everything after it is what the pages do.
+- The token is checked against the provider's keys (kept an hour, read at most every 10 s for an unknown one): signature (no `none`, no HMAC), issuer, audience, client (`client_id`, else `azp`: a token another client got is refused) and expiry. The user ID follows `OIDC_USER_ID_CLAIM`: `sub` from the token, the others only from the provider's userinfo of that same `sub`. When userinfo cannot be read, a `sub` sign-in still works and leaves the stored `verified_email` as it was.
+
 `CurrentUser` in `oidc.rs` is the unified extractor for protected handlers. It tries OIDC claims first, then the server-side session. Do not use `OidcClaims` directly in handlers.
 
 `RequireAuthLayer` allows public paths (the login page `/` or `/<lang>/`, `/auth/*`, `/logout`, `/api/auth/config`, `/api/push/webhook`, a public wiki page (`/s/…`, `landing::is_public_page`, and `wiki::open_to_visitors`), and static assets) and requires either OIDC claims or a session user for everything else. Unauthenticated API requests return 401; page requests redirect to the login page in their language with the page (`/de/?next=/de/mail/?uid=3`; with OIDC, to `/auth/oidc?auto=1`, the page kept in the session).
@@ -107,6 +112,7 @@ Optional variables:
 - `DEMO_MODE` — `true` for the demo (see Demo Mode).
 - `OIDC_LOGOUT` — default `true`.
 - `OIDC_USER_ID_CLAIM` — default `sub` (`email` needs `email_verified`; see Authentication).
+- `APP_CLIENT_ID`, `APP_RESOURCE`, `APP_SCOPES` — the phone app's sign-in (both first ones, or neither; `app_auth.rs`).
 - `OIDC_SCOPES` — scopes asked for besides `openid profile email`, space-separated (`offline_access urn:ietf:params:oauth:scope:mail` for Stalwart as the identity provider; see Authentication).
 - `DATABASE_PATH` — default `./data/caley.db`; parent directory is created automatically.
 - `STATIC_DIR` — default `../frontend/dist`.
@@ -149,6 +155,7 @@ Auth/account:
 - `GET /auth/oidc`
 - `GET /logout`
 - `GET /api/auth/config`
+- `GET /api/auth/app`, `POST /auth/app` (the phone app's sign-in)
 - `GET /api/user`
 - `PUT /api/last-page` (the page swapped in, for where `/` goes)
 - `DELETE /api/account`

@@ -102,6 +102,8 @@ pub struct AppState {
     pub webauthn: Arc<Webauthn>,
     pub demo_mode: bool,
     pub oidc_provider: Option<Arc<OidcProvider>>,
+    /// the phone app's sign-in (app_auth.rs), when it is configured
+    pub app_auth: Option<Arc<crate::app_auth::AppAuth>>,
     pub origin: Arc<crate::public_origin::OriginConfig>,
     /// the tokens of the users' OIDC sign-ins (JMAP accounts that sign in with them)
     pub oidc_tokens: Arc<crate::oidc_tokens::OidcTokens>,

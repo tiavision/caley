@@ -59,6 +59,9 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
 | `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |
 | `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile email`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
+| `APP_CLIENT_ID` | The OIDC client your provider has for the phone app: a public client (PKCE). See [Phone App Sign-In](#phone-app-sign-in). | For the phone app |
+| `APP_RESOURCE` | The resource (audience) the app's access tokens are made for, e.g. `https://calendar.example.com/api`. | With `APP_CLIENT_ID` |
+| `APP_SCOPES` | Scopes the app asks for besides `openid profile email offline_access`, space-separated: with Pocket ID a permission of the API above. | No |
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
@@ -295,6 +298,24 @@ To build it yourself, see the requirements and commands in `native/` (`npm run d
 OIDC is the only sign-in: the login page offers the OIDC provider, and the backend does not start without the three OIDC variables. Users configure CalDAV, email, and encryption settings after signing in.
 
 There is no sign-in with CalDAV credentials: it would let anyone create an account by pointing it at a CalDAV server of their own. The demo (`DEMO_MODE=true`) is the exception: its login page has an "Enter the demo" button that signs in as the fixed demo user, without credentials.
+
+## Phone App Sign-In
+
+The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider. It asks for an access token meant for Caley and exchanges it for a session (`POST /auth/app`). With [authward](https://github.com/tiaforge/authward) in front, that one token opens the proxy too.
+
+1. At the provider, define an API (resource) for Caley, e.g. `https://calendar.example.com/api`. With Pocket ID, give it a permission, e.g. `use`.
+2. At the provider, add a **public** client with PKCE and the callback URL `app.caley:/signed-in`, allowed to use that API.
+3. Start Caley with `APP_CLIENT_ID`, `APP_RESOURCE` and, if the API has a permission, `APP_SCOPES`.
+4. With authward, set the same resource on Caley's host. The app must learn where to sign in before it has a token, so one path is open:
+
+   ```toml
+   resource = "https://calendar.example.com/api"
+   bypass_paths = ["/api/auth/app"]
+   ```
+
+   Caley answers there only with the provider's address, the client ID, the resource and the scopes, none of which is secret. The app sends its token in the header `X-Auth-Token`, authward's default. Another proxy must accept such tokens itself, or let the app's requests through.
+
+The provider must sign the token as a JWT whose audience is the resource and which names the client (`client_id` or `azp`). Whose data the app reaches follows `OIDC_USER_ID_CLAIM`, as in the browser.
 
 ## AI Agents (MCP)
 
