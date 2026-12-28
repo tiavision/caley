@@ -29,7 +29,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 
 - **`backend/`** — Rust 2024 Axum server. Handles auth, CalDAV/CardDAV/IMAP/SMTP/JMAP clients, SQLite persistence, encryption, sync tasks, Web Push, WebAuthn/OpenPGP endpoints, SSE, and static frontend serving. The JSON API is described by OpenAPI (`frontend/openapi.json`, generated).
 - **`frontend/`** — Vite static multi-page app: HTML pages compiled by sinter (`@tiaforge-ui/sinter`), temper CSS (`@tiaforge-ui/temper`), Sass, TypeScript, and sinter's messages (an inlang project) for i18n.
-- **`native/`** — Tauri 2 app shell (Android, Linux, Windows): a server picker that opens a Caley server's own pages in the app's webview. On Android it adds notifications (also while the app is closed), file and `mailto:` handling, sharing, downloads, and passkeys.
+- **`native/`** — Tauri 2 desktop app shell (Linux, Windows): a server picker that opens a Caley server's own pages in the app's webview.
 
 There is no root-level package manager or workspace. Run backend, frontend, and app commands from their own directories.
 
@@ -282,13 +282,11 @@ When upgrading from a version before shared wikis, or to one with hazel-cms 0.5 
 
 Podman works with the same build/run flags.
 
-## The App (Android and Desktop)
+## The Desktop App
 
-`native/` is a Tauri 2 shell around your Caley server: add a server's URL once, and the app opens its pages (sign-in, session, and data stay on the server). Each [release](https://github.com/tiavision/caley/releases) carries the Android APK (arm64) and a Windows `.exe` and installer.
+`native/` is a Tauri 2 shell around your Caley server: add a server's URL once, and the app opens its pages (sign-in, session, and data stay on the server). Each [release](https://github.com/tiavision/caley/releases) carries a Windows `.exe` and installer.
 
-On Android the app adds what the system webview lacks: notifications (also while the app is closed, with a [UnifiedPush](https://unifiedpush.org/) distributor such as ntfy and the mail notification switch on), opening `mailto:` links, calendar files and vCards with Caley, the share sheet, downloads, passkeys (for the OpenPGP vault), and launcher shortcuts for Mail, Calendar, and Tasks.
-
-To build it yourself, see the requirements and commands in `native/` (`npm run dev` for the desktop, `npm run android:build` for an APK).
+To build it yourself, see the requirements and commands in `native/` (`npm run dev`).
 
 ## Authentication Modes
 
