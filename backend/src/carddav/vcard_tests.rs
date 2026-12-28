@@ -261,6 +261,34 @@ fn a_number_has_a_name_of_its_own() {
 }
 
 #[test]
+fn an_email_has_a_name_of_its_own() {
+    let lines = "N:A;;;;\nFN:A\nitem1.EMAIL;type=INTERNET;type=WORK:a@x\nitem1.X-ABLabel:Billing\nitem2.EMAIL:b@x\n\
+                 item2.X-ABLabel:_$!<Home>!$_\nEMAIL;TYPE=INTERNET:c@x\nitem3.TEL:1\nitem3.X-ABLabel:Desk";
+    let emails = parse_vcard(&card(lines)).values.emails;
+    let read: Vec<_> = emails
+        .iter()
+        .map(|e| (e.type_label.as_str(), e.name.as_str()))
+        .collect();
+    assert_eq!(read, [("work", "Billing"), ("home", ""), ("other", "")]);
+    let out = edited(lines, |c| {
+        c.emails[0].name.clear();
+        c.emails[2].name = "News".into();
+    });
+    assert_eq!(
+        out[2..],
+        [
+            "item1.EMAIL;type=INTERNET;type=WORK:a@x",
+            "item2.EMAIL:b@x",
+            "item2.X-ABLabel:_$!<Home>!$_",
+            "item4.EMAIL;TYPE=INTERNET:c@x",
+            "item4.X-ABLabel:News",
+            "item3.TEL:1",
+            "item3.X-ABLabel:Desk",
+        ]
+    );
+}
+
+#[test]
 fn another_type_replaces_the_one_shown() {
     let to = |line: &str, label: &str| {
         let out = edited(&format!("N:A;;;;\nFN:A\n{line}"), |c| {

@@ -2,7 +2,7 @@
 // the wiki pages that link to them (src/lib/wiki-links.ts), their follow-ups the tasks whose URL does. Pure helpers.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { AddressbookJson, CalendarJson, ContactJson, EventJson } from '../types/calendar.ts';
-import { contactAddressbookKey, newDraft, type ContactDraft } from './contacts.ts';
+import { contactAddressbookKey, entryDraft, newDraft, type ContactDraft } from './contacts.ts';
 import { eventDateLong, shiftIso } from './events.ts';
 import type { Message } from './MailTypes.ts';
 import { senderName } from './mailUtils.ts';
@@ -81,7 +81,7 @@ export function contactOfEmail(contacts: readonly ContactJson[], email: string):
 /** The form for someone who is no contact yet. */
 export function wantedDraft(who: WantedContact, addressbooks: readonly AddressbookJson[]): ContactDraft {
   const name = lower(who.name) === lower(who.email) ? '' : who.name;
-  return { ...newDraft(addressbooks), fn_name: name, emails: [{ value: who.email, type_label: 'other' }] };
+  return { ...newDraft(addressbooks), fn_name: name, emails: [entryDraft({ value: who.email, type_label: 'other' })] };
 }
 
 /** What the reader offers for a mail's sender: to show the contact or to add one; null for the user's own mail and for

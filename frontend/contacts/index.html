@@ -193,17 +193,23 @@
             <template data-sn-for="(e, i) in draft.emails">
               <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                 <input type="email" data-tm-grow data-sn-attr="{'aria-label': m.contacts_email()}" data-sn-model="draft.emails[i].value">
-                <select data-sn-attr="{'aria-label': m.contacts_type()}" data-sn-model="draft.emails[i].type_label">
+                <select data-sn-attr="{'aria-label': m.contacts_type()}" data-sn-model="draft.emails[i].pick">
                   <option value="home" data-sn-text="m.contacts_type_home()"></option>
                   <option value="work" data-sn-text="m.contacts_type_work()"></option>
                   <option value="other" data-sn-text="m.contacts_type_other()"></option>
+                  <option value="custom" data-sn-text="m.contacts_type_custom()"></option>
                 </select>
                 <button type="button" data-tm-icon="x" data-tm-variant="ghost" data-sn-attr="{'aria-label': m.contacts_remove()}"
                         data-sn-on-click="draft.emails.splice(i, 1)"></button>
               </div>
+              <!-- the address's own name, in place of a type -->
+              <template data-sn-if="draft.emails[i].pick === 'custom'">
+                <input type="text" class="entry-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_emailName(), placeholder: m.contacts_emailNameHint()}"
+                       data-sn-model="draft.emails[i].name">
+              </template>
             </template>
             <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
-                    data-sn-on-click="draft.emails.push(emptyEntry())" data-sn-text="m.contacts_addEmail()"></button>
+                    data-sn-on-click="draft.emails.push(entryDraft())" data-sn-text="m.contacts_addEmail()"></button>
           </fieldset>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
@@ -225,12 +231,12 @@
               </div>
               <!-- the number's own name, in place of a type -->
               <template data-sn-if="draft.phones[i].pick === 'custom'">
-                <input type="text" class="phone-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_phoneName(), placeholder: m.contacts_phoneNameHint()}"
+                <input type="text" class="entry-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_phoneName(), placeholder: m.contacts_phoneNameHint()}"
                        data-sn-model="draft.phones[i].name">
               </template>
             </template>
             <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
-                    data-sn-on-click="draft.phones.push(phoneDraft())" data-sn-text="m.contacts_addPhone()"></button>
+                    data-sn-on-click="draft.phones.push(entryDraft())" data-sn-text="m.contacts_addPhone()"></button>
           </fieldset>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">

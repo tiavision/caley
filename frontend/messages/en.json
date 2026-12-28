@@ -229,6 +229,8 @@
   "contacts_type_pager": "Pager",
   "contacts_type_other": "Other",
   "contacts_type_custom": "Custom…",
+  "contacts_emailName": "Name of this address",
+  "contacts_emailNameHint": "Billing, newsletter, …",
   "contacts_phoneName": "Name of this number",
   "contacts_phoneNameHint": "Front desk, assistant, …",
   "search_title": "Search calendar",
