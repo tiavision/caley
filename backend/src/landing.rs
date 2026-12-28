@@ -77,6 +77,14 @@ pub fn is_public_page(path: &str) -> bool {
     path.starts_with("/s/") || without_locale(path) == "/s/"
 }
 
+/// An address of one of the app's pages, as a link in a wiki page may have it (`/mail/?mid=…`, `/de/contacts/?uid=…`).
+pub fn is_app_address(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    PAGES
+        .iter()
+        .any(|page| without_locale(path).starts_with(page))
+}
+
 /// `/s/<id>`, the lasting address of a public wiki page (`x-cms-share-url`, wiki/pages.yaml), to the page that shows
 /// it, which the embed layer sends on to the visitor's language. Whoever has the address has the page, so search
 /// engines are asked not to list it.
@@ -231,6 +239,17 @@ mod tests {
 
     #[test]
     fn language_prefixes() {
+        for app in ["/mail/?mid=x@y", "/de/contacts/?uid=1", "/wiki/?path=diary"] {
+            assert!(is_app_address(app), "{app}");
+        }
+        for other in [
+            "/s/1",
+            "/wiki-api/media/1/a.png",
+            "https://x.example/mail/",
+            "#missing",
+        ] {
+            assert!(!is_app_address(other), "{other}");
+        }
         assert_eq!(without_locale("/de/mail/"), "/mail/");
         assert_eq!(without_locale("/pt-BR/mail/"), "/mail/");
         assert_eq!(without_locale("/de/"), "/");

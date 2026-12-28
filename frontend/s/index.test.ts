@@ -9,7 +9,7 @@ import '../src/test-dom.ts';
 const text = (value: string) => ({ type: 'text', value });
 const link = (url: string, label: string) => ({ type: 'link', url, children: [text(label)] });
 const open = {
-  id: 'p1', published_at: '2026-12-02T10:00:00Z', data: { title: 'Open day', body: 'x' },
+  id: 'p1', published_at: '2026-12-02T10:00:00Z', data: { title: 'Open day' },
   md: { body: { type: 'root', children: [{ type: 'paragraph', children: [link('/s/p2', 'other'), link('#missing', 'private'), link('https://example.com/', 'site')] }] } },
 };
 

@@ -27,6 +27,8 @@ use tower_sessions::Session;
 
 use crate::search::SearchMode;
 
+mod visitors;
+
 /// Where the CMS is mounted.
 pub const BASE: &str = "/wiki-api";
 /// The header hazel-cms wants on every write (its guard against another site's forms).
@@ -95,6 +97,9 @@ pub fn router(cms: &Cms) -> Router {
         .layer(middleware::from_fn_with_state(cms.router(), publish_saves))
         .layer(middleware::from_fn(no_shared_uploads))
         .layer(middleware::from_fn(publish_imports))
+        .layer(middleware::from_fn(visitors::as_shown))
+        .layer(middleware::from_fn(visitors::only_widths))
+        .layer(middleware::from_fn(visitors::in_turn))
 }
 
 /// The signed-in user of Caley's session: an author of their own pages, never more (no shared collections, users,
