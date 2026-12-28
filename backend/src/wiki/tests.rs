@@ -461,6 +461,136 @@ async fn a_save_is_published() {
     assert_eq!(page["data"]["body"], "one");
 }
 
+/// Browsers accept compressed answers, which hazel-cms then sends: a save is published and a public page read all the
+/// same.
+#[tokio::test]
+async fn a_browser_that_accepts_compression_saves_and_reads() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let long = "A line of the page.\n\n".repeat(200);
+    let as_browser = |method: &str, uri: &str, body: Body| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-test-user", ALICE)
+            .header("x-cms-request", "1")
+            .header("content-type", "application/json")
+            .header("accept-encoding", "gzip, deflate, br, zstd")
+            .body(body)
+            .unwrap()
+    };
+    let new = json!({ "data": { "title": "Long", "body": long } }).to_string();
+    let (status, saved) = send(&app, as_browser("POST", ENTRIES, Body::from(new))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["status"], "published", "{saved}");
+    let id = saved["id"].as_str().unwrap();
+    let share = format!("{ENTRIES}/{id}/share");
+    let (status, _) = send(&app, as_browser("POST", &share, Body::empty())).await;
+    assert!(status.is_success(), "{status}");
+    let public = format!("/wiki-api/api/v1/pages/{id}");
+    let (status, page) = send(&app, as_browser("GET", &public, Body::empty())).await;
+    assert_eq!(status, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&page).unwrap();
+    assert_eq!(page["data"]["title"], "Long");
+}
+
+/// A page that was moved is found at its old address, by its owner alone; one that was deleted is not, not even by who
+/// has its public link.
+#[tokio::test]
+async fn old_addresses_lead_to_the_page_until_it_is_deleted() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let page = new_page(&app, ALICE, "Diary", "one").await;
+    let id = page["id"].as_str().unwrap();
+    let uri = format!("{ENTRIES}/{id}");
+    let edit = json!({ "data": { "slug": "log" } });
+    let (status, page) = ask_at(&app, ALICE, "PATCH", &uri, Some(edit), page["rev"].as_i64()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let old = "/wiki-api/admin/api/collections/pages/by-path?path=diary";
+    let (status, read) = ask(&app, ALICE, "GET", old, None).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(
+        (&read["path"], &read["moved_from"]),
+        (&json!("log"), &json!("diary"))
+    );
+    let (status, _) = ask(&app, MALLORY, "GET", old, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = ask(&app, ALICE, "POST", &format!("{uri}/share"), None).await;
+    assert!(status.is_success(), "{status}");
+    let public = format!("/wiki-api/api/v1/pages/{id}");
+    assert_eq!(
+        ask(&app, MALLORY, "GET", &public, None).await.0,
+        StatusCode::OK
+    );
+    let (status, _) = ask(&app, ALICE, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for uri in [old, &uri, &public] {
+        let (status, _) = ask(&app, ALICE, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let trash = "/wiki-api/admin/api/collections/pages/trash";
+    let (_, own) = ask(&app, ALICE, "GET", trash, None).await;
+    assert_eq!(own["items"].as_array().unwrap().len(), 1, "{own}");
+    let (_, others) = ask(&app, MALLORY, "GET", trash, None).await;
+    assert_eq!(others["items"], json!([]));
+
+    // it comes back for readers at once, but not for the public
+    let restore = format!(
+        "{trash}/{}/restore",
+        own["items"][0]["id"].as_str().unwrap()
+    );
+    let (status, _) = ask(&app, MALLORY, "POST", &restore, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, back) = ask(&app, ALICE, "POST", &restore, None).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(
+        (&back["id"], &back["status"]),
+        (&page["id"], &json!("published"))
+    );
+    let (status, read) = ask(&app, ALICE, "GET", old, None).await;
+    assert_eq!((status, &read["path"]), (StatusCode::OK, &json!("log")));
+    assert_eq!(read["public"], false);
+    let (status, _) = ask(&app, MALLORY, "GET", &public, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The trash of a shared wiki is for who may write there.
+#[tokio::test]
+async fn the_trash_of_a_shared_wiki_is_its_writers() {
+    const TRASH: &str = "/wiki-api/admin/api/collections/pages/trash";
+    for (role, may) in [("viewer", false), ("editor", true)] {
+        let state = app_state().await;
+        let app = app_as(&state);
+        let space = shared_space(&state, &app, role).await;
+        let body = json!({ "data": { "title": "Plan", "body": "" } });
+        let new = format!("{ENTRIES}?space={space}");
+        let (_, page) = ask(&app, ALICE, "POST", &new, Some(body)).await;
+        let page = format!("{ENTRIES}/{}?space={space}", page["id"].as_str().unwrap());
+        assert_eq!(
+            ask(&app, ALICE, "DELETE", &page, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let list = format!("{TRASH}?space={space}");
+        let (_, own) = ask(&app, ALICE, "GET", &list, None).await;
+        let id = own["items"][0]["id"].as_str().unwrap();
+        let restore = format!("{TRASH}/{id}/restore?space={space}");
+        for user in [MALLORY, BOB] {
+            let may = may && user == BOB;
+            assert_eq!(
+                ask(&app, user, "GET", &list, None).await.0.is_success(),
+                may
+            );
+            let (status, back) = ask(&app, user, "POST", &restore, None).await;
+            assert_eq!(status.is_success(), may, "{user} as {role}: {back}");
+            if may {
+                assert_eq!(back["status"], "published", "{back}");
+            }
+        }
+    }
+}
+
 /// A wiki goes into another one as a zip archive of Markdown files, and its pages are there for readers at once.
 #[tokio::test]
 async fn a_wiki_is_exported_and_imported() {
@@ -533,7 +663,14 @@ fn what_is_a_save() {
         is(Method::POST, &format!("{there}/a/live")).as_deref(),
         Some(there)
     );
+    let trash = "/admin/api/collections/pages/trash";
+    assert_eq!(
+        is(Method::POST, &format!("{trash}/a/restore")).as_deref(),
+        Some(pages)
+    );
     for (method, path) in [
+        (Method::GET, trash.to_owned()),
+        (Method::DELETE, format!("{trash}/a")),
         (Method::GET, pages.to_owned()),
         (Method::DELETE, format!("{pages}/a")),
         (Method::DELETE, format!("{pages}/a/live")),
@@ -1105,7 +1242,7 @@ async fn the_demo_has_pages() {
     assert_eq!(pages["items"].as_array().unwrap().len(), 2, "{pages}");
 }
 
-/// An uploaded file goes a day after the last page that used it, or when it never got into one.
+/// A deleted page is erased after 30 days, and an uploaded file a day after the last page that used it is, or when it never got into one.
 #[tokio::test]
 async fn unused_files_are_deleted_after_a_day() {
     let state = app_state().await;
@@ -1122,6 +1259,19 @@ async fn unused_files_are_deleted_after_a_day() {
     let goes = new_page(&app, ALICE, "Goes", &goes).await;
     let page = format!("{ENTRIES}/{}", goes["id"].as_str().unwrap());
     let (status, _) = ask(&app, ALICE, "DELETE", &page, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let trash = "/wiki-api/admin/api/collections/pages/trash";
+    let (_, deleted) = ask(&app, ALICE, "GET", trash, None).await;
+    let deleted = &deleted["items"][0];
+    let time =
+        |key: &str| chrono::DateTime::parse_from_rfc3339(deleted[key].as_str().unwrap()).unwrap();
+    assert_eq!(
+        time("purge_at") - time("deleted_at"),
+        chrono::Duration::days(30)
+    );
+    let erased = format!("{trash}/{}", deleted["id"].as_str().unwrap());
+    let (status, _) = ask(&app, ALICE, "DELETE", &erased, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     assert_eq!(state.wiki.delete_unused_media().await, 0);

@@ -38,6 +38,9 @@ const MAX_FILE_MB: u64 = 20;
 /// A file that no page has used for this long is deleted: not in its text, an earlier version or a text being edited.
 /// Until then someone may still be writing the page it is for.
 const UNUSED_FILE_DAYS: u32 = 1;
+/// Deleted pages stay in the trash for this long, and count as using their files until then. The wiki page's texts say
+/// so too (`wiki_deleteText`, `wiki_trashHint`).
+const TRASH_DAYS: u32 = 30;
 const UPLOAD_PATH: &str = "/admin/api/media";
 /// The space that is the user's own wiki.
 pub const HOME: &str = "home";
@@ -56,6 +59,7 @@ fn config(search: &SearchMode) -> Config {
     };
     config.media.max_size_mb = MAX_FILE_MB;
     config.media.delete_unused_after_days = UNUSED_FILE_DAYS;
+    config.trash_days = TRASH_DAYS;
     config.search.mode = search.as_str();
     config
 }
@@ -100,6 +104,14 @@ pub fn router(cms: &Cms) -> Router {
         .layer(middleware::from_fn(visitors::as_shown))
         .layer(middleware::from_fn(visitors::only_widths))
         .layer(middleware::from_fn(visitors::in_turn))
+        .layer(middleware::from_fn(uncompressed))
+}
+
+/// hazel-cms compresses its JSON for whoever accepts that, but the layers here read its answers (`publish_saves`,
+/// `visitors::as_shown`), and Caley compresses the whole app itself (main.rs).
+async fn uncompressed(mut request: Request, next: Next) -> Response {
+    request.headers_mut().remove(header::ACCEPT_ENCODING);
+    next.run(request).await
 }
 
 /// The signed-in user of Caley's session: an author of their own pages, never more (no shared collections, users,
@@ -190,10 +202,15 @@ async fn publish_imports(mut request: Request, next: Next) -> Response {
 }
 
 /// Whether a request changes what a page says or where it is: `{collections}/pages/entries` (POST: a new page),
-/// `…/{id}` (PATCH), `…/{id}/move`, `…/{id}/live` and `…/{id}/revisions/{rev}/restore` (POST). It gives the address of
+/// `…/{id}` (PATCH), `…/{id}/move`, `…/{id}/live` and `…/{id}/revisions/{rev}/restore` (POST), and
+/// `{collections}/pages/trash/{id}/restore` (POST), which brings a page back as a draft. It gives the address of
 /// the entries, those of the request's space.
 fn saves(method: &Method, path: &str) -> Option<String> {
     const PAGES: &str = "/collections/pages/entries";
+    if let Some((before, rest)) = path.split_once("/collections/pages/trash/") {
+        let restores = method == Method::POST && rest.ends_with("/restore");
+        return restores.then(|| format!("{before}{PAGES}"));
+    }
     let (before, rest) = path.split_once(PAGES)?;
     let rest: Vec<&str> = rest.split('/').skip(1).collect();
     let saves = match (method, rest.as_slice()) {

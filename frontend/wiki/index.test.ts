@@ -376,6 +376,20 @@ test('a change elsewhere reloads the tree and the page', async () => {
   expect(again.some((u) => u.includes('/by-path'))).toBe(true);
 });
 
+test('an old address shows the page where it is now, and a draft written there outlives a failed reload', async () => {
+  let gone = false;
+  const r = await show('/wiki/?path=old/lisbon', {
+    [`GET ${PAGES}/by-path`]: () => (gone ? { status: 404, body: { code: 'not_found', message: 'no' } } : { ...lisbon, moved_from: 'old/lisbon' }),
+  });
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');
+  expect(words(r.root.querySelector('wiki-tree [aria-current=page], .wiki-tree [aria-current=page]'))).toContain('Lisbon');
+  await edit(r, 'Mine');
+  gone = true;
+  r.stream.emit('content', { seq: 1, at: '', op: 'delete', collection: 'pages', id: 'l' });
+  await r.settle();
+  expect(r.root.querySelector('.wiki-editor')).not.toBeNull();
+});
+
 test('a page moved while it is edited keeps the draft, and the save goes to its new address', async () => {
   let moved = false;
   const r = await show('/wiki/?path=travel/lisbon', {
@@ -593,4 +607,50 @@ test('a page just made opens in the editor, once', async () => {
   const r = await show('/wiki/?path=travel/lisbon&edit=1');
   expect(r.root.querySelector('.wiki-editor')).toBeTruthy();
   expect(new URL(r.url()).searchParams.has('edit')).toBe(false);
+});
+
+const deleted = (id: string, title: string, path: string, at: string, extra: object = {}) => ({
+  id, entry_id: `e-${id}`, title, slug: path.split('/').pop()!, path, parent_missing: false, was_published: true, created_by: 'u', deleted_by: 'u', deleted_by_name: 'Demo User',
+  deleted_at: `2026-12-20T10:${at}Z`, purge_at: `2027-01-19T10:${at}Z`, ...extra,
+});
+/** deleted for itself first, then the trip with the two pages below it */
+const trash = [deleted('4', 'Trip', 'trip', '30:03'), deleted('3', 'Hotel', 'trip/hotel', '30:02'), deleted('2', 'Room', 'trip/hotel/room', '30:01'), deleted('1', 'Old plan', 'trip/plan', '05:00')];
+
+async function openTrash(routes: Record<string, RouteResponse> = {}) {
+  const r = await show('/wiki/', {
+    [`GET ${PAGES}/trash`]: (call) => (call.url.includes('before=') ? { items: trash.slice(2), next: null } : { items: trash.slice(0, 2), next: '3' }),
+    ...routes,
+  });
+  await click(r, 'button', 'Trash…');
+  return r;
+}
+const rows = (r: Shown) => [...r.root.querySelectorAll('.wiki-trash-list li')];
+
+test('the trash lists a page with those deleted with it, and brings them back parents first', async () => {
+  const restored: string[] = [];
+  const back = (id: string): RouteResponse => () => { restored.push(id); return entry('l', { path: id === '4' ? 'trip' : `trip/${id}` }); };
+  const r = await openTrash({ [`POST ${PAGES}/trash/4/restore`]: back('4'), [`POST ${PAGES}/trash/3/restore`]: back('3'), [`POST ${PAGES}/trash/2/restore`]: back('2') });
+  expect(rows(r).map((x) => words(x.querySelector('strong')))).toEqual(['Trip', 'Old plan']);
+  expect(words(rows(r)[0])).toContain('With the 2 pages below it');
+  await click(r, '.wiki-trash-list button', 'Restore');
+  expect(restored).toEqual(['4', '3', '2']);
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-trash')!.open).toBe(false);
+  expect(shownPath(r)).toBe('trip');
+});
+
+test('a page in the trash is deleted for good only when asked twice', async () => {
+  const r = await openTrash({ [`DELETE ${PAGES}/trash/1`]: { status: 204, body: null } });
+  rows(r)[1]!.querySelectorAll('button')[1]!.click();
+  await r.settle();
+  expect(sent(r, 'DELETE')).toEqual([]);
+  rows(r)[1]!.querySelectorAll('button')[1]!.click();
+  await r.settle();
+  expect(sent(r, 'DELETE').map((c) => c.url.split('?')[0])).toEqual([`${PAGES}/trash/1`]);
+});
+
+test('what could not be restored is said', async () => {
+  const r = await openTrash({ [`POST ${PAGES}/trash/4/restore`]: { status: 500, body: null } });
+  await click(r, '.wiki-trash-list button', 'Restore');
+  expect(words(r.root.querySelector('#wiki-trash [role=alert]'))).toContain('Not everything could be restored');
+  expect(rows(r).length).toBe(2);
 });

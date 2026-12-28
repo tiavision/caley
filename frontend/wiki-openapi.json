@@ -8,7 +8,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-hazel-version": "0.4.0"
+    "x-hazel-version": "0.5.0"
   },
   "paths": {
     "/admin/api/api-keys": {
@@ -3659,7 +3659,7 @@
       "delete": {
         "operationId": "deletePages",
         "summary": "Delete one of Wiki",
-        "description": "Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
+        "description": "Moves it to the trash, with its history: `trash` lists what is there, and `restore` brings it back. Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
         "tags": [
           "Wiki"
         ],
@@ -3682,7 +3682,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Deleted"
+            "description": "Moved to the trash"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -3709,6 +3709,183 @@
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/pages/trash": {
+      "get": {
+        "operationId": "listPagesTrash",
+        "summary": "What was deleted of Wiki, the latest first",
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": [
+          "Wiki"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what was deleted before this item (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "next"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/pages/trash/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deletePagesForGood",
+        "summary": "Delete something in the trash of Wiki for good",
+        "description": "With its history. This cannot be undone.",
+        "tags": [
+          "Wiki"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted for good"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/pages/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restorePagesFromTrash",
+        "summary": "Bring back something that was deleted of Wiki",
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": [
+          "Wiki"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`entry_exists`: the entry is there again, in this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -5002,7 +5179,7 @@
       "delete": {
         "operationId": "deletePagesInSpace",
         "summary": "Delete one of Wiki, in a space",
-        "description": "Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
+        "description": "Moves it to the trash, with its history: `trash` lists what is there, and `restore` brings it back. Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
         "tags": [
           "Wiki"
         ],
@@ -5025,7 +5202,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Deleted"
+            "description": "Moved to the trash"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -5052,6 +5229,212 @@
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/pages/trash": {
+      "get": {
+        "operationId": "listPagesTrashInSpace",
+        "summary": "What was deleted of Wiki, the latest first, in a space",
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": [
+          "Wiki"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what was deleted before this item (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "next"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/pages/trash/{id}": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deletePagesForGoodInSpace",
+        "summary": "Delete something in the trash of Wiki for good, in a space",
+        "description": "With its history. This cannot be undone.",
+        "tags": [
+          "Wiki"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted for good"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/pages/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restorePagesFromTrashInSpace",
+        "summary": "Bring back something that was deleted of Wiki, in a space",
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": [
+          "Wiki"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`entry_exists`: the entry is there again, in this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -6343,7 +6726,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media) or\n`write:<collection>`.",
+            "description": "`read:public`, `read:drafts`, `write:*`, `write:media` (upload and manage media),\n`write:<collection>`, `draft:*` or `draft:<collection>` (save drafts, but neither publish nor delete), or\n`manage:models`.",
             "minItems": 1
           }
         },
@@ -7545,6 +7928,20 @@
           }
         }
       },
+      "RestoreBody": {
+        "type": "object",
+        "description": "Body of `POST …/trash/{id}/restore`, which may be left out.",
+        "properties": {
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: the page to put it under, or null for the top level. Default: where it was, or the top level when that\npage is gone."
+          }
+        },
+        "additionalProperties": false
+      },
       "RoleName": {
         "type": "string",
         "enum": [
@@ -7758,6 +8155,106 @@
           }
         },
         "additionalProperties": false
+      },
+      "TrashItem": {
+        "type": "object",
+        "description": "A deleted entry, or a deleted language version of one.",
+        "required": [
+          "id",
+          "entry_id",
+          "parent_missing",
+          "was_published",
+          "created_by",
+          "deleted_by",
+          "deleted_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Names it in the trash; not the entry's id."
+          },
+          "entry_id": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the deleted version. Left out when the entry was not localized."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trees: its path when it was deleted."
+          },
+          "parent_missing": {
+            "type": "boolean",
+            "description": "Trees: whether the page it was under is gone. Restored, it goes to the top level then."
+          },
+          "was_published": {
+            "type": "boolean",
+            "description": "Whether it was published. It comes back as a draft all the same."
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "deleted_by": {
+            "type": "string"
+          },
+          "deleted_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name, when it is known."
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "purge_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it is deleted for good (`trash_days`); null when that never happens by itself."
+          }
+        }
+      },
+      "TrashList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for what was deleted earlier; null when there is nothing."
+          }
+        }
       },
       "UnauthenticatedBody": {
         "type": "object",
@@ -8936,6 +9433,10 @@
           },
           "data": {
             "$ref": "#/components/schemas/PagesPageData"
+          },
+          "moved_from": {
+            "type": "string",
+            "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one."
           },
           "links": {
             "type": "object",

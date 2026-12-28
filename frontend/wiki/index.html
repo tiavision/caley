@@ -12,8 +12,8 @@
      that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
      Editing (`editing`: the page as stored, read when Edit is pressed: its `entry:` links follow a page wherever it is moved,
      the addresses in `current` do not, so `current` is never saved): <wiki-editor> in the page's place. A save is what everyone reads at once and is kept
-     in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs; pages also move in
-     the tree (<wiki-tree>). Changes made in another tab come through the CMS's own events. -->
+     in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs, deleted pages are in <wiki-trash>; pages also move in
+     the tree (<wiki-tree>). A page moved since its link was made is still found at the old path; `at` is where it is now. Changes made in another tab come through the CMS's own events. -->
 <app-layout data-sn-with="{ here: '/wiki/', title: 'Caley - ' + ($url.path && current ? wikiTitle(current.data) : m.nav_wiki()) }">
   <sn-resource name="spaces" src="wiki:/admin/api/spaces"></sn-resource>
   <!-- (a space the user is not in is a 404: embed.rs gives an empty list then, and the page says so) -->
@@ -32,7 +32,8 @@
   </sn-sync>
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
-        data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? '') }">
+        data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? ''),
+                       at: current?.moved_from && current.moved_from === $url.path ? current.path : ($url.path ?? '') }">
     <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length)" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
           data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
     <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
@@ -40,6 +41,8 @@
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
+    <wiki-trash data-sn-with="{ space: inSpace }" data-sn-on-wiki-trash-changed="refresh(wikiPages, current)"
+                data-sn-on-wiki-trash-restored="wikiError = ''; refresh(wikiPages, current); navigate(wikiHref($event.detail, inSpace))">
     <wiki-manage data-sn-with="{ pages: wikiPages, space: inSpace }" data-sn-on-wiki-shared="refresh(current, wikiPages)"
                  data-sn-on-wiki-created="wikiError = ''; editing = $event.detail; refresh(wikiPages); navigate(wikiHref($event.detail.path, inSpace))"
                  data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
@@ -69,6 +72,7 @@
               </template>
               <template data-sn-if="here && writable">
                 <button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button>
+                <button type="button" data-tm-icon="trash-2" data-sn-on-click="closePopover(); emit('wiki-trash', null)" data-sn-text="m.wiki_trashItem()"></button>
               </template>
               <template data-sn-if="here && !here.personal">
                 <hr>
@@ -105,7 +109,7 @@
             <ul class="wiki-hits" data-tm-list data-sn-attr="{ 'aria-label': m.wiki_results() }">
               <template data-sn-for="h in hits" data-sn-key="h.id">
                 <li>
-                  <a class="wiki-hit" data-sn-attr="{ href: wikiHref(h.path, inSpace, $url.q), 'aria-current': h.path === $url.path ? 'page' : null }">
+                  <a class="wiki-hit" data-sn-attr="{ href: wikiHref(h.path, inSpace, $url.q), 'aria-current': h.path === at ? 'page' : null }">
                     <strong data-sn-text="h.title"></strong>
                     <small data-tm-muted><template data-sn-for="p in h.snippet.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></small>
                   </a>
@@ -117,7 +121,7 @@
             </template>
           </template>
           <template data-sn-else>
-            <wiki-tree data-sn-with="{ items: wikiPages, path: $url.path ?? '', space: inSpace, writable }"
+            <wiki-tree data-sn-with="{ items: wikiPages, path: at, space: inSpace, writable }"
                        data-sn-on-wiki-failed="wikiError = $event.detail"></wiki-tree>
             <template data-sn-if="!!$meta.wikiPages.loadedAt && !wikiPages.length && here">
               <p data-tm-muted data-sn-text="m.wiki_empty()"></p>
@@ -149,7 +153,7 @@
           </template>
 
           <!-- (not while the page is edited: moved or deleted from elsewhere, its draft stays) -->
-          <template data-sn-else data-sn-if="$meta.current.error && !(editing && editing.id === current?.id && current.path === $url.path)">
+          <template data-sn-else data-sn-if="$meta.current.error && !(editing && editing.id === current?.id && current.path === at)">
             <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_pages()"></a>
             <div data-tm-callout role="alert"
                  data-sn-attr="{ 'data-tm-tone': $meta.current.error.status === 404 ? 'warning' : 'danger' }"
@@ -159,7 +163,7 @@
           <!-- (on the way to another page the one before stays until that is loaded, so its head and buttons do not flash) -->
           <template data-sn-else data-sn-if="current">
             <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
-            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== $url.path && $meta.current.loading ? 'true' : null }"
+            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== at && $meta.current.loading ? 'true' : null }"
                  data-sn-let="{ text: wikiFormulas(wikiSteady(current.md?.body)), inColor: wikiHasCode(text) ? code.colored(text) : null }">
               <wiki-top data-sn-with="{ page: current.id }"></wiki-top>
               <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
@@ -280,6 +284,7 @@
         </template>
       </div>
     </wiki-manage>
+    </wiki-trash>
     </wiki-history>
     </wiki-insert>
     </wiki-import>

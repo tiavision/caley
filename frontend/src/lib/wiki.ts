@@ -200,6 +200,53 @@ export function wikiSubtree(items: readonly WikiNode[], id: string): string[] {
   return [...ids];
 }
 
+/** A deleted page as the server lists it (GET …/pages/trash), and as the trash shows it: with the pages below it that
+ *  were deleted with it (`ids`, theirs in the trash, parents first, the page's own the first). */
+export interface WikiTrashItem {
+  id: string;
+  title?: string | null;
+  slug?: string | null;
+  path?: string | null;
+  parent_missing: boolean;
+  deleted_by: string;
+  deleted_by_name?: string | null;
+  deleted_at: string;
+  purge_at?: string | null;
+}
+export interface WikiTrashed extends WikiTrashItem {
+  ids: string[];
+}
+
+/** How far apart the pages of one deletion may be: each is a request of its own (`wiki.remove`). */
+const ONE_DELETION_MS = 60_000;
+
+/** The trash, last deleted first, a page and what was deleted with it as one. A page is deleted after those below it, so
+ *  it comes before them here; a page below it that was deleted at another time or by someone else stays by itself. */
+export function wikiTrashed(items: readonly WikiTrashItem[]): WikiTrashed[] {
+  const groups: { of: WikiTrashed; last: number }[] = [];
+  for (const item of items) {
+    const at = Date.parse(item.deleted_at);
+    const group = groups.find(({ of, last }) =>
+      !!of.path && !!item.path?.startsWith(`${of.path}/`) && of.deleted_by === item.deleted_by && last - at <= ONE_DELETION_MS);
+    if (group) {
+      group.of.ids.push(item.id);
+      group.last = at;
+    } else {
+      groups.push({ of: { ...item, ids: [item.id] }, last: at });
+    }
+  }
+  return groups.map((g) => g.of);
+}
+
+/** When a page was deleted, in a shared wiki also by whom. */
+export function wikiTrashedWhen(t: WikiTrashed, when: string, shared: boolean): string {
+  return shared && t.deleted_by_name ? m.wiki_trashedBy({ when, name: t.deleted_by_name }) : m.wiki_trashedAt({ when });
+}
+
+export function wikiTrashedBelow(t: WikiTrashed): string {
+  return t.ids.length === 2 ? m.wiki_trashBelowOne() : m.wiki_trashBelow({ count: t.ids.length - 1 });
+}
+
 /** `closed` (the folded pages' ids) with page `id` folded, or unfolded. */
 export function wikiFlipped(closed: readonly string[], id: string): string[] {
   return closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id];

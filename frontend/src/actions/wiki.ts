@@ -4,13 +4,14 @@
 import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, wikiTickedText, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, wikiTickedText, wikiTrashed, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/pages/entries`;
+const TRASH = `${API}/collections/pages/trash`;
 const SPACES = `${API}/spaces`;
 
 const spaceUrl = (id: string) => `${SPACES}/${encodeURIComponent(id)}`;
@@ -99,10 +100,51 @@ export async function move(plan: WikiMove, from: string, space: string, ctx: Cal
   return { from, to: moved.path ?? from };
 }
 
-/** Deletes pages, given parents first: the deepest go first, since a page with pages below it is not deleted. */
+/** Puts pages in the trash, given parents first: the deepest go first, since a page with pages below it is not deleted. */
 export async function remove(ids: readonly string[], space: string, ctx: CallContext): Promise<null> {
   for (const id of [...ids].reverse()) {
     await ctx.request(at(page(id), space, { force: 'true' }), { method: 'DELETE', headers: headers() });
+  }
+  return null;
+}
+
+/** What is in the trash, last deleted first. */
+export async function trash(space: string, ctx: CallContext): Promise<WikiTrashed[]> {
+  const items: WikiTrashItem[] = [];
+  for (let before: string | null = ''; before !== null; ) {
+    const page = (await ctx.request(at(TRASH, space, before ? { limit: '100', before } : { limit: '100' }))) as { items: WikiTrashItem[]; next: string | null };
+    items.push(...page.items);
+    before = page.next;
+  }
+  return wikiTrashed(items);
+}
+
+/** Someone else has taken it out of the trash meanwhile. */
+const isGone = (e: unknown) => (e as { status?: number | null }).status === 404;
+
+/** Brings deleted pages back, given parents first, so that each finds the page it was under; the first of them. */
+export async function untrash(ids: readonly string[], space: string, ctx: CallContext): Promise<WikiSaved> {
+  let first: WikiSaved | null = null;
+  for (const id of ids) {
+    try {
+      const page = (await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}/restore`, space), { method: 'POST', headers: headers() })) as WikiSaved;
+      first ??= page;
+    } catch (e) {
+      if (!first || !isGone(e)) throw e;
+    }
+  }
+  if (!first) throw new Error('nothing to restore');
+  return first;
+}
+
+/** Deletes pages in the trash for good, those below others first: what is left after a failure is still one deletion. */
+export async function erase(ids: readonly string[], space: string, ctx: CallContext): Promise<null> {
+  for (const id of [...ids].reverse()) {
+    try {
+      await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}`, space), { method: 'DELETE', headers: headers() });
+    } catch (e) {
+      if (!isGone(e)) throw e;
+    }
   }
   return null;
 }
