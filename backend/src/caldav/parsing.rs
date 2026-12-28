@@ -1394,23 +1394,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                 }
             }
 
-            if is_absolute {
-                alarms.push(Alarm {
-                    trigger_type: "absolute".to_string(),
-                    minutes: None,
-                    datetime: Some(value.clone()),
-                });
-            } else if let Some(mins) = parse_relative_trigger(value) {
-                alarms.push(Alarm {
-                    trigger_type: if is_end_relative {
-                        "end".to_string()
-                    } else {
-                        "start".to_string()
-                    },
-                    minutes: Some(mins),
-                    datetime: None,
-                });
-            }
+            alarms.extend(trigger_alarm(value, is_absolute, is_end_relative));
         }
 
         results.push(RawIcalEvent {
@@ -1436,30 +1420,25 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
     (results, tz)
 }
 
-fn parse_relative_trigger(s: &str) -> Option<i64> {
-    let negative = s.starts_with('-');
-    let s = s.trim_start_matches(['+', '-']);
-    let s = s.strip_prefix('P')?;
-    let minutes = if let Some(rest) = s.strip_prefix('T') {
-        if let Some(h) = rest.strip_suffix('H') {
-            h.parse::<i64>().ok()?.checked_mul(60)?
-        } else if let Some(m) = rest.strip_suffix('M') {
-            m.parse::<i64>().ok()?
-        } else if let Some(sec) = rest.strip_suffix('S') {
-            sec.parse::<i64>().ok()? / 60
-        } else {
-            return None;
-        }
-    } else if let Some(d) = s.strip_suffix('D') {
-        d.parse::<i64>().ok()?.checked_mul(1440)?
-    } else {
-        return None;
-    };
+/// A VALARM's TRIGGER: an instant (`VALUE=DATE-TIME`), or minutes from the start (`RELATED=END`: the end).
+pub(super) fn trigger_alarm(
+    value: &str,
+    is_absolute: bool,
+    is_end_relative: bool,
+) -> Option<Alarm> {
+    if is_absolute {
+        return Some(Alarm {
+            trigger_type: "absolute".to_string(),
+            minutes: None,
+            datetime: Some(value.to_string()),
+        });
+    }
+    let minutes = parse_ical_duration(value)?.num_minutes();
     // an alarm more than ~100 years from its event is no alarm (and its arithmetic cannot overflow)
-    (minutes.unsigned_abs() <= 100 * 366 * 1440).then_some(if negative {
-        -minutes
-    } else {
-        minutes
+    (minutes.unsigned_abs() <= 100 * 366 * 1440).then(|| Alarm {
+        trigger_type: if is_end_relative { "end" } else { "start" }.to_string(),
+        minutes: Some(minutes),
+        datetime: None,
     })
 }
 

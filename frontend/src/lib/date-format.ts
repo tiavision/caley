@@ -43,7 +43,7 @@ export function formatLocale(locale?: string): string {
 }
 
 /** The page's language (`$locale`). */
-function pageLanguage(): string {
+export function pageLanguage(): string {
   try { return getLocale(); } catch { return ''; }
 }
 

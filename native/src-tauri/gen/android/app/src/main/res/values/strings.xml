@@ -17,6 +17,9 @@
     <string name="push_unknown_sender">(unknown)</string>
     <string name="push_no_subject">(no subject)</string>
     <string name="push_no_title">Untitled event</string>
+    <string name="push_no_task_title">Untitled task</string>
+    <string name="push_due_today">Due today</string>
+    <string name="push_due">Due %1$s</string>
     <string name="push_all_day">All day</string>
     <string name="push_test">Notifications from this server reach this phone.</string>
     <string name="push_mark_read">Mark read</string>

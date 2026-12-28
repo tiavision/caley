@@ -3,7 +3,9 @@
 //! (expanded as `GET /api/events` does) whose time has come go out, each once (`sent_reminders`). An alarm
 //! relative to an all-day or floating event is timed in each device's timezone (the subscription's), the
 //! others are the same instant everywhere. An alarm missed by up to GRACE (a restart) still goes out.
-//! The calendar page shows the same reminders while it is open (event-reminders.ts), with the same tag.
+//! Tasks remind too (task_reminders.rs: by their alarms, else when they are due), those of the active task lists.
+//! The calendar page shows the same reminders while it is open (event-reminders.ts), and every page
+//! with the rail the tasks' (task-reminders.ts), with the same tags.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,8 +16,10 @@ use futures_util::StreamExt;
 use sqlx::Row;
 
 use crate::caldav::{Alarm, CalDavClient, Event};
+use crate::db::task_db::TaskRow;
 use crate::db::{self, Db};
 use crate::notifications::{Notifier, Payload};
+use crate::task_reminders;
 
 /// How late a reminder may still go out.
 const GRACE: i64 = 10 * 60;
@@ -123,12 +127,29 @@ async fn user_tick(
         .into_iter()
         .filter_map(|name| name.parse().ok().map(|tz| (name, tz)))
         .collect();
-    let objects = active_events(db, key, user_id, start, end).await?;
+    let active = active_collections(db, key, user_id).await?;
+    let objects = db::get_raw_events(
+        db,
+        &active,
+        &start.format("%Y-%m-%d").to_string(),
+        &end.format("%Y-%m-%d").to_string(),
+    )
+    .await?;
+    let active: BTreeSet<_> = active.into_iter().collect();
+    let tasks: Vec<TaskRow> = db::task_db::tasks_to_remind(db, user_id, now)
+        .await?
+        .into_iter()
+        .filter(|t| active.contains(&(t.account_id.clone(), t.calendar_href.clone())))
+        .collect();
     // expanding is synchronous work, as long as the user's calendars make it: off the async workers, so
     // it holds up no other task, and stopped at the user's budget (the timeout cannot interrupt it)
     let deadline = std::time::Instant::now() + USER_BUDGET;
     let all_due = tokio::task::spawn_blocking(move || {
-        let mut all = Vec::new();
+        // the tasks first: they are quick to read, whatever the calendars hold
+        let mut all: Vec<Due> = tasks
+            .iter()
+            .flat_map(|task| task_due(task, &timezones, now))
+            .collect();
         for (account_id, calendar_href, raw_ical) in &objects {
             if std::time::Instant::now() >= deadline {
                 eprintln!(
@@ -229,14 +250,30 @@ fn due(
     })
 }
 
-/// The raw events of the user's active calendars from `start` to `end`, as `GET /api/events` reads them.
-async fn active_events(
+/// The task's reminders due at `now`, per device timezone.
+fn task_due(task: &TaskRow, timezones: &[(String, chrono_tz::Tz)], now: i64) -> Vec<Due> {
+    let mut out = Vec::new();
+    for (name, tz) in timezones {
+        let fires = task_reminders::fire_times(task, *tz);
+        for fire in fires.range(now - GRACE + 1..=now).take(MAX_PER_OBJECT) {
+            let key = format!("task|{}|{}|{fire}|{name}", task.account_id, task.href);
+            out.push((
+                key,
+                name.clone(),
+                task_reminders::payload(task, *tz, *fire),
+                *fire,
+            ));
+        }
+    }
+    out
+}
+
+/// The user's active collections (account, href): the calendars and task lists switched on in Settings.
+async fn active_collections(
     db: &Db,
     key: &[u8; 32],
     user_id: &str,
-    start: NaiveDate,
-    end: NaiveDate,
-) -> anyhow::Result<Vec<(String, String, String)>> {
+) -> anyhow::Result<Vec<(String, String)>> {
     let mut active = Vec::new();
     for calendar in db::get_cached_calendars(db, user_id).await? {
         let deactivated = db::get_deactivated_calendars(db, &calendar.account_id, key)
@@ -246,13 +283,7 @@ async fn active_events(
             active.push((calendar.account_id, calendar.href));
         }
     }
-    db::get_raw_events(
-        db,
-        &active,
-        &start.format("%Y-%m-%d").to_string(),
-        &end.format("%Y-%m-%d").to_string(),
-    )
-    .await
+    Ok(active)
 }
 
 fn payload(event: &Event, tz: &chrono_tz::Tz, fire: i64) -> Payload {
@@ -269,12 +300,13 @@ fn payload(event: &Event, tz: &chrono_tz::Tz, fire: i64) -> Payload {
         date: event.date.format("%Y-%m-%d").to_string(),
         tag: reminder_tag(&event.uid, fire),
         url: "/calendar/".to_owned(),
+        task: false,
     }
 }
 
 /// The tag of a reminder's notification, the calendar page's too (event-reminders.ts), so the page's and
 /// the pushed one replace each other.
-fn reminder_tag(uid: &str, fire: i64) -> String {
+pub(crate) fn reminder_tag(uid: &str, fire: i64) -> String {
     format!("reminder|{uid}|{fire}")
 }
 
@@ -523,6 +555,24 @@ mod tests {
             .unwrap();
         }
 
+        // a task due now reminds too; a completed one does not
+        for (uid, status) in [("t-due", "NEEDS-ACTION"), ("t-done", "COMPLETED")] {
+            let raw = format!(
+                "{ICAL}BEGIN:VTODO\r\nUID:{uid}\r\nSUMMARY:x\r\nSTATUS:{status}\r\nDUE:{}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+                at(now)
+            );
+            crate::db::task_db::upsert_cached_task(
+                &db,
+                crate::db::CalDavAccountId::internal(&account),
+                "/cal/",
+                &format!("/cal/{uid}.ics"),
+                "1",
+                &raw,
+            )
+            .await
+            .unwrap();
+        }
+
         // the device's push service
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
         let service = axum::Router::new().route(
@@ -552,7 +602,8 @@ mod tests {
             .unwrap();
 
         let notifier = Notifier::new(db.clone(), key, "https://caley.example", true).unwrap();
-        assert_eq!(tick(&db, &key, &notifier, now).await.unwrap(), 1);
+        assert_eq!(tick(&db, &key, &notifier, now).await.unwrap(), 2);
+        assert!(rx.recv().await.is_some());
         assert!(rx.recv().await.is_some());
         assert_eq!(
             tick(&db, &key, &notifier, now + 60).await.unwrap(),
