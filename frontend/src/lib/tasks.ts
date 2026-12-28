@@ -336,6 +336,12 @@ export function dueText(t: Pick<Task, 'due' | 'dtstart'>, today: string, locale:
   return t.due ? text : m.tasks_starts({ date: text });
 }
 
+/** What the form says of the reminder under the due date: the server's rule (backend/src/task_reminders.rs); '' for none. */
+export function reminderHint(d: Pick<TaskDraft, 'dueDate' | 'dueTime' | 'hasAlarm' | 'readOnly'>, locale: string): string {
+  if (!d.dueDate || d.readOnly || d.hasAlarm) return '';
+  return m.tasks_reminderHint({ time: timeText(d.dueTime || '9:00', locale) });
+}
+
 /** The due chip's text in a list (`dueText`); in Today a task of today shows only its time (the group says the day). */
 export function dueLabel(t: Pick<Task, 'due' | 'dtstart'>, today: string, locale: string, inToday = false): string {
   const v = t.due ?? t.dtstart;
@@ -437,6 +443,8 @@ export interface TaskDraft extends TaskFields {
   /** made from an encrypted mail: the form notes that the task (its title, notes) is stored unencrypted */
   fromEncrypted?: boolean;
   orig: TaskFields | null;
+  /** it has alarms, which another app set: it reminds at those */
+  hasAlarm?: boolean;
   /** its list is read-only: the form shows it, changes nothing */
   readOnly: boolean;
   /** its list's name (shown while `readOnly`: the list is none of the form's choices) */
@@ -483,7 +491,7 @@ export function editTaskDraft(t: Task): TaskDraft {
   return {
     ...fields, key: t.key, uid: t.uid, account_id: t.account_id, href: t.href, rrule: t.rrule, url: t.url ?? '', orig: { ...fields },
     ...(t.due?.time ? { dueTz: t.due.tz } : {}), ...(t.dtstart?.time ? { startTz: t.dtstart.tz } : {}),
-    readOnly: t.read_only, listName: t.list_name,
+    readOnly: t.read_only, listName: t.list_name, hasAlarm: t.has_alarm,
   };
 }
 

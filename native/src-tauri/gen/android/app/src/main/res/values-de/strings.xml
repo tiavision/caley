@@ -15,6 +15,9 @@
     <string name="push_unknown_sender">(unbekannt)</string>
     <string name="push_no_subject">(kein Betreff)</string>
     <string name="push_no_title">Termin ohne Titel</string>
+    <string name="push_no_task_title">Aufgabe ohne Titel</string>
+    <string name="push_due_today">Heute fällig</string>
+    <string name="push_due">Fällig: %1$s</string>
     <string name="push_all_day">Ganztägig</string>
     <string name="push_test">Benachrichtigungen dieses Servers erreichen dieses Telefon.</string>
     <string name="push_mark_read">Gelesen</string>

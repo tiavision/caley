@@ -1,0 +1,6 @@
+<!-- While rendered, shows a desktop notification at each of `reminders` (GET /api/tasks/reminders): the open tasks at
+     their alarms or when they are due (task-reminders.ts). The list reaches a day ahead: `reminders-stale`, once an hour, asks for it again.
+     The nav rail renders it when notifications are on. -->
+<template data-sn-props="{ reminders: readonly TaskReminder[] }" data-sn-emits="{ 'reminders-stale': void }">
+  <span hidden></span>
+</template>

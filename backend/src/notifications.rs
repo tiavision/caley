@@ -74,7 +74,7 @@ pub(crate) enum Payload {
         /// the message on the server, without a language prefix (the server adds the visitor's)
         url: String,
     },
-    /// a calendar alarm (reminders.rs)
+    /// a calendar alarm, or a task (reminders.rs)
     Reminder {
         summary: String,
         location: String,
@@ -87,6 +87,8 @@ pub(crate) enum Payload {
         /// the notification's tag, the one the calendar page gives its own (event-reminders.ts)
         tag: String,
         url: String,
+        /// a task's (task_reminders.rs): `start`, or `date` without one, is when it is due
+        task: bool,
     },
     Test,
     /// a notification no longer wanted (the mail was read, moved or deleted): the device removes the one with
