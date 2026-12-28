@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { ContactJson } from '../types/calendar.ts';
 import {
-  companyDraft, companyOf, contactEmails, contactOfEmail, isFrom, orgSuggestions, peopleOf, personDraft, renameNote, senderContact, taskContact, tasksOfContact, wantedDraft,
+  companyDraft, companyOf, contactEmails, contactGroups, contactOfEmail, isFrom, orgSuggestions, peopleOf, personDraft, renameNote, senderContact, taskContact, tasksOfContact, touchDays, wantedDraft,
 } from './contact-page.ts';
 import { draftBody, editDraft } from './contacts.ts';
 import { wikiContactUrl } from './wiki-links.ts';
@@ -91,4 +91,16 @@ test('renaming a company says how many people keep the old name', () => {
   expect(renameNote(all, { ...editDraft(acme), fn_name: 'Acme AG' })).toBe(m.contacts_renameMany({ count: 2, name: 'Acme' }));
   expect(renameNote(all.slice(0, 2), { ...editDraft(acme), fn_name: 'Acme AG' })).toBe(m.contacts_renameOne({ name: 'Acme' }));
   expect(renameNote([acme], { ...editDraft(acme), fn_name: 'Acme AG' })).toBe('');
+});
+
+test('sorted by when the user was last in touch: any address counts, a company by its people, those never met last', () => {
+  const ann = { ...contact('ann', 'ann@x.org', 'ann@home.org'), org: 'Acme' }, ben = contact('ben', 'Ben@x.org');
+  const acme = { ...contact('acme'), fn_name: 'Acme', company: true }, cat = contact('cat', 'cat@x.org');
+  const list = [acme, ann, ben, cat];
+  const days = touchDays(list, [{ email: 'ann@x.org', day: '2026-03-01' }, { email: 'ann@home.org', day: '2026-12-20' }, { email: 'ben@x.org', day: '2025-06-01' }]);
+  expect([...days]).toEqual([['a|ann', '2026-12-20'], ['a|ben', '2025-06-01'], ['a|acme', '2026-12-20']].map(([k, d]) => [expect.stringContaining(k!.slice(2)), d]));
+  const shown = (sort: 'name' | 'recent' | 'quiet') => contactGroups(list, sort, days, '2026-12-28').map((g) => [g.letter, ...g.items.map((c) => c.uid)]);
+  expect(shown('recent')).toEqual([[m.contacts_touchMonth(), 'acme', 'ann'], [m.contacts_touchOlder(), 'ben'], [m.contacts_touchNever(), 'cat']]);
+  expect(shown('quiet')).toEqual([[m.contacts_touchOlder(), 'ben'], [m.contacts_touchMonth(), 'acme', 'ann'], [m.contacts_touchNever(), 'cat']]);
+  expect(shown('name').map(([letter]) => letter)).toEqual(['A', 'B', 'C']);
 });

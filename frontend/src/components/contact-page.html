@@ -67,8 +67,8 @@
               <dt data-sn-text="m.contacts_email()"></dt>
               <dd data-tm-layout="stack" data-tm-gap="xs">
                 <template data-sn-for="(e, i) in c.emails" data-sn-key="i">
-                  <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
-                    <span data-tm-badge data-sn-text="types[e.type_label] ?? e.type_label"></span>
+                  <span class="contact-entry" data-tm-layout="row" data-tm-gap="sm">
+                    <span data-tm-badge data-sn-text="e.name || (types[e.type_label] ?? e.type_label)"></span>
                     <a data-tm-truncate data-sn-attr="{href: mailtoHref(e.value)}" data-sn-text="e.value"></a>
                   </span>
                 </template>
@@ -79,7 +79,7 @@
               <dt data-sn-text="m.contacts_phone()"></dt>
               <dd data-tm-layout="stack" data-tm-gap="xs">
                 <template data-sn-for="(p, i) in c.phones" data-sn-key="i">
-                  <span class="contact-number" data-tm-layout="row" data-tm-gap="sm">
+                  <span class="contact-entry" data-tm-layout="row" data-tm-gap="sm">
                     <span data-tm-badge data-sn-text="p.name || (types[p.type_label] ?? p.type_label)"></span>
                     <a data-sn-attr="{href: telHref(p.value)}" data-sn-text="p.value"></a>
                   </span>
@@ -151,7 +151,7 @@
                   <template data-sn-for="p in contactPages" data-sn-key="p.id">
                     <li>
                       <a data-sn-attr="{ href: wikiHref(p.path, p.space) }" data-sn-text="p.title"></a>
-                      <small data-tm-muted data-sn-text="[p.wiki, date(p.changed, 'medium')].filter(Boolean).join(' · ')"></small>
+                      <small data-tm-muted data-sn-text="[wikiStageName(p.stage), p.wiki, date(p.changed, 'medium')].filter(Boolean).join(' · ')"></small>
                     </li>
                   </template>
                 </ul>

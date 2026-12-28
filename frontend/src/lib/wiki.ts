@@ -36,7 +36,54 @@ export interface WikiSaved {
   rev: number;
   path?: string | null;
   parent_id?: string | null;
-  data: { title: string; slug?: string | null; body?: string | null };
+  data: { title: string; slug?: string | null; body?: string | null; stage?: string | null };
+}
+
+// ── A page's status ────────────────────────────────────────────────────────────────────────────────────────
+// One of a few, for the pages that have one (an application, a request); `stage` in the page's data. The board shows
+// those pages, a column per status (<wiki-board>). No page needs one, and there are none of the user's own.
+
+export type WikiStage = 'open' | 'talking' | 'waiting' | 'done' | 'rejected';
+
+/** The statuses, in the board's order (the same as in backend/src/wiki/pages.yaml). */
+export function wikiStages(): { id: WikiStage; name: string }[] {
+  return [
+    { id: 'open', name: m.wiki_stageOpen() },
+    { id: 'talking', name: m.wiki_stageTalking() },
+    { id: 'waiting', name: m.wiki_stageWaiting() },
+    { id: 'done', name: m.wiki_stageDone() },
+    { id: 'rejected', name: m.wiki_stageRejected() },
+  ];
+}
+
+/** `value` as a status; null for none. */
+export function wikiStage(value: string | null | undefined): WikiStage | null {
+  return wikiStages().find((s) => s.id === value)?.id ?? null;
+}
+
+/** A status in words; '' for none. */
+export function wikiStageName(value: string | null | undefined): string {
+  return wikiStages().find((s) => s.id === value)?.name ?? '';
+}
+
+/** A page on the board. */
+export interface WikiCard {
+  id: string;
+  title: string;
+  path: string;
+  stage: WikiStage;
+  changed: string;
+}
+
+/** A wiki's board. */
+export function wikiBoardHref(space: string): string {
+  return pagePath(`/wiki/?${space ? `space=${encodeURIComponent(space)}&` : ''}view=board`);
+}
+
+/** The title of the page above a card's; '' at the top level. */
+export function wikiAbove(items: readonly WikiNode[], id: string): string {
+  const parent = wikiNode(items, id)?.parent_id;
+  return parent ? wikiTitle(wikiNode(items, parent)) : '';
 }
 
 /** What a save came to: the page as saved, or, where somebody else changed the same words meanwhile, both edits in one

@@ -97,7 +97,8 @@
            mail-open {detail: Message}: show it in the reader (its ref into the URL), with the cursor on it;
            mail-view: the list shows another view (viewHref() has no message, page or search): no marks;
            list-step {detail: 1 | -1}: j/k, open the next/previous message (or load that page at the end of one);
-           reader-back (Escape, the reader's back button): the overlay closes, the cursor goes to its message;
+           reader-back (Escape; {detail: 'button'}: the overlay's back button, which also leads back to the page whose
+             link opened the message): the overlay closes, the cursor goes to its message;
            view-removed: the virtual folder or account shown was removed: no view, no marks;
                         mail-removed (the reader moved or deleted its message), thread-open, decrypt: see src/components/email-reader.html.
          Changes to messages (flags, moves, deletions) reach the lists through the server's events. -->
@@ -144,7 +145,7 @@
                                hit && emit('mail-open', hit);
                                hit && elementIn($el, '.message-detail')?.focus();
                                !hit && !bulk.messages.length && page(list, $event.detail > 0 ? 'next' : 'prev')"
-         data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; run('reader-close')">
+         data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; $event.detail === 'button' ? run('reader-leave') : run('reader-close')">
       <sn-resource name="messages"
                    src="/email/messages?account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}"
                    when="(cur.mailbox || cur.folder_id) && !searching" cache then="view = cur"
@@ -191,6 +192,7 @@
       <!-- Closing the message (the reader's back button, Escape, moved or deleted here or elsewhere) as Back would: back to the list it
            was opened from, else (a link or a notification opened it) the URL without it in place, so the system's Back
            (a phone's, the Android app's) and the back button agree (src/lib/history-back.ts). -->
+      <span hidden id="reader-leave" data-sn-call="mail.closeMessage(true)" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <span hidden id="reader-close" data-sn-call="mail.closeMessage()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>
 
@@ -717,12 +719,12 @@
             <template data-sn-if="open && !shownMessages(message, body, open).length">
               <div class="detail-header overlay-header" data-tm-pad="sm">
                 <button type="button" class="detail-close-btn" data-tm-variant="ghost" data-tm-icon="arrow-left"
-                        data-sn-on-click="emit('reader-back')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
+                        data-sn-on-click="emit('reader-back', 'button')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
               </div>
             </template>
             <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
               <button slot="back" type="button" class="detail-close-btn overlay-only" data-tm-variant="ghost" data-tm-icon="arrow-left"
-                      data-sn-on-click="emit('reader-back')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
+                      data-sn-on-click="emit('reader-back', 'button')" data-sn-attr="{'aria-label': m.mail_back()}"></button>
               <button slot="popout" type="button" class="wide-only" data-tm-variant="ghost" data-tm-icon="external-link" data-tm-tooltip data-sn-call="mail.popout(open)"
                       data-sn-attr="{'aria-label': m.mail_popout()}"></button>
             </email-reader>

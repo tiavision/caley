@@ -16,7 +16,7 @@
               saving: false,
               edited: false,
             }"
-            data-sn-on-keydown="($url.contact || $url.uid) && leavesContact($event) && run('contact-close')">
+            data-sn-on-keydown="($url.contact || $url.uid) && leavesContact($event) && run('contact-back')">
   <!-- One request for both (preloaded in the head); `cache`: a return visit in this tab shows the last list at once. -->
   <sn-resource name="contacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" order="fn_name" cache></sn-resource>
   <sn-resource name="addressbooks" src="/contacts" select="addressbooks" key="account_id,href" cache></sn-resource>
@@ -45,12 +45,18 @@
     <sn-resource name="calendars" src="/calendars"></sn-resource>
     <task-form data-sn-with="{ lists: writableLists(calendars) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(contactTasks)">
     <wiki-note>
-    <div class="contacts-around" data-tm-density="compact"
+    <div class="contacts-around" data-tm-density="compact" data-sn-state="{ sort: /** @type {ContactSort} */ ('name') }" data-sn-persist="contact-sort">
+    <sn-resource name="touches" when="sort !== 'name'" src="/contacts/last-touch?tz={userTz()}" key="email"></sn-resource>
+    <div class="contacts-around"
          data-sn-let="{
+           days: touchDays(contacts, touches),
            open: contactShown(contacts, $url.contact, $url.uid, contactParam),
            shown: filterContacts(contacts, addressbooks, hiddenBooks, q),
            nBooks: addressbooks.filter(ab => !hiddenBooks.includes(addressbookKey(ab))).length,
          }">
+      <!-- contact-back: the back button and Escape, to what led to the contact (the list, a company, a wiki page's link);
+           contact-close: the contact is gone, to the list -->
+      <span hidden id="contact-back" data-sn-call="contacts.close(true)" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <span hidden id="contact-close" data-sn-call="contacts.close()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <!-- (kept under the contact's page, so that Back finds it where it was scrolled to) -->
       <div class="contacts-page" data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm" data-tm-gutter data-sn-attr="{ inert: !!open }" data-sn-class="{ under: !!open }">
@@ -79,6 +85,11 @@
               </template>
             </div>
           </template>
+          <select class="contacts-sort" data-sn-model="sort" data-sn-attr="{ 'aria-label': m.contacts_sort(), title: m.contacts_sort() }">
+            <option value="name" data-sn-text="m.contacts_sortName()"></option>
+            <option value="recent" data-sn-text="m.contacts_sortRecent()"></option>
+            <option value="quiet" data-sn-text="m.contacts_sortQuiet()"></option>
+          </select>
           <!-- While a list already shown reloads (a cached list revalidating, a live update): a bar under the toolbar. -->
           <template data-sn-if="$meta.contacts.loading && contacts.length > 0">
             <progress class="contacts-progress" data-sn-attr="{'aria-label': m.contacts_loading()}"></progress>
@@ -108,7 +119,11 @@
 
         <!-- A list, one row per contact (avatar, name with organisation and address book, email, phone), under its
              letter; rows on rules, no cards. The name opens the contact (data-tm-stretch: the whole row). -->
-        <template data-sn-for="g in groupByLetter(shown)" data-sn-key="g.letter">
+        <template data-sn-if="sort !== 'name' && $meta.touches.error">
+          <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.contacts_touchError()"></div>
+        </template>
+        <!-- (by letter until it is known when the user was last in touch) -->
+        <template data-sn-for="g in contactGroups(shown, $meta.touches.loadedAt ? sort : 'name', days, todayIso($now))" data-sn-key="g.letter">
           <section class="contact-group" data-tm-layout="stack" data-tm-gap="none">
             <h2 class="contact-letter" data-tm-caption data-sn-text="g.letter"></h2>
             <div class="contact-list">
@@ -126,6 +141,9 @@
                     <template data-sn-else data-sn-if="c.org">
                       <small data-tm-muted data-tm-truncate data-sn-text="c.org"></small>
                     </template>
+                    <template data-sn-if="sort !== 'name' && days.get(contactKey(c))">
+                      <small data-tm-muted data-sn-text="m.contacts_touchDay({ day: date(days.get(contactKey(c)), 'medium') })"></small>
+                    </template>
                     <template data-sn-if="addressbooks.length > 1">
                       <small data-tm-muted data-tm-truncate data-sn-text="addressbookName(addressbooks, c)"></small>
                     </template>
@@ -141,14 +159,15 @@
             </div>
           </section>
         </template>
-        <!-- the list's empty state: no contact (or none the search finds), once the contacts have loaded -->
-        <template data-sn-else>
+        <!-- the list's empty state: no contact (or none the search finds), once the contacts have loaded
+             (no data-sn-else: that would also wait for `touches`, which only some sortings load) -->
+        <template data-sn-if="!!$meta.contacts.loadedAt && !shown.length">
           <p data-tm-muted data-sn-text="m.contacts_noContacts()"></p>
         </template>
       </div>
 
       <contact-page data-sn-with="{ contact: open ?? null, people: peopleOf(contacts, open), company: companyOf(contacts, open), books: addressbooks, taskList }"
-                    data-sn-on-contact-close="run('contact-close')"
+                    data-sn-on-contact-close="run('contact-back')"
                     data-sn-on-contact-edit="draft = editDraft($event.detail); formError = ''; openDialog('contact-form')"
                     data-sn-on-contact-new="draft = $event.detail; formError = ''; openDialog('contact-form')"
                     data-sn-on-contact-removed="run('contact-close'); remove($event.detail)"></contact-page>
@@ -190,17 +209,23 @@
             <template data-sn-for="(e, i) in draft.emails">
               <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                 <input type="email" data-tm-grow data-sn-attr="{'aria-label': m.contacts_email()}" data-sn-model="draft.emails[i].value">
-                <select data-sn-attr="{'aria-label': m.contacts_type()}" data-sn-model="draft.emails[i].type_label">
+                <select data-sn-attr="{'aria-label': m.contacts_type()}" data-sn-model="draft.emails[i].pick">
                   <option value="home" data-sn-text="m.contacts_type_home()"></option>
                   <option value="work" data-sn-text="m.contacts_type_work()"></option>
                   <option value="other" data-sn-text="m.contacts_type_other()"></option>
+                  <option value="custom" data-sn-text="m.contacts_type_custom()"></option>
                 </select>
                 <button type="button" data-tm-icon="x" data-tm-variant="ghost" data-sn-attr="{'aria-label': m.contacts_remove()}"
                         data-sn-on-click="draft.emails.splice(i, 1)"></button>
               </div>
+              <!-- the address's own name, in place of a type -->
+              <template data-sn-if="draft.emails[i].pick === 'custom'">
+                <input type="text" class="entry-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_emailName(), placeholder: m.contacts_emailNameHint()}"
+                       data-sn-model="draft.emails[i].name">
+              </template>
             </template>
             <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
-                    data-sn-on-click="draft.emails.push(emptyEntry())" data-sn-text="m.contacts_addEmail()"></button>
+                    data-sn-on-click="draft.emails.push(entryDraft())" data-sn-text="m.contacts_addEmail()"></button>
           </fieldset>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
@@ -222,12 +247,12 @@
               </div>
               <!-- the number's own name, in place of a type -->
               <template data-sn-if="draft.phones[i].pick === 'custom'">
-                <input type="text" class="phone-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_phoneName(), placeholder: m.contacts_phoneNameHint()}"
+                <input type="text" class="entry-name" maxlength="100" data-sn-attr="{'aria-label': m.contacts_phoneName(), placeholder: m.contacts_phoneNameHint()}"
                        data-sn-model="draft.phones[i].name">
               </template>
             </template>
             <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
-                    data-sn-on-click="draft.phones.push(phoneDraft())" data-sn-text="m.contacts_addPhone()"></button>
+                    data-sn-on-click="draft.phones.push(entryDraft())" data-sn-text="m.contacts_addPhone()"></button>
           </fieldset>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
@@ -307,6 +332,7 @@
           </footer>
         </form>
       </dialog>
+    </div>
     </div>
     </wiki-note>
     </task-form>

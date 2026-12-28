@@ -459,7 +459,7 @@ pub async fn seed_demo(cms: &Cms, user: &str) -> anyhow::Result<()> {
     {
         return Ok(());
     }
-    // (key, the parent's key, title, body); `{key}` in a body is the id of an earlier page
+    // (key, the parent's key, title, body); `{key}` in a body is the id of an earlier page; `STAGES`: those on the board
     let pages = [
         ("travel", "", "Travel", include_str!("wiki/demo/travel.md")),
         (
@@ -494,6 +494,35 @@ pub async fn seed_demo(cms: &Cms, user: &str) -> anyhow::Result<()> {
             "Onboarding checklist",
             include_str!("wiki/demo/onboarding.md"),
         ),
+        (
+            "applications",
+            "work",
+            "Applications",
+            include_str!("wiki/demo/applications.md"),
+        ),
+        (
+            "acme",
+            "applications",
+            "Design lead at Acme",
+            include_str!("wiki/demo/acme.md"),
+        ),
+        (
+            "northwind",
+            "applications",
+            "Product designer at Northwind",
+            include_str!("wiki/demo/northwind.md"),
+        ),
+        (
+            "globex",
+            "applications",
+            "UX engineer at Globex",
+            include_str!("wiki/demo/globex.md"),
+        ),
+    ];
+    const STAGES: [(&str, &str); 3] = [
+        ("acme", "talking"),
+        ("northwind", "waiting"),
+        ("globex", "rejected"),
     ];
     let mut ids: Vec<(&str, String)> = Vec::new();
     for (key, parent, title, body) in pages {
@@ -501,8 +530,11 @@ pub async fn seed_demo(cms: &Cms, user: &str) -> anyhow::Result<()> {
             body.replace(&format!("{{{key}}}"), id)
         });
         let parent = ids.iter().find(|(key, _)| *key == parent).map(|(_, id)| id);
-        let page =
+        let mut page =
             serde_json::json!({ "parent_id": parent, "data": { "title": title, "body": body } });
+        if let Some((_, stage)) = STAGES.iter().find(|(k, _)| *k == key) {
+            page["data"]["stage"] = (*stage).into();
+        }
         let saved = call_as(cms, user, Method::POST, ENTRIES, Some(page)).await?;
         let id = saved["id"].as_str().unwrap_or_default().to_owned();
         ids.push((key, id));

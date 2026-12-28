@@ -211,7 +211,7 @@ test('a phone number has a name of its own in place of a type', async () => {
   detail.querySelector<HTMLButtonElement>('button.contact-edit')!.click();
   const form = await opened(r.root.querySelector<HTMLDialogElement>('#contact-form')!, r.flush);
   const picks = () => [...form.querySelectorAll<HTMLSelectElement>('fieldset:nth-of-type(2) select')];
-  const nameFields = () => [...form.querySelectorAll<HTMLInputElement>('.phone-name')];
+  const nameFields = () => [...form.querySelectorAll<HTMLInputElement>('.entry-name')];
   expect(picks().map((s) => s.value)).toEqual(['mobile', 'custom']);
   expect(nameFields().map((i) => i.value)).toEqual(['Front desk']);
   const pick = async (i: number, value: string) => {
@@ -230,6 +230,24 @@ test('a phone number has a name of its own in place of a type', async () => {
   expect(body.phones).toEqual([{ value: '+44 1', type_label: 'mobile', name: 'Assistant' }, { value: '+44 2', type_label: 'home' }]);
   expect(body.base.phones).toEqual(ada.phones);
   expect(numbers()).toEqual(['Assistant +44 1', 'Home +44 2']);
+});
+
+test('an email address has a name of its own in place of a type', async () => {
+  const ada = contact('1', 'Ada Lovelace', { emails: [{ value: 'a@x.example', type_label: 'work', name: 'Billing' }, { value: 'b@x.example', type_label: 'home' }], phones: [] });
+  const r = await show({ 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada] }, 'POST /api/contact': (call) => ({ ...ada, ...(call.body as object) }) });
+  const detail = await openDetail(r, 'Ada Lovelace');
+  const emails = () => [...detail.querySelectorAll('.contact-card dd a[href^="mailto:"]')].map((a) => a.parentElement!.textContent!.replace(/\s+/g, ' ').trim());
+  expect(emails()).toEqual(['Billing a@x.example', 'Home b@x.example']);
+  detail.querySelector<HTMLButtonElement>('button.contact-edit')!.click();
+  const form = await opened(r.root.querySelector<HTMLDialogElement>('#contact-form')!, r.flush);
+  const picks = [...form.querySelectorAll<HTMLSelectElement>('fieldset:nth-of-type(1) select')];
+  expect(picks.map((s) => s.value)).toEqual(['custom', 'home']);
+  type(form.querySelector<HTMLInputElement>('.entry-name')!, 'Invoices');
+  form.querySelector('form')!.requestSubmit();
+  await r.settle();
+  const body = r.requests.calls.find((c) => c.method === 'POST')!.body as { emails: unknown };
+  expect(body.emails).toEqual([{ value: 'a@x.example', type_label: 'work', name: 'Invoices' }, { value: 'b@x.example', type_label: 'home' }]);
+  expect(emails()).toEqual(['Invoices a@x.example', 'Home b@x.example']);
 });
 
 test('leaving the page is refused while the open contact form has been edited, with a note; closed, it goes', async () => {
@@ -508,4 +526,19 @@ test('Add person fills in the company; a person whose company is no contact offe
   await s.settle();
   expect(s.requests.calls.find((c) => c.method === 'POST')!.body).toMatchObject({ fn_name: 'Engines Ltd', org: 'Engines Ltd', company: true });
   expect(shown(s.root).querySelector('h1')!.textContent).toBe('Engines Ltd');
+});
+
+test('the list can be sorted by when the user was last in touch', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const { root, settle, requests } = await show({ 'GET /api/contacts/last-touch': [{ email: 'ada@example.com', day }] });
+  const asked = () => requests.calls.filter((c) => c.url.includes('/last-touch'));
+  expect(letters(root)).toEqual(['A', 'B']);
+  expect(asked()).toEqual([]); // only when it is sorted by it
+  const sort = root.querySelector<HTMLSelectElement>(`select[aria-label="${m.contacts_sort()}"]`)!;
+  sort.value = 'quiet';
+  sort.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(asked()).toHaveLength(1);
+  expect(letters(root)).toEqual([m.contacts_touchWeek(), m.contacts_touchNever()]);
+  expect(names(root)).toEqual(['Ada Lovelace', 'Alan Turing', 'Bob Babbage']);
 });

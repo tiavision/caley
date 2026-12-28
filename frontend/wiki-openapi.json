@@ -3,7 +3,7 @@
   "info": {
     "title": "hazel-cms admin API",
     "description": "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
-    "version": "ac816bf8ecec3cdd",
+    "version": "e597bb7348e46f0a",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -3378,7 +3378,9 @@
                 "title",
                 "-title",
                 "body",
-                "-body"
+                "-body",
+                "stage",
+                "-stage"
               ]
             }
           },
@@ -3388,7 +3390,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|body)(,(title|slug|body))*$"
+              "pattern": "^(title|slug|body|stage)(,(title|slug|body|stage))*$"
             }
           },
           {
@@ -3442,6 +3444,14 @@
             "name": "filter[body]",
             "in": "query",
             "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[stage]",
+            "in": "query",
+            "description": "Only entries whose `stage` equals this value.",
             "schema": {
               "type": "string"
             }
@@ -4858,7 +4868,9 @@
                 "title",
                 "-title",
                 "body",
-                "-body"
+                "-body",
+                "stage",
+                "-stage"
               ]
             }
           },
@@ -4868,7 +4880,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(title|slug|body)(,(title|slug|body))*$"
+              "pattern": "^(title|slug|body|stage)(,(title|slug|body|stage))*$"
             }
           },
           {
@@ -4922,6 +4934,14 @@
             "name": "filter[body]",
             "in": "query",
             "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[stage]",
+            "in": "query",
+            "description": "Only entries whose `stage` equals this value.",
             "schema": {
               "type": "string"
             }
@@ -8922,6 +8942,18 @@
             "x-cms-widget": "markdown",
             "x-cms-label": "Body",
             "x-cms-search": true
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "open",
+              "talking",
+              "waiting",
+              "done",
+              "rejected"
+            ],
+            "x-cms-label": "Status",
+            "x-cms-widget": "select"
           }
         },
         "required": [
@@ -9128,6 +9160,25 @@
                     "type": "null"
                   }
                 ]
+              },
+              "stage": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "talking",
+                      "waiting",
+                      "done",
+                      "rejected"
+                    ],
+                    "x-cms-label": "Status",
+                    "x-cms-widget": "select"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "x-cms-share-url": "/s/{id}",
@@ -9179,6 +9230,18 @@
             "x-cms-widget": "markdown",
             "x-cms-label": "Body",
             "x-cms-search": true
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "open",
+              "talking",
+              "waiting",
+              "done",
+              "rejected"
+            ],
+            "x-cms-label": "Status",
+            "x-cms-widget": "select"
           }
         },
         "x-cms-share-url": "/s/{id}",
@@ -9363,6 +9426,18 @@
             "x-cms-widget": "markdown",
             "x-cms-label": "Body",
             "x-cms-search": true
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "open",
+              "talking",
+              "waiting",
+              "done",
+              "rejected"
+            ],
+            "x-cms-label": "Status",
+            "x-cms-widget": "select"
           }
         },
         "required": [

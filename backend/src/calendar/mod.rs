@@ -14,6 +14,8 @@ use crate::caldav::{Alarm, CalDavClient, PartStat, RecurrenceInfo};
 use crate::db;
 use crate::oidc::{AppState, CurrentUser};
 
+pub(crate) use people::{last_occurrence_day, people_in};
+
 pub(crate) mod events;
 pub(crate) mod import;
 pub(crate) mod locate;
@@ -343,7 +345,7 @@ pub(crate) async fn require_account_client(
 
 /// Today's date in the viewer's timezone, falling back to server-local time
 /// when the request carried no usable `tz` parameter.
-pub(super) fn viewer_today(viewer_tz: Option<chrono_tz::Tz>) -> NaiveDate {
+pub(crate) fn viewer_today(viewer_tz: Option<chrono_tz::Tz>) -> NaiveDate {
     match viewer_tz {
         Some(tz) => chrono::Utc::now().with_timezone(&tz).date_naive(),
         None => chrono::Local::now().date_naive(),

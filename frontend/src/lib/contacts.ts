@@ -124,8 +124,8 @@ export function addressLines(a: AddressEntry): string[] {
 export interface ContactDraft {
   uid: string | null;
   fn_name: string;
-  emails: TypedEntry[];
-  phones: PhoneDraft[];
+  emails: EntryDraft[];
+  phones: EntryDraft[];
   addresses: AddressEntry[];
   org: string;
   company: boolean;
@@ -135,21 +135,21 @@ export interface ContactDraft {
   base: ContactValues | null;
 }
 
-/** A phone row of the form. */
-export interface PhoneDraft extends TypedEntry {
+/** An email or phone row of the form. */
+export interface EntryDraft extends TypedEntry {
   name: string;
-  /** what the type field shows: a type, or `custom` while the number goes by `name` */
+  /** what the type field shows: a type, or `custom` while it goes by `name` */
   pick: string;
 }
 
 type ContactValues = Pick<ContactJson, 'fn_name' | 'emails' | 'phones' | 'addresses' | 'org' | 'company'>;
 
-export const emptyEntry = (): TypedEntry => ({ value: '', type_label: 'other' });
-/** The form's row for a phone number; without one an empty row. */
-export const phoneDraft = (p: TypedEntry = emptyEntry()): PhoneDraft => ({ ...p, name: p.name ?? '', pick: p.name ? 'custom' : p.type_label });
+const emptyEntry = (): TypedEntry => ({ value: '', type_label: 'other' });
+/** The form's row for an email or a phone number; without one an empty row. */
+export const entryDraft = (p: TypedEntry = emptyEntry()): EntryDraft => ({ ...p, name: p.name ?? '', pick: p.name ? 'custom' : p.type_label });
 
-/** The number a row stands for. One with a name of its own keeps its type besides, for what reads only that. */
-function phoneEntry({ value, type_label, name, pick }: PhoneDraft): TypedEntry {
+/** What a row stands for. One with a name of its own keeps its type besides, for what reads only that. */
+function entryOf({ value, type_label, name, pick }: EntryDraft): TypedEntry {
   if (pick !== 'custom') return { value, type_label: pick };
   return name.trim() ? { value, type_label, name: name.trim() } : { value, type_label };
 }
@@ -163,7 +163,7 @@ export const noContact = (): ContactId => ({ account_id: '', uid: '', addressboo
 export function newDraft(addressbooks: readonly AddressbookJson[]): ContactDraft {
   const ab = addressbooks[0];
   return {
-    uid: null, fn_name: '', emails: [emptyEntry()], phones: [phoneDraft()], addresses: [], org: '', company: false,
+    uid: null, fn_name: '', emails: [entryDraft()], phones: [entryDraft()], addresses: [], org: '', company: false,
     addressbook: ab ? addressbookKey(ab) : '\n', base: null,
   };
 }
@@ -173,8 +173,8 @@ export function editDraft(c: ContactJson): ContactDraft {
   return {
     uid: c.uid,
     fn_name: c.fn_name,
-    emails: c.emails.length ? c.emails.map((e) => ({ ...e })) : [emptyEntry()],
-    phones: c.phones.length ? c.phones.map((p) => phoneDraft(p)) : [phoneDraft()],
+    emails: c.emails.length ? c.emails.map((e) => entryDraft(e)) : [entryDraft()],
+    phones: c.phones.length ? c.phones.map((p) => entryDraft(p)) : [entryDraft()],
     addresses: c.addresses.map((a) => ({ ...a })),
     org: c.org,
     company: c.company,
@@ -196,8 +196,8 @@ export function draftBody(d: ContactDraft) {
     account_id,
     addressbook_href,
     fn_name: d.fn_name.trim(),
-    emails: d.emails.filter((e) => e.value.trim()),
-    phones: d.phones.filter((p) => p.value.trim()).map(phoneEntry),
+    emails: d.emails.filter((e) => e.value.trim()).map(entryOf),
+    phones: d.phones.filter((p) => p.value.trim()).map(entryOf),
     addresses: d.addresses.filter((a) => addressLines(a).join('').trim()),
     org: (named ? d.fn_name : d.org).trim(),
     company: d.company,

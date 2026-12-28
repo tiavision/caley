@@ -5,8 +5,9 @@ import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, wikiTickedText, wikiTrashed, wikiUnticked, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import { wikiConflict, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type WikiCard, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
+import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
 import type { WikiFile } from '../sinter.types.ts';
 
@@ -97,6 +98,39 @@ export async function tick(id: string, item: WikiTick, space: string, ctx: CallC
       if (!wikiConflict(e as { status: number | null; body: unknown }) || i === 4) throw e;
     }
   }
+}
+
+/** Gives a page a status, or takes it away (null): a save of that alone, of the page as it is stored now. */
+export async function setStage(id: string, stage: WikiStage | null, space: string, ctx: CallContext): Promise<WikiSaved> {
+  for (let i = 0; ; i++) {
+    const now = await stored(id, space, ctx);
+    if ((now.data.stage ?? null) === stage) return now;
+    try {
+      return (await ctx.request(at(page(id), space), { method: 'PATCH', headers: headers(now.rev), body: { data: { stage } } })) as WikiSaved;
+    } catch (e) {
+      if (!wikiConflict(e as { status: number | null; body: unknown }) || i === 4) throw e;
+    }
+  }
+}
+
+interface Listed {
+  items: { id: string; path: string; updated_at: string; data: { title?: string | null; stage?: string | null } }[];
+  next: string | null;
+}
+
+/** The pages with a status, the last changed first. (Sorted by it, those without one come last.) */
+export async function board(space: string, ctx: CallContext): Promise<WikiCard[]> {
+  const cards: WikiCard[] = [];
+  for (let cursor: string | null = ''; cursor !== null; ) {
+    const params: Record<string, string> = { sort: '-stage', limit: '100', fields: 'title,stage', ...(cursor ? { cursor } : {}) };
+    const listed = (await ctx.request(at(PAGES, space, params))) as Listed;
+    for (const p of listed.items) {
+      const stage = wikiStage(p.data.stage);
+      if (stage) cards.push({ id: p.id, title: p.data.title ?? '', path: p.path, stage, changed: p.updated_at });
+    }
+    cursor = listed.items.at(-1)?.data.stage ? listed.next : null;
+  }
+  return cards.sort((a, b) => b.changed.localeCompare(a.changed));
 }
 
 /** Drops what was typed since the last save; edited live, for everyone who writes there. */
@@ -235,4 +269,10 @@ export async function setAgentLevels(agents: readonly AgentConnection[], wiki: s
     if (!level || level === agentWikiLevel(a.access, wiki)) continue;
     await ctx.request('/api/agent', { method: 'PUT', body: { id: a.id, access: withWikiLevel(a.access, wiki, level) } });
   }
+}
+
+/** The arrow over a page on phones: back to the contact, mail, event or task whose link opened it; false when it was not
+ *  opened from another page of the app (the arrow then leads to the list of pages). */
+export function leave(): boolean {
+  return backOutside(['path', 'id']);
 }
