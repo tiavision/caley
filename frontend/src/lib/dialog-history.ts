@@ -14,7 +14,7 @@
 // entry with another URL meanwhile (a list deleted from its dialog, the page then showing another one): Back would
 // undo that.
 // A form with unsaved edits refuses Back with its `sn-navigate` handler (sinter asks it before the traversal), as it
-// refuses leaving the page.
+// refuses leaving the page; closing a dialog above the form's does not ask it (`asked`).
 // Layers that are no dialog are handled as the first kind: an element that has `data-layer-open` while it is open (the
 // mail page's folder drawer on a phone, its selection mode) gets an entry when it opens; Back to the entry before sends
 // it a `layer-close` event (not bubbling), whose handler closes it; closing it otherwise goes Back. The system's Back
@@ -146,6 +146,19 @@ function moved(): void {
   }
 }
 
+/**
+ * A dialog above a form's own (compose's template, files or link settings) closed: that goes back to the form's entry, which loses
+ * nothing, so the form's `sn-navigate` handler is not asked (it would refuse, and say to save the draft first).
+ */
+function asked(event: Event): void {
+  const { from, to, target } = event as Event & { from?: string | URL; to?: string | URL };
+  const n = nav(), cur = n?.currentEntry;
+  if (!n || !cur || !(target instanceof Element) || !from || String(from) !== String(to)) return;
+  const index = new Map(n.entries().map((e) => [e.key, e.index]));
+  const stays = [...tracked].some(([d, t]) => target.contains(d) && (index.get(t.key) ?? Infinity) < cur.index);
+  if (stays) event.stopImmediatePropagation();
+}
+
 /** Watches the document's modal dialogs (their `open` attribute: every browser, whatever opened them) and layers
  *  (`data-layer-open`). */
 export function installDialogHistory(): void {
@@ -167,4 +180,6 @@ export function installDialogHistory(): void {
     }
   }).observe(document.documentElement, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['open', 'data-layer-open'] });
   n?.addEventListener('currententrychange', moved);
+  // (before the handlers of the element it is sent to)
+  document.addEventListener('sn-navigate', asked, true);
 }

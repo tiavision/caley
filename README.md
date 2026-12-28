@@ -21,6 +21,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
 - AI agents: assistants that speak MCP, such as Claude, can read the wikis, calendars, task lists, mail and contacts you choose, and add pages, events, tasks and drafts where you allow it. They never change, send or delete anything; an activity log shows what each one did. See [AI Agents (MCP)](#ai-agents-mcp).
 - Notifications: new mail, calendar reminders and due tasks, in the browser while a page is open.
 - Privacy: remote email image allow/block controls and same-origin image proxying.
+- File storages by WebDAV (Seafile, Nextcloud, a NAS, …), connected in the settings: attach files from them to a mail, and send large files as links. The file goes to your storage, and Caley serves the link: until a date you choose, with a password if you like, and withdrawn whenever you want.
 - Phishing hints: links whose text is not where they go ask before they open; warnings about the sender (a failed DMARC check by your own mail server, a contact's name on another address, lookalike domains, replies to another domain); risky attachments confirmed before the download.
 - OpenPGP: public key storage, trusted sender keys, private key import, encrypted synced private-key vault, WebAuthn/passkey unlock, device approval flow, encrypted/signed message display, signature verification, Autocrypt key discovery, and protected headers when composing encrypted mail.
 - Authentication: OIDC sign-in with Pocket ID, Keycloak, Authelia, Authentik, Stalwart, or another OIDC provider.
@@ -68,9 +69,9 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `WEBAUTHN_EXTRA_ORIGINS` | Additional allowed WebAuthn origins. | No |
 | `TRUSTED_PROXIES` | Reverse proxies (IPs or CIDRs, comma-separated, e.g. `10.0.0.1,172.16.0.0/12`) whose `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are trusted. Default: none. | No |
 | `NOTIFICATIONS_ALLOW_PRIVATE` | Allow push endpoints on loopback, private, and other non-public addresses (a push service such as ntfy on the server's own network). Default: `false`. | No |
-| `ALLOW_PRIVATE_SERVERS` | Mail and calendar servers on non-public addresses that users' accounts may use (IPs, CIDRs or exact host names, comma-separated, e.g. `192.168.1.0/24,radicale`). Default: none. | No |
+| `ALLOW_PRIVATE_SERVERS` | Mail and calendar servers and file storages on non-public addresses that users' accounts may use (IPs, CIDRs or exact host names, comma-separated, e.g. `192.168.1.0/24,radicale`). Default: none. | No |
 
-Caley connects to the mail and calendar servers of its users' accounts (CalDAV/CardDAV, IMAP/SMTP, JMAP) only on public internet addresses, so that a signed-in user cannot point it at the instance's own network. To use servers on your own network (a LAN mail server, a CalDAV server in the same Docker network), list them in `ALLOW_PRIVATE_SERVERS`, e.g. `-e ALLOW_PRIVATE_SERVERS=192.168.1.0/24,radicale`. When upgrading: accounts on private addresses stop syncing until their servers are listed there.
+Caley connects to the mail and calendar servers of its users' accounts (CalDAV/CardDAV, IMAP/SMTP, JMAP, WebDAV) only on public internet addresses, so that a signed-in user cannot point it at the instance's own network. To use servers on your own network (a LAN mail server, a CalDAV server in the same Docker network), list them in `ALLOW_PRIVATE_SERVERS`, e.g. `-e ALLOW_PRIVATE_SERVERS=192.168.1.0/24,radicale`. When upgrading: accounts on private addresses stop syncing until their servers are listed there.
 
 OIDC is the only way to sign in: the backend refuses to start without all three OIDC variables, unless `DEMO_MODE=true`. The OIDC redirect and post-logout URLs are built from the URL the app was opened at, so one instance can be used both through a reverse proxy and directly. A request from a `TRUSTED_PROXIES` peer takes its scheme and host from the forwarding headers; any other request is `http://` plus its `Host` header (the app does not terminate TLS); `APP_BASE_URL` is the fallback. Register the redirect URI of every URL you use with the provider:
 
@@ -95,6 +96,7 @@ Demo mode lets you explore the full Caley UI without connecting to any external 
 | Contacts | 31 people with emails, phone numbers, and organisations, and a company |
 | Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
 | Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
+| File storage | "Cloud" with a few text files to attach; files sent as links are not kept, their links give a short text |
 
 Messages have styled HTML bodies. Unread/read state, flags, delete, and move all work locally. Compose returns success without sending. Event, task, and contact changes are kept in the local database only.
 
@@ -322,7 +324,7 @@ The agent opens a page of Caley where you, signed in as always, choose what it m
 
 ## Data And Security Notes
 
-- CalDAV, IMAP, and JMAP passwords and tokens, and the users' OIDC tokens, are encrypted at rest using AES-256-GCM with a key derived from `ENCRYPTION_KEY` via HKDF-SHA256.
+- CalDAV, IMAP, JMAP, and file storage passwords and tokens, and the users' OIDC tokens, are encrypted at rest using AES-256-GCM with a key derived from `ENCRYPTION_KEY` via HKDF-SHA256.
 - A CalDAV/CardDAV account's credentials are sent only to its own server; remote mail images and push endpoints are fetched only from public addresses.
 - OpenPGP private keys are stored through the encrypted vault flow and should only be decrypted client-side after WebAuthn unlock.
 - Sessions are stored in SQLite and expire after 7 days of inactivity.
@@ -337,6 +339,14 @@ The agent opens a page of Caley where you, signed in as always, choose what it m
   forward_auth @people auth:9000 { ... }
   ```
 - Use the public HTTPS URL as `APP_BASE_URL` in production, especially for OIDC and WebAuthn.
+
+### Files Sent As Links
+
+A file sent as a link is on the storage its sender connected by WebDAV, in the folder chosen there. Its link, `/f/<id>` on `APP_BASE_URL`, needs no sign-in: whoever has it can download the file until it expires (30 days, or the date chosen), is withdrawn in the settings, or the storage is disconnected; with a password, only who knows that too. The file is then deleted from the storage. The page names the file, its size and the date, nothing about the sender or the storage, and files are only ever downloaded, never shown.
+
+Behind a proxy with a sign-in of its own, let `/f/*` through, and nothing else for this. If the proxy limits the size of a request (nginx: `client_max_body_size`, 1 MB by default) or buffers it, raise the limit and switch the buffering off for `/api/storage/link`; mails with attachments are up to 36 MB.
+
+What the storage needs: WebDAV with a username and a password. For Seafile, its WebDAV extension must be switched on; with single sign-on or two-factor authentication it has a WebDAV password of its own in the profile, and encrypted libraries are not reachable by WebDAV. That password opens everything the user has there, so a user of its own for Caley is the safer choice.
 
 ## Account Management
 

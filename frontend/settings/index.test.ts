@@ -13,6 +13,8 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import * as ics from '../src/actions/ics.ts';
 import * as agentHelpers from '../src/lib/agents.ts';
+import * as storageHelpers from '../src/lib/storage.ts';
+import { humanSize } from '../src/lib/mailUtils.ts';
 import { userTz } from '../src/lib/date-format.ts';
 import page from './index.html?raw';
 import { app, scripts } from '../src/test-components.ts';
@@ -24,7 +26,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
 const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, loadErrorOr, localeUrl, pagePath,
-  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, ...agentHelpers };
+  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });
@@ -108,6 +110,8 @@ const storedKeyFacts = async (key: { fingerprint: string; email: string }) => ({
 
 async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView | null = lockedVault, failUnlock = false, publicKey = readKey, url = '/settings/') {
   const requests = mockRequests({
+    'GET /api/storages': [],
+    'GET /api/storage/links': [],
     'GET /api/user': user,
     'GET /api/caldav/accounts': { accounts: [account()] },
     'GET /api/pgp/keys': [
@@ -860,4 +864,42 @@ test('AI agents: one is disconnected after a question; a refusal brings it back'
   expect(requests.calls.find((c) => c.method === 'DELETE')!.url).toBe('/api/agent?id=a1');
   expect(names()).toEqual(['Claude']);
   expect(root.querySelector('.settings-agents [role=alert]')!.textContent).toBe(m.agents_actionError());
+});
+
+const cloud = { storage_id: 's1', display_name: 'Cloud', base_url: 'https://cloud.example/dav/', username: 'ada', link_folder: 'Mail' };
+const shared = { id: 'f1', url: 'https://caley.example/f/f1', name: 'Film.mp4', size: 3 * 1024 ** 3, created_at: 1_700_000_000, expires_at: 1_800_000_000, password: 'pw', storage: 'Cloud' };
+
+test('a file storage is added; one that is there keeps its password for its own server only', async () => {
+  const { root, requests, settle } = await show({ 'GET /api/storages': [cloud], 'POST /api/storage': cloud });
+  const form = () => root.querySelector<HTMLFormElement>('#storage-dialog form')!;
+  const password = () => form().querySelector<HTMLInputElement>('input[type="password"]')!;
+  root.querySelector<HTMLButtonElement>('.settings-storages button[data-tm-variant="secondary"]')!.click();
+  await settle();
+  expect(password().required).toBe(false);
+  const url = form().querySelector<HTMLInputElement>('input[type="url"]')!;
+  url.value = 'https://other.example/dav/';
+  url.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(password().required).toBe(true);
+  expect(form().textContent).toContain(m.settings_passwordAgain());
+  password().value = 'new';
+  password().dispatchEvent(new Event('input', { bubbles: true }));
+  form().requestSubmit();
+  await settle();
+  expect(requests.calls.find((c) => c.method === 'POST')!.body).toEqual({
+    storage_id: 's1', display_name: 'Cloud', base_url: 'https://other.example/dav/', username: 'ada', password: 'new', link_folder: 'Mail',
+  });
+  expect(root.querySelector<HTMLDialogElement>('#storage-dialog')!.open).toBe(false);
+});
+
+test('files sent as links are listed, and withdrawn', async () => {
+  const { root, requests, settle } = await show({ 'GET /api/storages': [cloud], 'GET /api/storage/links': [shared], 'DELETE /api/storage/link': { status: 'ok' } });
+  const row = root.querySelector('.settings-link')!;
+  expect(row.textContent).toContain('Film.mp4');
+  expect(row.textContent).toContain('3.0 GB');
+  expect(row.textContent).toContain(m.storage_withPassword());
+  row.parentElement!.querySelector<HTMLButtonElement>('button[data-tm-tone="danger"]')!.click();
+  await settle();
+  expect(requests.calls.some((c) => c.method === 'DELETE' && c.url.includes('id=f1'))).toBe(true);
+  expect(root.querySelector('.settings-link')).toBeNull();
 });

@@ -47,6 +47,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
     .await
     .unwrap();
     AppState {
+        visitors: Arc::default(),
         wiki,
         diagrams: Arc::new(crate::diagrams::Diagrams::new(None)),
         agents: Arc::new(crate::agents::Agents::new().unwrap()),

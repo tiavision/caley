@@ -14,8 +14,14 @@
      "Answer in the text" puts it among the text as a quote instead.
      "Template" puts a page of the user's wikis (src/lib/mail-text.ts) in at the cursor; "Save text as template…" keeps the
      text as one (#email-template), never from an encrypted or decrypted draft, since the wiki is not encrypted.
+     Attachments come from the computer or, when the user has connected file storages (WebDAV, the settings), from one of those
+     (<storage-files>). One too large for a mail can go as a link instead: it is uploaded to the storage that takes such files
+     (<file-upload>, a chip with its progress; sending waits), and its link is put into the text. The chips of links are those of the
+     text (linksIn), so a saved draft has them too; removing one deletes the file. Uploads of a mail that is neither sent nor
+     saved are deleted when the dialog closes (`uploaded`). In an encrypted mail the user is asked first (`asked`): the
+     file is not encrypted for the recipients.
      Resources: identities. -->
-<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft }">
+<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft; 'link-files': File[] }">
   <div data-sn-state="{
          compose: /** @type {ComposeDraft|null} */ (null),
          composeError: '',
@@ -26,7 +32,14 @@
          rcpt: { field: '', token: '' },
          withTemplates: false,
          template: noMailTemplate(),
+         browsed: /** @type {FileStorage|null} */ (null),
+         work: noLinkWork(),
+         newLink: /** @type {SharedFile|null} */ (null),
+         edits: /** @type {SharedFile|null} */ (null),
        }"
+       data-sn-on-link-files="edited = true; composeError = ''; compose && (work = linksWanted(work, $event.detail, compose)); compose && (compose.files = withoutFiles(compose.files, work.linking))"
+       data-sn-on-files-picked="compose && (compose.files = [...compose.files, ...$event.detail]); edited = true"
+       data-sn-on-link-changed="compose && (compose.body = withLinkChanged(compose.body, edits, $event.detail)); upsert(links, $event.detail)"
        data-sn-on-compose="compose = structuredClone($event.detail); edited = false; template = noMailTemplate(); openDialog('email-compose')"
        data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (composeError = m.mail_leaveDraft())">
     <sn-resource name="composeKeys" call="mail.composeKeys()" when="!!compose"></sn-resource>
@@ -39,10 +52,13 @@
                  then="$result && (compose = sharedDraft($result, identities)); $result && openDialog('email-compose')"></sn-resource>
     <!-- the texts for mails in the user's wikis, loaded when the menu first opens -->
     <sn-resource name="mailTexts" call="mailTemplates.list()" when="withTemplates"></sn-resource>
+    <sn-resource name="storages" src="/storages" when="!!compose"></sn-resource>
+    <sn-resource name="links" src="/storage/links" when="!!compose && storages.some((s) => s.link_folder)"></sn-resource>
     <slot></slot>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
             data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
+            data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
             data-sn-on-drop="compose && hasFiles($event) && $event.preventDefault(); compose && hasFiles($event) && (edited = true); compose && (compose.files = [...compose.files, ...droppedFiles($event)])">
       <template data-sn-if="compose">
@@ -53,6 +69,8 @@
                signing: signs(compose, identities, composeKeys),
                waiting: waitingKeys(compose, composeKeys),
                missing: compose.encrypt ? missingKeys(compose, identities, composeKeys) : [],
+               takesLinks: storages.some((s) => s.link_folder),
+               linked: links.filter((l) => compose?.body.includes(l.url)),
                hits: recipientHits(rcpt.token, contactAddresses(composeContacts ?? []), recipientAddrs ?? []),
              }">
           <header class="compose-header" data-tm-pad="sm">
@@ -62,7 +80,7 @@
           <form class="compose-form" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
                 data-sn-on-submit="sending = true; composeError = ''"
                 data-sn-call="mail.send(compose, identities, signing)"
-                data-sn-then="sending = false; closeDialog('email-compose')"
+                data-sn-then="sending = false; work.uploaded = []; closeDialog('email-compose')"
                 data-sn-catch="sending = false; composeError = loadErrorOr($error, $error.detail ?? m.mail_sendError())">
             <template data-sn-if="identities.length > 1">
               <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
@@ -200,8 +218,39 @@
                     <span data-tm-icon="paperclip" aria-hidden="true"></span>
                     <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{title: file.name}" data-sn-text="file.name"></span>
                     <span data-tm-muted data-sn-text="humanSize(file.size)"></span>
+                    <template data-sn-if="takesLinks">
+                      <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="link" data-tm-tooltip
+                              data-sn-attr="{ 'aria-label': m.mail_linkFile() + ': ' + file.name, disabled: sending }" data-sn-on-click="emit('link-files', [file])"></button>
+                    </template>
                     <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="x"
                             data-sn-attr="{'aria-label': m.mail_removeAttachment()}" data-sn-on-click="compose.files.splice(i, 1)"></button>
+                  </li>
+                </template>
+              </ul>
+            </template>
+            <!-- files on their way to the storage, and those whose links are in the text -->
+            <template data-sn-if="work.linking.length > 0 || linked.length > 0">
+              <ul class="compose-attachments" role="list" data-tm-layout="row" data-tm-gap="xs" data-tm-pad="sm" data-sn-attr="{ 'aria-label': m.storage_sharedHeading() }">
+                <template data-sn-for="(file, i) in work.linking" data-sn-key="file">
+                  <li class="mail-attachment-chip">
+                    <file-upload data-sn-with="{ file }"
+                                 data-sn-on-upload-done="work = linkUploaded(work, file, $event.detail); upsert(links, $event.detail); newLink = $event.detail; run('compose-link-in')"
+                                 data-sn-on-upload-failed="work.linking.splice(i, 1); compose && (compose.files = [...compose.files, file]); composeError = m.mail_linkFailed({ name: file.name, why: storageError({ detail: $event.detail }) })"></file-upload>
+                    <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="x"
+                            data-sn-attr="{ 'aria-label': m.mail_linkCancel() }" data-sn-on-click="work.linking.splice(i, 1); compose && (compose.files = [...compose.files, file])"></button>
+                  </li>
+                </template>
+                <template data-sn-for="link in linked" data-sn-key="link.id">
+                  <li class="mail-attachment-chip">
+                    <span data-tm-icon="link" aria-hidden="true"></span>
+                    <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{ title: link.name }" data-sn-text="link.name"></span>
+                    <span data-tm-muted data-sn-text="humanSize(link.size)"></span>
+                    <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="settings-2" data-tm-tooltip
+                            data-sn-attr="{ 'aria-label': m.storage_linkTitle() + ': ' + link.name }" data-sn-on-click="edits = link; openDialog('file-link')"></button>
+                    <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="x" data-tm-tooltip
+                            data-sn-attr="{ 'aria-label': m.mail_linkRemove() + ': ' + link.name }"
+                            data-sn-on-click="compose.body = withoutLink(compose.body, link); edited = true; work.uploaded = work.uploaded.filter((id) => id !== link.id)"
+                            data-sn-delete="/storage/link?id={link.id}" data-sn-optimistic="remove(link)" data-sn-catch="composeError = m.storage_actionError()"></button>
                   </li>
                 </template>
               </ul>
@@ -231,6 +280,30 @@
               <template data-sn-if="compose.decrypted && !compose.encrypt">
                 <p class="compose-error" data-tm-callout data-tm-tone="warning" data-sn-text="m.pgp_composeDecryptedInClear()"></p>
               </template>
+              <!-- large attachments are offered as links; more than a mail holds, without a storage for them: where to connect one -->
+              <template data-sn-if="(takesLinks ? filesLarge(compose) : filesTooLarge(compose)) && !work.asked.length">
+                <div class="compose-error" data-tm-callout data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ 'data-tm-tone': filesTooLarge(compose) ? 'warning' : 'info' }">
+                  <p data-sn-text="takesLinks ? filesTooLargeText(compose) : filesTooLargeText(compose) + ' ' + m.mail_linkConnect()"></p>
+                  <template data-sn-if="takesLinks">
+                    <button type="button" data-tm-size="sm" data-tm-self="start" data-tm-icon="link"
+                            data-sn-on-click="emit('link-files', filesForLinks(compose))" data-sn-text="m.mail_linkInstead()"></button>
+                  </template>
+                  <template data-sn-else>
+                    <a href="/settings/" target="_blank" data-tm-self="start" data-sn-text="m.mail_linkSettings()"></a>
+                  </template>
+                </div>
+              </template>
+              <template data-sn-if="work.asked.length > 0">
+                <div class="compose-error" data-tm-callout data-tm-tone="warning" data-tm-layout="stack" data-tm-gap="xs">
+                  <p data-sn-text="m.mail_linkSecret()"></p>
+                  <div data-tm-layout="row" data-tm-gap="xs">
+                    <button type="button" data-tm-variant="outline" data-tm-size="sm"
+                            data-sn-on-click="work = linksWanted(work, work.asked, null); compose.files = withoutFiles(compose.files, work.linking)"
+                            data-sn-text="m.mail_linkAnyway()"></button>
+                    <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-sn-on-click="work.asked = []" data-sn-text="m.tasks_cancel()"></button>
+                  </div>
+                </div>
+              </template>
               <template data-sn-if="template.saved">
                 <p class="compose-note" data-tm-muted data-sn-text="m.mail_templateSaved()"></p>
               </template>
@@ -244,8 +317,22 @@
             <footer class="compose-footer" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-pad="sm">
               <!-- (icons alone on a phone, where the text needs the room) -->
               <div data-tm-layout="row" data-tm-gap="sm">
-                <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip" data-sn-attr="{ 'aria-label': m.mail_attach() }"
-                        data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()"><span data-tm-show="wide" data-sn-text="m.mail_attach()"></span></button>
+                <!-- from the computer at once, or a choice where storages are connected -->
+                <template data-sn-if="storages.length === 0">
+                  <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip" data-sn-attr="{ 'aria-label': m.mail_attach() }"
+                          data-sn-on-click="$el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()"><span data-tm-show="wide" data-sn-text="m.mail_attach()"></span></button>
+                </template>
+                <template data-sn-else>
+                  <button type="button" data-tm-variant="ghost" data-tm-icon="paperclip" popovertarget="compose-attach" data-sn-attr="{ 'aria-label': m.mail_attach() }"><span data-tm-show="wide" data-sn-text="m.mail_attach()"></span></button>
+                </template>
+                <div popover id="compose-attach" data-tm-menu>
+                  <button type="button" data-tm-icon="monitor"
+                          data-sn-on-click="closePopover(); $el.closest('dialog')?.querySelector(/** @type {'input'} */ ('.compose-files input'))?.click()"
+                          data-sn-text="m.mail_attachComputer()"></button>
+                  <template data-sn-for="s in storages" data-sn-key="s.storage_id">
+                    <button type="button" data-tm-icon="hard-drive" data-sn-on-click="closePopover(); browsed = s; openDialog('storage-files')" data-sn-text="s.display_name"></button>
+                  </template>
+                </div>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="text-quote" popovertarget="compose-templates" data-sn-attr="{ 'aria-label': m.mail_template() }"
                         data-sn-on-click="template.saved = false; withTemplates ? refresh(mailTexts) : (withTemplates = true)"><span data-tm-show="wide" data-sn-text="m.mail_template()"></span></button>
                 <div popover id="compose-templates" data-tm-menu>
@@ -274,15 +361,15 @@
                   </template>
                 </div>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="save"
-                        data-sn-attr="{'aria-label': m.mail_saveDraft(), disabled: sending || savingDraft || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
+                        data-sn-attr="{'aria-label': m.mail_saveDraft(), disabled: sending || savingDraft || work.linking.length > 0 || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
                         data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''; edited = false"
                         data-sn-call="mail.saveDraft(compose, identities)"
-                        data-sn-then="savingDraft = false; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
+                        data-sn-then="savingDraft = false; work.uploaded = []; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
                         data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"><span data-tm-show="wide" data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></span></button>
               </div>
               <div data-tm-layout="row" data-tm-gap="sm">
                 <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="compose.message_id ? m.mail_close() : m.mail_discard()"></button>
-                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending || savingDraft, 'aria-busy': sending ? 'true' : null}"
+                <button type="submit" data-tm-icon="send" data-sn-attr="{disabled: sending || savingDraft || work.linking.length > 0, title: work.linking.length > 0 ? m.mail_linkWaits() : null, 'aria-busy': sending ? 'true' : null}"
                         data-sn-text="sending ? m.mail_sending() : m.mail_send()"></button>
               </div>
             </footer>
@@ -295,6 +382,10 @@
         </div>
       </template>
     </dialog>
+    <span hidden id="compose-link-in" data-sn-when="!!newLink" data-sn-call="files.insertLink(newLink)" data-sn-catch="composeError = loadErrorOr($error, m.storage_actionError())"></span>
+    <span hidden id="compose-withdraw" data-sn-call="files.withdraw(work.uploaded)" data-sn-then="work.uploaded = []; refresh(links)"></span>
+    <storage-files data-sn-with="{ from: browsed }"></storage-files>
+    <file-link data-sn-with="{ file: edits }"></file-link>
     <!-- a dialog above the draft's, not a field in it, where Enter would send the mail -->
     <dialog id="email-template" closedby="any" aria-labelledby="email-template-title">
       <header>

@@ -45,6 +45,7 @@ pub async fn seed(
     email::seed_imap_accounts(pool, encryption_key).await?;
     email::seed_mailboxes(pool).await?;
     email::seed_messages(pool, data_dir).await?;
+    crate::storage::seed_demo(pool, DEMO_USER_ID, encryption_key).await?;
     Ok(())
 }
 

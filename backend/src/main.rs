@@ -40,6 +40,7 @@ mod session_store;
 mod settings;
 mod sse;
 mod static_files;
+mod storage;
 #[cfg(test)]
 mod stored_secret_tests;
 mod sync;
@@ -321,6 +322,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let state = AppState {
+        visitors: Arc::default(),
         oidc_tokens,
         oidc_scopes: args
             .oidc_scopes
@@ -365,6 +367,7 @@ async fn main() -> anyhow::Result<()> {
         (true, false) => println!("Auth: demo sign-in"),
         _ => println!("Auth: OIDC"),
     }
+    storage::spawn_cleanup(&state);
     let app = app(state, session_store, &static_dir)?;
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", args.port)).await?;
@@ -460,6 +463,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         .with_state(state.clone());
     // What AI agents call, with tokens of their own instead of a session (agents/)
     let agents = agents::open_routes().with_state(state.clone());
+    // files sent as links, for whoever has the link (storage/public.rs)
+    let links = storage::public::open_routes().with_state(state.clone());
 
     // Shared private routes (both auth modes)
     let shared_private: Router<oidc::AppState> =
@@ -506,7 +511,8 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         .merge(private)
         .layer(sessions)
         .layer(session_layer)
-        .merge(agents);
+        .merge(agents)
+        .merge(links);
 
     // Every response compressed (br, zstd, gzip or deflate, as the browser accepts), except what
     // tower-http's default predicate leaves alone: event streams (compressing them would hold events
