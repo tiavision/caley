@@ -1278,6 +1278,7 @@ async fn contact(caley: &Caley, name: &str, address: &str) {
         r#"[{"value":"+49 30 1234","type_label":"home"}]"#,
         r#"[{"street":"Main St 1","city":"Berlin","region":"","postal":"10115","country":"","type_label":"home"}]"#,
         "Friends Inc",
+        false,
         None,
     )
     .await

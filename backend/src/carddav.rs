@@ -45,6 +45,9 @@ pub struct ContactValues {
     pub phones: Vec<TypedEntry>,
     pub addresses: Vec<AddressEntry>,
     pub org: String,
+    /// a company, not a person
+    #[serde(default)]
+    pub company: bool,
 }
 
 pub struct ContactFields {

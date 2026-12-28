@@ -2,7 +2,7 @@
 // the wiki pages that link to them (src/lib/wiki-links.ts), their follow-ups the tasks whose URL does. Pure helpers.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { AddressbookJson, CalendarJson, ContactJson, EventJson } from '../types/calendar.ts';
-import { newDraft, type ContactDraft } from './contacts.ts';
+import { contactAddressbookKey, newDraft, type ContactDraft } from './contacts.ts';
 import { eventDateLong, shiftIso } from './events.ts';
 import type { Message } from './MailTypes.ts';
 import { senderName } from './mailUtils.ts';
@@ -17,9 +17,60 @@ export interface WantedContact {
 
 const lower = (s: string) => s.trim().toLowerCase();
 
-/** The contact's email addresses, each once. */
-export function contactEmails(c: Pick<ContactJson, 'emails'> | null | undefined): string[] {
-  return [...new Set((c?.emails ?? []).map((e) => lower(e.value)).filter((e) => e.includes('@')))].slice(0, 20);
+// ── Companies ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A company is a contact marked as one (`company`). Nothing else ties its people to it but their organization, which
+// is its name: so they sync as they are, and other apps show the same.
+
+const orgKey = (name: string) => lower(name).replace(/\s+/g, ' ');
+
+const orgNames = (company: Pick<ContactJson, 'fn_name' | 'org'>) => [company.fn_name, company.org].map(orgKey).filter(Boolean);
+
+/** The company's people, by name; none for a person. */
+export function peopleOf(contacts: readonly ContactJson[], c: ContactJson | null | undefined): ContactJson[] {
+  if (!c?.company) return [];
+  const names = orgNames(c);
+  return contacts.filter((p) => !p.company && names.includes(orgKey(p.org))).sort((a, b) => a.fn_name.localeCompare(b.fn_name));
+}
+
+/** The company a person belongs to, when it is a contact: rather one of the same address book. */
+export function companyOf(contacts: readonly ContactJson[], c: ContactJson | null | undefined): ContactJson | null {
+  if (!c || c.company || !orgKey(c.org)) return null;
+  const found = contacts.filter((o) => o.company && orgNames(o).includes(orgKey(c.org)));
+  return found.find((o) => contactAddressbookKey(o) === contactAddressbookKey(c)) ?? found[0] ?? null;
+}
+
+/** The names the organization field suggests: the companies and what the others have there, each once. */
+export function orgSuggestions(contacts: readonly ContactJson[]): string[] {
+  const names = new Map<string, string>();
+  for (const c of [...contacts].sort((a, b) => Number(b.company) - Number(a.company))) {
+    const name = (c.company ? c.fn_name : c.org).trim();
+    if (name && !names.has(orgKey(name))) names.set(orgKey(name), name);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** The form for someone new at the company, in its address book. */
+export function personDraft(company: ContactJson): ContactDraft {
+  return { ...newDraft([]), org: company.fn_name, addressbook: contactAddressbookKey(company) };
+}
+
+/** The form for the company a person names. */
+export function companyDraft(person: ContactJson): ContactDraft {
+  return { ...newDraft([]), fn_name: person.org, company: true, addressbook: contactAddressbookKey(person) };
+}
+
+/** What the form says of a company given another name: its people do not follow. '' for nothing to say. */
+export function renameNote(contacts: readonly ContactJson[], d: ContactDraft): string {
+  if (!d.company || !d.base?.company || orgNames(d.base).includes(orgKey(d.fn_name))) return '';
+  const names = orgNames(d.base), count = contacts.filter((p) => !p.company && names.includes(orgKey(p.org))).length;
+  if (!count) return '';
+  return count === 1 ? m.contacts_renameOne({ name: d.base.fn_name }) : m.contacts_renameMany({ count, name: d.base.fn_name });
+}
+
+/** The email addresses of a contact, or of several (a company and its people), each once. */
+export function contactEmails(c: Pick<ContactJson, 'emails'> | readonly Pick<ContactJson, 'emails'>[] | null | undefined): string[] {
+  const all = c ? [c].flat() as Pick<ContactJson, 'emails'>[] : [];
+  return [...new Set(all.flatMap((one) => one.emails).map((e) => lower(e.value)).filter((e) => e.includes('@')))].slice(0, 100);
 }
 
 /** The contact with this address. */
@@ -51,9 +102,10 @@ export function taskContact(t: { url?: string | null }): string {
   }
 }
 
-/** The tasks about the contact. */
-export function tasksOfContact<T extends { url?: string | null }>(tasks: readonly T[] | null | undefined, c: { uid: string }): T[] {
-  return (tasks ?? []).filter((t) => taskContact(t) === c.uid);
+/** The tasks about one of the contacts. */
+export function tasksOfContact<T extends { url?: string | null }>(tasks: readonly T[] | null | undefined, about: readonly { uid: string }[]): T[] {
+  const uids = about.map((c) => c.uid);
+  return (tasks ?? []).filter((t) => uids.includes(taskContact(t)));
 }
 
 /** A task to get back to the contact, due tomorrow, in the task list used last. */
@@ -71,8 +123,8 @@ export function contactEventWhen(ev: EventJson, locale: string): string {
   return ev.is_all_day ? day : `${day}, ${ev.time_range.replace('-', '–')}`;
 }
 
-/** Whether the mail came from the contact (else it went to them, or to both). */
-export function isFrom(msg: Pick<Message, 'from'>, c: ContactJson): boolean {
+/** Whether the mail came from one of the contacts (else it went to them). */
+export function isFrom(msg: Pick<Message, 'from'>, c: Parameters<typeof contactEmails>[0]): boolean {
   const from = lower(msg.from ?? '');
   return contactEmails(c).some((e) => from === e || from.endsWith(`<${e}>`));
 }

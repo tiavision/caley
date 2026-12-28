@@ -455,9 +455,9 @@ pub struct LinkingPage {
 /// and tasks).
 pub const CONTACT_LINK: &str = "/contacts/?uid=";
 
-/// Whether a page's text has a link to the thing `id`, by the address `link` that its kind has, also as a whole address
+/// Whether a page's text has a link to one of the things `ids`, by the address `link` that its kind has, also as a whole address
 /// or with a language in it.
-fn links_to(text: &str, link: &str, id: &str) -> bool {
+fn links_to(text: &str, link: &str, ids: &[String]) -> bool {
     text.match_indices(link).any(|(at, _)| {
         let rest = &text[at + link.len()..];
         let end = rest
@@ -465,19 +465,22 @@ fn links_to(text: &str, link: &str, id: &str) -> bool {
             .unwrap_or(rest.len());
         percent_encoding::percent_decode_str(&rest[..end])
             .decode_utf8()
-            .is_ok_and(|named| named == id)
+            .is_ok_and(|named| ids.iter().any(|id| *id == named))
     })
 }
 
-/// The pages of the user's wikis that link to `id` by `link` (`CONTACT_LINK`), the last changed first. hazel-cms keeps no list of the
+/// The pages of the user's wikis that link to one of `ids` by `link` (`CONTACT_LINK`), the last changed first. hazel-cms keeps no list of the
 /// links that lead out of it, so the texts are read, some at a time.
 pub async fn pages_linking_to(
     cms: &Cms,
     user: &str,
     link: &str,
-    id: &str,
+    ids: &[String],
 ) -> anyhow::Result<Vec<LinkingPage>> {
     let mut found = Vec::new();
+    if ids.is_empty() {
+        return Ok(found);
+    }
     for wiki in wikis_of(cms, user).await? {
         let mut cursor = String::new();
         loop {
@@ -488,7 +491,7 @@ pub async fn pages_linking_to(
             let listed = call_as(cms, user, Method::GET, &path, None).await?;
             let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
             for page in listed["items"].as_array().into_iter().flatten() {
-                if links_to(page["data"]["body"].as_str().unwrap_or_default(), link, id) {
+                if links_to(page["data"]["body"].as_str().unwrap_or_default(), link, ids) {
                     found.push(LinkingPage {
                         id: text(&page["id"]),
                         space: if wiki.space == HOME {

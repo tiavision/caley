@@ -15,7 +15,7 @@ It connects to existing CalDAV, CardDAV, IMAP/SMTP, and JMAP servers, stores loc
   - Together: people can read, edit or own a shared wiki, and edit a page at the same time, seeing each other's cursors. A single page can be made public by link.
   - Safety net: every earlier version can be looked at and restored. Deleted pages stay in the wiki's trash for 30 days. Images and files that no page uses any more, not even in an earlier version, are deleted after about a day.
   - Search, and export and import of a whole wiki as Markdown files in a zip (also a zipped folder of notes, such as an Obsidian vault).
-- Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses. A contact's page also shows your wiki pages about them, tasks to get back to them, and the mails and events you have with them; a mail's sender can be added to the contacts.
+- Contacts: CardDAV addressbook sync, contact search/filtering, create/edit/delete contacts, contact photos, email/phone/address/org fields, map links for addresses. A contact's page also shows your wiki pages about them, tasks to get back to them, and the mails and events you have with them; a mail's sender can be added to the contacts. A contact can be a company: its page lists its people and gathers their notes, tasks, events and mails.
 - Email: IMAP/SMTP accounts with autodiscovery, and JMAP accounts (Stalwart, Fastmail, …) signed in with a password, an API token, OAuth at the mail server, or your OIDC sign-in. Multiple accounts and identities, mailbox browsing, unread counts, message threads, flags/read state, move/delete (also by dragging), report spam / not spam, drafts, attachments, export, virtual folders, full-text search, new-mail notifications. "Make a task" turns a mail into a task that links back to it, "Make a wiki page" into a page.
 - AI agents: assistants that speak MCP, such as Claude, can read the wikis, calendars, task lists, mail and contacts you choose, and add pages, events, tasks and drafts where you allow it. They never change, send or delete anything; an activity log shows what each one did. See [AI Agents (MCP)](#ai-agents-mcp).
 - Notifications: new mail and calendar reminders, in the browser while a page is open.
@@ -91,7 +91,7 @@ Demo mode lets you explore the full Caley UI without connecting to any external 
 | Task lists | Work (events and tasks), Home, and Caley (tasks only) |
 | Tasks | 18 tasks dated relative to the first start: due today with a reminder, overdue, repeating (one in another time zone), with progress and subtasks, completed, and two made from mails |
 | Wiki | 8 pages in a small tree (recipes, travel, work notes) with links, a table and checklists, and a shared wiki "Family" |
-| Contacts | 31 contacts with emails, phone numbers, and organisations |
+| Contacts | 31 people with emails, phone numbers, and organisations, and a company |
 | Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
 | Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
 

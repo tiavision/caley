@@ -116,6 +116,7 @@ export function launchedVcard(e: Event, addressbooks: readonly AddressbookJson[]
     else if (name === 'EMAIL') draft.emails.push({ value: unescape(value), type_label: typeLabel(params, ['home', 'work'], 'other') });
     else if (name === 'TEL') draft.phones.push({ value: unescape(value).replace(/^tel:/i, ''), type_label: phoneType(params) });
     else if (name === 'ORG') draft.org = parts(value).filter(Boolean).join(', ');
+    else if ((name === 'X-ABSHOWAS' && /^company$/i.test(value.trim())) || (name === 'KIND' && /^org$/i.test(value.trim()))) draft.company = true;
     else if (name === 'ADR') {
       const [, , street = '', city = '', region = '', postal = '', country = ''] = parts(value);
       draft.addresses.push({ street, city, region, postal, country, type_label: typeLabel(params, ['home', 'work'], 'home') });

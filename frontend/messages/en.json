@@ -1180,5 +1180,14 @@
   "wiki_noteContact": "Contact",
   "mail_showContact": "Show contact",
   "mail_addContact": "Add to contacts",
-  "tasks_openContact": "Open the contact of “{title}”"
+  "tasks_openContact": "Open the contact of “{title}”",
+  "contacts_company": "Company",
+  "contacts_isCompany": "This is a company",
+  "contacts_companyName": "Company name",
+  "contacts_newCompany": "Add {name} as a company",
+  "contacts_people": "People",
+  "contacts_addPerson": "Add person",
+  "contacts_noPeople": "Nobody yet. Everyone whose organization is “{name}” is listed here.",
+  "contacts_renameOne": "One person has “{name}” as their organization. They keep it, and are only listed with this company once you change it for them too.",
+  "contacts_renameMany": "{count} people have “{name}” as their organization. They keep it, and are only listed with this company once you change it for them too."
 }

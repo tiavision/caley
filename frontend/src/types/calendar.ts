@@ -126,6 +126,8 @@ export interface ContactJson {
   phones: TypedEntry[];
   addresses: AddressEntry[];
   org: string;
+  /** a company, not a person; those whose `org` is its name belong to it */
+  company: boolean;
   has_photo: boolean;
   /** the photo's version, for its URL (null without a photo) */
   photo_rev: string | null;

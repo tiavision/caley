@@ -1367,4 +1367,15 @@ async fn pages_that_link_to_a_contact() {
         of(MALLORY).await,
         titles(&[("", "Private"), ("Team", "Shared")])
     );
+    // several contacts at once (a company's people): a page that names two of them is there once
+    let both = "[Ann](/contacts/?uid=ann%401), [Ben](/contacts/?uid=ann%4012)";
+    new_page(&app, ALICE, "Both", both).await;
+    let uri = "/api/contact/pages?uid=ann%401&uid=ann%4012";
+    let (_, pages) = ask(&app, ALICE, "GET", uri, None).await;
+    assert_eq!(pages.as_array().unwrap().len(), 5, "{pages}");
+    let (_, none) = ask(&app, ALICE, "GET", "/api/contact/pages", None).await;
+    assert_eq!(none, json!([]));
+    let many = format!("/api/contact/pages?{}", "uid=a&".repeat(201));
+    let (status, _) = ask(&app, ALICE, "GET", &many, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
