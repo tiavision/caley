@@ -144,7 +144,6 @@ private val tabs = listOf(
                 composable<SearchRoute> { Ground { SearchScreen() } }
                 composable<HistoryRoute> { val r = it.toRoute<HistoryRoute>(); Ground { HistoryScreen(r.space, r.id, r.title) } }
                 composable<TrashRoute> { val r = it.toRoute<TrashRoute>(); Ground { TrashScreen(r.space) } }
-                composable<MailSearchRoute> { val r = it.toRoute<MailSearchRoute>(); Ground { MailSearchScreen(r) } }
                 composable<SealedSearchRoute> { val r = it.toRoute<SealedSearchRoute>(); Ground { SealedSearchScreen(r.space, r.q) } }
                 composable<SettingsRoute> { Ground { SettingsScreen() } }
                 composable<EncryptionRoute> { Ground { EncryptionScreen() } }

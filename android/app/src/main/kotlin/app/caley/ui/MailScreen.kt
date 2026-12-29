@@ -174,7 +174,7 @@ private val viewSaver = listSaver<MailView?, String>({ v -> if (v == null) empty
                     if (some.map { it.account }.distinct().size == 1) Act(Icons.Folder, stringResource(R.string.move)) { moving = chosen.toList(); chosen = emptySet() }
                 }
             } else TopBar(title(view, accounts), titleTap = { folders = true }) {
-                Act(Icons.Search, stringResource(R.string.search)) { nav.controller.navigate(MailSearchRoute(account = view?.account, mailbox = view?.mailbox, folder = view?.folder)) }
+                Act(Icons.Search, stringResource(R.string.search)) { nav.controller.navigate(SearchRoute) }
             }
             if (offline) Note(Icons.Offline, stringResource(R.string.offline))
             var pulled by remember { mutableStateOf(false) }
@@ -296,16 +296,14 @@ else m.from?.let { MailAddress.name(it) } ?: stringResource(R.string.unknown_sen
 
 private fun UnreadCounts?.of(v: MailView) = if (v.folder != null) this?.folders?.get(v.folder) ?: 0 else this?.mailboxes?.get(v.account)?.get(v.mailbox) ?: 0
 
-/** [everything]: what stands in the place of the inboxes, and is `null` to `pick` as they are */
-@Composable fun FoldersSheet(accounts: List<Account>, now: MailView?, close: () -> Unit, everything: String? = null, pick: (MailView?) -> Unit) {
+@Composable private fun FoldersSheet(accounts: List<Account>, now: MailView?, close: () -> Unit, pick: (MailView?) -> Unit) {
     val repo = LocalCaley.current.repo
     val boxes = load(accounts.map { repo.mailboxes(it.id) }, Topic.MAIL)
     val unread = load(repo.unread, Topic.MAIL).value
     val virtual = load(repo.folders).value?.folders.orEmpty()
     fun count(n: Int) = if (n > 0) "$n" else ""
     Sheet(stringResource(R.string.mailboxes), close = close) {
-        if (everything != null) SheetOption(Icons.Mail, everything, on = now == null) { pick(null) }
-        else SheetOption(Icons.Inbox, stringResource(if (accounts.size > 1) R.string.all_inboxes else R.string.inbox), count(accounts.sumOf { unread.of(MailView(it.id, "INBOX")) }), on = now == null) { pick(null) }
+        SheetOption(Icons.Inbox, stringResource(if (accounts.size > 1) R.string.all_inboxes else R.string.inbox), count(accounts.sumOf { unread.of(MailView(it.id, "INBOX")) }), on = now == null) { pick(null) }
         for (f in virtual) MailView(folder = f.id).let { v -> SheetOption(Icons.Folder, f.name, count(unread.of(v)), on = now == v) { pick(v) } }
         for (a in accounts) {
             Head(a.name.ifBlank { a.username })
@@ -316,7 +314,7 @@ private fun UnreadCounts?.of(v: MailView) = if (v.folder != null) this?.folders?
     }
 }
 
-@Composable fun MailSheet(m: Mail, actions: MailActions, close: () -> Unit, select: (() -> Unit)?, move: () -> Unit) {
+@Composable private fun MailSheet(m: Mail, actions: MailActions, close: () -> Unit, select: () -> Unit, move: () -> Unit) {
     val nav = LocalNav.current
     val then = { act: () -> Unit -> { close(); act() } }
     val junk = folderKind(m.mailbox) == FolderKind.JUNK
@@ -326,7 +324,7 @@ private fun UnreadCounts?.of(v: MailView) = if (v.folder != null) this?.folders?
         SheetOption(Icons.Star, stringResource(if (m.isFlagged) R.string.unstar else R.string.star), onClick = then { actions.star(m) })
         SheetOption(Icons.Folder, stringResource(R.string.move), onClick = then(move))
         SheetOption(Icons.Spam, stringResource(if (junk) R.string.no_spam else R.string.spam), onClick = then { actions.spam(listOf(m.ref), !junk) })
-        if (select != null) SheetOption(Icons.Select, stringResource(R.string.select_several), onClick = then(select))
+        SheetOption(Icons.Select, stringResource(R.string.select_several), onClick = then(select))
     }
 }
 

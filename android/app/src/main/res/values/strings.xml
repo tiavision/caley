@@ -672,18 +672,4 @@
     <string name="erase">Delete for good</string>
     <string name="erase_title">Delete “%1$s” for good?</string>
     <string name="erase_text">Its history goes too. This cannot be undone.</string>
-    <string name="search_mail">Search mail</string>
-    <string name="search_mail_for">Search mail for “%1$s”</string>
-    <string name="search_mail_text">All of them, by folder, person or date</string>
-    <string name="search_all_text">Wiki, people, tasks and events too</string>
-    <string name="all_mail">All mail</string>
-    <string name="all_mails">All mails</string>
-    <string name="from_or_to">From or to</string>
-    <string name="name_or_address">Name or address</string>
-    <string name="anybody">Anybody</string>
-    <string name="since">Since %1$s</string>
-    <string name="any_time">Any time</string>
-    <string name="when_sent">When it was sent</string>
-    <string name="first_day">From a day on</string>
-    <string name="last_day">Up to a day</string>
 </resources>

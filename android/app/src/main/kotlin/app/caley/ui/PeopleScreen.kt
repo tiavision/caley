@@ -172,8 +172,6 @@ fun Contact.matches(q: String): Boolean {
             if (mails.isNotEmpty()) {
                 Head(stringResource(R.string.mail))
                 for (m in mails) LinkRow(Icons.Mail, m.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), mailName(m) + ", " + mailTime(m.sentAt)) { nav.mail(m, mails) }
-                val address = addresses.firstOrNull { ',' !in it }
-                if (mail.value?.hasMore == true && address != null) LinkRow(Icons.Search, stringResource(R.string.all_mails)) { nav.controller.navigate(MailSearchRoute(address = addresses.filter { ',' !in it }.joinToString(","))) }
             }
             if (c != null) {
                 Head(stringResource(R.string.contact_details))
