@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.text.format.Formatter
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,14 +8,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -25,7 +30,9 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,29 +41,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.caley.Caley
 import app.caley.R
 import app.caley.SignedIn
 import app.caley.Topic
+import app.caley.core.Attachment
 import app.caley.core.Attendee
 import app.caley.core.Calendar
+import app.caley.core.Fetched
 import app.caley.core.HttpError
 import app.caley.core.Mail
 import app.caley.core.MailAddress
 import app.caley.core.MailContent
+import app.caley.core.MailRef
 import app.caley.core.Markdown
 import app.caley.core.OutgoingMail
 import app.caley.core.Page
 import app.caley.core.SignedOut
 import app.caley.core.Target
 import app.caley.core.Task
+import app.caley.core.WikiFiles
 import app.caley.core.above
 import app.caley.core.below
 import app.caley.core.isSealed
+import app.caley.core.isTemplate
 import app.caley.core.plainInMarkdown
+import app.caley.core.templates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -125,14 +143,40 @@ fun ask(caley: Caley, scope: CoroutineScope, done: () -> Unit = {}, block: suspe
 
 @Composable private fun mailHead(m: Mail) = listOfNotNull(m.from?.let { stringResource(R.string.from) + ": " + it }, m.sentAt?.let { stringResource(R.string.date) + ": " + fullTime(it) }).joinToString("\n")
 
-/** what a page gets of a mail: where it is, who wrote it and when, and its text */
-private fun asMarkdown(m: Mail, head: String, content: MailContent?): String {
-    val link = m.messageId?.let { "[${plainInMarkdown(m.subject.orEmpty().ifBlank { "…" })}](${Target.mailLink(it)})" }
-    return listOfNotNull(link, Markdown.ofText(head), content?.takeIf { !it.closed }?.text?.let { Markdown.ofText(it) }).filter { it.isNotBlank() }.joinToString("\n\n")
+private fun blocks(vararg parts: String) = parts.filter { it.isNotBlank() }.joinToString("\n\n") { it.trimEnd('\n') }
+
+/** what a page gets of a mail: where it is, who wrote it and when; and its text */
+private fun aboutMail(m: Mail, head: String) = blocks(m.messageId?.let { "[${plainInMarkdown(m.subject.orEmpty().ifBlank { "…" })}](${Target.mailLink(it)})" }.orEmpty(), Markdown.ofText(head))
+private fun textOf(content: MailContent?) = content?.takeIf { !it.closed }?.text?.let { Markdown.ofText(it) }.orEmpty()
+
+/** Puts a mail's attachments into a wiki: their Markdown, and the names of those that could not be added. */
+private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: List<Attachment>): Pair<String, List<String>> {
+    val failed = mutableListOf<String>()
+    val added = files.mapNotNull { a ->
+        try {
+            val bytes = caley.client.get(caley.repo.attachmentUrl(mail, a.filename))!!.first
+            WikiFiles.typeOf(bytes)?.let { WikiFiles.markdown(a.filename, caley.repo.upload(space, a.filename, it, bytes)) }
+        } catch (_: IOException) { null } catch (_: HttpError) { null } ?: null.also { failed += a.filename }
+    }
+    return blocks(*added.toTypedArray()) to failed
 }
 
-@Composable private fun ToWiki(mail: Mail, content: MailContent?, close: () -> Unit) {
+@Composable private fun ToWiki(listed: Mail, read: MailContent?, close: () -> Unit) {
     val caley = LocalCaley.current
+    // (from a list neither the attachments nor the text are known yet)
+    val loaded = load(caley.repo.mail(listed.ref))
+    val mail = loaded.value ?: listed
+    var looked by remember { mutableStateOf(read != null) }
+    val content by produceState(read) {
+        if (value == null) value = try { caley.repo.content(listed.ref) } catch (_: IOException) { null } catch (_: HttpError) { null } catch (_: SignedOut) { null }
+        looked = true
+    }
+    val ready = looked && (loaded.value != null || loaded.looked)
+    // an encrypted mail's text and files stay out of what the server can read
+    val files = if (content?.closed != false) emptyList() else mail.attachments.filter { WikiFiles.takes(it.filename, it.contentType, it.size) }
+    val chosen = remember { mutableStateMapOf<String, Boolean>() }
+    // (a signature's logo is not chosen)
+    fun isChosen(a: Attachment) = chosen[a.filename] ?: (a.contentId?.trim('<', '>') !in content?.contentIds.orEmpty())
     val nav = LocalNav.current
     val head = mailHead(mail)
     val subject = mail.subject.orEmpty()
@@ -140,20 +184,34 @@ private fun asMarkdown(m: Mail, head: String, content: MailContent?): String {
     val spaces = load(caley.repo.spaces).value?.items.orEmpty().filter { it.writable }
     val trees = load(spaces.map { caley.repo.tree(it.param) })
     Sheet(stringResource(R.string.add_to_wiki), subject, close) {
-        SheetOption(Icons.Plus, stringResource(R.string.new_page), stringResource(R.string.with_mail_text)) { nav.over = Over.NewPage(subject, start = asMarkdown(mail, head, content), from = subject) }
+        if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)); return@Sheet }
+        if (content == null) Note(Icons.Offline, stringResource(R.string.without_mail_text))
+        else if (content?.closed == true) Note(Icons.Lock, stringResource(R.string.without_secret_text))
+        if (files.isNotEmpty()) Head(stringResource(R.string.attachments))
+        for (a in files) Row(
+            Modifier.fillMaxWidth().toggleable(isChosen(a), role = Role.Checkbox) { chosen[a.filename] = it }.heightIn(min = 48.dp).padding(horizontal = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            Checkbox(isChosen(a), null)
+            Text(a.filename, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(Formatter.formatShortFileSize(LocalContext.current, a.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SheetOption(Icons.Plus, stringResource(R.string.new_page), if (textOf(content).isEmpty()) "" else stringResource(R.string.with_mail_text)) {
+            nav.over = Over.NewPage(subject, start = aboutMail(mail, head), from = subject, rest = textOf(content), files = files.filter(::isChosen), mail = mail.ref)
+        }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp), label = { Text(stringResource(R.string.or_to_page)) }, singleLine = true)
-        val found = spaces.flatMap { s -> trees[caley.repo.tree(s.param)]?.items.orEmpty().map { s to it } }.filter { q.isNotBlank() && it.second.title.contains(q.trim(), ignoreCase = true) }.take(8)
+        val found = spaces.flatMap { s -> trees[caley.repo.tree(s.param)]?.let { t -> t.items.filter { !t.isTemplate(it.id) } }.orEmpty().map { s to it } }.filter { q.isNotBlank() && it.second.title.contains(q.trim(), ignoreCase = true) }.take(8)
         for ((space, node) in found) PageOption(node.title, space.name.ifBlank { stringResource(R.string.my_wiki) }) {
             close()
             ask(caley, caley.scope) {
+                val (links, failed) = addFiles(caley, space.param, mail.ref, files.filter(::isChosen))
                 // over the page as it is now
                 val query = caley.repo.page(space.param, node.id)
                 val fetched = caley.offline.refresh(query)
                 if (fetched == app.caley.core.Fetched.Offline) throw IOException()
                 val page = caley.offline.kept(query) ?: throw IOException()
-                caley.repo.savePage(space.param, page, page.data.title, page.data.body.trimEnd() + "\n\n## ${plainInMarkdown(subject)}\n\n" + asMarkdown(mail, head, content) + "\n")
+                caley.repo.savePage(space.param, page, page.data.title, page.data.body.trimEnd() + "\n\n## ${plainInMarkdown(subject)}\n\n" + blocks(aboutMail(mail, head), textOf(content), links) + "\n")
                 caley.offline.refresh(query)
-                caley.say(R.string.added_to, node.title)
+                if (failed.isEmpty()) caley.say(R.string.added_to, node.title) else caley.say(R.string.added_without, node.title, failed.joinToString())
             }
         }
     }
@@ -292,19 +350,40 @@ object Maps {
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(spaces) { if (spaces.isNotEmpty() && spaces.none { it.param == space }) { space = spaces.first().param; parent = null } }
     val tree = load(caley.repo.tree(space)).value
+    // pages beside each other have addresses of their own, made from their titles
+    var taken by remember { mutableStateOf(false) }
+    var template by rememberSaveable(space) { mutableStateOf<String?>(null) }
+    val templates = tree?.templates().orEmpty()
     val mine = stringResource(R.string.my_wiki)
     Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close) {
-        Title(title, R.string.title) { title = it }
-        if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null } }
+        Title(title, R.string.title) { title = it; taken = false }
+        if (taken) Text(stringResource(R.string.title_taken), Modifier.padding(horizontal = 22.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null; taken = false } }
         Group(stringResource(R.string.below)) {
             // the chosen one, what is above it, then the top pages and those with pages below
             val top = tree?.items.orEmpty().filter { n -> n.parent == null || n.id == parent || tree!!.below(n.id).isNotEmpty() }
-            Choices(listOf(null) + top.sortedByDescending { it.id == parent }, top.firstOrNull { it.id == parent }, { it?.title ?: mine.takeIf { space.isEmpty() } ?: spaces.firstOrNull { s -> s.param == space }?.name.orEmpty() }) { parent = it?.id }
+            Choices(listOf(null) + top.sortedByDescending { it.id == parent }, top.firstOrNull { it.id == parent }, { it?.title ?: mine.takeIf { space.isEmpty() } ?: spaces.firstOrNull { s -> s.param == space }?.name.orEmpty() }) { parent = it?.id; taken = false }
         }
+        if (templates.isNotEmpty()) Group(stringResource(R.string.template)) { val none = stringResource(R.string.template_none); Choices(listOf(null) + templates, templates.firstOrNull { it.id == template }, { it?.title ?: none }) { template = it?.id } }
+        if (o.files.isNotEmpty()) Group(stringResource(R.string.attachments)) { Text(o.files.joinToString { it.filename }) }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 16.dp))
         SheetButton(stringResource(R.string.add_page), title.isNotBlank() && !busy && spaces.isNotEmpty()) {
+            if (tree?.below(parent).orEmpty().any { it.title.trim().equals(title.trim(), ignoreCase = true) } && within == null) { taken = true; return@SheetButton }
             busy = true
             ask(caley, scope, { busy = false }) {
-                val page: Page = caley.repo.addPage(space, parent, title.trim(), o.start)
+                val pattern = templates.firstOrNull { it.id == template }?.let { t ->
+                    val q = caley.repo.page(space, t.id)
+                    if (caley.offline.refresh(q) == Fetched.Offline) throw IOException()
+                    (caley.offline.kept(q) ?: throw IOException()).data.body
+                }.orEmpty()
+                val (links, failed) = if (o.mail == null) "" to emptyList() else addFiles(caley, space, o.mail, o.files)
+                val before = blocks(o.start, pattern, o.rest, links)
+                val page: Page = try { caley.repo.addPage(space, parent, title.trim(), if (pattern.isBlank() && o.own.isNotEmpty()) blocks(o.start) + "\n\n" + o.own else if (before.isEmpty()) "" else before + "\n\n") } catch (e: HttpError) {
+                    if (e.status != 422 || "taken" !in e.detail) throw e
+                    taken = true
+                    return@ask
+                }
+                if (failed.isNotEmpty()) caley.say(R.string.files_failed, failed.joinToString())
                 caley.offline.refresh(caley.repo.tree(space))
                 close()
                 nav.page(space, page.id, page.data.title)

@@ -111,6 +111,7 @@ pub fn private() -> OpenApiRouter<AppState> {
         .merge(crate::notifications::routes())
         .merge(crate::diagrams::routes())
         .merge(crate::agents::routes())
+        .merge(crate::app_auth::own::routes())
         .merge(crate::wiki::links::routes())
         .merge(crate::wiki::sealed::routes())
 }

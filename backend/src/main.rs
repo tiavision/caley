@@ -31,6 +31,7 @@ mod oidc;
 mod oidc_tokens;
 mod order;
 mod pgp;
+mod plain_page;
 mod public_net;
 mod public_origin;
 mod raster_image;
@@ -516,6 +517,7 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let mut private = shared_private
         .route("/auth/oidc", get(oidc::oidc_handler))
         .route("/auth/app", post(app_auth::sign_in))
+        .merge(app_auth::own::open_routes())
         .route("/auth/jmap", get(jmap::oauth::callback))
         .route("/logout", get(oidc::logout_handler))
         .route("/s/{id}", get(landing::public_page));
@@ -538,6 +540,11 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     let app = Router::new()
         .merge(public)
         .merge(private)
+        // a phone whose sign-in was ended is signed out, whatever it asks for (app_auth/own.rs)
+        .layer(middleware::from_fn_with_state(
+            state.db.clone(),
+            app_auth::own::end_sessions,
+        ))
         .layer(sessions)
         .layer(session_layer)
         .merge(agents)

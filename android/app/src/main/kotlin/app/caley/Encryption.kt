@@ -452,5 +452,12 @@ class Encryption(private val context: Context, private val caley: Caley) {
         }
     }
 
+    /** Has the page read these bytes by the address `block` is given. */
+    internal suspend fun <T> lending(bytes: ByteArray, block: suspend (String) -> T): T {
+        val n = "${count.incrementAndGet()}"
+        files[n] = { bytes }
+        return try { block("/file/$n") } finally { files.remove(n) }
+    }
+
     internal companion object { const val LOST = ""; private const val MINUTES = 5; /** the headers of the wiki's writes */ private val SENT = listOf("x-cms-request", "if-match", "x-wiki-key") }
 }
