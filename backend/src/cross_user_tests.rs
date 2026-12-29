@@ -180,6 +180,12 @@ const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\n
 const MALLORY_ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20260105T100000Z\r\n\
     DTEND:20260105T110000Z\r\nSUMMARY:Mallory event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
+/// An invitation to an event of the UID of Alice's, with every address there is as its guest.
+const MALLORY_INVITATION: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:ev1\r\n\
+    DTSTAMP:20300101T000000Z\r\nSEQUENCE:9\r\nDTSTART:20260105T100000Z\r\nDTEND:20260105T110000Z\r\nSUMMARY:Mallory event\r\n\
+    ORGANIZER:mailto:eve@example.com\r\nATTENDEE:mailto:alice@example.com\r\nATTENDEE:mailto:m@example.com\r\n\
+    END:VEVENT\r\nEND:VCALENDAR\r\n";
+
 /// Mallory's calls, each naming Alice's ids (or nothing, for the lists: they must not show Alice's data).
 fn cases() -> Vec<Case> {
     let msg_ref = json!({ "account_id": A_MAIL, "mailbox": "INBOX", "uid": 1 });
@@ -809,6 +815,27 @@ fn cases() -> Vec<Case> {
                 ("account_id", A_CAL.into()),
                 ("calendar_href", "/cal/".into()),
             ]),
+        ),
+        // an invitation read beside Mallory's own calendars: whether Alice's has ev1 is not said, nor changed
+        case(
+            "POST",
+            "/api/invitation",
+            Payload::Json(json!({ "file": MALLORY_INVITATION, "email_account_id": A_MAIL })),
+        ),
+        case(
+            "POST",
+            "/api/invitation/answer",
+            Payload::Json(json!({
+                "file": MALLORY_INVITATION, "answer": "ACCEPTED", "account_id": A_CAL, "calendar_href": "/cal/",
+                "email_account_id": A_MAIL, "email_mailbox": "INBOX", "email_uid": 1,
+            })),
+        ),
+        case(
+            "POST",
+            "/api/invitation/remove",
+            Payload::Json(json!({
+                "file": MALLORY_INVITATION.replace("REQUEST", "CANCEL"), "email_account_id": A_MAIL,
+            })),
         ),
         case("POST", "/api/push/webhook?token=", Payload::None),
         case("POST", "/api/push/webhook?token=unknown", Payload::None),

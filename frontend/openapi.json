@@ -6,7 +6,7 @@
     "license": {
       "name": ""
     },
-    "version": "3.0.0"
+    "version": "3.0.1"
   },
   "servers": [
     {
@@ -3710,6 +3710,168 @@
         }
       }
     },
+    "/invitation": {
+      "post": {
+        "summary": "Reads a calendar file that came by mail: the invitation or cancellation it is, beside the user's calendar.",
+        "operationId": "read_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "null for a file that is neither (one to import)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Invitation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
+    "/invitation/answer": {
+      "post": {
+        "summary": "Answers an invitation: the event goes into the calendar (an accepted or tentative one; a declined one is taken\nout of it), then the organizer is told by mail.",
+        "operationId": "answer_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the organizer was told",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`not_an_answer`: `NEEDS-ACTION`; `no_calendar`: none named for a new event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the calendar is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such CalDAV or mail account (plain text)"
+          },
+          "409": {
+            "description": "`no_invitation`: the file is none; `not_invited`: no address of the user's is a guest; `outdated`: the calendar has a later version; `foreign`: it has an event of this UID that somebody else organizes; plain text: the event changed on the server meanwhile, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the CalDAV server refused the event, nobody was told (plain text)"
+          },
+          "502": {
+            "description": "`not_told`: the calendar is as answered, but the mail to the organizer was not sent (`detail` says why); the same request again sends it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotTold"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/invitation/remove": {
+      "post": {
+        "summary": "Takes an event its organizer cancelled (or one occurrence of it) out of the calendar. Nobody is told.",
+        "operationId": "remove_cancelled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the calendar is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_invitation`: the file is no cancellation; `outdated`: the calendar has a later version; `foreign`: somebody else organizes the event it has; plain text: the event changed on the server meanwhile, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      }
+    },
     "/last-page": {
       "put": {
         "summary": "The page now shown, sent by a page that was swapped in: where `/` goes from now on. A path that is no\napp page is ignored.",
@@ -6830,6 +6992,46 @@
           }
         }
       },
+      "AnswerBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/InvitationFile"
+          },
+          {
+            "type": "object",
+            "required": [
+              "answer"
+            ],
+            "properties": {
+              "answer": {
+                "$ref": "#/components/schemas/PartStat",
+                "description": "`ACCEPTED`, `TENTATIVE` or `DECLINED`"
+              },
+              "account_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "where the event goes, when no calendar has it yet (not needed for `DECLINED`)"
+              },
+              "calendar_href": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lang": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "the language of the mail's text, `de` or `en` (the default)"
+              }
+            }
+          }
+        ],
+        "description": "The user's answer to an invitation."
+      },
       "ApiError": {
         "type": "object",
         "description": "An error the API explains: `{\"error\": \"...\"}` (4xx; a 5xx is plain text).",
@@ -8643,6 +8845,160 @@
           }
         }
       },
+      "Invitation": {
+        "type": "object",
+        "description": "An invitation or a cancellation in a mail, as the user sees it now.",
+        "required": [
+          "kind",
+          "event",
+          "one_occurrence",
+          "organizer",
+          "invited",
+          "answer",
+          "standing",
+          "account_id",
+          "calendar_href",
+          "clashes"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InvitationKind"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventJson",
+            "description": "what is invited to (of a series the next occurrence); in no calendar: `account_id` and `calendar_href` are\nempty"
+          },
+          "one_occurrence": {
+            "type": "boolean",
+            "description": "it is about one occurrence of a series only"
+          },
+          "organizer": {
+            "$ref": "#/components/schemas/InvitationPerson",
+            "description": "whom the answer goes to. A mail's sender may be somebody else: the reader says so."
+          },
+          "invited": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InvitationPerson",
+                "description": "the user's address that was invited, one of their identities'; null when none was (there is nobody to\nanswer as) or when the user is the organizer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PartStat",
+                "description": "what the user answered to this version; null for nothing yet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "standing": {
+            "$ref": "#/components/schemas/InvitationStanding"
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the calendar that has the event; null for none"
+          },
+          "calendar_href": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clashes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventJson"
+            },
+            "description": "other events at that time, in the calendars shown (at most 5; none for an all-day event)"
+          }
+        }
+      },
+      "InvitationFile": {
+        "type": "object",
+        "description": "A calendar file from a mail, and the mail.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "the file's text"
+          },
+          "tz": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the viewer's IANA timezone (default, also for an unknown one: the server's)"
+          },
+          "email_account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the account of the mail: its addresses are looked for first among the guests"
+          },
+          "email_mailbox": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "with `email_uid`, the mail: the event made from it shows it"
+          },
+          "email_uid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "InvitationKind": {
+        "type": "string",
+        "enum": [
+          "request",
+          "cancel"
+        ]
+      },
+      "InvitationPerson": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "may be empty"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "InvitationStanding": {
+        "type": "string",
+        "description": "The invitation beside the user's calendar.",
+        "enum": [
+          "new",
+          "newer",
+          "same",
+          "older",
+          "foreign"
+        ]
+      },
       "Kind": {
         "type": "string",
         "description": "What a notice is about.",
@@ -9257,6 +9613,24 @@
             "type": "integer",
             "format": "int64",
             "description": "the number of the key in it"
+          }
+        }
+      },
+      "NotTold": {
+        "type": "object",
+        "description": "The calendar was changed, but a mail about it was not sent.",
+        "required": [
+          "error",
+          "detail"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`not_told`"
+          },
+          "detail": {
+            "type": "string",
+            "description": "what the mail server said"
           }
         }
       },

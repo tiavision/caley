@@ -2,7 +2,11 @@
 // What this browser keeps of the vault it validated: the checkpoint holds the manifest's key fingerprints, which say
 // which stored keys are the user's own (mail.ownKeyFilter) while the vault is locked.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { rememberLocalDevice, rememberVaultCheckpoint, vouchedOwnFingerprints, type VaultData, type VaultManifest } from './vault.ts';
+import {
+  createDeviceBundle, encryptManifest, generateVaultKey, manifestDevice, rememberLocalDevice, rememberVaultCheckpoint, unwrapVaultKey, validateVault, vouchedOwnFingerprints, wrapVaultKey,
+  type DeviceRecord, type VaultData, type VaultManifest,
+} from './vault.ts';
+import { randomBytes } from './kek.ts';
 
 let storage = new Map<string, string>();
 beforeEach(() => {
@@ -42,4 +46,27 @@ test('the device of this browser that the server\'s vault lists comes first, the
   expect(vouchedOwnFingerprints(serverVault('old'))).toEqual(['OLD']);
   // a device the server lists that this browser does not hold counts for nothing
   expect(vouchedOwnFingerprints(serverVault('elsewhere'))).toEqual(['NEW']);
+});
+
+test('a device let in by a page from before 3.0, still open, does not lock the vault: it counts as an old one', async () => {
+  const { raw, key } = await generateVaultKey();
+  const prf = randomBytes(32).slice().buffer;
+  const made = await createDeviceBundle('new', '', prf);
+  // what such a page saw: the pair without the half it does not know
+  const { mlkem_public, ...seen } = made;
+  const wrap = await wrapVaultKey(raw, seen);
+  const vault = async (listed: Awaited<ReturnType<typeof manifestDevice>>, over: Partial<DeviceRecord> = {}): Promise<VaultData> => ({
+    revision: 2, keys: [], recovery: null, manifest: await encryptManifest(key, { ...manifest('v', 2), devices: [listed] }),
+    devices: [{ ...made, device_label: 'Phone', status: 'active', wrap, ...over }],
+  });
+  const stuck = await vault(await manifestDevice(seen, 'Phone', wrap));
+  const opened = await unwrapVaultKey(stuck.devices[0]!, prf);
+  expect(opened.raw).toEqual(raw);
+  await validateVault(stuck, opened.key, 'new');
+  expect(mlkem_public).toBeTruthy();
+  expect(stuck.devices[0]!.mlkem_public).toBeNull();
+  // a pair the manifest does vouch for with that half cannot lose it, nor anything else be exchanged
+  const whole = await wrapVaultKey(raw, made);
+  await expect(validateVault(await vault(await manifestDevice(made, 'Phone', whole)), key, null)).rejects.toThrow('commitment');
+  await expect(validateVault(await vault(await manifestDevice(seen, 'Phone', wrap), { hkdf_salt: 'x' }), key, null)).rejects.toThrow('commitment');
 });

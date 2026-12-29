@@ -603,6 +603,22 @@ $phone: 639px;
   list-style: disc;
 }
 
+// An invitation in the mail (src/components/email-invitation.html), between the header and the mail's text.
+.invitation {
+  margin: var(--tm-space-sm);
+  border: 1px solid var(--tm-border);
+  border-radius: var(--tm-radius);
+  overflow-wrap: anywhere;
+}
+
+.invitation-what.cancelled { text-decoration: line-through; }
+.invitation-facts {
+  padding: 0;
+  list-style: none;
+  font-size: var(--tm-text-sm);
+  small { display: block; }
+}
+
 .meta-date {
   white-space: nowrap;
 }

@@ -9,7 +9,7 @@
     "./src/main/*.ts",
     "./src/sinter.config.ts"
   ],
-  "version": "3.0.0",
+  "version": "3.0.1",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

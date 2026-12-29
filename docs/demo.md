@@ -12,7 +12,7 @@ Demo mode shows the full app without connecting to any external server (no CalDA
 | Tasks | 18 tasks dated relative to the first start: due today with a reminder, overdue, repeating (one in another time zone), with progress and subtasks, completed, and two made from mails |
 | Wiki | 12 pages in a small tree (recipes, travel, work notes, applications with a status) with links, a table and checklists, and a shared wiki "Family" |
 | Contacts | 31 people with emails, phone numbers, and organisations, and a company |
-| Email — Work account | 15 inbox messages (invoices, PRs, alerts, meeting notes, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
+| Email — Work account | 16 inbox messages (invoices, PRs, alerts, meeting notes, an invitation to answer, and a phishing example to try the warnings on), Sent, Drafts, Archive, Trash, Junk |
 | Email — Personal account | 8 inbox messages (bank statement, friend threads, newsletters), Sent, Drafts, Trash, Newsletters |
 | File storage | "Cloud" with a few text files to attach; files sent as links are not kept, their links give a short text |
 

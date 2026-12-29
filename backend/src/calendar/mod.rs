@@ -18,6 +18,7 @@ pub(crate) use people::{last_occurrence_day, people_in};
 
 pub(crate) mod events;
 pub(crate) mod import;
+pub(crate) mod invitations;
 pub(crate) mod locate;
 pub(crate) mod people;
 
@@ -956,6 +957,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
             events::delete_calendar_handler
         ))
         .routes(import)
+        .merge(invitations::routes())
         .routes(preview)
         .routes(routes!(events::save_event, events::delete_event))
         .routes(routes!(locate::locate_event))

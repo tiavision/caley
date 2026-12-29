@@ -21,7 +21,7 @@ const MAX_CALENDAR_LINE_BYTES: usize = 256;
 /// `text` with every line break an iCalendar reader might see written as `\n`: CRLF and a bare CR
 /// (a line break to ical4j and vobject) become `\n`, and the other control characters but TAB, which
 /// no value may hold (RFC 5545 3.1), are left out. Caley's reading of a file is then every server's.
-fn normalise_breaks(text: &str) -> String {
+pub(super) fn normalise_breaks(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
         .chars()
@@ -30,7 +30,7 @@ fn normalise_breaks(text: &str) -> String {
 }
 
 /// The component a `BEGIN:`/`END:` line names, upper-cased (iCalendar names are case-insensitive).
-fn delimiter(line: &str, keyword: &str) -> Option<String> {
+pub(super) fn delimiter(line: &str, keyword: &str) -> Option<String> {
     let head = line.get(..keyword.len())?;
     head.eq_ignore_ascii_case(keyword)
         .then(|| line[keyword.len()..].trim().to_ascii_uppercase())
@@ -110,7 +110,7 @@ impl SplitCalendar {
 }
 
 /// The lines of a block with folded continuation lines joined.
-fn unfold(block: &str) -> Vec<String> {
+pub(super) fn unfold(block: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in block.lines() {
         match (line.strip_prefix([' ', '\t']), out.last_mut()) {

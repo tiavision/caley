@@ -446,6 +446,20 @@ class LiveScreensTest {
     @Test fun problems_and_links() { prefix = "links-"; problemsAndLinks() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun problems_and_links_on_a_small_phone() { prefix = "links-de-"; problemsAndLinks() }
 
+    /** The demo's invitation: accepted, changed to a no, and so no longer in the calendar. */
+    private fun answering() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val alice = "Alice Brennan"
+        tap("Invitation: Release planning"); await(s(R.string.invite_invites, alice)); await(s(R.string.invite_accept)); shot("asked")
+        rule.onNodeWithText(s(R.string.invite_accept)).performScrollTo().performClick(); await(s(R.string.invite_accepted, alice)); shot("accepted")
+        val app = (rule.activity.application as CaleyApp).caley
+        assertEquals("Release planning", runBlocking { app.repo.findEvent("release-planning@acme.example", null) }.summary)
+        rule.onNodeWithText(s(R.string.invite_decline)).performScrollTo().performClick(); await(s(R.string.invite_declined, alice)); shot("declined")
+        assertTrue(runBlocking { runCatching { app.repo.findEvent("release-planning@acme.example", null) } }.isFailure)
+    }
+    @Test fun answering_an_invitation() { prefix = "answer-"; answering() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun answering_an_invitation_on_a_small_phone() { prefix = "answer-de-"; answering() }
+
     /** An event that repeats and has invited guests, from a file, as others send them; on the page as a link would open it. */
     private fun invited(uid: String): app.caley.core.Event {
         val app = rule.activity.caley

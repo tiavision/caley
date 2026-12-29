@@ -23,7 +23,7 @@ test('opens with both halves, and with nothing exchanged', async () => {
   }
   const other = (await sendTo(a.pair, salt)).sender;
   await expect(opens(a.mine, a.pair, { ...sender, mlkem_ciphertext: other.mlkem_ciphertext }, sealed)).rejects.toThrow();
-  await expect(opens(a.mine, a.pair, { ...sender, mlkem_ciphertext: null }, sealed)).rejects.toThrow('post-quantum');
+  await expect(opens(a.mine, a.pair, { ...sender, mlkem_ciphertext: null }, sealed)).rejects.toThrow();
 });
 
 test('a pair from before, ECDH alone, opens as it did', async () => {

@@ -66,6 +66,10 @@ async fn each_visitor_has_a_copy() {
     for cookie in [&one, &two] {
         let mail = get(&app, cookie, "/api/email/accounts").await["accounts"].take();
         assert_eq!(mail.as_array().unwrap().len(), 2);
+        // each with an address of its own to write from
+        let identities = get(&app, cookie, "/api/email/identities").await.to_string();
+        assert!(identities.contains("demo@work.example"), "{identities}");
+        assert!(identities.contains("me@personal.example"), "{identities}");
         let id = mail[0]["account_id"].as_str().unwrap().to_owned();
         let uri = format!("/api/email/message?account_id={id}&mailbox=INBOX&uid=4");
         assert_eq!(
