@@ -1008,6 +1008,33 @@ pub async fn update_vault(
         Ok(tx) => tx,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response(),
     };
+    // A page from before 3.0, still open, approves a device without the post-quantum half it does not know: its
+    // manifest would not fit the device, and 3.0.0 could then not open the vault anywhere.
+    if let Some(approval) = &body.approve_device
+        && approval.wrap.mlkem_ciphertext.is_none()
+    {
+        match sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM pgp_devices WHERE user_id = ? AND cred_id = ? AND mlkem_public IS NOT NULL",
+        )
+        .bind(&user.user_id)
+        .bind(&approval.cred_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(0) => {}
+            Ok(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "this page is from before an update of Caley: reload it, then approve the device again",
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                eprintln!("[pgp] update vault: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
+            }
+        }
+    }
     let now = chrono::Utc::now().timestamp();
     let updated = match sqlx::query(
         "UPDATE pgp_vaults SET revision = revision + 1, manifest_iv = ?, encrypted_manifest = ?, updated_at = ?
@@ -1657,6 +1684,31 @@ mod recovery_tests {
         assert_eq!(now["encrypted_private_jwk"], "new");
         assert_eq!(now["status"], "active");
         assert_eq!(now["wrap"], wrapped);
+    }
+
+    #[tokio::test]
+    async fn a_page_from_before_an_update_lets_no_post_quantum_device_in() {
+        let state = app_state().await;
+        for sql in [
+            "INSERT INTO pgp_vaults(user_id, revision, manifest_iv, encrypted_manifest, created_at, updated_at) VALUES(?, 1, 'i', 'm', 0, 0)",
+            "INSERT INTO webauthn_credentials(cred_id, user_id, passkey, created_at, last_seen) VALUES('c', ?, '{}', 0, 0)",
+            "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at, mlkem_public) VALUES('c', ?, 'pending', '{}', '', '', '', '', '', 0, 'pq')",
+        ] {
+            sqlx::query(sql)
+                .bind(USER)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        let mut wrapped = wrap("c", "new");
+        let approve = |wrap: &Value| json!({ "approve_device": { "cred_id": "c", "wrap": wrap } });
+        assert_eq!(
+            update(&state, 1, approve(&wrapped)).await,
+            StatusCode::BAD_REQUEST
+        );
+        wrapped["mlkem_ciphertext"] = "kem".into();
+        // (still at revision 1: the refused one changed nothing)
+        assert_eq!(update(&state, 1, approve(&wrapped)).await, StatusCode::OK);
     }
 }
 
