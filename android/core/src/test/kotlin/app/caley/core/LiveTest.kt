@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -40,14 +41,52 @@ class LiveTest {
         for (month in Months.around(LocalDate.now())) assertNotNull(offline.kept(repo.events(month.first, month.last)))
     }
 
+    @Test fun `contacts are made, changed and deleted`() = runBlocking {
+        val book = now(repo.contacts).addressbooks.first()
+        val name = "Test ${System.nanoTime()}"
+        val made = repo.saveContact(ContactDraft.of(name, "test@example.org").copy(phones = listOf(Entry("+49 30 1", "mobile"), Entry("+49 30 2", "work", "Front desk")), book = book))
+        assertEquals(listOf("test@example.org"), made.emails.map { it.value })
+        assertEquals("Front desk", made.phones[1].name)
+        val draft = ContactDraft.of(made)
+        val changed = repo.saveContact(draft.copy(org = "Acme Corp", phones = draft.phones.dropLast(1), addresses = listOf(PostalAddress("Weg 1", "Berlin", postal = "10115", type = "home"))))
+        assertEquals(made.key, changed.key)
+        assertEquals(listOf("+49 30 1"), changed.phones.map { it.value })
+        assertEquals(changed, now(repo.contacts).contacts.single { it.key == made.key })
+        assertEquals("Weg 1, 10115 Berlin", changed.addresses.single().oneLine)
+        repo.deleteContact(changed); delay(Repository.UNDO_MS + 50)
+        assertTrue(now(repo.contacts).contacts.none { it.key == made.key })
+    }
+
     @Test fun `tasks, events and pages are written and read back`() = runBlocking {
         val list = now(repo.calendars).first { it.hasTasks && !it.readOnly }
         val title = "App test ${System.nanoTime()}"
-        repo.addTask(list, title, LocalDate.now(), url = "$server/mail/?mid=x%40y")
+        repo.saveTask(TaskDraft(title, due = LocalDate.now(), list = list, url = "$server/mail/?mid=x%40y"))
         val task = now(repo.tasks()).single { it.summary == title }
         assertEquals("x@y", task.mailId)
         repo.setDay(task, LocalDate.now().plusDays(3))
         assertEquals(LocalDate.now().plusDays(3).toString(), now(repo.tasks()).single { it.key == task.key }.day)
+
+        // everything the form has, changed one after the other: what is not touched stays
+        val part = "Part of $title"
+        repo.saveTask(TaskDraft(part, list = list, parent = task.uid, tags = listOf("a", "b, c")))
+        val dated = TaskDraft.of(now(repo.tasks()).single { it.key == task.key })
+        val full = dated.copy(dueTime = LocalTime.of(17, 5), start = LocalDate.now(), priority = Priority.HIGH, percent = 40, rule = "FREQ=WEEKLY", tags = listOf("one"), notes = "More")
+        repo.saveTask(full)
+        val written = now(repo.tasks()).single { it.key == task.key }
+        assertEquals(full.copy(task = null), TaskDraft.of(written).copy(task = null))
+        assertEquals("x@y", written.mailId)
+        assertEquals(task.uid, now(repo.tasks()).single { it.summary == part }.parent)
+        repo.saveTask(TaskDraft.of(written).copy(priority = Priority.NONE, percent = 0, rule = null, start = null, dueTime = null, tags = emptyList()))
+        assertEquals(dated.copy(notes = "More", task = null), TaskDraft.of(now(repo.tasks()).single { it.key == task.key }).copy(task = null))
+        // into another list of the account
+        val other = now(repo.calendars).first { it.hasTasks && !it.readOnly && it.account == list.account && it.key != list.key }
+        val child = now(repo.tasks()).single { it.summary == part }
+        repo.saveTask(TaskDraft.of(child).into(other))
+        val there = now(repo.tasks()).single { it.summary == part }
+        assertEquals(other.href, there.list)
+        assertNull(there.parent)
+        repo.deleteTask(there)
+
         repo.tick(task, true)
         assertTrue(now(repo.tasks()).none { it.key == task.key })
         assertTrue(now(repo.tasks(done = true)).single { it.key == task.key }.isDone)

@@ -224,7 +224,11 @@ val json = Json {
     val dtstart: TaskTime? = null,
     @SerialName("parent_uid") val parent: String? = null,
     @SerialName("sort_order") val sortOrder: Long? = null,
+    val rrule: String? = null,
     val repeats: String? = null,
+    val categories: List<String> = emptyList(),
+    /** another app set when it reminds */
+    @SerialName("has_alarm") val hasAlarm: Boolean = false,
     val color: String = "",
     @SerialName("list_name") val listName: String = "",
     @SerialName("read_only") val readOnly: Boolean = false,

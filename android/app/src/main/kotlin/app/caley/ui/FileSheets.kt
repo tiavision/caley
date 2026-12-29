@@ -131,7 +131,7 @@ private const val PEOPLE_SHOWN = 100
         when {
             o.people.isEmpty() -> Note(Icons.Warn, stringResource(R.string.file_no_people))
             book == null && !loaded.looked -> Waiting()
-            book == null -> Note(Icons.Warn, stringResource(if (loaded.problem == null) R.string.file_no_book else R.string.needs_connection))
+            book == null -> Note(Icons.Warn, stringResource(if (loaded.problem == null) R.string.no_address_book else R.string.needs_connection))
             else -> {
                 if (o.secret) Note(Icons.Warn, stringResource(R.string.file_secret))
                 o.people.take(PEOPLE_SHOWN).forEachIndexed { i, c -> Person(c, i in done || isKnown(c), if (o.people.size == 1) null else isPicked(i)) { if (!busy && i !in done) picked[i] = it } }

@@ -2,6 +2,7 @@ package app.caley.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,11 +42,16 @@ import app.caley.Topic
 import app.caley.Writing
 import app.caley.core.Attendee
 import app.caley.core.Contact
+import app.caley.core.ContactDraft
 import app.caley.core.Event
 import app.caley.core.OutgoingMail
 import app.caley.core.Target
+import app.caley.core.Touched
+import app.caley.core.byAddress
+import app.caley.core.byTouch
 import app.caley.core.peopleOf
 import app.caley.core.plainInMarkdown
+import app.caley.core.touchDays
 import java.time.LocalDate
 
 @Composable fun PeopleScreen() {
@@ -53,16 +59,42 @@ import java.time.LocalDate
     val nav = LocalNav.current
     var q by rememberSaveable { mutableStateOf("") }
     val loaded = load(caley.repo.contacts, Topic.CONTACTS)
-    val shown = remember(loaded.value, q) { loaded.value?.contacts.orEmpty().filter { it.matches(q) }.sortedBy { it.name.lowercase() } }
-    Column(Modifier.fillMaxSize()) {
+    var sort by remember { mutableStateOf(caley.settings.people) }
+    val touches = load(if (sort.isEmpty()) null else caley.repo.lastTouch, Topic.CONTACTS)
+    val gone = hidden()
+    val all = loaded.value?.contacts.orEmpty()
+    val shown = remember(all, q, gone) { all.filter { it.key !in gone && it.matches(q) }.sortedBy { it.name.lowercase() } }
+    // (by name until it is known when one was last in touch)
+    val days = touches.value?.let { remember(all, it) { all.touchDays(it) } }.orEmpty()
+    val groups = if (sort.isEmpty() || touches.value == null) null else remember(shown, days, sort) { shown.byTouch(days, sort == QUIET, LocalDate.now()) }
+    @Composable fun row(c: Contact, modifier: Modifier = Modifier) = Box(modifier) {
+        val sub = c.org.takeIf { it != c.name }.orEmpty().ifBlank { c.emails.firstOrNull()?.value.orEmpty() }
+        val day = if (groups == null) null else days[c.key]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        PersonRow(c.name, listOfNotNull(day?.let { dayName(it) }, sub.ifBlank { null }).joinToString(" · "), c) { nav.person(c) }
+    }
+    Box(Modifier.fillMaxSize()) { Column {
         TopBar(stringResource(R.string.people), back = nav::back, big = true)
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 8.dp), placeholder = { Text(stringResource(R.string.find_person)) }, leadingIcon = { Icon(Icons.Search, null) }, singleLine = true, shape = RoundedCornerShape(28.dp))
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 32.dp)) {
-            items(shown, { it.key }) { c -> PersonRow(c.name, c.org.takeIf { it != c.name }.orEmpty().ifBlank { c.emails.firstOrNull()?.value.orEmpty() }, c) { nav.person(c) } }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp)) {
+            item {
+                val names = mapOf("" to stringResource(R.string.sort_name), RECENT to stringResource(R.string.sort_recent), QUIET to stringResource(R.string.sort_quiet))
+                Box(Modifier.padding(horizontal = 18.dp)) { Choices(names.keys.toList(), sort, { names.getValue(it) }) { sort = it; caley.settings.people = it } }
+            }
+            if (sort.isNotEmpty() && touches.value == null && touches.looked) item { Note(Icons.Offline, stringResource(R.string.touch_unknown)) }
+            if (groups == null) items(shown, { it.key }) { row(it) }
+            else for ((group, some) in groups) {
+                item(group) { Head(stringResource(when (group) { Touched.WEEK -> R.string.touch_week; Touched.MONTH -> R.string.touch_month; Touched.QUARTER -> R.string.touch_quarter; Touched.YEAR -> R.string.touch_year; Touched.OLDER -> R.string.touch_older; Touched.NEVER -> R.string.touch_never }), "${some.size}") }
+                items(some, { it.key }) { row(it) }
+            }
             if (shown.isEmpty() && loaded.looked) item { Empty(stringResource(if (loaded.value == null) R.string.nothing_kept else R.string.nothing_found)) }
         }
     }
+        Fab(Icons.Plus, stringResource(R.string.contact), stringResource(R.string.new_contact), Modifier.align(Alignment.BottomEnd).navigationBarsPadding()) { nav.editContact(ContactDraft()) { made -> nav.back(); nav.person(made) } }
+    }
 }
+
+private const val RECENT = "recent"
+private const val QUIET = "quiet"
 
 fun Contact.matches(q: String): Boolean {
     val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -77,7 +109,7 @@ fun Contact.matches(q: String): Boolean {
     val repo = caley.repo
     val contactsLoad = load(repo.contacts, Topic.CONTACTS)
     val contacts = contactsLoad.value?.contacts.orEmpty()
-    val c = contacts.firstOrNull { it.key == route.key }
+    val c = contacts.firstOrNull { it.key == route.key } ?: contacts.byAddress(route.address)
     val people = c?.let { contacts.peopleOf(it) }.orEmpty()
     val name = c?.name ?: route.name.ifBlank { route.address.orEmpty() }
     // a company's page is about its people too
@@ -91,7 +123,12 @@ fun Contact.matches(q: String): Boolean {
     val gone = hidden()
     val first = name.substringBefore(' ')
     Column(Modifier.fillMaxSize()) {
-        TopBar("", back = nav::back)
+        TopBar("", back = nav::back) {
+            if (c != null) {
+                Act(Icons.Compose, stringResource(R.string.edit)) { nav.editContact(ContactDraft.of(c)) }
+                Act(Icons.Trash, stringResource(R.string.delete)) { nav.back(); caley.undoable(R.string.contact_deleted) { caley.repo.deleteContact(c) } }
+            }
+        }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             if (c == null && route.address == null) { if (contactsLoad.looked) Empty(stringResource(R.string.not_here)); return@Column }
             Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
@@ -138,11 +175,11 @@ fun Contact.matches(q: String): Boolean {
             }
             if (c != null) {
                 Head(stringResource(R.string.contact_details))
-                for (e in c.emails) LinkRow(Icons.Mail, e.value, e.name.ifBlank { e.type }) { nav.write(Writing(OutgoingMail(identity = defaultIdentity(caley, null), to = listOf(e.value)))) }
-                for (p in c.phones) LinkRow(Icons.Phone, p.value, p.name.ifBlank { p.type }) { nav.call(p.value) }
+                for (e in c.emails) LinkRow(Icons.Mail, e.value, e.name.ifBlank { typeName(e.type) }) { nav.write(Writing(OutgoingMail(identity = defaultIdentity(caley, null), to = listOf(e.value)))) }
+                for (p in c.phones) LinkRow(Icons.Phone, p.value, p.name.ifBlank { typeName(p.type) }) { nav.call(p.value) }
                 val mapUrl = load(repo.user).value?.mapUrl.orEmpty()
-                for (a in c.addresses) if (a.oneLine.isNotBlank()) LinkRow(Icons.Pin, a.oneLine) { Maps.show(nav, caley, a.oneLine, mapUrl) }
-            } else Note(Icons.Person, stringResource(R.string.not_a_contact))
+                for (a in c.addresses) if (a.oneLine.isNotBlank()) LinkRow(Icons.Pin, a.oneLine, if (a.type.isEmpty()) "" else typeName(a.type)) { Maps.show(nav, caley, a.oneLine, mapUrl) }
+            } else Note(Icons.Person, stringResource(R.string.not_a_contact), action = stringResource(R.string.add_contact) to { nav.editContact(ContactDraft.of(name, route.address.orEmpty())) })
             Spacer(Modifier.height(48.dp))
         }
     }
