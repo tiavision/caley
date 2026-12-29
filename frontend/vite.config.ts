@@ -4,6 +4,7 @@ import { resolve } from 'path';
 import temper from '@tiaforge-ui/temper/vite';
 import sinter from '@tiaforge-ui/sinter/vite';
 import { apis } from './apis.ts';
+import pageIcons from './src/lib/page-icons.json' with { type: 'json' };
 
 const root = import.meta.dirname;
 
@@ -35,9 +36,10 @@ export default defineConfig({
     // temper check on all markup and CSS (errors fail the build); serves the Lucide icons the markup names.
     // sinter-alloy's components are among the paths, so the icons they name are served.
     // Only existing paths: temper stops the build on a missing one (components and layouts are under src/).
+    // `include`: the icons <page-mark> gives wiki pages.
     // `inspect`: the dev server also audits the rendered page (overflow, contrast, clipped text, opened dialogs) and
     // prints findings in its terminal; agents check the build with `npm run inspect` instead.
-    temper({ paths: ['src', 'index.html', 'calendar', 'tasks', 'wiki', 's', 'connect', 'contacts', 'mail', 'search', 'settings', 'node_modules/@tiavision/sinter-alloy/sinter/components'].map((p) => resolve(root, p)).filter(existsSync), icons: { lucide: true }, prune: true, inspect: true }),
+    temper({ paths: ['src', 'index.html', 'calendar', 'tasks', 'wiki', 's', 'connect', 'contacts', 'mail', 'search', 'settings', 'node_modules/@tiavision/sinter-alloy/sinter/components'].map((p) => resolve(root, p)).filter(existsSync), icons: { lucide: true, include: pageIcons.map((s) => s.icon) }, prune: true, inspect: true }),
   ],
   // one sinter and one temper for the app and its libraries (sinter-alloy's components find the page's app through
   // sinter's instance()), and one Yjs, which knows its own objects only

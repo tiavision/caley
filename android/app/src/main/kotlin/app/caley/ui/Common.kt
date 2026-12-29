@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.caley.R
 import app.caley.core.Contact
+import app.caley.core.PageMark
 import app.caley.core.hue
 import app.caley.core.initials
 import coil3.compose.AsyncImage
@@ -211,12 +212,33 @@ val LocalNotice = compositionLocalOf { false }
     Icon(icon, null, Modifier.size(size / 2), tint = MaterialTheme.colorScheme.onPrimaryContainer)
 }
 
+/** A wiki page's own mark ([PageMark]): its emoji, an icon for what it is about, or its first letter. */
+@Composable fun PageTile(mark: PageMark, size: Dp = 40.dp) {
+    val icon = mark.icon
+    if (icon != null) return IconTile(Icons.drawn(icon.path), size)
+    val sign = mark.emoji ?: mark.letter ?: return IconTile(Icons.Wiki, size)
+    Box(Modifier.size(size).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(size * .35f)).clearAndSetSemantics {}, Alignment.Center) {
+        // (as large as the tile has room for, whatever size the phone's text has)
+        val high = with(LocalDensity.current) { (size * if (mark.emoji != null) .52f else .43f).toSp() }
+        Text(sign, fontSize = high, lineHeight = high * 1.2f, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold, color = if (mark.emoji != null) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A wiki page among others, with its mark. */
+@Composable fun PageRow(title: String, sub: String = "", onClick: () -> Unit) {
+    val mark = remember(title) { PageMark.of(title) }
+    LinkRow({ PageTile(mark) }, mark.title, sub, onClick = onClick)
+}
+
 /** Something in Caley, the same wherever it is listed. */
-@Composable fun LinkRow(icon: ImageVector, title: String, sub: String = "", modifier: Modifier = Modifier, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) = Row(
+@Composable fun LinkRow(icon: ImageVector, title: String, sub: String = "", modifier: Modifier = Modifier, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) =
+    LinkRow({ IconTile(icon) }, title, sub, modifier, enabled, trailing, onClick)
+
+@Composable private fun LinkRow(tile: @Composable () -> Unit, title: String, sub: String = "", modifier: Modifier = Modifier, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) = Row(
     modifier.fillMaxWidth().clickable(enabled, onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
-    IconTile(icon)
+    tile()
     Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -339,11 +361,20 @@ fun Modifier.tapOrHold(holdLabel: String, hold: () -> Unit, tap: () -> Unit) = c
     if (sub.isNotEmpty()) Text(sub, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable fun SheetOption(icon: ImageVector, title: String, sub: String = "", indent: Int = 0, on: Boolean = false, onClick: () -> Unit) = Row(
+@Composable fun SheetOption(icon: ImageVector, title: String, sub: String = "", indent: Int = 0, on: Boolean = false, onClick: () -> Unit) =
+    SheetOption({ IconTile(icon, 44.dp) }, title, sub, indent, on, onClick)
+
+/** A wiki page to choose, with its mark. */
+@Composable fun PageOption(title: String, sub: String = "", indent: Int = 0, on: Boolean = false, onClick: () -> Unit) {
+    val mark = remember(title) { PageMark.of(title) }
+    SheetOption({ PageTile(mark, 44.dp) }, mark.title, sub, indent, on, onClick)
+}
+
+@Composable private fun SheetOption(tile: @Composable () -> Unit, title: String, sub: String, indent: Int, on: Boolean, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().background(if (on) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent).clickable(onClick = onClick).heightIn(min = 60.dp)
         .padding(start = 22.dp + 18.dp * indent.coerceAtMost(6), end = 22.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
 ) {
-    IconTile(icon, 44.dp)
+    tile()
     Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

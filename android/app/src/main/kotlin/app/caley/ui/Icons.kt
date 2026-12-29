@@ -70,9 +70,15 @@ object Icons {
     val Open by icon("M15 3h6v6 M10 14 21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6")
     val Download by icon("M12 15V3 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5")
 
-    private fun icon(path: String) = lazy(LazyThreadSafetyMode.NONE) {
+    private val drawn = HashMap<String, ImageVector>()
+
+    /** One more of lucide's icons, by its drawing (a wiki page's, [app.caley.core.PageMark]). */
+    fun drawn(path: String): ImageVector = drawn.getOrPut(path) { draw(path) }
+
+    private fun icon(path: String) = lazy(LazyThreadSafetyMode.NONE) { draw(path) }
+
+    private fun draw(path: String) =
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
             .addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
             .build()
-    }
 }

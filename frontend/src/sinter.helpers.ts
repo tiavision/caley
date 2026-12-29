@@ -191,6 +191,8 @@ export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfM
 // Notes of tasks and descriptions of events (<note-text>, <note-editor>, the search results).
 export { noteFormats, noteLine } from './lib/note-plain.ts';
 
+export { pageMark } from './lib/page-icons.ts';
+export { pageTitle } from './lib/page-title.ts';
 // Wiki page (wiki/, src/components/wiki-*.html); sinter-markdown's md.parse for the editor's preview and old versions.
 export {
   wikiHref,

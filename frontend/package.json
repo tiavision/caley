@@ -17,6 +17,7 @@
     "build:app-diagram": "vite build --config app-diagram/vite.config.ts",
     "build:app-vault": "vite build --config app-vault/vite.config.ts",
     "build:app-formula": "vite build --config app-formula/vite.config.ts",
+    "build:app-icons": "node scripts/app-icons.mjs",
     "preview": "vite preview",
     "test": "vitest run --environment jsdom --test-timeout=60000",
     "inspect": "vite build && node scripts/inspect.mjs"

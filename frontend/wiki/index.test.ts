@@ -95,6 +95,13 @@ test('the start shows the tree and the pages changed last', async () => {
   expect([...r.root.querySelectorAll('.wiki-tree-link')].map(words)).toEqual(['Travel', 'Home']);
 });
 
+test('the top pages of the tree and those in lists have a mark from their title', async () => {
+  const r = await show();
+  const marks = (within: string) => [...r.root.querySelectorAll(`${within} .page-mark`)].map((x) => x.querySelector('[data-tm-icon]')?.getAttribute('data-tm-icon') ?? x.getAttribute('data-sign'));
+  expect(marks('.wiki-tree')).toEqual(['plane', 'house']);
+  expect(marks('.wiki-recent')[0]).toBe('house');
+});
+
 test('a page shows its text, its links, the pages above and those that link to it', async () => {
   const r = await show('/wiki/?path=travel/lisbon');
   expect(words(r.root.querySelector('.wiki-title'))).toBe('Lisbon');

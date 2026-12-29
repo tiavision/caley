@@ -86,7 +86,7 @@
 .wiki-tree-link {
   display: flex;
   align-items: center;
-  gap: var(--tm-space-xs);
+  gap: var(--tm-space-sm);
   flex: 1;
   min-inline-size: 0;
   padding-inline-start: var(--tm-space-xs);
@@ -120,6 +120,9 @@
   &[aria-current] strong { color: var(--tm-accent); }
   small { overflow-wrap: anywhere; }
 }
+// a page's title with its mark (<page-mark>)
+.page-mark-slot { flex: none; display: inline-flex; inline-size: 1.5rem; block-size: 1.5rem; }
+.wiki-marked { display: flex; align-items: center; gap: var(--tm-space-sm); min-inline-size: 0; }
 
 .wiki-pick {
   max-block-size: 50vh;
