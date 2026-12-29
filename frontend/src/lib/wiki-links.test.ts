@@ -3,7 +3,7 @@ import { parse, text, type Root } from '@tiaforge-ui/sinter-markdown';
 import type { EventJson } from '../types/calendar.ts';
 import type { Message } from './MailTypes.ts';
 import type { Task } from './tasks.ts';
-import { contactNote, eventNote, mailNote, noteBody, noteFileLink, noteFiles, noteForm, notePages, noteParent, noteSpace, withNote, wikiEventUrl, wikiFinds, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
+import { contactNote, eventNote, mailNote, noteBody, noteFileLink, noteFiles, noteForm, notePages, noteParent, noteSpace, withNote, wikiEventUrl, wikiFinds, wikiLead, wikiLinkKind, wikiMailUrl, wikiMdText } from './wiki-links.ts';
 import { wikiLinkHref, wikiPublicLink, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const event = (over: Partial<EventJson> = {}): EventJson => ({
@@ -127,4 +127,14 @@ test("a contact's note: the link that puts it on their page, whatever the templa
   expect(noteBody(note, false, '## Calls\n')).toMatch(/uid=a%20b\)\n\n## Calls\n\n$/);
   expect(contactNote(ada, true, '2026-12-28', 'en').title).toMatch(/^Ada \[Lovelace\], .*28/);
   expect(contactNote({ uid: '1', fn_name: '' }, false, '2026-12-28', 'en').title).not.toBe('');
+});
+
+test('the card at a link says which page, file or part of the app it leads to', () => {
+  const lead = wikiLead([{ id: '01A', path: 'travel/lisbon', title: 'Lisbon' } as never], 'fam');
+  expect(lead('entry:01A')).toMatchObject({ name: 'Lisbon', href: expect.stringContaining('/wiki/?space=fam&path=travel/lisbon') });
+  expect(lead('entry:01A~travel')!.name).toBe('Lisbon');
+  expect(lead('entry:gone')!.href).toBeUndefined();
+  expect(lead('/wiki-api/media/01B/my%20plan.pdf')).toEqual({ name: 'my plan.pdf', href: '/wiki-api/media/01B/my%20plan.pdf' });
+  expect(lead('/tasks/?uid=x')!.href).toContain('/tasks/?uid=x');
+  expect(lead('https://example.com')).toBeNull();
 });

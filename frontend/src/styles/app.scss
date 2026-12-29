@@ -272,3 +272,11 @@ progress:not([value]) {
 
 // a read-only collection's lock (Settings, the Tasks sidebar)
 .read-only-mark { color: var(--tm-text-muted); flex: none; }
+
+// <text-steps>: the first buttons of a formatting toolbar on a touch screen
+.text-steps { display: flex; flex: none; gap: 2px; }
+.text-steps[hidden] { display: none; }
+[data-rt-command][aria-disabled='true'] { opacity: 0.4; }
+@media (pointer: coarse) {
+  [data-rt-editor] .tools :is(button, select) { flex: none; min-inline-size: 44px; min-block-size: 44px; }
+}

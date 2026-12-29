@@ -42,11 +42,21 @@
   .ProseMirror {
     min-block-size: 5.5rem;
     max-block-size: 40vh;
+    // a finger: as high as the text, in the form that scrolls
+    @media (pointer: coarse) { max-block-size: none; }
   }
+}
+
+// a finger: the form's end, Save on it, stays above the note's buttons, which are above the keyboard
+dialog:has(.note-editor) {
+  padding-block-end: var(--rt-dock, 0px);
+  // (and the line one writes in between the form's heading and its end, which stay in sight)
+  scroll-padding-block: 4.5rem calc(5rem + var(--rt-dock, 0px));
 }
 
 .note-tools {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
+  @media (pointer: coarse) { flex-wrap: nowrap; }
 }
