@@ -13,11 +13,13 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
 import app.caley.core.MailRef
 import app.caley.core.Target
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.AssumptionViolatedException
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -32,12 +34,18 @@ import java.net.URL
  */
 @OptIn(ExperimentalTestApi::class)
 class PhoneTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    // asked for after the sign-in, over what the pictures are to show
+    @get:Rule(order = 0) val allowed: GrantPermissionRule = GrantPermissionRule.grant(android.Manifest.permission.POST_NOTIFICATIONS)
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
     private val instrument = InstrumentationRegistry.getInstrumentation()
     private val app get() = (instrument.targetContext.applicationContext as CaleyApp).caley
     private val out by lazy { (InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File) ?: instrument.targetContext.getExternalFilesDir(null)!!).apply { mkdirs() } }
 
     @Before fun signIn() {
+        try { signInOnce() } catch (e: AssumptionViolatedException) { throw e } catch (e: Throwable) { picture("signin-failed"); throw e }
+    }
+
+    private fun signInOnce() {
         assumeTrue(runCatching { (URL("$SERVER/api/auth/config").openConnection() as HttpURLConnection).responseCode == 200 }.getOrDefault(false))
         if (app.keys.tokens != null) return
         rule.onNode(hasSetTextAction()).performTextInput(SERVER)

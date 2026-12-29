@@ -117,6 +117,7 @@ jobs:
             adb logcat -c
             ./gradlew :app:connectedDebugAndroidTest || touch ../failed
             adb logcat -d -s CaleyTest
+            grep -rhE -A12 "<testcase|<failure" app/build/outputs/androidTest-results --include=*.xml | grep -vE "at (androidx|java|kotlin|android|org.junit)" | cut -c1-300 || true
             adb logcat -d -s Caley chromium AndroidRuntime | tail -60
             adb pull /data/local/tmp/back.mp4 app/build/outputs/connected_android_test_additional_output/ || true
             test ! -e ../failed
@@ -127,7 +128,7 @@ jobs:
           which ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg >/dev/null; }
           find . -name '*.mp4' -exec cp {} /tmp/back.mp4 ';'
           ffmpeg -loglevel error -i /tmp/back.mp4 -vf "fps=12,scale=150:-1,tile=14x6" -frames:v 1 -q:v 6 /tmp/film.jpg || true
-          for f in $(find . -name '*.png' | grep -E 'd2|mermaid|mail|failed'); do ffmpeg -loglevel error -y -i $f -vf scale=360:-1 -q:v 6 /tmp/$(basename $f .png).jpg; done
+          find . -name '*.png' | grep -E 'd2|mermaid|mail|failed' | while read -r f; do ffmpeg -nostdin -loglevel error -y -i "$f" -vf scale=360:-1 -q:v 6 "/tmp/$(basename "$f" .png).jpg" || true; done
           for f in /tmp/*.jpg; do echo "PICTURE $(basename $f) $(base64 -w0 $f)"; done
       - if: always()
         uses: actions/upload-artifact@v4
