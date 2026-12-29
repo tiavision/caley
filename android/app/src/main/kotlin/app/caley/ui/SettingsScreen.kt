@@ -47,6 +47,8 @@ import kotlinx.coroutines.launch
     val signedIn by caley.signedIn.collectAsState()
     val waiting by caley.offline.waiting.collectAsState()
     val user = load(caley.repo.user).value
+    val blocked by caley.home.blocked.collectAsState()
+    val ask = rememberHomeAccess { caley.homeAllowed() }
     var on by remember { mutableStateOf(caley.settings.notifications) }
     var sources by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
@@ -57,7 +59,7 @@ import kotlinx.coroutines.launch
         caley.scope.launch { if (value) Push.follow(context.applicationContext) else Push.off(context.applicationContext) }
         Unit
     }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) switch(true) else caley.say(R.string.notifications_denied) }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) switch(true) else caley.say(R.string.notifications_denied) }
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.settings), back = nav::back, big = true)
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 32.dp)) {
@@ -67,7 +69,7 @@ import kotlinx.coroutines.launch
             }
             Head(stringResource(R.string.notifications))
             Row(
-                Modifier.fillMaxWidth().toggleable(on, enabled = distributor || on, role = Role.Switch) { if (it && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else switch(it) }.heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().toggleable(on, enabled = distributor || on, role = Role.Switch) { if (it && Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else switch(it) }.heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp),
                 Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -82,6 +84,7 @@ import kotlinx.coroutines.launch
             LinkRow(Icons.Person, user?.displayName.orEmpty(), caley.settings.server) {}
             LinkRow(Icons.Lock, stringResource(R.string.encryption), stringResource(R.string.encryption_text)) { nav.encryption() }
             LinkRow(Icons.Open, stringResource(R.string.web_settings), stringResource(R.string.web_settings_text)) { nav.browse(caley.settings.server + "/settings/") }
+            if (blocked) Note(Icons.Warn, stringResource(R.string.home_text), warn = true, action = stringResource(R.string.home_allow) to ask)
             if (signedIn == SignedIn.AGAIN) Note(Icons.Warn, stringResource(R.string.again_title), warn = true)
             LinkRow(Icons.Out, stringResource(R.string.sign_out)) { leaving = true }
             Text("Caley ${app.caley.BuildConfig.VERSION_NAME}", Modifier.padding(18.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -103,6 +103,7 @@ class Caley(private val context: Context, val keys: Vault) {
     val offline = Offline(client, Database(context))
     val repo = Repository(client, offline)
     val settings = Settings(context)
+    val home = HomeNetwork(context)
     val writings = Writings(context, this)
     val mermaid = Mermaid(context)
     val formulas = Formulas(context)
@@ -227,7 +228,10 @@ class Caley(private val context: Context, val keys: Vault) {
 
     /** Starts signing in at a server; `browse` opens the provider's page in the phone's browser. */
     fun enterAt(address: String, browse: (String) -> Boolean) = entering {
+        if (home.blocks(SignIn.origin(address).orEmpty())) throw SignInError(SignInError.Why.HOME)
         val (server, config) = signIn.find(address)
+        // (the provider may be at home where Caley is not)
+        if (home.blocks(config.issuer.orEmpty())) throw SignInError(SignInError.Why.HOME)
         settings.server = server
         if (config.demo) enter(Tokens(server, demo = true)) else {
             val pending = signIn.start(server, config)
@@ -309,11 +313,15 @@ class Caley(private val context: Context, val keys: Vault) {
         tokens?.let { signIn.end(it) }
     }
 
+    /** The user has allowed the way to a server at home. */
+    fun homeAllowed() { home.blocked.value = false; start() }
+
     /** While the app is open: everything read once, then the server's event stream. */
     private fun start() {
         live?.cancel()
         if (signedIn.value != SignedIn.YES) return
         live = scope.launch {
+            launch { home.look(client.server) }
             launch { note(repo.sync()); Push.follow(context) }
             var wait = 1000L
             while (isActive) {

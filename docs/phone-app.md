@@ -23,11 +23,19 @@ Android installs an update only when it is signed with the same key as the app o
 
 An app installed before, signed with the stand-in key or under the earlier ID `app.caley.android`, has to be uninstalled first: two of them would both answer the sign-in. What was only on the phone goes with it (mails not sent, changes not synced, the phone's access to the vault); the rest is on the server.
 
+## Google Play
+
+With the signing key in place, every run of the App workflow (Actions → App) also has the bundle Google Play takes: the artifact `caley-play-bundle`, an `.aab` file in a zip. Nothing is uploaded by itself.
+
+Play signs what it gives to phones, so it must have the same key: only then can the app from Play and the one from GitHub update each other. That is set while the app's first release is made, before anyone installs it: App signing → **Change app signing key** → the option to export and upload a key from a Java keystore. Play Console then gives a tool (PEPK) and the command to run beside `caley.jks`; the file it makes is encrypted for Google. The same key goes on signing the uploads.
+
+Each upload needs a higher version code than the last; it is the number of commits, so a bundle of a later commit on main has one.
+
 ## Phone App Sign-In
 
 The Android app (`android/`) signs in once, in the phone's browser. Where Caley is reachable by itself there is nothing to set up: install the app ([above](#the-app)), enter Caley's address and sign in as on the web. Caley then asks whether to let the app in.
 
-The provider needs no other client for this. Caley gives the phone a sign-in of its own, which ends when you sign out in the app or under Settings → Phones signed in, or when the phone was not used for 90 days. Removing or disabling someone at the provider does not end it by itself. The app needs an `https://` address: behind a TLS proxy, set `APP_BASE_URL` to it (or `TRUSTED_PROXIES`).
+The provider needs no other client for this. Caley gives the phone a sign-in of its own, which ends when you sign out in the app or under Settings → Phones signed in, or when the phone was not used for 90 days. Removing or disabling someone at the provider does not end it by itself. Where the server is in the phone's own network, Android 17 and later ask whether the app may reach devices nearby; without that it cannot reach the server there. The app needs an `https://` address: behind a TLS proxy, set `APP_BASE_URL` to it (or `TRUSTED_PROXIES`).
 
 ## Behind a Proxy With a Sign-In of Its Own
 

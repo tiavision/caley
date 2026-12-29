@@ -152,6 +152,7 @@ private val tabs = listOf(
             }
         }
         nav.over?.let { Overs(it) { nav.over = null } }
+        HomeAccess()
         if (signedIn == SignedIn.AGAIN) Box(Modifier.fillMaxSize(), Alignment.Center) { SignInAgain() }
     }
 }

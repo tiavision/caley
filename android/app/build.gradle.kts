@@ -48,6 +48,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // (Google Play gives each phone its part of a bundle; both languages stay in it, so that either can be chosen offline)
+    bundle { language { enableSplit = false } }
     androidResources { generateLocaleConfig = true }
     packaging { resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}") }
     // (what both the tests on the JVM and those on a phone put on the demo server)

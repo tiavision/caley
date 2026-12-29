@@ -3,7 +3,8 @@ name: App
 # The native Android app (android/): its tests, and the APK ready to install as an artifact of the run ("caley-app"), on
 # every push that changes android/ and from Actions → App → Run workflow. The Release workflow calls it too and attaches
 # the APK (artifact "app-caley") to the release, but only one signed with the release key: whoever installed a release
-# with the stand-in key could not update to the next.
+# with the stand-in key could not update to the next. With the release key a run also has the bundle for Google Play
+# (artifact "caley-play-bundle"), which nobody but the owner uploads.
 #
 # It is signed with the release key when the repository has it (the secrets below), else with a stand-in key the runs
 # share through the Actions cache (kept while a build uses it at least once a week). A build signed with another key does
@@ -106,11 +107,17 @@ jobs:
         run: |
           # a test build: the last release's version and the commit
           version="${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -n1)-$(git rev-parse --short HEAD)}"
-          ./gradlew :app:assembleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
+          ./gradlew :app:assembleRelease :app:bundleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
           suffix=""
           if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
           mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/caley-app-$version$suffix.apk"
+          # for Google Play, which takes a bundle and only one signed with the release key (docs/phone-app.md)
+          if [ "$RELEASE" = true ]; then
+            mkdir -p "$RUNNER_TEMP/play"
+            cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/play/caley-app-$version.aab"
+            keytool -printcert -jarfile "$RUNNER_TEMP/play/caley-app-$version.aab" | grep -q "Owner: " || { echo "::error::the bundle is not signed"; exit 1; }
+          fi
           # who signed it and which app it is: a certificate is public, it is in every APK
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
           signer="$("$tools/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E 'certificate (DN|SHA-256)' | sed 's/.*certificate //' | paste -sd ' ')"
@@ -122,6 +129,12 @@ jobs:
           # the Release workflow attaches what is called app-*
           name: ${{ inputs.version != '' && steps.signing.outputs.release == 'true' && 'app-caley' || 'caley-app' }}
           path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+      - if: steps.signing.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: caley-play-bundle
+          path: ${{ runner.temp }}/play/*
           if-no-files-found: error
 
   # what only a phone has: Android's web view (HtmlViewTest), and the whole app against the demo server (PhoneTest), with

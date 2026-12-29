@@ -93,6 +93,9 @@
     <string name="has_task">Has a task</string>
     <string name="heading">Heading</string>
     <string name="hide_done">Hide completed</string>
+    <string name="home_allow">Allow access</string>
+    <string name="home_title">Your Caley is in this network</string>
+    <string name="home_text">Your Caley server is in the network this phone is in. Android lets the app reach it only if you allow access to devices nearby. Caley looks for no other devices.</string>
     <string name="ignore_source">Ignore %1$s</string>
     <string name="image_sources">Image sources</string>
     <string name="image_sources_settings">Whose images are loaded in mails</string>

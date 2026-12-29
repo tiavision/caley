@@ -92,6 +92,9 @@
     <string name="has_task">Mit Aufgabe</string>
     <string name="heading">Überschrift</string>
     <string name="hide_done">Erledigte ausblenden</string>
+    <string name="home_allow">Zugriff erlauben</string>
+    <string name="home_title">Dein Caley ist in diesem Netz</string>
+    <string name="home_text">Dein Caley-Server steht im selben Netz wie dieses Handy. Android lässt die App nur dorthin, wenn du den Zugriff auf Geräte in der Nähe erlaubst. Caley sucht keine anderen Geräte.</string>
     <string name="ignore_source">%1$s ignorieren</string>
     <string name="image_sources">Bildquellen</string>
     <string name="image_sources_settings">Von wem Bilder in Mails geladen werden</string>
