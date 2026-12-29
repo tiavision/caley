@@ -22,8 +22,9 @@ use super::events::{
     delete_object, fetch_event_ical, optimistic_upsert, put_over, resolve_event_href, write_error,
 };
 use super::import::SourceMail;
+use super::inviting::{GuestReply, take_reply, when_text};
 use super::{
-    EventJson, build_event_json, events_between, require_account_client, require_writable,
+    EventJson, NotTold, build_event_json, events_between, require_account_client, require_writable,
     viewer_today, viewer_tz,
 };
 use crate::api::ApiError;
@@ -41,16 +42,16 @@ const MAX_CLASHES: usize = 5;
 #[derive(Deserialize, ToSchema)]
 pub(crate) struct InvitationFile {
     /// the file's text
-    file: String,
+    pub(super) file: String,
     /// the viewer's IANA timezone (default, also for an unknown one: the server's)
     #[serde(default, deserialize_with = "viewer_tz")]
     #[schema(value_type = Option<String>)]
-    tz: Option<chrono_tz::Tz>,
+    pub(super) tz: Option<chrono_tz::Tz>,
     /// the account of the mail: its addresses are looked for first among the guests
-    email_account_id: Option<String>,
+    pub(super) email_account_id: Option<String>,
     /// with `email_uid`, the mail: the event made from it shows it
-    email_mailbox: Option<String>,
-    email_uid: Option<u32>,
+    pub(super) email_mailbox: Option<String>,
+    pub(super) email_uid: Option<u32>,
 }
 
 /// The user's answer to an invitation.
@@ -137,10 +138,10 @@ pub(crate) struct Invitation {
 }
 
 /// The user's copy of an event.
-struct Copy {
-    account_id: String,
-    calendar_href: String,
-    raw: String,
+pub(super) struct Copy {
+    pub account_id: String,
+    pub calendar_href: String,
+    pub raw: String,
 }
 
 /// What a request with an invitation is about.
@@ -152,29 +153,25 @@ struct Subject {
     me: Option<(email_db::EmailIdentityRow, Person)>,
 }
 
-fn database_error(e: impl std::fmt::Display) -> Response {
+pub(super) fn database_error(e: impl std::fmt::Display) -> Response {
     eprintln!("[invitation] database error: {e}");
     (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
 }
 
-fn conflict(code: &str) -> Response {
+pub(super) fn conflict(code: &str) -> Response {
     (StatusCode::CONFLICT, Json(ApiError::new(code))).into_response()
 }
 
-/// Reads the file beside the user's calendars and addresses; `Ok(None)` for one that is no invitation.
-async fn subject(
+/// The user's own copy of an event: never a read-only calendar's, and one that others have too only for want of another.
+pub(super) async fn own_copy(
     state: &AppState,
     user_id: &str,
-    file: &InvitationFile,
-) -> Result<Option<Subject>, Response> {
-    let Some(itip) = itip::read(&file.file) else {
-        return Ok(None);
-    };
+    uid: &str,
+) -> Result<Option<Copy>, Response> {
     let calendars = db::get_cached_calendars(&state.db, user_id)
         .await
         .map_err(database_error)?;
-    // the user's own copy: never a read-only calendar's, and one that others have too only for want of another
-    let copy = db::events_with_uid(&state.db, user_id, &itip.uid)
+    Ok(db::events_with_uid(&state.db, user_id, uid)
         .await
         .map_err(database_error)?
         .into_iter()
@@ -189,7 +186,19 @@ async fn subject(
             account_id: c.account_id,
             calendar_href: c.calendar_href,
             raw: c.raw_ical,
-        });
+        }))
+}
+
+/// Reads the file beside the user's calendars and addresses; `Ok(None)` for one that is no invitation.
+async fn subject(
+    state: &AppState,
+    user_id: &str,
+    file: &InvitationFile,
+) -> Result<Option<Subject>, Response> {
+    let Some(itip) = itip::read(&file.file) else {
+        return Ok(None);
+    };
+    let copy = own_copy(state, user_id, &itip.uid).await?;
     let raw = copy.as_ref().map(|c| c.raw.as_str());
     let standing = match raw {
         Some(raw) if !itip.is_of(raw) => InvitationStanding::Foreign,
@@ -289,7 +298,11 @@ fn span(e: &EventJson) -> Option<(NaiveDateTime, NaiveDateTime)> {
 
 /// The next occurrence of what the file invites to (else the last), on the viewer's clock.
 async fn event_of(itip: &Itip, tz: Option<chrono_tz::Tz>) -> Option<EventJson> {
-    let raw = itip.ical.clone();
+    next_of(itip.ical.clone(), tz).await
+}
+
+/// The next occurrence of an event (else the last), on the clock of `tz`.
+pub(super) async fn next_of(raw: String, tz: Option<chrono_tz::Tz>) -> Option<EventJson> {
     let today = viewer_today(tz);
     // (expanding is synchronous work, off the async workers)
     tokio::task::spawn_blocking(move || {
@@ -360,13 +373,24 @@ async fn describe(
     }))
 }
 
-/// Reads a calendar file that came by mail: the invitation or cancellation it is, beside the user's calendar.
+/// What a calendar file from a mail is: an invitation (or a change, a cancellation), a guest's answer to one of the
+/// user's, or neither (a file to import).
+#[derive(Serialize, ToSchema)]
+pub(crate) struct MailedInvitation {
+    #[schema(required)]
+    invitation: Option<Invitation>,
+    #[schema(required)]
+    reply: Option<GuestReply>,
+}
+
+/// Reads a calendar file that came by mail beside the user's calendar. A guest's answer is noted in the user's event
+/// when the mail is the guest's own (its single sender, not refused by the user's mail server).
 #[utoipa::path(
     post,
     path = "/invitation",
     request_body = InvitationFile,
     responses(
-        (status = 200, body = Option<Invitation>, description = "null for a file that is neither (one to import)"),
+        (status = 200, body = MailedInvitation, description = "both null for a file that is neither (one to import)"),
         (status = 500, description = "database error (plain text)")
     )
 )]
@@ -375,10 +399,18 @@ pub(crate) async fn read_invitation(
     user: CurrentUser,
     Json(file): Json<InvitationFile>,
 ) -> Response {
-    match describe(&state, &user.user_id, &file).await {
-        Ok(invitation) => Json(invitation).into_response(),
-        Err(r) => r,
-    }
+    let reply = match take_reply(&state, &user, &file, false).await {
+        Ok(reply) => reply,
+        Err(r) => return r,
+    };
+    let invitation = match &reply {
+        Some(_) => None,
+        None => match describe(&state, &user.user_id, &file).await {
+            Ok(invitation) => invitation,
+            Err(r) => return r,
+        },
+    };
+    Json(MailedInvitation { invitation, reply }).into_response()
 }
 
 /// The invitation as it is after a change of the user's.
@@ -519,7 +551,7 @@ pub(crate) async fn answer_invitation(
             &user.user_id,
             CalendarMail {
                 identity_id: &identity.identity_id,
-                to: &itip.organizer,
+                to: std::slice::from_ref(&itip.organizer),
                 subject: &subject,
                 text: &text,
                 method: "REPLY",
@@ -538,7 +570,7 @@ pub(crate) async fn answer_invitation(
 }
 
 /// The 502 for a mail that was not sent, with what the mail server said.
-async fn not_told(refused: Response) -> Response {
+pub(super) async fn not_told(refused: Response) -> Response {
     let why = axum::body::to_bytes(refused.into_body(), 4096)
         .await
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -551,15 +583,6 @@ async fn not_told(refused: Response) -> Response {
         }),
     )
         .into_response()
-}
-
-/// The calendar was changed, but a mail about it was not sent.
-#[derive(Serialize, ToSchema)]
-pub(crate) struct NotTold {
-    /// `not_told`
-    error: &'static str,
-    /// what the mail server said
-    detail: String,
 }
 
 /// The subject and text of the mail with an answer, for people (programs read the calendar part).
@@ -579,18 +602,7 @@ fn answer_text(
         (PartStat::Tentative, true) => ("Vielleicht", "kommt vielleicht"),
         (_, true) => ("Abgesagt", "hat die Einladung abgelehnt"),
     };
-    let when = event.map_or(String::new(), |e| {
-        let days = if e.start_date == e.end_date {
-            e.start_date.clone()
-        } else {
-            format!("{} – {}", e.start_date, e.end_date)
-        };
-        if e.is_all_day {
-            days
-        } else {
-            format!("{days}, {}", e.time_range)
-        }
-    });
+    let when = event.map_or(String::new(), |e| when_text(german, e));
     (
         format!("{word}: {title}"),
         format!("{name} {sentence}.\r\n\r\n{title}\r\n{when}\r\n"),
@@ -773,4 +785,4 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 
 #[cfg(test)]
 #[path = "invitations_tests.rs"]
-mod tests;
+pub(super) mod tests;

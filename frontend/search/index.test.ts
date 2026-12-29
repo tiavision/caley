@@ -14,7 +14,7 @@ const cal = (href: string, name: string, is_active = true) => ({ account_id: 'ac
 const calendars = [cal('work', 'Work'), cal('home', 'Home'), cal('old', 'Old', false)];
 const event = (uid: string, summary: string, href: string, dtstart: string, extra: object = {}) => ({
   account_id: 'acc', uid, time_range: '', summary, color: '#3a3', dtstart, dtend: '', is_all_day: true, tz: '', location: '',
-  description: '', is_recurring: false, recurrence: null, calendar_href: `/cal/${href}/`, master_dtstart: '', alarms: [], attendees: [], ...extra,
+  description: '', is_recurring: false, recurrence: null, calendar_href: `/cal/${href}/`, master_dtstart: '', alarms: [], attendees: [], organizer: '', server_tells: false, ...extra,
 });
 const standup = event('s1', 'Standup', 'work', '2026-11-09', {
   is_recurring: true, recurrence: { freq: 'WEEKLY', interval: 1, by_day: ['MO'] }, location: 'Room 1', description: 'Daily',
@@ -31,6 +31,7 @@ async function show(routes: Record<string, RouteResponse> = {}, url?: string) {
     'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/calendars': calendars,
     'GET /api/linked-pages': [],
+    'GET /api/email/identities': { identities: [] },
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
     'GET /api/search': (call) => {
       const cals = new URL(call.url, 'http://x').searchParams.getAll('cal');

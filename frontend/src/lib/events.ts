@@ -130,6 +130,9 @@ export interface EventDraft {
   cal: string;
   alarms: AlarmFields[];
   attendees: AttendeeFields[];
+  /** EventJson's (guests.ts) */
+  organizer: string;
+  server_tells: boolean;
   rec: RecurrenceDraft;
 }
 
@@ -216,7 +219,7 @@ export function newEventDraft(allCalendars: readonly CalendarJson[], date: strin
   return {
     mode: 'create', scope: 'series', uid: '', summary: '', date, end_date: date, span_days: 0, auto_end: false, repeats: false, is_all_day: true, start_time: '', end_time: '',
     location: '', description: '', tz: userTz(), original_tz: '', original_dtstart: '', original_calendar_href: '',
-    original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], rec: emptyRecurrence(),
+    original_account_id: '', cal: selected ? calendarKey(selected) : '', alarms: [], attendees: [], organizer: '', server_tells: false, rec: emptyRecurrence(),
   };
 }
 
@@ -265,7 +268,7 @@ export function editEventDraft(ev: EventJson, scope: 'series' | 'this_instance')
     original_dtstart: occurrenceStart(ev), original_calendar_href: ev.calendar_href, original_account_id: ev.account_id,
     cal: calendarKey({ account_id: ev.account_id, href: ev.calendar_href }),
     alarms: ev.alarms.map((a) => ({ ...a, datetime: a.direction === 'absolute' ? alarmInputValue(a.datetime) : a.datetime })),
-    attendees: ev.attendees.map((a) => ({ ...a })),
+    attendees: ev.attendees.map((a) => ({ ...a })), organizer: ev.organizer, server_tells: ev.server_tells,
     rec: scope === 'series' && ev.is_recurring ? recurrenceDraft(ev.recurrence) : emptyRecurrence(),
   };
 }
@@ -348,8 +351,13 @@ export function movedEventBody(chip: MovingChip | null, date: string): Record<st
   if (!chip) return {};
   const ev = chip.event;
   const draft = editEventDraft(ev, ev.is_recurring ? 'this_instance' : 'series');
-  const start = shiftIso(draft.date, daysBetween(chip.day, date));
-  return eventFormBody({ ...draft, date: start, end_date: shiftIso(start, draft.span_days) });
+  return eventFormBody(shiftedDraft(draft, chip.day, date));
+}
+
+/** The draft moved by as many days as from `from` to `to`. */
+export function shiftedDraft(draft: EventDraft, from: string, to: string): EventDraft {
+  const start = shiftIso(draft.date, daysBetween(from, to));
+  return { ...draft, date: start, end_date: shiftIso(start, draft.span_days) };
 }
 
 /**

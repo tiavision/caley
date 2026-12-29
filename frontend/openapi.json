@@ -3309,7 +3309,14 @@
         },
         "responses": {
           "200": {
-            "description": "saved (empty body); the event arrives as an `event_updated` SSE event"
+            "description": "saved, nobody told (`POST /event/invite`); the event arrives as an `event_updated` SSE event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedEvent"
+                }
+              }
+            }
           },
           "400": {
             "description": "a required field is missing, or `tz` is no timezone name or `recurrence` no valid rule (plain text)"
@@ -3400,6 +3407,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "tell",
+            "in": "query",
+            "description": "mail the guests who know of the event that it (or the occurrence) is off, before it is deleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "the language of that mail, `de` or `en` (the default)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3427,6 +3452,16 @@
           },
           "500": {
             "description": "the CalDAV server refused it (plain text)"
+          },
+          "502": {
+            "description": "`not_told`: with `tell`, the mail to the guests was not sent; nothing is deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotTold"
+                }
+              }
+            }
           }
         }
       }
@@ -3477,6 +3512,69 @@
           },
           "404": {
             "description": "no such account or event (empty body)"
+          }
+        }
+      }
+    },
+    "/event/invite": {
+      "post": {
+        "summary": "Mails an event's guests: the invitation to those who have none yet, a change to the others, and to guests taken\nout that they no longer are. When only the guests changed since the last time, the others are left in peace.",
+        "operationId": "invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Told"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`read_only`: the calendar is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such CalDAV account, event or identity (plain text)"
+          },
+          "409": {
+            "description": "`no_guests`: nobody to write to; `too_many_guests`: more than 100; `not_organizer`: somebody else organizes the event; `server_tells`: the calendar server tells the guests itself; plain text: the event changed on the server meanwhile, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the CalDAV server refused the event, nobody was told (plain text)"
+          },
+          "502": {
+            "description": "`not_told`: the mail was not sent (`detail` says why); the same request again sends it to those who did not get it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotTold"
+                }
+              }
+            }
           }
         }
       }
@@ -3712,7 +3810,7 @@
     },
     "/invitation": {
       "post": {
-        "summary": "Reads a calendar file that came by mail: the invitation or cancellation it is, beside the user's calendar.",
+        "summary": "Reads a calendar file that came by mail beside the user's calendar. A guest's answer is noted in the user's event\nwhen the mail is the guest's own (its single sender, not refused by the user's mail server).",
         "operationId": "read_invitation",
         "requestBody": {
           "content": {
@@ -3726,18 +3824,11 @@
         },
         "responses": {
           "200": {
-            "description": "null for a file that is neither (one to import)",
+            "description": "both null for a file that is neither (one to import)",
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Invitation"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/MailedInvitation"
                 }
               }
             }
@@ -3858,6 +3949,46 @@
           },
           "409": {
             "description": "`no_invitation`: the file is no cancellation; `outdated`: the calendar has a later version; `foreign`: somebody else organizes the event it has; plain text: the event changed on the server meanwhile, twice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the CalDAV server refused it (plain text)"
+          }
+        }
+      }
+    },
+    "/invitation/reply": {
+      "post": {
+        "summary": "Notes a guest's answer in the user's event, where the mail did not surely come from the guest.",
+        "operationId": "note_reply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestReply"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_reply`: the file is no guest's answer; plain text: the event changed on the server meanwhile, twice",
             "content": {
               "application/json": {
                 "schema": {
@@ -8396,6 +8527,7 @@
           "alarms",
           "attendees",
           "organizer",
+          "server_tells",
           "read_only"
         ],
         "properties": {
@@ -8482,7 +8614,11 @@
           },
           "organizer": {
             "type": "string",
-            "description": "who invited, by address (ORGANIZER); empty for none. Only of an event that has one may the calendar server\ntell the guests or the organizer of a change by itself (RFC 6638)."
+            "description": "who invited, by address (ORGANIZER); empty for none"
+          },
+          "server_tells": {
+            "type": "boolean",
+            "description": "the calendar server may tell the guests or the organizer of a change by itself (RFC 6638); false also for an\nevent whose guests Caley mails, when asked (`POST /event/invite`)"
           },
           "read_only": {
             "type": "boolean",
@@ -8530,6 +8666,38 @@
           "set": {
             "type": "boolean",
             "description": "true adds the flags, false removes them"
+          }
+        }
+      },
+      "GuestReply": {
+        "type": "object",
+        "description": "A guest's answer that came by mail.",
+        "required": [
+          "guest",
+          "answer",
+          "standing",
+          "event"
+        ],
+        "properties": {
+          "guest": {
+            "$ref": "#/components/schemas/InvitationPerson"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/PartStat"
+          },
+          "standing": {
+            "$ref": "#/components/schemas/ReplyStanding"
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventJson",
+                "description": "the user's event (of a series its next date); null when no calendar has it"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -8999,6 +9167,44 @@
           "foreign"
         ]
       },
+      "InviteBody": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "calendar_href",
+          "uid",
+          "identity_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "calendar_href": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "identity_id": {
+            "type": "string",
+            "description": "the identity the guests are invited as; an event they know of stays with the one it was sent from"
+          },
+          "tz": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the viewer's IANA timezone, for an event that has none"
+          },
+          "lang": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the language of the mail's text, `de` or `en` (the default)"
+          }
+        }
+      },
       "Kind": {
         "type": "string",
         "description": "What a notice is about.",
@@ -9198,6 +9404,36 @@
             "items": {
               "$ref": "#/components/schemas/Mailbox"
             }
+          }
+        }
+      },
+      "MailedInvitation": {
+        "type": "object",
+        "description": "What a calendar file from a mail is: an invitation (or a change, a cancellation), a guest's answer to one of the\nuser's, or neither (a file to import).",
+        "required": [
+          "invitation",
+          "reply"
+        ],
+        "properties": {
+          "invitation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Invitation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GuestReply"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9618,7 +9854,7 @@
       },
       "NotTold": {
         "type": "object",
-        "description": "The calendar was changed, but a mail about it was not sent.",
+        "description": "The calendar is as asked, or untouched as the route says, but a mail about the event was not sent.",
         "required": [
           "error",
           "detail"
@@ -9940,6 +10176,18 @@
           "other"
         ]
       },
+      "ReplyStanding": {
+        "type": "string",
+        "description": "What became of a guest's answer in a mail.",
+        "enum": [
+          "noted",
+          "open",
+          "outdated",
+          "stranger",
+          "one_date",
+          "server"
+        ]
+      },
       "ReportSpamBody": {
         "type": "object",
         "description": "Reports several messages as spam or as not spam.",
@@ -10039,6 +10287,17 @@
               "null"
             ],
             "description": "a key change the user saw and accepted: a trusted key for an address another sender's key is trusted for\ntakes its place (the others stored for the address are removed). Without it such a key is a 409 (default false)"
+          }
+        }
+      },
+      "SavedEvent": {
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string"
           }
         }
       },
@@ -11120,6 +11379,30 @@
               "null"
             ],
             "description": "`false` hides the calendar, `true` (or missing) shows it"
+          }
+        }
+      },
+      "Told": {
+        "type": "object",
+        "description": "Who was written to.",
+        "required": [
+          "invited",
+          "removed"
+        ],
+        "properties": {
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "invited, or told of the change"
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "told that they are no longer invited"
           }
         }
       },

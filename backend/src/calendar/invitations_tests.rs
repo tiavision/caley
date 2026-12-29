@@ -14,8 +14,8 @@ use crate::jmap::api_tests::{USER, app_state, body, save, text, user};
 use crate::jmap::fake::FakeJmap;
 
 #[derive(Clone, Default)]
-struct Dav {
-    objects: Arc<Mutex<HashMap<String, String>>>,
+pub(crate) struct Dav {
+    pub objects: Arc<Mutex<HashMap<String, String>>>,
     /// it says it exchanges invitations itself
     schedules: bool,
 }
@@ -62,16 +62,16 @@ async fn dav(schedules: bool) -> (String, Dav) {
     (url, dav)
 }
 
-struct World {
-    state: AppState,
-    fake: FakeJmap,
-    dav: Dav,
-    account: String,
-    calendar: String,
-    mail: String,
+pub(crate) struct World {
+    pub state: AppState,
+    pub fake: FakeJmap,
+    pub dav: Dav,
+    pub account: String,
+    pub calendar: String,
+    pub mail: String,
 }
 
-async fn world(schedules: bool) -> World {
+pub(crate) async fn world(schedules: bool) -> World {
     let (base, dav) = dav(schedules).await;
     let state = app_state().await;
     let account = db::upsert_caldav_account(
@@ -143,7 +143,7 @@ impl World {
         let (status, text) =
             text(read_invitation(State(self.state.clone()), user(), Json(file)).await).await;
         assert_eq!(status, StatusCode::OK, "{text}");
-        serde_json::from_str(&text).unwrap()
+        serde_json::from_str::<Value>(&text).unwrap()["invitation"].clone()
     }
 
     async fn answer(&self, file: &str, answer: &str) -> (StatusCode, Value) {
@@ -164,12 +164,12 @@ impl World {
             .status()
     }
 
-    fn stored(&self) -> Option<String> {
+    pub(crate) fn stored(&self) -> Option<String> {
         self.dav.objects.lock().unwrap().values().next().cloned()
     }
 
     /// recipients and source of the mails sent
-    fn sent(&self) -> Vec<(Value, String)> {
+    pub(crate) fn sent(&self) -> Vec<(Value, String)> {
         let inner = self.fake.inner.lock().unwrap();
         inner
             .submissions
@@ -191,7 +191,7 @@ impl Drop for World {
 }
 
 /// The calendar part of a mail, and its Content-Type's method.
-fn calendar_part(raw: &str) -> (String, String) {
+pub(crate) fn calendar_part(raw: &str) -> (String, String) {
     let mail = mail_parser::MessageParser::default()
         .parse(raw.as_bytes())
         .unwrap();

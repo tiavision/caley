@@ -491,7 +491,7 @@ pub(super) async fn seed_messages(
             from_addr: "\"Alice Brennan\" <alice@acme.example>",
             to_addrs: "\"Demo User\" <demo@work.example>",
             subject: "Invitation: Release planning",
-            days_ago: 1,
+            days_ago: 2,
             flags: r#"[]"#,
             body_text: "Hi,\n\nLet's plan the next release together. I have booked room 4 for us, and there will be sandwiches.\n\nAlice",
             body_html: r##"<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#222"><p>Hi,</p><p>Let's plan the next release together. I have booked room 4 for us, and there will be sandwiches.</p><p>Alice</p></div>"##,

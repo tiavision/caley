@@ -662,6 +662,9 @@ fn exdate(rid: &str, form: &StartForm) -> Option<String> {
     Some(form.property("EXDATE", &wall.format("%Y-%m-%dT%H:%M:%S").to_string()))
 }
 
+#[path = "itip_own.rs"]
+pub mod own;
+
 #[cfg(test)]
 #[path = "itip_tests.rs"]
 mod tests;

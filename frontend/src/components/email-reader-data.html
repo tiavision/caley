@@ -16,7 +16,7 @@
          body (unlock, key import) from marking it again. -->
     <sn-resource name="body" call="mail.body(open)" when="open && wiped !== messageKey(open)"
                  then="$result && message && !message.is_read && run('mark-read')"></sn-resource>
-    <!-- What a calendar file in the mail invites to (<email-invitation>); null without one, or for another kind. -->
+    <!-- What a calendar file in the mail is: an invitation (<email-invitation>), a guest's answer (<email-guest-reply>), or neither. -->
     <sn-resource name="invitation" call="invite.read(invitationFile(message, body))" when="invitationFile(message, body)"></sn-resource>
     <sn-resource name="thread" src="/email/thread?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>
     <sn-resource name="threadEvents" src="/email/thread-events?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>

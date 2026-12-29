@@ -23,7 +23,7 @@ pub struct Alarm {
     pub datetime: Option<String>, // for absolute: UTC ISO 8601 (e.g. "20260514T090000Z")
 }
 
-#[derive(Serialize, Deserialize, Clone, Default, PartialEq, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, utoipa::ToSchema)]
 #[serde(rename_all = "SCREAMING-KEBAB-CASE")]
 pub enum PartStat {
     #[default]
@@ -90,6 +90,9 @@ pub struct Event {
     pub attendees: Vec<Attendee>,
     /// the address of its ORGANIZER, or empty
     pub organizer: String,
+    /// a server that exchanges invitations may tell the guests or the organizer of a change (its ORGANIZER is not left
+    /// to the client)
+    pub server_tells: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
