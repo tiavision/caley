@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.time.LocalDate
 import kotlin.test.Test
@@ -79,6 +80,24 @@ class LiveTest {
         val file = repo.upload("", "dot.gif", "image/gif", gif)
         assertEquals("image/gif", file.type)
         assertTrue(gif.contentEquals(client.get(client.url(file.url))!!.first))
+    }
+
+    @Test fun `files come from a storage and go there as links`() = runBlocking {
+        val storage = now(repo.storages).first { it.linkFolder != null }
+        val top = repo.storageFiles(storage.id, "")
+        assertTrue(top.any { it.folder } && top.any { !it.folder })
+        val file = repo.storageFiles(storage.id, top.first { it.folder }.path).first { !it.folder }
+        assertEquals(file.size, repo.storageFile(storage.id, file.path).size.toLong())
+
+        val shared = repo.share("Größe & Plan.pdf", ByteArray(6 * 1024 * 1024).toRequestBody())
+        assertEquals("Größe & Plan.pdf" to 6L * 1024 * 1024, shared.name to shared.size)
+        val longer = repo.setLink(shared.id, 90, "secret")
+        assertTrue(longer.expiresAt > shared.expiresAt && longer.password == "secret")
+        assertNull(repo.setLink(shared.id, null, "").password)
+        assertTrue(now(repo.links).any { it.id == shared.id })
+        repo.withdraw(shared.id)
+        assertTrue(now(repo.links).none { it.id == shared.id })
+        assertTrue(now(repo.problems).isEmpty())
     }
 
     @Test fun `mail is flagged, moved, kept as a draft and sent`() = runBlocking {

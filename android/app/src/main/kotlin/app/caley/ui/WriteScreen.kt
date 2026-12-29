@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -67,19 +73,28 @@ import androidx.compose.ui.unit.dp
 import app.caley.Attached
 import app.caley.EncryptionError
 import app.caley.NotUnlocked
-import app.caley.Sealing
 import app.caley.R
+import app.caley.Sealing
+import app.caley.SizedBody
 import app.caley.Writing
 import app.caley.core.ComposeMode
 import app.caley.core.HttpError
 import app.caley.core.Identity
+import app.caley.core.Links
 import app.caley.core.MailAddress
 import app.caley.core.Markdown
+import app.caley.core.SharedFile
 import app.caley.core.SignedOut
+import app.caley.core.Storage
 import app.caley.core.forMail
 import app.caley.core.mailTemplates
+import app.caley.core.withBlock
+import okhttp3.RequestBody
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 @Composable fun WriteScreen(id: String) {
@@ -119,6 +134,39 @@ import java.io.IOException
     val attempt = rememberAttempt()
     if (w.secret) Unseen()
 
+    // large files: sent as links, where a storage takes them
+    val storages = load(caley.repo.storages).value.orEmpty()
+    val canLink = storages.any { it.linkFolder != null }
+    val uploads = remember { mutableStateListOf<Upload>() }
+    val turn = remember { Mutex() }
+    var asked by remember { mutableStateOf(emptyList<Upload>()) }
+    var attaching by remember { mutableStateOf(false) }
+    var storage by remember { mutableStateOf<Storage?>(null) }
+    var linked by remember { mutableStateOf<SharedFile?>(null) }
+    var staying by remember { mutableStateOf(false) }
+    val files = w.files.filter { it.contentId == null }
+    val most = Links.most(w.encrypt)
+    fun size(n: Long) = Formatter.formatShortFileSize(context, n)
+    fun write(text: String, at: Int) { body = TextFieldValue(text, TextRange(at.coerceIn(0, text.length))); w = w.copy(mail = w.mail.copy(body = text)) }
+    fun upload(all: List<Upload>) {
+        asked = emptyList()
+        for (u in all) {
+            uploads += u
+            u.job = scope.launch {
+                try {
+                    val f = turn.withLock { caley.repo.share(u.name, u.body()) }
+                    val (text, at) = withBlock(body.text, body.selection.max, Links.markdown(f, linkNote(context, f)))
+                    w = w.copy(links = w.links + f, files = w.files.filter { it != u.file })
+                    write(text, at)
+                } catch (e: IOException) { caley.say(R.string.link_failed, u.name, context.getString(storageError(e))) } catch (e: HttpError) { caley.say(R.string.link_failed, u.name, context.getString(storageError(e))) } catch (e: SignedOut) { caley.say(R.string.link_failed, u.name, context.getString(storageError(e))) } finally {
+                    uploads -= u
+                }
+            }
+        }
+    }
+    // what is attached, on its way to being a link
+    fun link(all: List<Attached>) { val new = all.filter { f -> uploads.none { it.file == f } }.map { f -> Upload(f.name, f.size, f) { sent -> SizedBody(f.size, sent) { f.outgoing().bytes().inputStream() } } }; if (w.secret) asked = new else upload(new) }
+
     LaunchedEffect(w) { delay(500); if (!sending) caley.writings.put(w) }
 
     // an address still being typed counts too
@@ -128,6 +176,8 @@ import java.io.IOException
     }
 
     val send = send@{
+        if (uploads.isNotEmpty()) return@send caley.say(R.string.link_waits)
+        if (files.sumOf { it.size } > most) return@send caley.say(R.string.files_too_large, size(files.sumOf { it.size }), size(most))
         val out = complete()
         val all = out.mail.to + out.mail.cc + out.mail.bcc
         when {
@@ -184,13 +234,15 @@ import java.io.IOException
         }
         Unit
     }
-    BackHandler(onBack = leave)
+    val go = { if (uploads.isNotEmpty()) staying = true else leave() }
+    BackHandler(onBack = go)
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
             for (uri in uris) try {
-                val file = caley.writings.attach(w.id, uri)
-                w = w.copy(files = w.files + file)
+                val (name, size) = caley.writings.look(uri)
+                if (size > most) asked += Upload(name, size) { sent -> caley.writings.body(uri, size, sent) }
+                else { val file = caley.writings.attach(w.id, uri); w = w.copy(files = w.files + file) }
             } catch (_: IOException) {
                 caley.say(R.string.file_unreadable)
             }
@@ -199,9 +251,9 @@ import java.io.IOException
 
     Column(Modifier.fillMaxSize().imePadding()) {
         val title = when (mail.mode) { ComposeMode.NEW -> R.string.new_message; ComposeMode.FORWARD -> R.string.forward; else -> R.string.reply }
-        TopBar(stringResource(title), back = leave) {
-            Act(Icons.Clip, stringResource(R.string.attach)) { pick.launch(arrayOf("*/*")) }
-            Act(Icons.Trash, stringResource(R.string.discard)) { nav.back(); caley.scope.launch { caley.writings.remove(w.id) } }
+        TopBar(stringResource(title), back = go) {
+            Act(Icons.Clip, stringResource(R.string.attach)) { if (storages.isEmpty()) pick.launch(arrayOf("*/*")) else attaching = true }
+            Act(Icons.Trash, stringResource(R.string.discard)) { nav.back(); val links = w.links; caley.scope.launch { caley.writings.remove(w.id); for (f in links) runCatching { caley.repo.withdraw(f.id) } } }
             IconButton(send, enabled = !sending) {
                 if (sending) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Send, stringResource(R.string.send), tint = MaterialTheme.colorScheme.primary)
             }
@@ -217,8 +269,26 @@ import java.io.IOException
                 Field(mail.subject, { set { copy(subject = it.replace('\n', ' ')) } }, stringResource(R.string.subject), Modifier.weight(1f), KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Next))
             }
             if (vault?.member == true || w.encrypt) Protection(w, can, { w = w.copy(encrypt = it) }, { w = w.copy(sign = it) }) { scope.launch { attempt { caley.encryption.unlock() }?.let { caley.say(R.string.said, it) } } }
-            val files = w.files.filter { it.contentId == null }
-            if (files.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) { for (f in files) FileChip(f) { w = w.copy(files = w.files - f) } }
+            // (the links are those that stand in the text, also those of a draft written elsewhere)
+            val links = (w.links + load(if (mail.body.contains("/f/")) caley.repo.links else null).value.orEmpty()).distinctBy { it.id }.filter { Links.isIn(mail.body, it) }
+            if (files.isNotEmpty() || links.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
+                for (f in files) FileChip(f) { uploads.firstOrNull { it.file == f }?.job?.cancel(); w = w.copy(files = w.files - f) }
+                for (f in links) AssistChip({ linked = f }, { Text("${f.name}, ${size(f.size)}", Modifier.widthIn(max = 220.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Link, null, Modifier.size(16.dp)) })
+            }
+            for (u in uploads) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.link_uploading, u.name), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator({ if (u.size == 0L) 0f else u.sent.toFloat() / u.size }, Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+                Act(Icons.Close, stringResource(R.string.cancel)) { u.job?.cancel() }
+            }
+            val here = files.filter { f -> uploads.none { it.file == f } }
+            val sum = here.sumOf { it.size }
+            if (sum > Links.OFFER) {
+                val says = if (sum > most) stringResource(R.string.files_too_large, size(sum), size(most)) else stringResource(R.string.files_large, size(sum))
+                if (canLink) Note(Icons.Clip, says, warn = sum > most, action = stringResource(R.string.link_instead) to { link(Links.toLink(here) { it.size }) })
+                else if (sum > most) Note(Icons.Clip, says + " " + stringResource(R.string.link_connect), warn = true, action = stringResource(R.string.settings) to { nav.browse(caley.settings.server + "/settings/") })
+            }
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { if (start.mail.mode == ComposeMode.REPLY || start.mail.mode == ComposeMode.REPLY_ALL) runCatching { focus.requestFocus() } }
             val hint = stringResource(R.string.your_message)
@@ -242,6 +312,36 @@ import java.io.IOException
         }
         FormatBar(body, { body = it; set { copy(body = it.text) } }) { Act(Icons.Text, stringResource(R.string.templates)) { templates = true } }
     }
+    if (attaching) Sheet(stringResource(R.string.attach), if (canLink) stringResource(R.string.storages_text, size(most)) else "", { attaching = false }) {
+        SheetOption(Icons.File, stringResource(R.string.attach_phone)) { attaching = false; pick.launch(arrayOf("*/*")) }
+        for (s in storages) SheetOption(Icons.Folder, stringResource(R.string.attach_from, s.name)) { attaching = false; storage = s }
+    }
+    storage?.let { s -> StorageSheet(s, w.id, most, { storage = null }) { got -> w = w.copy(files = w.files + got) } }
+    linked?.let { f ->
+        LinkSheet(f, { linked = null }, { new ->
+            w = w.copy(links = w.links.map { if (it.id == new.id) new else it })
+            write(Links.changed(body.text, f, linkNote(context, f), linkNote(context, new)), body.selection.max)
+            caley.scope.launch { caley.offline.refresh(caley.repo.links) }
+        }) { w = w.copy(links = w.links.filter { it.id != f.id }); write(Links.without(body.text, f, linkNote(context, f)), body.selection.max) }
+    }
+    if (asked.isNotEmpty()) {
+        val name = asked.joinToString { it.name }
+        val large = asked.filter { it.file == null }
+        AlertDialog(
+            { asked = emptyList() }, title = { Text(stringResource(if (canLink) R.string.link_ask else R.string.file_too_large, name)) },
+            text = { Text(listOfNotNull(
+                if (!canLink) stringResource(R.string.link_connect) else if (large.isNotEmpty()) stringResource(R.string.link_ask_text, size(most), size(large.sumOf { it.size })) else null,
+                if (canLink && w.secret) stringResource(R.string.link_secret) else null,
+            ).joinToString("\n\n")) },
+            confirmButton = { if (canLink) TextButton({ upload(asked) }) { Text(stringResource(if (w.secret) R.string.link_anyway else R.string.link_as)) } else TextButton({ asked = emptyList(); nav.browse(caley.settings.server + "/settings/") }) { Text(stringResource(R.string.settings)) } },
+            dismissButton = { TextButton({ asked = emptyList() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (staying) AlertDialog(
+        { staying = false }, title = { Text(stringResource(R.string.uploads_leave)) }, text = { Text(stringResource(R.string.uploads_leave_text)) },
+        confirmButton = { TextButton({ staying = false }) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton({ staying = false; for (u in uploads.toList()) u.job?.cancel(); leave() }) { Text(stringResource(R.string.uploads_stop), color = MaterialTheme.colorScheme.error) } },
+    )
     if (templates) TemplatesSheet({ templates = false }) { text ->
         templates = false
         val at = body.selection.min
@@ -249,6 +349,13 @@ import java.io.IOException
         body = TextFieldValue(new, TextRange(at + text.length))
         set { copy(body = new) }
     }
+}
+
+/** A file on its way to being a link; `file`: the attachment it was. */
+private class Upload(val name: String, val size: Long, val file: Attached? = null, private val make: ((Long) -> Unit) -> RequestBody) {
+    var sent by mutableLongStateOf(0L)
+    var job: Job? = null
+    fun body() = make { sent = it }
 }
 
 /** Encrypted, signed: what is on, and why it cannot be. */

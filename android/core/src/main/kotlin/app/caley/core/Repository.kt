@@ -4,6 +4,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonNull
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -56,6 +58,31 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun content(ref: MailRef): MailContent = MailContent.read(
         offline.bytes("raw:${ref.key}", client.url("/api/email/message/raw", *refParams(ref).toTypedArray(), "omit" to 65536)),
     )
+
+    // ── What the server could not do ─────────────────────────────────────────
+
+    val problems = Query("problems", ListSerializer(Problem.serializer()), "/api/notices")
+    private fun of(p: Problem) = arrayOf("kind" to p.kind, "subject" to p.subject)
+    /** Tries it again in the background; what comes of it is said by the event stream. */
+    suspend fun retry(p: Problem) { client.send("POST", client.url("/api/notice/retry", *of(p)), null as JsonElement?) }
+    /** Closed on all devices until the reason changes or it fails anew. */
+    suspend fun dismiss(p: Problem) {
+        offline.edit(problems) { all -> all.filter { it.key != p.key } }
+        try { client.send("DELETE", client.url("/api/notice", *of(p)), null as JsonElement?) } catch (e: HttpError) { if (e.status != 404) throw e } finally { offline.refresh(problems) }
+    }
+
+    // ── File storages, files sent as links ───────────────────────────────────
+
+    val storages = Query("storages", ListSerializer(Storage.serializer()), "/api/storages")
+    val links = Query("links", ListSerializer(SharedFile.serializer()), "/api/storage/links")
+    suspend fun storageFiles(storage: String, path: String): List<StorageEntry> = client.read(client.url("/api/storage/files", "storage_id" to storage, "path" to path))
+    suspend fun storageFile(storage: String, path: String): ByteArray = client.get(client.url("/api/storage/file", "storage_id" to storage, "path" to path))!!.first
+    /** Puts a file on the storage that takes them and makes its link; one broken off leaves nothing there. */
+    suspend fun share(name: String, body: RequestBody): SharedFile = json.decodeFromString(client.upload(client.url("/api/storage/link", "name" to name), body))
+    /** `days` from now, null as it is; an empty password is none. */
+    suspend fun setLink(id: String, days: Int?, password: String): SharedFile = json.decodeFromString(client.send("PATCH", client.url("/api/storage/link"), buildJsonObject { put("id", id); put("days", days); put("password", password) }))
+    /** The link ends at once, and the file is deleted from the storage. */
+    suspend fun withdraw(id: String) { client.send("DELETE", client.url("/api/storage/link", "id" to id), null as JsonElement?) }
 
     suspend fun hasContent(ref: MailRef) = offline.has("raw:${ref.key}")
 
@@ -357,7 +384,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         if (first != Fetched.Fresh) return first
         coroutineScope {
             val today = LocalDate.now(zone())
-            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, sealedSpaces, origins, ignoredOrigins, events(today, today.plusDays(1))) +
+            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, sealedSpaces, origins, ignoredOrigins, problems, storages, events(today, today.plusDays(1))) +
                 Months.around(today).map { events(it.first, it.last) })
                 .map { async { offline.refresh(it) } }.awaitAll()
         }

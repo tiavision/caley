@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import app.caley.core.MailView
 import app.caley.core.Page
 import app.caley.core.PageData
+import app.caley.core.Problem
 import app.caley.core.Sealed
 import app.caley.core.SealedSpace
 import app.caley.core.Snippet
@@ -263,6 +264,47 @@ class LiveScreensTest {
 
     @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
+
+    private fun problemsAndLinks() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = (rule.activity.application as CaleyApp).caley
+        rule.waitUntil(15_000) { runBlocking { app.offline.kept(app.repo.problems) != null && app.offline.kept(app.repo.storages) != null } }
+        val one = Problem("mail", "demo-work", "demo@work.example", "sign_in", null, "LOGIN failed: [AUTHENTICATIONFAILED] Invalid credentials", System.currentTimeMillis())
+        runBlocking { app.offline.edit(app.repo.problems) { listOf(one) } }
+        await(s(R.string.problem_mail, "demo@work.example")); shot("problem")
+        runBlocking { app.offline.edit(app.repo.problems) { listOf(one, one.copy(kind = "calendars", subject = "1", name = "Nextcloud", reason = "unreachable", item = "Family")) } }
+        await(s(R.string.problems_n, "2")); tap(s(R.string.problems_n, "2")); await(s(R.string.why_unreachable)); tap(s(R.string.details)); shot("problems")
+        // (the server knows of none: what it says replaces them)
+        tap(s(R.string.try_again)); rule.waitUntil(15_000) { runBlocking { app.offline.kept(app.repo.problems)!!.isEmpty() } }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.problems_n, "2")).fetchSemanticsNodes().isEmpty() }
+
+        tapLabel(s(R.string.new_message)); await(s(R.string.your_message))
+        tapLabel(s(R.string.attach)); await(s(R.string.attach_phone)); shot("attach"); tap(s(R.string.attach_from, "Cloud"))
+        await("Documents"); shot("storage"); tap("Documents"); await("Offer Acme Corp.txt"); tap("Offer Acme Corp.txt"); shot("ticked"); tap(s(R.string.storage_attach, "1"))
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.storage_attach, "1")).fetchSemanticsNodes().isEmpty() }; await("Offer Acme Corp.txt")
+        fun pick(uri: String, bytes: Int) {
+            tapLabel(s(R.string.attach)); await(s(R.string.attach_phone)); tap(s(R.string.attach_phone))
+            val shadow = shadowOf(rule.activity)
+            shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(android.net.Uri.parse(uri)) { ByteArray(bytes).inputStream() }
+            rule.runOnUiThread { shadow.receiveResult(shadow.nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(android.net.Uri.parse(uri))) }
+        }
+        // one that a mail holds, though not everywhere; its place takes a link
+        pick("content://files.example/6", 6 * 1024 * 1024); await(s(R.string.link_instead)); shot("large"); tap(s(R.string.link_instead)); await("/f/"); shot("linked")
+        rule.onAllNodesWithText(s(R.string.link_instead)).assertCountEquals(0)
+        // one that no mail holds is not copied at all
+        pick("content://files.example/30", 30 * 1024 * 1024); await(s(R.string.link_as)); shot("ask"); tap(s(R.string.link_as))
+        rule.waitUntil(30_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.any { it.size == 30L * 1024 * 1024 } } }
+        val link = runBlocking { app.offline.kept(app.repo.links)!!.first { it.size == 30L * 1024 * 1024 } }
+        await(link.url); shot("links")
+        rule.onAllNodes(hasText("${link.name}, ${android.text.format.Formatter.formatShortFileSize(rule.activity, link.size)}")).onFirst().performClick()
+        await(s(R.string.link_password)); shot("link"); tap(s(R.string.link_remove))
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(link.url, substring = true).fetchSemanticsNodes().isEmpty() }
+        // discarded, the other link ends too
+        tapLabel(s(R.string.discard)); rule.waitUntil(15_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.isEmpty() } }
+    }
+
+    @Test fun problems_and_links() { prefix = "links-"; problemsAndLinks() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun problems_and_links_on_a_small_phone() { prefix = "links-de-"; problemsAndLinks() }
 
     @Test fun more() { prefix = "more-"; sheets() }
     /** A full month: titles over several lines, days over several columns, what has no room counted. */

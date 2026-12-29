@@ -251,7 +251,7 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
     AlertDialog(close, { TextButton({ pick(LocalTime.of(state.hour, state.minute)) }) { Text(stringResource(R.string.choose)) } }, dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } }, text = { TimePicker(state) })
 }
 
-@Composable private fun <T> Choices(all: List<T>, now: T?, name: (T) -> String, pick: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+@Composable internal fun <T> Choices(all: List<T>, now: T?, name: (T) -> String, pick: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
     for (x in all) FilterChip(x == now, { pick(x) }, { Text(name(x)) })
 }
 

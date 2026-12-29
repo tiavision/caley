@@ -154,7 +154,7 @@ private val tabs = listOf(
 
 // (the bar belongs to the tabs' screens, not to the frame around all: it does not come or go under a moving screen)
 @Composable private fun WithTabs(route: Any, nav: Nav, content: @Composable () -> Unit) = Ground {
-    Column { Box(Modifier.weight(1f)) { content() }; Tabs(tabs.first { it.route == route }, nav) }
+    Column { Box(Modifier.weight(1f)) { content() }; Problems(); Tabs(tabs.first { it.route == route }, nav) }
 }
 
 private fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }
