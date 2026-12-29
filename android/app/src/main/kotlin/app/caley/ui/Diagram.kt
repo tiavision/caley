@@ -58,8 +58,8 @@ private sealed interface Drawn {
 
 internal val DIAGRAMS = setOf("d2", "mermaid")
 
-/** A diagram of a page, D2 drawn by the server and Mermaid on the phone; its text where that cannot be. A tap opens it large. */
-@Composable internal fun Diagram(text: String, lang: String) {
+/** A diagram of a page, D2 drawn by the server and Mermaid on the phone; its text where that cannot be. A tap opens it large. `secret`: a drawing that is not kept. */
+@Composable internal fun Diagram(text: String, lang: String, secret: Boolean = false) {
     val caley = LocalCaley.current
     val dark = LocalDark.current
     // a wide flowchart runs downwards where there is no room for it
@@ -68,8 +68,8 @@ internal val DIAGRAMS = setOf("d2", "mermaid")
     val key = remember(text, dark, kind) { Drawing.key(text, dark, kind) }
     val drawn by produceState<Drawn>((caley.lately.get(key) as? Drawing)?.let { Drawn.Here(it) } ?: Drawn.Busy, key) {
         value = (caley.lately.get(key) as? Drawing)?.let { Drawn.Here(it) } ?: try {
-            val drawing = if (lang == "d2") caley.repo.diagram(text, dark) else caley.repo.diagram(text, dark, width) { caley.mermaid.draw(text, dark, width) }
-            caley.lately.put(key, drawing)
+            val drawing = if (secret) caley.mermaid.draw(text, dark, width) else if (lang == "d2") caley.repo.diagram(text, dark) else caley.repo.diagram(text, dark, width) { caley.mermaid.draw(text, dark, width) }
+            if (!secret) caley.lately.put(key, drawing)
             Drawn.Here(drawing)
         } catch (e: IOException) {
             Drawn.Failed(e.message ?: e.javaClass.simpleName)

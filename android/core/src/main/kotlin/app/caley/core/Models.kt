@@ -235,6 +235,11 @@ val json = Json {
     val writable get() = role == "owner" || role == "editor"
 }
 
+/** An encrypted wiki the user is in: only its name is readable here. */
+@Serializable data class SealedSpace(val space: String, val name: String = "", val role: String? = null, /** somebody left: an owner is to make a new key */ val renew: Boolean = false) {
+    fun asSpace() = Space("e.$space", name, role = role)
+}
+
 @Serializable data class Tree(val items: List<TreeNode> = emptyList())
 @Serializable data class TreeNode(
     val id: String,

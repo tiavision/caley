@@ -106,7 +106,7 @@ class NotUnlocked : Exception("not unlocked")
 class EncryptionError(message: String) : Exception(message)
 
 /**
- * Encrypted and signed mail, by the web's own code (frontend/app-vault, in a page that is not shown), with the web's vault:
+ * Encrypted and signed mail (and, through [SealedWikis], encrypted wikis), by the web's own code (frontend/app-vault, in a page that is not shown), with the web's vault:
  * this phone is one more device of it, let in by a browser that has it open, with a passkey of its own ([PasskeyStore]).
  * Private keys and what they opened are in that page and here in memory only, until [lock]: [MINUTES] after the app was
  * left. The page has no network: its requests are answered with the app's own sign-in, to the app's server alone.
@@ -151,13 +151,15 @@ class Encryption(private val context: Context, private val caley: Caley) {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             (asked[id]?.bytes ?: pieces.getOrPut(id) { ByteArrayOutputStream() }).write(bytes)
         }
-        @JavascriptInterface fun request(id: String, method: String, path: String, type: String) {
+        @JavascriptInterface fun request(id: String, method: String, path: String, headers: String) {
             val body = pieces.remove(id)?.toByteArray() ?: ByteArray(0)
             caley.scope.launch(Dispatchers.IO) {
                 answer(id, try {
-                    if (!path.startsWith("/api/")) throw IOException(path)
-                    val request = Request.Builder().url(caley.client.server + path).method(method, body.toRequestBody(type.toMediaTypeOrNull())).build()
-                    caley.client.http.newCall(request).execute().use { a -> buildJsonObject { put("status", a.code); put("body", a.body.string()) } }
+                    if (!ours(path)) throw IOException(path)
+                    val given = json.decodeFromString<Map<String, String>>(headers)
+                    val request = Request.Builder().url(caley.client.server + path).method(method, body.toRequestBody(given["content-type"]?.toMediaTypeOrNull()))
+                    for (name in SENT) given[name]?.let { request.header(name, it) }
+                    caley.client.http.newCall(request.build()).execute().use { a -> buildJsonObject { put("status", a.code); put("body", a.body.string()) } }
                 } catch (_: SignedOut) {
                     buildJsonObject { put("status", 401) }
                 } catch (_: IOException) {
@@ -211,7 +213,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
     private fun serve(request: WebResourceRequest): WebResourceResponse? {
         val path = request.url.encodedPath.orEmpty()
         if (path.startsWith("/file/")) return files[path.removePrefix("/file/")]?.let { answer("application/octet-stream", it(), "default-src 'none'") } ?: nothing()
-        if (!path.startsWith("/api/")) return null
+        if (!ours(path)) return null
         fun failed(status: Int, vararg headers: Pair<String, String>) = WebResourceResponse("text/plain", null, status, "Failed", mapOf(*headers), ByteArrayInputStream(ByteArray(0)))
         return try {
             val ask = Request.Builder().url(caley.client.server + path + request.url.encodedQuery?.let { "?$it" }.orEmpty())
@@ -230,7 +232,11 @@ class Encryption(private val context: Context, private val caley: Caley) {
         }
     }
 
-    private suspend fun ask(name: String, args: JsonElement): Pair<String, ByteArray> {
+    /** what the page may ask the server for */
+    private fun ours(path: String) = path.startsWith("/api/") || path.startsWith("/wiki-api/")
+
+    /** Has the page do something: what it answers, and the bytes it gave with that. */
+    internal suspend fun ask(name: String, args: JsonElement): Pair<String, ByteArray> {
         val id = "a${count.incrementAndGet()}"
         val a = Asked()
         asked[id] = a
@@ -261,6 +267,9 @@ class Encryption(private val context: Context, private val caley: Caley) {
 
     /** Asks for the finger, once however many wait for it; [NotUnlocked] when it is not given. */
     suspend fun unlock() = unlocking.withLock { if (state.value?.unlocked != true) step("unlock") }
+
+    /** as [unlock], where it is not known yet how this phone stands to the vault */
+    suspend fun open() { if (state.value == null) refresh(); if (state.value?.member == true) unlock() }
 
     suspend fun lock() {
         opened.evictAll()
@@ -380,5 +389,5 @@ class Encryption(private val context: Context, private val caley: Caley) {
         }
     }
 
-    private companion object { const val MINUTES = 5 }
+    private companion object { const val MINUTES = 5; /** the headers of the wiki's writes */ val SENT = listOf("x-cms-request", "if-match", "x-wiki-key") }
 }

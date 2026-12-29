@@ -282,16 +282,18 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── Wiki ─────────────────────────────────────────────────────────────────
 
     val spaces = Query("spaces", Spaces.serializer(), "$WIKI/spaces")
+    val sealedSpaces = Query("sealedSpaces", ListSerializer(SealedSpace.serializer()), "/api/wiki/encrypted")
+    /** who opens the encrypted ones */
+    lateinit var sealed: Sealed
     private fun space(space: String) = if (space.isEmpty()) emptyList() else listOf("space" to space)
-    fun tree(space: String) = Query("tree:$space", Tree.serializer(), "$WIKI/collections/pages/tree", space(space))
+    fun tree(space: String) = if (isSealed(space)) Query("${SECRET}tree:$space", Tree.serializer(), "") { sealed.tree(space) } else Query("tree:$space", Tree.serializer(), "$WIKI/collections/pages/tree", space(space))
     /** a page as it is stored: its links to other pages by their ids */
-    fun page(space: String, id: String) = Query("page:$space:$id", Page.serializer(), "$WIKI/collections/pages/entries/$id", space(space))
-    fun recentPages(space: String) = Query("recent:$space", Pages.serializer(), "$WIKI/collections/pages/entries", space(space) + ("sort" to "-updated_at") + ("limit" to "20"))
+    fun page(space: String, id: String) = if (isSealed(space)) Query("${SECRET}page:$space:$id", Page.serializer(), "") { sealed.page(space, id) } else Query("page:$space:$id", Page.serializer(), "$WIKI/collections/pages/entries/$id", space(space))
 
     suspend fun searchWiki(space: String, q: String): List<WikiHit> =
-        client.read<WikiFound>(client.url("$WIKI/search", *space(space).toTypedArray(), "q" to q, "limit" to 20)).items
+        if (isSealed(space)) sealed.search(space, q) else client.read<WikiFound>(client.url("$WIKI/search", *space(space).toTypedArray(), "q" to q, "limit" to 20)).items
 
-    suspend fun addPage(space: String, parent: String?, title: String, body: String): Page = json.decodeFromString(client.send(
+    suspend fun addPage(space: String, parent: String?, title: String, body: String): Page = if (isSealed(space)) sealed.add(space, parent, title, body) else json.decodeFromString(client.send(
         "POST", client.url("$WIKI/collections/pages/entries", *space(space).toTypedArray()),
         buildJsonObject {
             put("parent_id", parent?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -300,7 +302,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     ))
 
     /** Saves a page over the version it was opened with; a [HttpError] 409 when somebody saved another meanwhile. */
-    suspend fun savePage(space: String, page: Page, title: String, body: String): Page = json.decodeFromString(client.send(
+    suspend fun savePage(space: String, page: Page, title: String, body: String): Page = if (isSealed(space)) sealed.save(space, page.id, page.rev, title.takeIf { it != page.data.title }, body.takeIf { it != page.data.body }) else json.decodeFromString(client.send(
         "PATCH", client.url("$WIKI/collections/pages/entries/${page.id}", *space(space).toTypedArray()),
         buildJsonObject {
             putJsonObject("data") {
@@ -320,7 +322,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         if (first != Fetched.Fresh) return first
         coroutineScope {
             val today = LocalDate.now(zone())
-            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, origins, ignoredOrigins, events(today, today.plusDays(1))) +
+            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, sealedSpaces, origins, ignoredOrigins, events(today, today.plusDays(1))) +
                 Months.around(today).map { events(it.first, it.last) })
                 .map { async { offline.refresh(it) } }.awaitAll()
         }
@@ -349,6 +351,8 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         const val UNDO_MS = 5000L
         const val SEEN = "\\Seen"
         const val FLAGGED = "\\Flagged"
+        /** how the keys of what is decrypted begin */
+        const val SECRET = "secret:"
         const val WIKI = "/wiki-api/admin/api"
         val MAIL_LISTS = listOf("mails:", "unread", "mail:")
         private val CMS = mapOf("X-CMS-Request" to "1")

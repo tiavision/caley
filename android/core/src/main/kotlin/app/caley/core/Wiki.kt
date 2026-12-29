@@ -5,6 +5,24 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** A page in the list of pages: how deep it is, whether pages are below it, whether they show. */
 data class Row(val node: TreeNode, val depth: Int, val hasBelow: Boolean, val open: Boolean)
 
+/** Whether a wiki (as requests name it, [Space.param]) is an encrypted one: `e.` and the server's id, as the web's addresses have it. */
+fun isSealed(space: String) = space.startsWith("e.")
+
+private val SEALED_FILE = Regex("/wiki-api/media/[0-9A-Z]{26}/[0-9a-f]{32}\\.sealed")
+
+/** Whether an address in a page is a file of an encrypted wiki, which is opened with its key. */
+fun isSealedFile(url: String) = SEALED_FILE.containsMatchIn(url)
+
+/** The encrypted wikis as something with the open vault reads and writes them (app/…/SealedWikis.kt). It throws as [Client] does. */
+interface Sealed {
+    suspend fun tree(space: String): Tree
+    suspend fun page(space: String, id: String): Page
+    suspend fun search(space: String, q: String): List<WikiHit>
+    suspend fun add(space: String, parent: String?, title: String, body: String): Page
+    /** null: as it was */
+    suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?): Page
+}
+
 /** The pages directly below `id` (null: the wiki's top), in the wiki's order. */
 fun Tree.below(id: String?) = items.filter { it.parent == id }
 

@@ -1,5 +1,5 @@
-// The vault, encrypted mail and signatures for the Android app: the web's steps (src/lib/pgp, src/actions/mail.ts), each
-// asked for by name (`run`) with JSON in and out. Nothing here is shown and nothing decrypted is kept past lock().
+// The vault, encrypted mail, signatures and encrypted wikis for the Android app: the web's steps (src/lib/pgp,
+// src/actions/mail.ts, src/lib/sealed-wiki.ts), each asked for by name (`run`) with JSON in and out. Nothing here is shown and nothing decrypted is kept past lock().
 import { give } from './bridge.ts';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import * as mail from '../../src/actions/mail.ts';
@@ -10,17 +10,29 @@ import {
   type ComposeDraft, type ComposeMode, type Identity, type MessageRef,
 } from '../../src/lib/mail.ts';
 import * as steps from '../../src/lib/pgp/vault-steps.ts';
+import { m } from '@tiaforge-ui/sinter/messages';
+import * as files from '../../src/lib/sealed-files.ts';
+import * as wiki from '../../src/lib/sealed-wiki.ts';
+import { wikiLockText } from '../../src/lib/wiki.ts';
 
 const ctx = (): CallContext => ({
   signal: new AbortController().signal,
-  request: async (url: string, init?: { method?: string; body?: unknown }) => {
+  request: async (url: string, init?: { method?: string; body?: unknown; headers?: Record<string, string> }) => {
     const form = init?.body instanceof FormData;
-    const res = await fetch(url, { method: init?.method ?? 'GET', ...(init?.body === undefined ? {} : form ? { body: init.body as FormData } : { body: JSON.stringify(init.body), headers: { 'Content-Type': 'application/json' } }) });
-    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+    const res = await fetch(url, {
+      method: init?.method ?? 'GET',
+      headers: { ...init?.headers, ...(init?.body === undefined || form ? {} : { 'Content-Type': 'application/json' }) },
+      ...(init?.body === undefined ? {} : { body: form ? init.body as FormData : JSON.stringify(init.body) }),
+    });
     const text = await res.text();
+    if (!res.ok) throw Object.assign(new Error(`${res.status} ${text.slice(0, 200)}`), { status: res.status, body: parsed(text) });
     return text ? JSON.parse(text) : null;
   },
 }) as unknown as CallContext;
+
+function parsed(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
 
 /** A mail, and what its reader asked for: its signature checked over large attachments, parts in it opened. */
 interface Asked extends MessageRef { whole?: boolean; open?: { step: string; id: string }[] }
@@ -114,7 +126,38 @@ const calls = {
     if (!mail.unlocked() && (draft.sign || draft.encrypt)) await calls.unlock().catch((e: unknown) => { if (draft.sign) throw e; });
     return mail.send({ ...full(draft), files: attached }, identities, draft.sign, ctx());
   },
+  /** whether an encrypted wiki opens with the open vault, or why not; `confirmed`: the fingerprint of the key the user accepted */
+  async wikiLock({ space, confirmed }: { space: string; confirmed?: string }) {
+    const { lock, asked } = await wiki.lockOf(space, ctx(), confirmed);
+    return {
+      lock, text: wikiLockText(lock),
+      asked: asked && { name: asked.name, email: asked.email, fingerprint: asked.fingerprint, users: asked.userIds, change: asked.change ? m.sealed_keyChange({ name: asked.name }) : '', compare: m.sealed_compare(), accept: m.sealed_trustAndOpen() },
+    };
+  },
+  async wikiTree({ space }: { space: string }) { return { items: await wiki.tree(space, ctx()) }; },
+  /** a page as it is stored: the app reads its Markdown itself */
+  async wikiPage({ space, id }: { space: string; id: string }) {
+    const { md: _, published_at, ...page } = await wiki.read(id, space, ctx());
+    return { ...page, updated_at: published_at };
+  },
+  async wikiSearch({ space, q }: { space: string; q: string }) { return { items: await wiki.search(q, space, ctx()) }; },
+  async wikiAdd({ space, parent, title, body }: { space: string; parent: string; title: string; body: string }) { return wiki.add(parent, { title, body }, space, ctx()); },
+  /** only what changed is given; a 409 when the page is not at `rev` any more */
+  async wikiSave({ space, id, rev, title, body }: { space: string; id: string; rev: number; title?: string; body?: string }) { return wiki.change(id, rev, { title, body }, space, ctx()); },
+  /** an image or a PDF: its bytes as chunk()s under the call's id */
+  async wikiFile({ space, url }: { space: string; url: string }, id: string) {
+    const { name, type, bytes } = await files.open(url, space);
+    give(id, bytes);
+    return { name, type };
+  },
 };
+
+/** What went wrong, for the app: a wiki's refused request by its status, the rest in words. */
+function trouble(call: string, e: unknown): string {
+  const { status } = e as { status?: unknown };
+  if (call.startsWith('wiki') && typeof status === 'number') return `http ${status}`;
+  return e instanceof Error ? (e.name === 'NotAllowedError' ? 'refused' : e.message) : String(e);
+}
 
 declare global { interface Window { run: (id: string, name: keyof typeof calls, args: string) => void } }
 
@@ -122,7 +165,7 @@ window.run = (id, name, args) => {
   const call = calls[name] as (args: unknown, id: string) => Promise<unknown>;
   call(JSON.parse(args), id).then(
     (result) => window.app.done(id, null, JSON.stringify(result ?? null)),
-    (e: unknown) => window.app.done(id, e instanceof Error ? (e.name === 'NotAllowedError' ? 'refused' : e.message) : String(e), 'null'),
+    (e: unknown) => window.app.done(id, trouble(name, e), 'null'),
   );
 };
 

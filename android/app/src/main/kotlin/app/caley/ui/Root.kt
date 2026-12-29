@@ -139,6 +139,7 @@ private val tabs = listOf(
                 composable<PeopleRoute> { Ground { PeopleScreen() } }
                 composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
                 composable<SearchRoute> { Ground { SearchScreen() } }
+                composable<SealedSearchRoute> { val r = it.toRoute<SealedSearchRoute>(); Ground { SealedSearchScreen(r.space, r.q) } }
                 composable<SettingsRoute> { Ground { SettingsScreen() } }
                 composable<EncryptionRoute> { Ground { EncryptionScreen() } }
             }

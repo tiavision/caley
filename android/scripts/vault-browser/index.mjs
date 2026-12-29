@@ -1,5 +1,5 @@
-// The web beside the phone (PhoneTest's encrypted mail, .github/workflows/app.yml): a browser with a passkey that makes the
-// demo user's vault as a person does, puts an encrypted mail and a signed one there, then lets in every device
+// The web beside the phone (PhoneTest's encrypted mail and wiki, .github/workflows/app.yml): a browser with a passkey that makes the
+// demo user's vault as a person does, puts an encrypted mail, a signed one and an encrypted wiki there, then lets in every device
 // that asks. Runs until it is ended. `node index.mjs [http://localhost:3000]`, a DEMO_MODE server without a vault.
 import { chromium } from 'playwright-core';
 import * as openpgp from 'openpgp';
@@ -58,6 +58,44 @@ const { privateKey } = await openpgp.generateKey({ userIDs: [{ name: 'Demo', ema
 const signed = 'Content-Type: text/plain; charset=utf-8\r\n\r\nSigned by hand.';
 const signature = await openpgp.sign({ message: await openpgp.createMessage({ binary: new Uint8Array(Buffer.from(signed)) }), signingKeys: privateKey, detached: true });
 await put('signed', 'A signed note', ['Content-Type: multipart/signed; protocol="application/pgp-signature"; micalg=pgp-sha512; boundary="out"', '', '--out', signed, '--out', 'Content-Type: application/pgp-signature; name="signature.asc"', '', signature, '--out--', '']);
+// ── An encrypted wiki with a page below another and a picture (magenta), and the page's text linking both ──
+const button = (name) => page.getByRole('button', { name, exact: true });
+await page.goto(`${BASE}/en/wiki/`);
+await page.locator('[popovertarget=wiki-space-menu]').click();
+await button('New wiki…').click();
+await page.locator('#wiki-space input[type=text]').fill('Diary');
+await page.locator('#wiki-space input[value=encrypted]').check();
+await page.locator('#wiki-space button[type=submit]').click();
+await page.waitForURL(/space=e\./);
+const newPage = async (title, parent, text, picture) => {
+  await page.locator('.wiki-side').getByRole('button', { name: 'New page' }).first().click();
+  await page.locator('#wiki-form input[type=text]').fill(title);
+  if (parent) await page.locator('#wiki-form select').first().selectOption({ label: parent });
+  await page.locator('#wiki-form button[type=submit]').click();
+  const field = page.locator('#wiki-editor textarea');
+  // (the editor opens as it was used last)
+  const markdown = page.locator('[data-rt-mode=markdown]');
+  await field.or(markdown).filter({ visible: true }).first().waitFor();
+  if (await markdown.isVisible()) await markdown.click();
+  await field.fill(text);
+  if (picture) {
+    await page.locator('.wiki-editor [data-tm-icon=image]').click();
+    await page.locator('#wiki-file input[type=file]').setInputFiles({ name: 'garden.png', mimeType: 'image/png', buffer: picture });
+    await page.waitForFunction(() => /\.sealed\)/.test(document.querySelector('#wiki-editor textarea').value));
+  }
+  await button('Save').click();
+  await page.locator('.wiki-article h2, .wiki-article h1').getByText(title).first().waitFor();
+  return new URL(page.url()).searchParams.get('path');
+};
+const picture = await page.evaluate(() => {
+  const c = Object.assign(document.createElement('canvas'), { width: 400, height: 240 }), g = c.getContext('2d');
+  g.fillStyle = '#ff00ff'; g.fillRect(0, 0, 400, 240);
+  return c.toDataURL('image/png').split(',')[1];
+});
+await newPage('Garden', '', 'The key is under the third pot.\n\n- [ ] Water the roses\n', Buffer.from(picture, 'base64'));
+await newPage('Seeds', 'Garden', 'Poppies, in the blue tin.');
+console.log('wiki', new URL(page.url()).searchParams.get('space'));
+await page.goto(`${BASE}/en/settings/?tab=encryption`);
 console.log('ready');
 
 // ── The settings page stays open and unlocked, and lets in who asks ──

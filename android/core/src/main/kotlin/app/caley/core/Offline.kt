@@ -69,8 +69,8 @@ class MemoryStore : Store {
     @Synchronized override fun clear() { kept.clear(); waiting.clear() }
 }
 
-/** One of the server's answers: its key on the phone, where it comes from, what it is. */
-class Query<T>(val key: String, val type: KSerializer<T>, val path: String, val params: List<Pair<String, String>> = emptyList())
+/** One of the server's answers: its key on the phone, where it comes from, what it is. With `secret` it is something decrypted, which that reads: kept in memory only, until [Offline.forgetSecrets]. */
+class Query<T>(val key: String, val type: KSerializer<T>, val path: String, val params: List<Pair<String, String>> = emptyList(), val secret: (suspend () -> T)? = null)
 
 /** How reading an answer again went. */
 sealed interface Fetched {
@@ -92,6 +92,11 @@ class Offline(private val client: Client, private val store: Store, private val 
     private val changed = MutableSharedFlow<String>(extraBufferCapacity = 256)
     private val sending = Mutex()
 
+    // what was decrypted; one that is read while they are forgotten is not kept
+    private val secrets = MemoryStore()
+    private var forgotten = 0
+    private fun at(q: Query<*>): Store = if (q.secret == null) store else secrets
+
     private val _waiting = MutableStateFlow(store.changes())
     /** the changes the server does not have yet, oldest first */
     val waiting: StateFlow<List<Change>> = _waiting
@@ -111,13 +116,13 @@ class Offline(private val client: Client, private val store: Store, private val 
     /** what the phone has, now and after each change; null while it has nothing */
     fun <T> watch(q: Query<T>): Flow<T?> = changed.filter { it == q.key || it.isEmpty() }.onStart { emit(q.key) }.conflate().map { io { kept(q) } }
 
-    fun <T> kept(q: Query<T>): T? = store.read(q.key)?.let { runCatching { json.decodeFromString(q.type, it.body.decodeToString()) }.getOrNull() }
+    fun <T> kept(q: Query<T>): T? = at(q).read(q.key)?.let { runCatching { json.decodeFromString(q.type, it.body.decodeToString()) }.getOrNull() }
 
     /** when the phone read it last (epoch milliseconds) */
-    fun readAt(q: Query<*>): Long? = store.read(q.key)?.at
+    fun readAt(q: Query<*>): Long? = at(q).read(q.key)?.at
 
     /** Reads it again from the server. */
-    suspend fun refresh(q: Query<*>): Fetched = attempt {
+    suspend fun refresh(q: Query<*>): Fetched = if (q.secret != null) attempt { reveal(q) } else attempt {
         send()
         val url = url(q.path, q.params)
         val before = store.read(q.key)
@@ -131,8 +136,22 @@ class Offline(private val client: Client, private val store: Store, private val 
         }
     }
 
+    private suspend fun <T> reveal(q: Query<T>) {
+        val before = synchronized(secrets) { forgotten }
+        val value = json.encodeToString(q.type, q.secret!!()).encodeToByteArray()
+        synchronized(secrets) { if (before == forgotten) secrets.write(q.key, Kept(value, null, now())) }
+        changed.emit(q.key)
+    }
+
+    /** Nothing decrypted stays, and the screens hear of it. */
+    suspend fun forgetSecrets() {
+        synchronized(secrets) { forgotten++; secrets.clear() }
+        changed.emit("")
+    }
+
     /** Changes what the phone shows of it, until the server's next answer. */
     suspend fun <T : Any> edit(q: Query<T>, change: (T) -> T) = io {
+        val store = at(q)
         val before = store.read(q.key) ?: return@io
         val value = runCatching { json.decodeFromString(q.type, before.body.decodeToString()) }.getOrNull() ?: return@io
         // (without its ETag: the server's unchanged answer must replace this one if the change is refused)
@@ -222,6 +241,7 @@ class Offline(private val client: Client, private val store: Store, private val 
     /** Everything on the phone goes (signing out). */
     suspend fun clear() {
         io { store.clear() }
+        forgetSecrets()
         gone.value = emptySet()
         list()
         changed.emit("")
