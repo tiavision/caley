@@ -58,6 +58,10 @@ import java.time.LocalTime
 @Serializable data class WriteRoute(val id: String)
 @Serializable data class PageRoute(val space: String, val id: String)
 @Serializable data class EditRoute(val space: String, val id: String)
+/** a page's versions */
+@Serializable data class HistoryRoute(val space: String, val id: String, val title: String = "")
+/** a wiki's deleted pages */
+@Serializable data class TrashRoute(val space: String)
 /** the task form; what it begins with is [Nav.task] */
 @Serializable object TaskRoute
 /** the contact form; what it begins with is [Nav.contact] */
@@ -163,6 +167,9 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
         if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))
     }
+
+    /** a page of a wiki was deleted: away from it, unless the user has left it already */
+    fun gone(space: String) { if (controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()?.space == space) back() }
 
     /** the whole form of an event, a new one or one to change */
     fun event(form: EventForm) {

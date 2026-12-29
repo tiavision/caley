@@ -196,6 +196,26 @@ class PhoneTest {
         assertTrue(file.url, isSealedFile(file.url) && file.type == "image/gif")
         assertTrue(!runBlocking { app.client.get(app.client.url(file.url))!!.first }.decodeToString().startsWith("GIF"))
         assertTrue(runBlocking { app.sealed.page(at, garden.id) }.data.stage == "waiting")
+        runBlocking {
+            // moved, its versions, deleted and brought back, all with what the page's own code encrypts
+            val shed = app.repo.addPage(at, null, "Shed", "Rake, see [the garden](entry:${garden.id})")
+            val changed = app.repo.savePage(at, shed, "Shed", "Rake and spade")
+            app.repo.movePage(at, shed.id, garden.id, null)
+            check(app.sealed.tree(at).items.first { it.id == shed.id }.parent == garden.id) { "not moved" }
+            val versions = app.repo.versions(at, shed.id)
+            // (moving makes a version too)
+            val current = versions.first { it.current }.rev
+            check(current > changed.rev && versions.map { it.rev }.containsAll(listOf(shed.rev, changed.rev))) { "the versions: $versions" }
+            check(app.repo.version(at, shed.id, shed.rev).data.body.startsWith("Rake, see")) { "not the version" }
+            app.repo.restoreVersion(at, shed.id, shed.rev, current)
+            check(app.sealed.links(at, garden.id).items.any { it.id == shed.id }) { "not linked" }
+            app.repo.deletePages(at, listOf(shed.id))
+            val gone = app.repo.trash(at).first { it.title == "Shed" }
+            check(app.repo.untrash(at, gone).data.body.startsWith("Rake, see")) { "not brought back" }
+            app.repo.deletePages(at, listOf(shed.id))
+            app.repo.erase(at, app.repo.trash(at).first { it.title == "Shed" })
+            check(app.repo.trash(at).none { it.title == "Shed" } && app.sealed.tree(at).items.none { it.title == "Shed" }) { "still there" }
+        }
         await(text(R.string.stage_waiting)); picture("wiki-status")
         writeTogether("/en/wiki/?space=$at&path=${garden.path}", "wiki-together")
         back()

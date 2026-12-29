@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -28,6 +29,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.Linking
+import app.caley.core.Trash
+import app.caley.core.Version
+import app.caley.core.Versions
 import app.caley.core.MailAddress
 import app.caley.core.MailView
 import app.caley.core.EventDraft
@@ -259,6 +264,15 @@ class LiveScreensTest {
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
             override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
+            override suspend fun links(space: String, id: String) = Linking()
+            override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
+            override suspend fun delete(space: String, ids: List<String>) = Unit
+            override suspend fun versions(space: String, id: String) = Versions()
+            override suspend fun version(space: String, id: String, rev: Long) = Version(rev)
+            override suspend fun restore(space: String, id: String, old: Long, rev: Long) = Page(id, rev + 1)
+            override suspend fun trash(space: String) = Trash()
+            override suspend fun untrash(space: String, item: String) = Page(item)
+            override suspend fun erase(space: String, item: String) = Unit
         }
         tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
         await("Tresor"); shot("closed")
@@ -323,6 +337,50 @@ class LiveScreensTest {
 
     @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
+
+    /** A page with one below it and one that links to it: moved, its history, deleted, brought back, deleted for good. */
+    private fun wikiPages() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = (rule.activity.application as CaleyApp).caley
+        val name = "Attic ${System.nanoTime()}"
+        fun tree() = runBlocking { app.offline.refresh(app.repo.tree("")); app.offline.kept(app.repo.tree(""))!!.items }
+        val page = runBlocking {
+            val first = app.repo.addPage("", null, name, "Boxes by the window")
+            app.repo.addPage("", first.id, "$name shelf", "Lamps")
+            app.repo.addPage("", null, "$name plan", "See [it](entry:${first.id})")
+            app.repo.savePage("", first, name, "Boxes by the door")
+        }
+        val home = tree().first { it.title == "Travel" }
+        fun row(text: String) { rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)); tap(text) }
+        fun menu(item: Int) { tapLabel(s(R.string.more)); await(s(item)); shot("menu"); tap(s(item)) }
+        tap(s(R.string.wiki)); await("Travel"); rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(name); await("Boxes by the door"); await(s(R.string.linked_from)); await("$name plan"); shot("page")
+
+        menu(R.string.move); await(s(R.string.wiki_top)); shot("move")
+        rule.onAllNodesWithText("Travel").onLast().performScrollTo().performClick()
+        // (with pages below it already it asks for the place)
+        if (tree().any { it.parent == home.id }) { await(s(R.string.place_first)); shot("place"); tap(s(R.string.place_first)) }
+        rule.waitUntil(15_000) { tree().first { it.id == page.id }.parent == home.id }
+        await("Travel"); shot("moved")
+
+        menu(R.string.history); await(s(R.string.version_now)); shot("history")
+        val versions = runBlocking { app.repo.versions("", page.id) }
+        assertTrue(versions.size >= 2)
+        rule.onAllNodes(hasClickAction()).onLast().performClick(); await("Boxes by the window"); shot("version"); tap(s(R.string.restore))
+        await(s(R.string.version_restored)); await("Boxes by the window"); shot("restored")
+
+        menu(R.string.delete); await(s(R.string.delete_page_text)); shot("delete"); rule.onAllNodesWithText(s(R.string.delete)).onLast().performClick()
+        await(s(R.string.page_deleted)); assertTrue(tree().none { it.id == page.id || it.title == "$name shelf" })
+        rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(s(R.string.trash)); await(name); shot("trash"); tap(name); await(s(R.string.restore)); shot("trashed"); tap(s(R.string.restore))
+        await("Boxes by the window"); assertEquals(home.id, tree().first { it.id == page.id }.parent); assertEquals(page.id, tree().first { it.title == "$name shelf" }.parent)
+
+        runBlocking { app.repo.deletePages("", listOf(page.id, tree().first { it.title == "$name shelf" }.id)) }
+        back(); await(s(R.string.wiki)); row(s(R.string.trash)); await(name); tap(name); await(s(R.string.erase)); tap(s(R.string.erase)); await(s(R.string.erase_text)); shot("erase"); tap(s(R.string.erase))
+        rule.waitUntil(15_000) { runBlocking { app.repo.trash("") }.none { it.title == name } }
+    }
+    @Test fun wiki_pages() { prefix = "pages-"; wikiPages() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_pages_on_a_small_phone() { prefix = "pages-de-"; wikiPages() }
 
     private fun problemsAndLinks() {
         fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
