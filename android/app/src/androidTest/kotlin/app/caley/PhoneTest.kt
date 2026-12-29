@@ -311,6 +311,8 @@ class PhoneTest {
 
     /** What the launcher starts when a shortcut is tapped, with the app left on a page. */
     @Test fun a_shortcut_leads_to_its_screen() {
+        // (the test of the encrypted wiki leaves that one as the wiki shown last)
+        app.settings.space = ""
         tap(text(R.string.wiki)); await("Work notes")
         tap("Home"); await("Pages below")
         shell("input keyevent 3"); Thread.sleep(1500)
