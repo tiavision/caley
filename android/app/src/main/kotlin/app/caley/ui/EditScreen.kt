@@ -141,6 +141,7 @@ import java.io.IOException
     var placed by remember { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var linking by rememberSaveable { mutableStateOf(false) }
+    var web by remember { mutableStateOf(false) }
     var uploading by remember { mutableIntStateOf(0) }
     LaunchedEffect(t) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { t.share() } }
     LaunchedEffect(t) { caley.topics.collect { if (it == Topic.WIKI) t.look() } }
@@ -253,7 +254,7 @@ import java.io.IOException
     if (adding) AddFileSheet({ adding = false }, upload)
     if (linking) {
         val chosen = t.body.text.substring(t.body.selection.min, t.body.selection.max)
-        LinkToSheet(space, chosen, { linking = false }, web = { linking = false; t.type(t.title, Format.link(t.body)) }) { title, url ->
+        LinkToSheet(space, chosen, { linking = false }, web = { linking = false; web = true }) { title, url ->
             linking = false
             // (others may have written meanwhile: the selection is where it is now)
             val now = t.body
@@ -264,6 +265,7 @@ import java.io.IOException
             placed = true
         }
     }
+    if (web) WebLinkSheet(t.body, { web = false }) { web = false; t.type(t.title, it); placed = true }
     if (leaving) {
         // others go on with the text; and one that cannot be reached now has it, but for what waits here
         val stays = t.people.isNotEmpty() || t.isAway

@@ -114,6 +114,10 @@
     <string name="light">Hell</string>
     <string name="like_phone">Wie das Handy</string>
     <string name="link">Link</string>
+    <string name="link_words">Text</string>
+    <string name="link_address">Adresse</string>
+    <string name="link_no_address">Keine Web- oder E-Mail-Adresse</string>
+    <string name="link_off">Link entfernen</string>
     <string name="link_open">Trotzdem öffnen</string>
     <string name="link_text">Im Text steht „%1$s“, der Link führt aber zu %2$s.\n\n%3$s</string>
     <string name="link_title">Dieser Link führt woanders hin</string>
