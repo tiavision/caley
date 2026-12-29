@@ -80,8 +80,9 @@ export async function sendTo(to: HybridPublic, salt: Uint8Array): Promise<{ send
 export async function receive(mine: HybridPrivate, to: HybridPublic, sender: HybridSender, salt: Uint8Array): Promise<CryptoKey> {
   const ephemeral = await crypto.subtle.importKey('jwk', sender.ephemeral_public_jwk, ECDH, false, []);
   const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: ephemeral }, mine.ecdh, 256);
-  if (!mine.mlkem) return deriveSharedKek(shared, salt);
-  if (!sender.mlkem_ciphertext) throw new Error('a vault wrap without its post-quantum part');
+  // Without the post-quantum part although the pair has one: a page from before 3.0, still open, let the device in
+  // (vault.ts, validateVault). Nobody gains by it: what comes out counts only when the manifest vouches for the wrap.
+  if (!mine.mlkem || !sender.mlkem_ciphertext) return deriveSharedKek(shared, salt);
   return combined((await kem()).decapsulate(b64uDecode(sender.mlkem_ciphertext), mine.mlkem.secretKey), shared, salt,
     [point(to.public_jwk), b64uEncode(mine.mlkem.publicKey), point(sender.ephemeral_public_jwk), sender.mlkem_ciphertext]);
 }

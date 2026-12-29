@@ -399,6 +399,10 @@ export async function validateVault(
   }
   for (const device of activeDevices) {
     const authenticated = manifestDevices.get(device.cred_id);
+    // A device let in by a page from before 3.0, still open after the update: that page knew nothing of the pair's
+    // post-quantum half, so the manifest vouches for the pair without it. It counts as one without that half, for which
+    // the vault key is wrapped with ECDH alone, until the device gets a new pair at its next unlock.
+    if (authenticated && device.mlkem_public && !authenticated.mlkem_public && !device.wrap!.mlkem_ciphertext) device.mlkem_public = null;
     if (!authenticated || authenticated.bundle_commitment !== await deviceBundleCommitment(device)
       || authenticated.wrap_commitment !== await wrapCommitment(device.wrap!)) {
       throw new Error('vault device commitment mismatch');
