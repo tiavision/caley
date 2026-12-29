@@ -24,6 +24,9 @@ class SignInTest {
     private var renews = true
     private var session = 0
     private var proxyClosed = false
+    /** Caley signs the app in itself: it is the issuer (backend/src/app_auth/own.rs) */
+    private var own = false
+    private var ended: String? = null
 
     init {
         web.dispatcher = object : Dispatcher() {
@@ -32,10 +35,12 @@ class SignInTest {
                     MockResponse.Builder().code(code).body(body).apply { headers.forEach { addHeader(it.first, it.second) } }.build()
                 val form = request.body?.utf8().orEmpty()
                 return when (request.url.encodedPath) {
-                    "/api/auth/app" -> if (proxyClosed) answer(302, "", "Location" to "https://auth.example/") else
+                    "/api/auth/app" -> if (own) answer(200, """{"enabled":true,"demo_mode":false,"issuer":"$home/auth/app","client_id":"caley-app","resource":"$home","scopes":[]}""") else if (proxyClosed) answer(302, "", "Location" to "https://auth.example/") else
                         answer(200, """{"enabled":true,"demo_mode":false,"issuer":"$home","client_id":"caley-app","resource":"https://caley.example/api","scopes":["caley"]}""")
                     "/.well-known/openid-configuration" -> answer(200, """{"issuer":"$home","authorization_endpoint":"$home/authorize","token_endpoint":"$home/token"}""")
-                    "/token" -> when {
+                    "/auth/app/.well-known/openid-configuration" -> answer(200, """{"issuer":"$home/auth/app","authorization_endpoint":"$home/auth/app/authorize","token_endpoint":"$home/auth/app/token"}""")
+                    "/auth/app/revoke" -> { ended = form; answer(200) }
+                    "/token", "/auth/app/token" -> when {
                         "grant_type=authorization_code" in form -> answer(200, """{"access_token":"a0","refresh_token":"r0","expires_in":3600}""")
                         !renews -> answer(400, """{"error":"invalid_grant"}""")
                         else -> { valid = "a${renewals.incrementAndGet()}"; answer(200, """{"access_token":"$valid","refresh_token":"r${renewals.get()}","expires_in":3600}""") }
@@ -86,6 +91,30 @@ class SignInTest {
         valid = "gone"; renews = false
         assertFailsWith<SignedOut> { client.read<User>(client.url("/api/user")) }
         Unit
+    }
+
+    @Test fun `without a client at the provider Caley signs in itself`() = runBlocking {
+        own = true
+        val signIn = SignIn(device = "Pixel 9")
+        val (server, config) = signIn.find(home)
+        val pending = signIn.start(server, config)
+        val url = pending.url.toHttpUrl()
+        assertEquals("/auth/app/authorize", url.encodedPath)
+        assertEquals("Pixel 9", url.queryParameter("device"))
+        val vault = MemoryVault(signIn.finish(pending, "${SignIn.REDIRECT}?code=x&state=${pending.state}&iss=${home}/auth/app"))
+        val client = Client(vault)
+        assertEquals("Ann", client.read<User>(client.url("/api/user")).displayName)
+        valid = "gone"
+        client.read<User>(client.url("/api/user"))
+        assertEquals("r1", vault.tokens?.refresh)
+        signIn.end(vault.tokens!!)
+        assertEquals("token=r1", ended)
+        // a sign-in at the provider is not Caley's to end, and the provider is not told the phone's name
+        own = false; ended = null
+        val other = signIn.start(server, signIn.find(home).second)
+        assertNull(other.url.toHttpUrl().queryParameter("device"))
+        signIn.end(signIn.finish(other, "${SignIn.REDIRECT}?code=x&state=${other.state}"))
+        assertNull(ended)
     }
 
     @Test fun `the token never goes to another server`() {

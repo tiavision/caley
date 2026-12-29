@@ -236,7 +236,7 @@
     <string name="signin_cancelled">You did not finish signing in</string>
     <string name="signin_go">Sign in</string>
     <string name="signin_not_caley">There is no Caley at this address, or it is older than this app</string>
-    <string name="signin_not_set_up">This Caley is not set up for the app yet. The README says how: Phone App Sign-In.</string>
+    <string name="signin_not_set_up">This Caley does not let the app sign in yet. It may need an update, or see the README: Phone App Sign-In.</string>
     <string name="signin_once">You sign in once, in your browser. The app never sees your passkey.</string>
     <string name="signin_provider">The sign-in service did not answer as expected</string>
     <string name="signin_proxy">The proxy in front of Caley does not let the app through yet. The README says how: Phone App Sign-In.</string>

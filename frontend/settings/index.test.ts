@@ -123,6 +123,7 @@ const storedKeyFacts = async (key: { fingerprint: string; email: string }) => ({
 async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView | null = lockedVault, failUnlock = false, publicKey = readKey, url = '/settings/') {
   const requests = mockRequests({
     'GET /api/storages': [],
+    'GET /api/app-sign-ins': [],
     'GET /api/storage/links': [],
     'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/caldav/accounts': { accounts: [account()] },
@@ -991,4 +992,15 @@ test('files sent as links are listed, and withdrawn', async () => {
   await settle();
   expect(requests.calls.some((c) => c.method === 'DELETE' && c.url.includes('id=f1'))).toBe(true);
   expect(root.querySelector('.settings-link')).toBeNull();
+});
+
+test('phones signed in with the app are listed and can be signed out', async () => {
+  const phone = { id: 'p1', device: 'Pixel 9', created_at: 1_760_000_000, last_used_at: 1_760_000_000 };
+  const { root, requests, settle } = await show({ 'GET /api/app-sign-ins': [phone], 'DELETE /api/app-sign-in': { status: 204, body: null } });
+  const row = [...root.querySelectorAll('li')].find((li) => li.textContent?.includes('Pixel 9'))!;
+  expect(row.textContent).toContain('Last used');
+  row.querySelector('button')!.click();
+  await settle();
+  expect(requests.calls.some((r) => r.method === 'DELETE' && r.url.includes('/api/app-sign-in?id=p1'))).toBe(true);
+  expect(root.textContent).not.toContain('Phones signed in');
 });

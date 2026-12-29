@@ -235,7 +235,7 @@
     <string name="signin_cancelled">Du hast die Anmeldung nicht abgeschlossen</string>
     <string name="signin_go">Anmelden</string>
     <string name="signin_not_caley">An dieser Adresse ist kein Caley, oder es ist älter als diese App</string>
-    <string name="signin_not_set_up">Dieses Caley ist noch nicht für die App eingerichtet. Wie das geht, steht im README: Phone App Sign-In.</string>
+    <string name="signin_not_set_up">Dieses Caley lässt die App noch nicht anmelden. Vielleicht braucht es ein Update, sonst hilft das README: Phone App Sign-In.</string>
     <string name="signin_once">Du meldest dich einmal an, in deinem Browser. Die App sieht deinen Passkey nie.</string>
     <string name="signin_provider">Der Anmeldedienst hat nicht wie erwartet geantwortet</string>
     <string name="signin_proxy">Der Proxy vor Caley lässt die App noch nicht durch. Wie das geht, steht im README: Phone App Sign-In.</string>
