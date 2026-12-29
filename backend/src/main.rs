@@ -197,6 +197,7 @@ async fn main() -> anyhow::Result<()> {
         SearchMode::Default
     });
     db::ensure_fts_schema(&db, &search_mode).await?;
+    db::compact(&db, &database_path).await?;
 
     let encryption_key = crypto::derive_key(&args.encryption_key);
 
