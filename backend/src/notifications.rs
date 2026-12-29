@@ -4,7 +4,9 @@
 //! through UnifiedPush, whose distributor (e.g. ntfy) delivers it; any Web Push endpoint works.
 //!
 //! What is sent: every `NewEmail` the SSE broadcaster sends (sse.rs hands it over), calendar reminders
-//! (reminders.rs), and a test (`POST /api/notifications/test`). An endpoint that answers 404 or 410 is gone and forgotten.
+//! (reminders.rs), and a test (`POST /api/notifications/test`). An endpoint that answers 404 or 410 is gone and forgotten;
+//! one that says it had too many (429) gets nothing for as long as it asks. A subscription its device has not renewed
+//! for `UNRENEWED_KEPT` is forgotten too: an app that was uninstalled leaves one that the push service goes on taking.
 //! A mail notified so is taken back (`dismiss`, its tag) once it is read, moved or deleted (`EmailUpdated` with
 //! `\Seen`, `EmailRemoved`), from any client: the notified mails are remembered for `NOTIFIED_KEPT` (in memory: a
 //! restart forgets them, and their notifications stay).
@@ -46,6 +48,12 @@ const TTL_SECONDS: u64 = 24 * 60 * 60;
 const MAX_PAYLOAD: usize = 3993;
 /// How long a mail notified to the devices is remembered, to take its notification back when it is read.
 const NOTIFIED_KEPT: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+/// How long a subscription is kept that its device does not send again (the app does whenever it is opened, and once
+/// an hour in the background).
+const UNRENEWED_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long an endpoint that answered 429 gets nothing: without a `Retry-After`, and at most.
+const PAUSE: Duration = Duration::from_secs(60);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 
 /// Sends the user's notifications (see the module); shared by the SSE broadcaster and the handlers.
 pub struct Notifier {
@@ -59,6 +67,8 @@ pub struct Notifier {
     allow_private: bool,
     /// the mails notified to a device, (user, tag) → when, so reading one takes its notification back
     notified: std::sync::Mutex<std::collections::HashMap<(String, String), std::time::Instant>>,
+    /// the endpoints that answered 429 → until when they get nothing
+    paused: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 /// What a device gets (JSON, encrypted for it): the app shows it as a notification.
@@ -138,6 +148,7 @@ impl Notifier {
             vapid: OnceCell::new(),
             allow_private,
             notified: Default::default(),
+            paused: Default::default(),
         })
     }
 
@@ -225,6 +236,58 @@ impl Notifier {
         });
     }
 
+    /// Forgets the subscriptions no device renews, now and once an hour.
+    pub fn spawn_cleanup(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(60 * 60));
+            loop {
+                every.tick().await;
+                if let Err(e) = this.forget_unrenewed(chrono::Utc::now().timestamp()).await {
+                    eprintln!("[notifications] cleanup: {e}");
+                }
+            }
+        });
+    }
+
+    async fn forget_unrenewed(&self, now: i64) -> sqlx::Result<()> {
+        let gone: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM notification_subscriptions WHERE created_at < ? RETURNING endpoint",
+        )
+        .bind(now - UNRENEWED_KEPT.as_secs() as i64)
+        .fetch_all(&self.db)
+        .await?;
+        for endpoint in gone {
+            eprintln!(
+                "[notifications] {}: a subscription its device no longer renews, forgotten",
+                host(&endpoint)
+            );
+        }
+        Ok(())
+    }
+
+    fn paused(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, std::time::Instant>> {
+        self.paused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn is_paused(&self, endpoint: &str) -> bool {
+        self.paused()
+            .get(endpoint)
+            .is_some_and(|until| *until > std::time::Instant::now())
+    }
+
+    /// Sends nothing to `endpoint` for `pause` (the pauses that are over forgotten).
+    fn pause(&self, endpoint: &str, pause: Duration) {
+        let now = std::time::Instant::now();
+        let mut paused = self.paused();
+        paused.retain(|_, until| *until > now);
+        paused.insert(endpoint.to_owned(), now + pause);
+    }
+
     /// Sends `payload` to each of the user's devices (those in `timezone`, if given; a device that gave
     /// none counts as UTC); returns to how many it went.
     pub(crate) async fn send(
@@ -266,6 +329,9 @@ impl Notifier {
         let mut sent = 0;
         for row in subscriptions {
             let endpoint: String = row.get(0);
+            if self.is_paused(&endpoint) {
+                continue;
+            }
             let (p256dh, auth): (String, String) = (row.get(1), row.get(2));
             match self.post(&endpoint, &p256dh, &auth, &json, vapid).await {
                 Ok(()) => sent += 1,
@@ -275,6 +341,14 @@ impl Notifier {
                             .bind(&endpoint)
                             .execute(&self.db)
                             .await;
+                }
+                Err(Delivery::TooMany(pause)) => {
+                    self.pause(&endpoint, pause);
+                    eprintln!(
+                        "[notifications] {}: HTTP 429 (too many), nothing sent there for {} s",
+                        host(&endpoint),
+                        pause.as_secs()
+                    );
                 }
                 Err(Delivery::Failed(e)) => eprintln!("[notifications] {}: {e}", host(&endpoint)),
             }
@@ -325,6 +399,7 @@ impl Notifier {
         match response.status().as_u16() {
             200..=299 => Ok(()),
             404 | 410 => Err(Delivery::Gone),
+            429 => Err(Delivery::TooMany(pause_of(response.headers()))),
             status => Err(failed(format!("HTTP {status}"))),
         }
     }
@@ -363,7 +438,18 @@ impl Notifier {
 
 enum Delivery {
     Gone,
+    /// the push service takes no more for this long
+    TooMany(Duration),
     Failed(String),
+}
+
+/// How long a 429 asks to wait: its `Retry-After` in seconds, within bounds.
+fn pause_of(headers: &reqwest::header::HeaderMap) -> Duration {
+    headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok()?.trim().parse().ok())
+        .map_or(PAUSE, Duration::from_secs)
+        .clamp(Duration::from_secs(1), LONGEST_PAUSE)
 }
 
 /// Whether the server may post to `endpoint`'s host: a public address, or a name with one.
@@ -599,9 +685,9 @@ pub async fn subscribe(
 const MAX_SUBSCRIPTIONS: i64 = 20;
 
 /// Stores a subscription for `user_id`; false when the endpoint is another user's with other keys. `created_at` is
-/// when the device last registered (the app sends its subscription again once per run), and past
+/// when the device last registered (the app sends its subscription again when opened and once an hour), and past
 /// `MAX_SUBSCRIPTIONS` the user's least recently registered ones go: an endpoint a device no longer uses (a new
-/// distributor, a push service that is gone) stays until a push to it is refused, so refusing a new one instead
+/// distributor, a push service that is gone) stays until a push to it is refused (or `UNRENEWED_KEPT` is over), so refusing a new one instead
 /// could keep a user's phone from registering at all.
 async fn store_subscription(
     db: &sqlx::SqlitePool,
@@ -880,6 +966,121 @@ mod tests {
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(rx.try_recv().is_err(), "dismissed once");
+    }
+
+    /// An endpoint that answers 429 gets nothing for as long as its `Retry-After` says, others still do.
+    #[tokio::test]
+    async fn too_many_pauses_that_endpoint_alone() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = std::env::temp_dir().join(format!("caley-pause-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+            .await
+            .unwrap();
+        crate::db::ensure_user(&db, "u@example", None)
+            .await
+            .unwrap();
+        // two endpoints of a push service: `/full` answers 429, `/ok` takes everything
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        let service = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            seen.lock().unwrap().push(uri.path().to_owned());
+            async move {
+                if uri.path() == "/full" {
+                    (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "2")]).into_response()
+                } else {
+                    StatusCode::CREATED.into_response()
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        let device = random_secret().public_key().to_sec1_point(false);
+        for path in ["full", "ok"] {
+            let body = Subscription {
+                endpoint: format!("{origin}/{path}"),
+                p256dh: URL_SAFE_NO_PAD.encode(device.as_bytes()),
+                auth: URL_SAFE_NO_PAD.encode([1u8; 16]),
+                timezone: None,
+            };
+            store_subscription(&db, "u@example", &body, None)
+                .await
+                .unwrap();
+        }
+        let notifier = Notifier::new(db, [7; 32], "https://caley.example", true).unwrap();
+        let full = || {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|path| *path == "/full").count()
+        };
+        for _ in 0..3 {
+            assert_eq!(notifier.send("u@example", None, &Payload::Test).await, 1);
+        }
+        assert_eq!(full(), 1);
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        notifier.send("u@example", None, &Payload::Test).await;
+        assert_eq!(full(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pause_is_bounded() {
+        let of = |value: &str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("retry-after", value.parse().unwrap());
+            pause_of(&headers)
+        };
+        assert_eq!(pause_of(&Default::default()), PAUSE);
+        assert_eq!(of("120"), Duration::from_secs(120));
+        assert_eq!(of("0"), Duration::from_secs(1));
+        assert_eq!(of("999999"), LONGEST_PAUSE);
+        assert_eq!(of("Wed, 21 Oct 2026 07:28:00 GMT"), PAUSE);
+    }
+
+    /// A subscription goes once its device has not sent it for `UNRENEWED_KEPT`; one sent again stays.
+    #[tokio::test]
+    async fn subscriptions_nobody_renews_are_forgotten() {
+        let dir = std::env::temp_dir().join(format!("caley-renew-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
+            .await
+            .unwrap();
+        crate::db::ensure_user(&db, "u@example", None)
+            .await
+            .unwrap();
+        let sub = |name: &str| Subscription {
+            endpoint: format!("https://push.example/{name}"),
+            p256dh: "k".into(),
+            auth: "a".into(),
+            timezone: None,
+        };
+        for name in ["uninstalled", "renewed"] {
+            store_subscription(&db, "u@example", &sub(name), None)
+                .await
+                .unwrap();
+        }
+        let notifier = Notifier::new(db.clone(), [7; 32], "https://caley.example", false).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let left = async || {
+            sqlx::query_scalar::<_, String>("SELECT endpoint FROM notification_subscriptions")
+                .fetch_all(&db)
+                .await
+                .unwrap()
+        };
+        notifier.forget_unrenewed(now).await.unwrap();
+        assert_eq!(left().await.len(), 2);
+
+        sqlx::query("UPDATE notification_subscriptions SET created_at = ?")
+            .bind(now - UNRENEWED_KEPT.as_secs() as i64 - 1)
+            .execute(&db)
+            .await
+            .unwrap();
+        store_subscription(&db, "u@example", &sub("renewed"), None)
+            .await
+            .unwrap();
+        notifier.forget_unrenewed(now).await.unwrap();
+        assert_eq!(left().await, ["https://push.example/renewed"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Without NOTIFICATIONS_ALLOW_PRIVATE nothing is posted to a private address: not by its name (the

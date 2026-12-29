@@ -18,7 +18,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val caley = applicationContext.caley
         if (caley.signedIn.value != SignedIn.YES) return Result.success()
-        val result = if (inputData.getBoolean("all", false)) caley.repo.sync() else {
+        val all = inputData.getBoolean("all", false)
+        if (all) Push.renew(applicationContext)
+        val result = if (all) caley.repo.sync() else {
             caley.sendWaiting()
             if (caley.offline.waiting.value.isEmpty()) Fetched.Fresh else Fetched.Offline
         }
