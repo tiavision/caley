@@ -382,6 +382,27 @@ class LiveScreensTest {
     @Test fun wiki_pages() { prefix = "pages-"; wikiPages() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_pages_on_a_small_phone() { prefix = "pages-de-"; wikiPages() }
 
+    private fun mailSearch() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        fun none(text: String) = rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+        val word = rule.onNode(hasSetTextAction())
+        tapLabel(s(R.string.search)); await(s(R.string.search_all_text)); shot("empty")
+        word.performTextInput("invoice"); await("2405"); shot("found")
+        // from a mail back to the same results
+        tap("2405", true); await(s(R.string.reply)); back(); await("2405")
+        tap(s(R.string.all_mail)); await(s(R.string.mailboxes)); shot("places"); rule.onAllNodesWithText(s(R.string.sent)).onFirst().performScrollTo().performClick()
+        none("2405"); shot("sent")
+        tap(s(R.string.sent)); await(s(R.string.mailboxes)); tap(s(R.string.all_mail)); await("2405")
+        word.performTextReplacement("")
+        tap(s(R.string.from_or_to)); await(s(R.string.name_or_address)); rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("bob"); shot("who"); tap("Bob Chen")
+        await("Bob Chen"); shot("person")
+        rule.onNodeWithText(s(R.string.any_time)).performScrollTo().performClick(); await(s(R.string.when_sent)); shot("when"); tap(s(R.string.touch_month)); await(s(R.string.since, "").trim()); shot("since")
+        rule.onNodeWithText(s(R.string.unread)).performScrollTo().performClick(); shot("unread")
+        back(); await(s(R.string.all_inboxes))
+    }
+    @Test fun mail_search() { prefix = "search-"; mailSearch() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun mail_search_on_a_small_phone() { prefix = "search-de-"; mailSearch() }
+
     private fun problemsAndLinks() {
         fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
         val app = (rule.activity.application as CaleyApp).caley
@@ -506,7 +527,7 @@ class LiveScreensTest {
         fun page() = rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription(s(R.string.delete)).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText(s(R.string.contact_added)).fetchSemanticsNodes().isEmpty() }
         fun now() = runBlocking { app.offline.refresh(app.repo.contacts); app.offline.kept(app.repo.contacts)!!.contacts }
         app.openings.trySend(Opening.To(Target.Person(now().first { it.name == "Alice Brennan" }.uid))); await(s(R.string.contact_details)); shot("person"); back()
-        tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); shot("people")
+        tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); shot("people")
         tap(s(R.string.sort_recent)); await(s(R.string.touch_week)); shot("recent"); tap(s(R.string.sort_quiet)); shot("quiet"); tap(s(R.string.sort_name))
         // a new one leads to their page
         tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
@@ -673,7 +694,8 @@ class LiveScreensTest {
         app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), subject = subject, body = "Not done")))
         await(subject)
         go(Shortcut.TASKS); await("Send the quarterly report")
-        rule.waitUntil(15_000) { runBlocking { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } }
+        // (what puts it away may need this very thread to go on)
+        rule.waitUntil(15_000) { runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } == true } }
         // an event with something typed asks first, and stays when nobody answers
         go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }
         tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
@@ -683,7 +705,7 @@ class LiveScreensTest {
         fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
         discard()
         // so do a contact and a task
-        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
         rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
         go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
         go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))

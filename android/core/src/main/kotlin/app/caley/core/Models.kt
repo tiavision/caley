@@ -87,6 +87,8 @@ val json = Json {
     @SerialName("is_encrypted") val isEncrypted: Boolean = false,
     val attachments: List<Attachment> = emptyList(),
     val draft: DraftFields? = null,
+    /** its place among the found */
+    val rowid: Long? = null,
 ) {
     val ref get() = MailRef(account, mailbox, uid)
 }
