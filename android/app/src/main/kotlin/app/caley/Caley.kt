@@ -2,6 +2,7 @@ package app.caley
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.annotation.StringRes
@@ -89,7 +90,7 @@ sealed interface Opening {
 /** The app's one of everything. */
 class Caley(private val context: Context, val keys: Vault) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val signIn = SignIn()
+    val signIn = SignIn(device = Build.MODEL)
     val client = Client(keys, OkHttpClient(), signIn)
     val offline = Offline(client, Database(context))
     val repo = Repository(client, offline)
@@ -260,11 +261,13 @@ class Caley(private val context: Context, val keys: Vault) {
         Push.off(context)
         SyncWorker.stop(context)
         encryption.signedOut()
+        val tokens = keys.tokens
         keys.session = null
         keys.tokens = null
         forget()
         context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         signedIn.value = SignedIn.NO
+        tokens?.let { signIn.end(it) }
     }
 
     /** While the app is open: everything read once, then the server's event stream. */

@@ -15,11 +15,13 @@
               storageBusy: false,
               storageFailed: '',
               linksError: '',
+              phonesError: '',
               link: /** @type {SharedFile|null} */ (null),
             }">
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <sn-resource name="storages" src="/storages"></sn-resource>
   <sn-resource name="links" src="/storage/links"></sn-resource>
+  <sn-resource name="phones" src="/app-sign-ins" key="id"></sn-resource>
   <!-- a notice's link to an account or a storage (?edit=, src/components/app-notices.html): its dialog, once -->
   <sn-resource name="accountToEdit" call="notify.toEdit($url.edit)" when="caldavAccounts.some((a) => a.account_id === $url.edit)"
                then="$url.edit = null; draftError = ''; draft = caldavDraft(caldavAccounts.find((a) => a.account_id === $result) ?? null);
@@ -221,6 +223,32 @@
                 </div>
               </template>
             </section>
+
+            <!-- the phones signed in with the Android app, where Caley signs it in itself (backend/src/app_auth/own.rs) -->
+            <template data-sn-if="phones.length > 0 || phonesError">
+              <hr />
+              <section data-tm-layout="stack" data-tm-gap="sm">
+                <h3 data-sn-text="m.phones_heading()"></h3>
+                <p data-tm-muted data-sn-text="m.phones_intro()"></p>
+                <template data-sn-if="phonesError">
+                  <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="phonesError"></div>
+                </template>
+                <ul role="list" data-tm-layout="stack" data-tm-gap="none" data-sn-attr="{ 'aria-label': m.phones_heading() }">
+                  <template data-sn-for="p in phones" data-sn-key="p.id">
+                    <li class="settings-account" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                      <div data-tm-layout="stack" data-tm-gap="none">
+                        <h4 data-sn-text="p.device || m.phones_nameless()"></h4>
+                        <small data-tm-muted data-sn-text="agentUsed(p)"></small>
+                      </div>
+                      <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                              data-sn-delete="/app-sign-in?id={p.id}" data-sn-confirm="m.phones_signOutConfirm({ name: p.device || m.phones_nameless() })"
+                              data-sn-optimistic="remove(p)" data-sn-then="phonesError = ''" data-sn-catch="phonesError = m.agents_actionError()"
+                              data-sn-text="m.phones_signOut()"></button>
+                    </li>
+                  </template>
+                </ul>
+              </section>
+            </template>
 
             <hr />
             <template data-sn-if="deleteError">

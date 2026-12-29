@@ -42,6 +42,9 @@ const PAGES: &[&str] = &[
 /// to remember as the last page.
 const CONNECT: &str = "/connect/";
 
+/// Where the phone app asks to be let in (app_auth/own.rs): likewise.
+const APP: &str = "/auth/app/authorize?";
+
 /// `path` without its language prefix (`/de/mail/` is `/mail/`, `/de/` is `/`): a first segment of two
 /// lowercase letters, optionally with a region (`pt-BR`), followed by a `/`.
 pub fn without_locale(path: &str) -> &str {
@@ -103,7 +106,9 @@ pub async fn public_page(axum::extract::Path(id): axum::extract::Path<String>) -
 pub fn valid_next(next: &str) -> bool {
     let next_path = without_locale(next);
     !next.contains(['\\', '\r', '\n'])
-        && (PAGES.iter().any(|p| next_path.starts_with(p)) || next_path.starts_with(CONNECT))
+        && (PAGES.iter().any(|p| next_path.starts_with(p))
+            || next_path.starts_with(CONNECT)
+            || next.starts_with(APP))
         && !next.split(['?', '#']).next().unwrap_or("").contains("/.")
 }
 
@@ -232,6 +237,9 @@ mod tests {
         assert!(valid_next(
             "/connect/?client_id=https%3A%2F%2Fa.example%2Fc"
         ));
+        assert!(valid_next("/auth/app/authorize?client_id=caley-app"));
+        assert!(!valid_next("/auth/app/authorize/../../logout"));
+        assert!(!valid_next("/auth/oidc?auto=1"));
         assert!(!is_landing_page("/de/connect/"));
         assert!(!valid_next("/de/"));
         assert!(!valid_next("/de//evil.example/mail/"));
