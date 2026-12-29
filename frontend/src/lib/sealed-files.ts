@@ -86,10 +86,21 @@ export function imageUrl(file: OpenedFile): Promise<string> {
   });
 }
 
-/** Saves the file on the device under its own name. */
+const ENDINGS: Record<string, string[]> = {
+  'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg', 'jpe', 'jfif'], 'image/gif': ['gif'], 'image/webp': ['webp'], 'image/avif': ['avif'], 'application/pdf': ['pdf'],
+};
+
+/** The name to save a file under: its own, which whoever wrote in the wiki chose, but ending as what it is. A program or a
+ *  web page can begin like a PDF, and the device goes by the ending. */
+export function savedName({ name, type }: Pick<OpenedFile, 'name' | 'type'>): string {
+  const own = name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim(), endings = ENDINGS[type] ?? ['bin'];
+  return endings.some((e) => own.toLowerCase().endsWith(`.${e}`)) ? own : `${own || 'file'}.${endings[0]}`;
+}
+
+/** Saves the file on the device (savedName). */
 export function save(file: OpenedFile): void {
   const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.type }));
-  const link = Object.assign(document.createElement('a'), { href: url, download: file.name });
+  const link = Object.assign(document.createElement('a'), { href: url, download: savedName(file) });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

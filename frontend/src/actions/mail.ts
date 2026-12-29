@@ -583,12 +583,17 @@ export function encryptionRecords(records: StoredPublicKey[], recipients: string
 export async function original(b: ReaderBody | null, whole = true): Promise<string | null> {
   if (!b?.html || (whole && (b.mode !== 'html' || b.parts.filter((p) => p.depth === 0 && !p.opened && (p.kind === 'html' || p.kind === 'text')).length !== 1))) return null;
   const legacyDisplay = b.parts.some((p) => p.html === b.html && p.legacyDisplay);
-  const body = await mail.parse(b.html, { images: 'allow', cid: Object.fromEntries(cidReferencesFromHtml(b.html).map((cid) => [cid, b.forwardCids?.[cid] ?? `${CID}${encodeURIComponent(cid)}`])), dataImages: 32 * 1024 * 1024, legacyDisplay });
+  const cids = cidReferencesFromHtml(b.html);
+  const body = await mail.parse(b.html, { images: 'allow', cid: Object.fromEntries(cids.map((cid, i) => [cid, b.forwardCids?.[cid] ?? `${CID}${i}`])), dataImages: 32 * 1024 * 1024, legacyDisplay });
   const { originalHtml } = await import('../lib/mail-format.ts');
-  return originalHtml(body).replace(new RegExp(`${CID}([^"')]*)`, 'g'), (_, cid: string) => `cid:${decodeURIComponent(cid)}`);
+  // (in the tree's images alone: replaced in the HTML, whatever the sender wrote after such an address would be HTML too)
+  return originalHtml(body, (src) => {
+    const cid = src.startsWith(CID) ? cids[Number(src.slice(CID.length))] : undefined;
+    return cid === undefined ? src : `cid:${cid}`;
+  });
 }
 
-/** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme */
+/** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme; then which of the mail's it is */
 const CID = 'https://cid.invalid/';
 
 /** The attachments a forward carries (all but the inline images the HTML body references), and the HTML it forwards. */
