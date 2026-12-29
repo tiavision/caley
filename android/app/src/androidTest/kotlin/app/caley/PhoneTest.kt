@@ -2,6 +2,7 @@ package app.caley
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -43,6 +44,7 @@ class PhoneTest {
         if (app.keys.tokens != null) return
         val server = wait("the server's field") { node { it.isEditable } }
         server.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, SERVER) })
+        Thread.sleep(1000)
         tap(text(R.string.signin_go))
         await("Bob Chen")
     }
@@ -63,9 +65,8 @@ class PhoneTest {
     }
     private fun await(text: String) = try { wait(text) { true.takeIf { has(text) } } } catch (e: AssertionError) { picture("failed"); throw e }
     private fun tap(text: String) {
-        var n: AccessibilityNodeInfo? = wait(text) { node { it.text?.toString() == text } }
-        while (n != null && !n.isClickable) n = n.parent
-        n!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val at = Rect().also { wait(text) { node { it.text?.toString() == text } }.getBoundsInScreen(it) }
+        shell("input tap ${at.centerX()} ${at.centerY()}")
     }
     private fun shell(command: String) = instrument.uiAutomation.executeShellCommand(command).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() } }
 
