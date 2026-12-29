@@ -227,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
         args.notifications_allow_private,
     )?);
     sse_broadcaster.set_notifier(Arc::clone(&notifier));
+    notifier.spawn_cleanup();
     reminders::spawn(db.clone(), encryption_key, Arc::clone(&notifier));
 
     let sync_manager = sync::SyncManager::new(

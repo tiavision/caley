@@ -88,7 +88,7 @@ object Push {
     suspend fun follow(context: Context) {
         val caley = context.caley
         if (!caley.settings.notifications) return
-        prefs(context).getString("subscription", null)?.let { runCatching { put(context, it) } }
+        renew(context)
         val vapid = runCatching { json.parseToJsonElement(caley.client.send("GET", caley.client.url("/api/notifications/vapid"), null as JsonObject?)).jsonObject["public_key"]!!.jsonPrimitive.content }
             .onFailure { Log.w(TAG, "no push key", it) }.getOrNull() ?: return
         withContext(Dispatchers.Main) {
@@ -96,6 +96,12 @@ object Push {
                 if (ok) UnifiedPush.register(context, INSTANCE, context.getString(R.string.app_name), vapid) else Log.i(TAG, "no UnifiedPush distributor")
             }
         }
+    }
+
+    /** Tells the server again where this phone's notifications go: it forgets a phone it has not heard from for 30 days. */
+    suspend fun renew(context: Context) {
+        if (!context.caley.settings.notifications) return
+        prefs(context).getString("subscription", null)?.let { s -> runCatching { put(context, s) }.onFailure { Log.w(TAG, "subscription not renewed", it) } }
     }
 
     suspend fun off(context: Context) {
@@ -113,10 +119,8 @@ object Push {
         val before = endpoint(context)
         val subscription = buildJsonObject { put("endpoint", endpoint.url); put("p256dh", keys.pubKey); put("auth", keys.auth) }.toString()
         prefs(context).edit { putString("subscription", subscription) }
-        runCatching {
-            if (before != null && before != endpoint.url) forget(context, before)
-            put(context, subscription)
-        }.onFailure { Log.w(TAG, "subscription not stored", it) }
+        runCatching { put(context, subscription) }.onFailure { Log.w(TAG, "subscription not stored", it) }
+        if (before != null && before != endpoint.url) runCatching { forget(context, before) }.onFailure { Log.w(TAG, "old subscription not deleted", it) }
     }
 
     private suspend fun put(context: Context, subscription: String) {
