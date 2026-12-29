@@ -8,12 +8,11 @@
 body { margin: 0; }
 main { overflow-wrap: anywhere; }
 :any-link { color: light-dark(#4b3fbf, #beb6ff); }
-/* as in the web's reader (frontend/src/styles/mail.scss) */
-.mail-html > .mail { padding: calc(8px * var(--mail-zoom, 1)) calc(20px * var(--mail-zoom, 1)); }
+/* as in the web's reader on a phone (frontend/src/styles/mail.scss), nearer still to the screen's edges */
+.mail-html > .mail { padding: calc(8px * var(--mail-zoom, 1)) calc(12px * var(--mail-zoom, 1)); }
 .mail-html.mail-edge > .mail { padding: 0; }
 .mail-html pre { white-space: pre-wrap; }
-/* a mail made for a white page is a sheet on the dark ground */
+/* a mail made for a white page is a sheet on the dark ground, as wide as the screen */
 @media (prefers-color-scheme: dark) {
-  .mail-html:has(> .mail-light) { margin-inline: 10px; border-radius: 14px; }
-  .mail-html:not(.mail-edge) > .mail-light { padding: calc(14px * var(--mail-zoom, 1)); }
+  .mail-html:not(.mail-edge) > .mail-light { padding-block: calc(12px * var(--mail-zoom, 1)); }
 }
