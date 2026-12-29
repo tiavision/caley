@@ -502,7 +502,7 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
     // The pages come with their API data (embed.rs): the layer calls these API routes in-process, with
     // the page request's session cookie, and sits inside RequireAuthLayer, so a signed-out request for an
     // app page is redirected before anything is fetched.
-    let wiki = Router::new().nest(wiki::BASE, wiki::router(&state.wiki));
+    let wiki = Router::new().nest(wiki::BASE, wiki::router(&state.wiki, &state.db));
     let embed_api = Router::new()
         .merge(public.clone())
         .merge(wiki.clone())

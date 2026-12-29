@@ -15,7 +15,7 @@ import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
 import { newTaskDraft, type Task, type TaskDraft } from './tasks.ts';
 import { pagePath } from './locale-path.ts';
-import { wikiAmongTemplates, wikiHref, wikiMatches, wikiMailTemplates, wikiSpace, wikiTemplates, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
+import { wikiAmongTemplates, wikiHref, wikiMatches, wikiMailTemplates, wikiSealed, wikiSpace, wikiTemplates, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
   .replace(/[\\`*_[\]<>~|]|&(?=#?\w+;)/g, '\\$&')
@@ -159,12 +159,14 @@ export function tasksOfPage<T extends { url?: string | null }>(tasks: readonly T
   return (tasks ?? []).filter((t) => taskPage(t)?.id === id);
 }
 
-/** A task to get back to the page, due tomorrow, in the task list used last. */
+/** A task to get back to the page, due tomorrow, in the task list used last. Tasks are not encrypted: about a page of an
+ *  encrypted wiki, the form says so. */
 export function pageTaskDraft(page: { id: string; title: string }, space: string, lists: readonly CalendarJson[], today: string, last: string,
   origin: string): TaskDraft {
   return {
     ...newTaskDraft(null, lists, today, last),
     summary: page.title, dueDate: shiftIso(today, 1), url: `${origin}${wikiPageUrl(page.id, space)}`,
+    ...(wikiSealed(space) ? { fromEncrypted: true } : {}),
   };
 }
 

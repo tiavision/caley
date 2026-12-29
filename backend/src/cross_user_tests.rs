@@ -68,6 +68,11 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
         "/email/account/error",
         "the caller's own session (its last failed sign-in at a mail server)",
     ),
+    (
+        "POST",
+        "/wiki/encrypted",
+        "makes a wiki of the caller's own, whose id the server chooses",
+    ),
     ("GET", "/auth/config", "public, no user data"),
     ("GET", "/auth/app", "public, no user data"),
     ("POST", "/diagram", "draws the text sent, no user data"),
@@ -541,6 +546,15 @@ fn cases() -> Vec<Case> {
             format!("/api/storage/link?id={A_LINK}"),
             Payload::None,
         ),
+        // ── encrypted wikis ──
+        case("GET", "/api/wiki/encrypted", Payload::None),
+        case(
+            "PUT",
+            "/api/wiki/encrypted/keys",
+            Payload::Json(json!({ "keys": [
+                { "space": "alice-space", "key": "-----BEGIN PGP MESSAGE-----" },
+            ] })),
+        ),
         // ── CalDAV accounts, calendars, events ──
         case("GET", "/api/caldav/accounts", Payload::None),
         case("POST", "/api/caldav/account", caldav_form(A_CAL)),
@@ -907,7 +921,10 @@ pub(crate) fn router(state: &AppState) -> Router {
         .nest("/api", crate::api::private().split_for_parts().0)
         .nest("/api", crate::api::public().split_for_parts().0)
         .with_state(state.clone())
-        .nest(crate::wiki::BASE, crate::wiki::router(&state.wiki));
+        .nest(
+            crate::wiki::BASE,
+            crate::wiki::router(&state.wiki, &state.db),
+        );
     let store = Arc::new(crate::session_store::SqliteStore::new(state.db.clone()));
     api.layer(axum::middleware::from_fn(
         move |mut request: Request<Body>, next: axum::middleware::Next| {

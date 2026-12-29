@@ -566,7 +566,7 @@ impl Tools {
 
     /// The user's wikis that the agent may read.
     async fn wikis(&self, caller: &Caller) -> anyhow::Result<Vec<wiki::Wiki>> {
-        let mut wikis = wiki::wikis_of(&self.0.wiki, &caller.user).await?;
+        let mut wikis = wiki::wikis_of(&self.0.wiki, &self.0.db, &caller.user).await?;
         wikis.retain(|w| caller.access.reads_wiki(&w.space));
         Ok(wikis)
     }

@@ -19,7 +19,7 @@
 
     <dialog id="wiki-form" closedby="any" aria-labelledby="wiki-form-title" data-sn-on-close="manageError = ''; busy = false">
       <header>
-        <h2 id="wiki-form-title" data-sn-text="form.id ? m.wiki_rename() : m.wiki_newPage()"></h2>
+        <h2 id="wiki-form-title" data-sn-text="form.id ? (wikiSealed(space) ? m.sealed_rename() : m.wiki_rename()) : m.wiki_newPage()"></h2>
         <button type="button" commandfor="wiki-form" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
       </header>
       <template data-sn-if="manageError">
@@ -34,7 +34,7 @@
           <span data-sn-text="m.wiki_title()"></span>
           <input type="text" required maxlength="200" pattern=".*\S.*" autofocus data-sn-model="form.title">
         </label>
-        <template data-sn-if="form.id">
+        <template data-sn-if="form.id && !wikiSealed(space)">
           <label>
             <span data-sn-text="m.wiki_address()"></span>
             <input type="text" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize="off" spellcheck="false" data-sn-model="form.slug"
@@ -42,7 +42,7 @@
             <small data-tm-muted data-sn-text="m.wiki_addressHint()"></small>
           </label>
         </template>
-        <template data-sn-else>
+        <template data-sn-if="!form.id">
           <label>
             <span data-sn-text="m.wiki_parent()"></span>
             <select data-sn-on-change="form = { ...form, parent: $el.value }">
