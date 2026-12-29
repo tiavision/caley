@@ -128,6 +128,9 @@ pub struct EventJson {
     pub recurrence_tz: String,
     pub alarms: Vec<AlarmFields>,
     pub attendees: Vec<AttendeeFields>,
+    /// who invited, by address (ORGANIZER); empty for none. Only of an event that has one may the calendar server
+    /// tell the guests or the organizer of a change by itself (RFC 6638).
+    pub organizer: String,
     /// its calendar is read-only (`CalendarJson.read_only`): shown, not changed
     pub read_only: bool,
 }
@@ -221,7 +224,7 @@ pub(super) fn parse_alarm_from_fields(
             datetime: Some(utc.format("%Y%m%dT%H%M%SZ").to_string()),
         })
     } else {
-        let val = value.parse::<i64>().ok().filter(|&v| v > 0)?;
+        let val = value.parse::<i64>().ok().filter(|&v| v >= 0)?;
         let mult = unit.parse::<i64>().unwrap_or(1).max(1);
         // an alarm more than ~100 years from its event is no alarm, as the parser reads one
         let total = val.checked_mul(mult).filter(|t| *t <= 100 * 366 * 1440)?;
@@ -458,6 +461,7 @@ pub(super) fn build_event_json(
         recurrence_tz: event.recurrence_tz.clone(),
         alarms,
         attendees,
+        organizer: event.organizer.clone(),
         read_only: false,
     }
 }
@@ -1019,6 +1023,7 @@ mod viewer_local_tests {
             recurrence_tz: String::new(),
             alarms: vec![],
             attendees: vec![],
+            organizer: String::new(),
         }
     }
 

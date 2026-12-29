@@ -15,6 +15,7 @@ import androidx.navigation.toRoute
 import app.caley.Caley
 import app.caley.R
 import app.caley.Writing
+import app.caley.core.Attendee
 import app.caley.core.Contact
 import app.caley.core.Event
 import app.caley.core.HttpError
@@ -44,6 +45,8 @@ import java.time.LocalTime
 @Serializable data class WriteRoute(val id: String)
 @Serializable data class PageRoute(val space: String, val id: String)
 @Serializable data class EditRoute(val space: String, val id: String)
+/** the event form; what it begins with is [Nav.event] */
+@Serializable object EventRoute
 @Serializable object PeopleRoute
 /** a contact by its key, or somebody who is not in the contacts by their address */
 @Serializable data class PersonRoute(val key: String? = null, val address: String? = null, val name: String = "")
@@ -57,7 +60,7 @@ import java.time.LocalTime
 sealed interface Over {
     data object NewAny : Over
     data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "", /** what it is made from is encrypted */ val secret: Boolean = false) : Over
-    data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "") : Over
+    data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "", /** who may be meant to come */ val people: List<Attendee> = emptyList()) : Over
     /** `start` is what the page begins with */
     data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "") : Over
     data class TurnInto(val mail: Mail, val content: MailContent?) : Over
@@ -78,6 +81,9 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     var over by mutableStateOf<Over?>(null)
     /** the day the calendar shows next */
     var day by mutableStateOf<LocalDate?>(null)
+
+    var event: EventForm? = null
+        private set
 
     fun back() { controller.popBackStack() }
 
@@ -104,6 +110,12 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         // (not `launchSingleTop`, which puts a page below in the place of the one it was opened from: Back goes there)
         val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
         if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))
+    }
+
+    /** the whole form of an event, a new one or one to change */
+    fun event(form: EventForm) {
+        event = form
+        controller.navigate(EventRoute)
     }
 
     fun person(contact: Contact) {

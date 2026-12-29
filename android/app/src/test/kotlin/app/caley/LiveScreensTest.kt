@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.EventDraft
 import app.caley.core.Page
 import app.caley.core.PageData
 import app.caley.core.Sealed
@@ -24,6 +25,7 @@ import app.caley.core.SealedSpace
 import app.caley.core.Snippet
 import app.caley.core.SnippetPart
 import app.caley.core.Target
+import app.caley.core.start
 import app.caley.core.Tree
 import app.caley.core.TreeNode
 import app.caley.core.WikiHit
@@ -31,6 +33,8 @@ import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -207,6 +211,66 @@ class LiveScreensTest {
         back(); app.settings.space = ""
         // the words of a search for everything are not taken into them by themselves
         tap("Heute"); tapLabel("Suchen"); rule.onNode(hasSetTextAction()).performTextInput("board"); await("In ${space.name} suchen"); shot("everything")
+    }
+
+    /** An event that repeats and has invited guests, from a file, as others send them; on the page as a link would open it. */
+    private fun invited(uid: String): app.caley.core.Event {
+        val app = rule.activity.caley
+        val day = java.time.LocalDate.now().plusDays(2).toString().replace("-", "")
+        val ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=America/New_York:${day}T090000\r\nDTEND;TZID=America/New_York:${day}T100000\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=9\r\n" +
+            "SUMMARY:Project review with a rather long name\r\nLOCATION:Room 4\r\nORGANIZER;CN=Alice Brennan:mailto:alice@acme.example\r\nATTENDEE;CN=Alice Brennan;PARTSTAT=ACCEPTED:mailto:alice@acme.example\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:somebody.with.a.long.address@acme.example\r\n" +
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT25M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        return runBlocking {
+            app.offline.refresh(app.repo.calendars)
+            val c = app.offline.kept(app.repo.calendars)!!.first { it.hasEvents && !it.readOnly && !it.shared && it.isActive }
+            val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM).addFormDataPart("account_id", c.account).addFormDataPart("calendar_href", c.href)
+                .addFormDataPart("file", "e.ics", ics.toByteArray().toRequestBody("text/calendar".toMediaType())).build()
+            app.client.send("POST", app.client.url("/api/import"), form)
+            app.repo.findEvent(uid, null)
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h1400dp-xhdpi") fun events() {
+        prefix = "event-"
+        val name = "Lunch with Alice ${System.currentTimeMillis() % 100000}x"
+        tap("Calendar"); tapLabel("New event"); await("Add event")
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("$name tomorrow 12:30-14:00")
+        await("Tomorrow, 12:30"); await("Alice Brennan"); shot("title")
+        tap("Tomorrow, 12:30", true); tap("Alice Brennan", true)
+        rule.onAllNodesWithText("$name tomorrow", substring = true).assertCountEquals(0); shot("taken")
+        tap("More options"); await("Reminders"); shot("form")
+        tap("Every 2 weeks"); tap("1 hour before"); rule.onNode(hasText("Add a guest") and hasSetTextAction()).performTextInput("ben@demo.example "); await("ben@demo.example"); shot("filled")
+        tap("Save"); await("Event added")
+        val app = rule.activity.caley
+        val made = runBlocking { app.repo.searchEvents(name).minBy { it.dtstart } }
+        assertEquals(listOf("alice@acme.example", "ben@demo.example"), made.attendees.map { it.email })
+        assertEquals("WEEKLY 2", made.recurrence!!.run { "$freq $interval" })
+        assertEquals("12:30", made.start.toLocalTime().toString())
+        // one of them, at another place
+        val second = runBlocking { app.repo.findEvent(made.uid, made.start.toLocalDate().plusDays(14).toString()) }
+        app.openings.trySend(Opening.To(Target.CalendarEvent(made.uid, second.startDate))); await("Edit"); shot("sheet")
+        tap("Edit"); await("Only this one"); shot("which"); tap("Only this one"); await("Changes apply to this one only"); shot("one")
+        rule.onNode(hasText("Place") and hasSetTextAction()).performTextInput("Harbour"); rule.waitForIdle(); back(); await("Save your changes?"); shot("leave")
+        rule.onAllNodesWithText("Save").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Event saved")
+        assertEquals(listOf("", "Harbour"), listOf(made, second).map { e -> runBlocking { app.repo.findEvent(e.uid, e.startDate) }.location })
+        // where the ones of that name were is offered for the next
+        runBlocking { app.repo.saveEvent(EventDraft.of(made, false, app.offline.kept(app.repo.calendars)!!.first { it.href == made.calendar && it.account == made.account }, java.time.ZoneId.systemDefault()).copy(place = "Harbour")) }
+        tapLabel("New event"); await("Add event"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name); await("Harbour"); shot("place"); back()
+        runBlocking { app.repo.deleteEvent(second, true) }
+    }
+
+    @Test @Config(qualifiers = "+de-w360dp-h2400dp-night", fontScale = 1.3f) fun an_invitation() {
+        prefix = "invited-"
+        val app = rule.activity.caley
+        val e = invited("invited-${System.currentTimeMillis()}@test")
+        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Bearbeiten"); shot("sheet")
+        tap("Bearbeiten"); await("Die ganze Serie"); tap("Die ganze Serie"); await("ganze Serie"); shot("form")
+        rule.onNode(hasText("Ort") and hasSetTextAction()).performTextInput("Neu "); tap("Speichern"); await("Kalenderserver"); shot("asks")
+        rule.onAllNodesWithText("Speichern").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Termin gespeichert")
+        val now = runBlocking { app.repo.findEvent(e.uid, e.startDate) }
+        assertTrue(now.location.contains("Neu"))
+        assertEquals(e.copy(location = now.location), now)
+        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Löschen"); tap("Löschen"); await("eingeladenen"); shot("deletes"); tap("Die ganze Serie"); await("Termin gelöscht")
     }
 
     @Test fun more() { prefix = "more-"; sheets() }

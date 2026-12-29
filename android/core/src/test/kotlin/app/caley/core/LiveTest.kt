@@ -54,7 +54,7 @@ class LiveTest {
 
         val calendar = offline.kept(repo.calendars)!!.first { it.hasEvents && !it.readOnly }
         val at = LocalDate.now().atTime(13, 5)
-        repo.addEvent(NewEvent(calendar, title, at, at.plusMinutes(45), location = "Here"))
+        repo.saveEvent(EventDraft(title, at, at.plusMinutes(45), place = "Here", calendar = calendar))
         val q = repo.events(LocalDate.now(), LocalDate.now())
         val event = now(q).single().events.single { it.summary == title }
         assertEquals(at to at.plusMinutes(45), event.start to event.end)
