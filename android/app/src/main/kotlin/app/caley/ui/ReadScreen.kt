@@ -101,12 +101,18 @@ import java.io.IOException
     val among = remember { if (ref in caley.reading) caley.reading else listOf(ref) }
     val pager = rememberPagerState(among.indexOf(ref)) { among.size }
     val now = among[pager.settledPage]
-    val mail = load(caley.repo.mail(now), Topic.MAIL).value
+    val mail = mailOf(now, load(caley.repo.mail(now), Topic.MAIL))
     val content = remember { androidx.compose.runtime.mutableStateMapOf<MailRef, MailContent>() }
     var moving by remember { mutableStateOf(false) }
     val answer = rememberAnswer()
     // read once it is looked at, not while swiping past
     LaunchedEffect(now, mail != null) { if (mail != null && !mail.isRead) { delay(600); caley.scope.launch { caley.repo.setFlag(mail, MailView(mail.account, mail.mailbox), Repository.SEEN, true) } } }
+
+    // the ones a swipe away are there when it comes
+    LaunchedEffect(now) {
+        delay(400)
+        for (i in listOf(pager.settledPage + 1, pager.settledPage - 1)) among.getOrNull(i)?.let { runCatching { caley.repo.hold(it) }.onFailure { e -> if (e is CancellationException) throw e } }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(if (among.size > 1) stringResource(R.string.n_of_m, pager.settledPage + 1, among.size) else "", back = nav::back) {
@@ -174,6 +180,9 @@ private fun webUrl(caley: Caley, ref: MailRef) = caley.client.url("/mail/", "acc
     }
 }
 
+/** The mail as the phone or the server has it; until then as the list said it is. */
+@Composable private fun mailOf(ref: MailRef, loaded: Loaded<Mail>): Mail? = loaded.value ?: LocalCaley.current.listed[ref].takeIf { !loaded.looked || loaded.problem != null }
+
 private sealed interface Reading {
     data object Busy : Reading
     data class Here(val content: MailContent) : Reading
@@ -185,7 +194,7 @@ private sealed interface Reading {
     val nav = LocalNav.current
     val repo = caley.repo
     val loaded = load(repo.mail(ref), Topic.MAIL)
-    val mail = loaded.value
+    val mail = mailOf(ref, loaded)
     var again by remember { mutableIntStateOf(0) }
     val content by produceState<Reading>((caley.lately.get("content:${ref.key}") as? MailContent)?.let { Reading.Here(it) } ?: Reading.Busy, ref, again) {
         (value as? Reading.Here)?.let { read(it.content); return@produceState }

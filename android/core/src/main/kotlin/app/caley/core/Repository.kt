@@ -141,9 +141,20 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         val key = Drawing.key(text, dark)
         offline.note(key)?.let { return json.decodeFromString(it) }
         val answer = client.send("POST", client.url("/api/diagram"), buildJsonObject { put("text", text); put("dark", dark) })
+        val drawing = json.decodeFromString<Drawing>(answer)
         offline.note(key, answer)
         offline.trim("note:d2:", 100)
-        return json.decodeFromString(answer)
+        return drawing
+    }
+
+    /** A Mermaid diagram, which [draw] draws on the phone; kept there as D2's are. */
+    suspend fun diagram(text: String, dark: Boolean, width: Int, draw: suspend () -> Drawing): Drawing {
+        val key = Drawing.key(text, dark, "mermaid-$width")
+        offline.note(key)?.let { return json.decodeFromString(it) }
+        val drawing = draw()
+        offline.note(key, json.encodeToString(Drawing.serializer(), drawing))
+        offline.trim("note:mermaid-", 100)
+        return drawing
     }
 
     // ── Calendar ─────────────────────────────────────────────────────────────
@@ -310,7 +321,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
             offline.refresh(mailboxes(account.id))
             val inbox = mails(MailView(account.id, "INBOX"))
             offline.refresh(inbox)
-            for (mail in offline.kept(inbox)?.messages.orEmpty().take(KEPT_MAILS)) keep(mail.ref)
+            for (mail in offline.kept(inbox)?.messages.orEmpty().take(KEPT_MAILS)) hold(mail.ref)
         }
         offline.trim("raw:", 600)
         offline.trim("cid:", 300)
@@ -318,7 +329,8 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         return Fetched.Fresh
     }
 
-    private suspend fun keep(ref: MailRef) {
+    /** Has a mail and its text on the phone. */
+    suspend fun hold(ref: MailRef) {
         if (offline.kept(mail(ref)) == null) offline.refresh(mail(ref))
         if (!hasContent(ref)) runCatching { content(ref) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }

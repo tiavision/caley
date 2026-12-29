@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,28 +44,41 @@ import app.caley.R
 import app.caley.core.Drawing
 import app.caley.core.HttpError
 import app.caley.core.SignedOut
+import kotlinx.serialization.SerializationException
 import java.io.IOException
 
 private sealed interface Drawn {
     data object Busy : Drawn
-    data object Failed : Drawn
+
+    /** `why` in the words of what refused it, for whoever is to find out */
+    data class Failed(val why: String) : Drawn
     data class Here(val drawing: Drawing) : Drawn
 }
 
-/** A D2 diagram of a page, drawn by the server; its text where that cannot be. A tap opens it large. */
-@Composable internal fun Diagram(text: String) {
+internal val DIAGRAMS = setOf("d2", "mermaid")
+
+/** A diagram of a page, D2 drawn by the server and Mermaid on the phone; its text where that cannot be. A tap opens it large. */
+@Composable internal fun Diagram(text: String, lang: String) {
     val caley = LocalCaley.current
     val dark = LocalDark.current
-    val key = remember(text, dark) { Drawing.key(text, dark) }
+    // a wide flowchart runs downwards where there is no room for it
+    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() } - 40
+    val kind = if (lang == "d2") lang else "$lang-$width"
+    val key = remember(text, dark, kind) { Drawing.key(text, dark, kind) }
     val drawn by produceState<Drawn>((caley.lately.get(key) as? Drawing)?.let { Drawn.Here(it) } ?: Drawn.Busy, key) {
         value = (caley.lately.get(key) as? Drawing)?.let { Drawn.Here(it) } ?: try {
-            Drawn.Here(caley.repo.diagram(text, dark).also { caley.lately.put(key, it) })
-        } catch (_: IOException) {
-            Drawn.Failed
-        } catch (_: HttpError) {
-            Drawn.Failed
-        } catch (_: SignedOut) {
-            Drawn.Failed
+            val drawing = if (lang == "d2") caley.repo.diagram(text, dark) else caley.repo.diagram(text, dark, width) { caley.mermaid.draw(text, dark, width) }
+            caley.lately.put(key, drawing)
+            Drawn.Here(drawing)
+        } catch (e: IOException) {
+            Drawn.Failed(e.message ?: e.javaClass.simpleName)
+        } catch (e: HttpError) {
+            Drawn.Failed("HTTP ${e.status}")
+        } catch (e: SignedOut) {
+            Drawn.Failed(e.message.orEmpty())
+        } catch (e: SerializationException) {
+            // a page of something between here and the server
+            Drawn.Failed(e.message.orEmpty().take(200))
         }
     }
     val drawing = (drawn as? Drawn.Here)?.drawing
@@ -74,7 +89,8 @@ private sealed interface Drawn {
         CodeBlock(text)
         val mistake = drawing?.mistake
         if (mistake != null) Problem(if (drawing.line > 0) stringResource(R.string.diagram_mistake_at, drawing.line, mistake) else stringResource(R.string.diagram_mistake, mistake))
-        else if (drawn != Drawn.Busy) Problem(stringResource(R.string.diagram_error))
+        else if (gone || drawing != null) Problem(stringResource(R.string.diagram_error))
+        (drawn as? Drawn.Failed)?.let { Problem(stringResource(R.string.diagram_error) + " (" + it.why + ")") }
     } else {
         var large by remember { mutableStateOf(false) }
         val label = stringResource(R.string.diagram) + ": " + drawing.words
@@ -99,7 +115,7 @@ private sealed interface Drawn {
 @Composable private fun Problem(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 
 /**
- * The drawing in a web view, since only a browser draws all D2 writes (its own fonts, styles, HTML in labels). As an
+ * The drawing in a web view, since only a browser draws all they write (fonts of their own, styles, HTML in labels). As an
  * `<img>`, as on the web: whoever writes a page writes its diagrams, and nothing of an SVG in an image runs, leads
  * anywhere or loads anything.
  */

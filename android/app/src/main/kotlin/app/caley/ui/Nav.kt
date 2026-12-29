@@ -83,7 +83,10 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         restoreState = true
     }
 
-    fun mail(mail: Mail, among: List<Mail> = emptyList()) = mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref })
+    fun mail(mail: Mail, among: List<Mail> = emptyList()) {
+        caley.listed = (among + mail).associateBy { it.ref }
+        mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref })
+    }
     fun mail(ref: MailRef, title: String = "", among: List<MailRef> = emptyList()) {
         caley.reading = if (ref in among) among else listOf(ref)
         opened("mail", title, "/mail/?account_id=${Uri.encode(ref.account)}&mailbox=${Uri.encode(ref.mailbox)}&uid=${ref.uid}")

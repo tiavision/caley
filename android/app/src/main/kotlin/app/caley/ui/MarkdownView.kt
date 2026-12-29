@@ -80,7 +80,7 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
             val line = MaterialTheme.colorScheme.outlineVariant
             Column(Modifier.drawBehind { drawRect(line, size = Size(3.dp.toPx(), size.height)) }.padding(start = 14.dp), Arrangement.spacedBy(10.dp)) { children(n).forEach { Block(it, show) } }
         }
-        is FencedCodeBlock -> if (n.info.orEmpty().trim().substringBefore(' ').equals("d2", ignoreCase = true)) Diagram(n.literal) else CodeBlock(n.literal)
+        is FencedCodeBlock -> n.info.orEmpty().trim().substringBefore(' ').lowercase().let { lang -> if (lang in DIAGRAMS) Diagram(n.literal, lang) else CodeBlock(n.literal) }
         is IndentedCodeBlock -> CodeBlock(n.literal)
         is ThematicBreak -> HorizontalDivider(Modifier.padding(vertical = 6.dp))
         is TableBlock -> Table(n, show)

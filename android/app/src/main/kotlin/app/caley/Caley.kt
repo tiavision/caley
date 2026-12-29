@@ -94,6 +94,8 @@ class Caley(private val context: Context, val keys: Vault) {
     val repo = Repository(client, offline)
     val settings = Settings(context)
     val writings = Writings(context, this)
+    val mermaid = Mermaid(context)
+    val mailPages = app.caley.ui.MailPages(context)
 
     val signedIn = MutableStateFlow(if (keys.tokens == null) SignedIn.NO else SignedIn.YES)
     val isOffline = MutableStateFlow(false)
@@ -103,6 +105,9 @@ class Caley(private val context: Context, val keys: Vault) {
 
     /** the list the mail being read was opened from, to swipe through */
     var reading: List<MailRef> = emptyList()
+
+    /** what that list says of them, to show until the mail itself is here */
+    var listed: Map<MailRef, app.caley.core.Mail> = emptyMap()
 
     /** what screens showed lately, by its key: one that is gone back to is as it was at once, not after a look into the database */
     val lately = android.util.LruCache<String, Any>(150)

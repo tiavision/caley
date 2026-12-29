@@ -276,9 +276,9 @@ val json = Json {
     }
 
     /** what it says, for who cannot see it */
-    val words: String by lazy { Regex("<text\\b[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL).findAll(svg.orEmpty()).map { org.jsoup.Jsoup.parse(it.groupValues[1]).text() }.filter { it.isNotBlank() }.joinToString(", ") }
+    val words: String by lazy { Regex("<(text|foreignObject)\\b[^>]*>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL).findAll(svg.orEmpty()).map { org.jsoup.Jsoup.parse(it.groupValues[2]).text() }.filter { it.isNotBlank() }.joinToString(", ") }
 
     companion object {
-        fun key(text: String, dark: Boolean) = "d2:$dark:" + java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+        fun key(text: String, dark: Boolean, kind: String = "d2") = "$kind:$dark:" + java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
     }
 }

@@ -71,7 +71,7 @@ jobs:
       # sinter check (strict) and temper check run in the build
       - run: npm run build
       # the Android app holds the built page (android/ builds without Node)
-      - name: the app's mail page is current
+      - name: the app's pages are current
         run: |
-          npm run build:app-mail
-          test -z "$(git status --porcelain -- ../android/app/src/main/assets)" || { echo "::error::Run npm run build:app-mail in frontend/ and commit android/app/src/main/assets"; git status --short; exit 1; }
+          npm run build:app-mail && npm run build:app-diagram
+          test -z "$(git status --porcelain -- ../android/app/src/main/assets)" || { echo "::error::Run npm run build:app-mail and build:app-diagram in frontend/ and commit android/app/src/main/assets"; git status --short; exit 1; }
