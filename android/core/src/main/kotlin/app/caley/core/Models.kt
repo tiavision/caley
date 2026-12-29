@@ -13,9 +13,14 @@ val json = Json {
 }
 
 @Serializable data class User(
+    /** whose sign-in it is; empty from a server that does not say */
+    val id: String = "",
     @SerialName("display_name") val displayName: String = "",
     @SerialName("map_url") val mapUrl: String = "",
-)
+) {
+    /** Whether both are one person of one server. Two people may have one name, so it counts only where no server ever said an ID; in doubt they are two. */
+    fun isSame(other: User) = if (id.isEmpty() && other.id.isEmpty()) displayName.isNotBlank() && displayName == other.displayName else id == other.id
+}
 
 // ── Mail ─────────────────────────────────────────────────────────────────────
 

@@ -363,10 +363,11 @@ class Encryption(private val context: Context, private val caley: Caley) {
     /** Asks, while this phone waits to be let in, whether it was: the server says so too, but that can be missed. */
     suspend fun await() { while (state.value?.waiting?.isNotEmpty() == true) { delay(4000); look() } }
 
-    /** Whose vault it is: the passkeys stay when one signs out and in again, not for another person. */
-    fun belongTo(owner: String) {
-        if (prefs.getString("owner", null) == owner) return
-        if (joined) { kept = emptyMap(); store?.clear() }
+    /** Whose vault it is: the passkeys stay when one signs out and in again, not for another person. `named`: how the owner was written before the server said an ID. */
+    fun belongTo(owner: String, named: String) {
+        val last = prefs.getString("owner", null)
+        if (last == owner) return
+        if (joined && last != named) { kept = emptyMap(); store?.clear() }
         prefs.edit(commit = true) { putString("owner", owner) }
     }
 
