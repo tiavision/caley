@@ -380,6 +380,7 @@
     <string name="live_many">%1$s are writing here too</string>
     <string name="live_one">%1$s is writing here too</string>
     <string name="live_somebody">Somebody</string>
+    <string name="only_words">Keep “%1$s” in the title</string>
     <string name="photo">Photo</string>
     <string name="add_file">Add a picture or file</string>
     <string name="add_file_text">Pictures and PDFs up to 20 MB</string>

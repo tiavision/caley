@@ -14,6 +14,8 @@ data class TitleTime(
     val day: LocalDate? = null, val lastDay: LocalDate? = null,
     val time: LocalTime? = null, val until: LocalTime? = null, val minutes: Long? = null,
     val allDay: Boolean = false, val repeat: Repeat? = null,
+    /** where in the title it says that */
+    val said: List<IntRange> = emptyList(),
 ) {
     /** The event with it: what the title does not say stays. */
     fun into(d: EventDraft): EventDraft {
@@ -38,22 +40,25 @@ data class TitleTime(
         /**
          * Reads a title, in German and English whatever the phone speaks ("Zahnarzt morgen 15 Uhr", "Lunch with Ann Fri
          * 12:30-14:00"). Several answers where it can mean several times (at 8: in the morning, in the evening), the likelier
-         * first; none when it says nothing. `locale` settles what the languages write alike: 3/4, and whether "Mi" is a day.
+         * first; none when it says nothing. The parts of it in `plain` are words like any other. `locale` settles what the languages write alike: 3/4, and whether "Mi" is a day.
          */
-        fun read(title: String, today: LocalDate, locale: Locale): List<TitleTime> = if (title.length > 500) emptyList() else Reader(title, today, locale).read()
+        fun read(title: String, today: LocalDate, locale: Locale, plain: List<IntRange> = emptyList()): List<TitleTime> = if (title.length > 500) emptyList() else Reader(title, today, locale, plain).read()
     }
 }
 
-private class Reader(private val title: String, private val today: LocalDate, private val locale: Locale) {
+private class Reader(private val title: String, private val today: LocalDate, private val locale: Locale, plain: List<IntRange>) {
     private val german = locale.language == "de"
     // what is read is taken out, so that nothing is read twice; TAKEN stands where something was
-    private var left = title
+    // and PLAIN hides what is not to be read, which still is a day or a time beside another
+    private var left = plain.fold(title) { t, r -> t.replaceRange(r, PLAIN.toString().repeat(r.last - r.first + 1)) }
+    private val said = mutableListOf<IntRange>()
 
     /** The first place a pattern is at as words of its own and `read` makes something of; that is taken. */
     private fun <T : Any> take(pattern: Regex, read: (MatchResult) -> T?): T? {
         for (m in pattern.findAll(left)) {
             val value = try { read(m) } catch (_: DateTimeException) { null } ?: continue
             left = left.replaceRange(m.range, TAKEN.toString().repeat(m.value.length))
+            said += m.range
             return value
         }
         return null
@@ -71,9 +76,9 @@ private class Reader(private val title: String, private val today: LocalDate, pr
     fun read(): List<TitleTime> {
         repeats(); days(); parts(); spans(); clocks(); lengths()
         if (times.isEmpty() && part != null && !allDay) times = listOf(part!!.usual to null)
-        if (left == title) return emptyList()
+        if (said.isEmpty()) return emptyList()
         val rest = rest()
-        val found = TitleTime(rest, day, lastDay, minutes = minutes, allDay = allDay, repeat = repeat)
+        val found = TitleTime(rest, day, lastDay, minutes = minutes, allDay = allDay, repeat = repeat, said = said.sortedBy { it.first })
         return if (times.isEmpty()) listOf(found) else times.distinct().map { (from, to) -> found.copy(time = from, until = to, allDay = false) }
     }
 
@@ -124,7 +129,7 @@ private class Reader(private val title: String, private val today: LocalDate, pr
             ?: take(words("tomorrow|tmrw?|tmw")) { today.plusDays(1) }
             // ("Dienstag morgen" and "heute morgen" are mornings, "guten Morgen" is nothing)
             ?: take(words("morgen")) { m ->
-                val before = left.substring(0, m.range.first).trimEnd().substringAfterLast(' ')
+                val before = title.substring(0, m.range.first).trimEnd().substringAfterLast(' ')
                 if (weekday(before) != null || before.lowercase() in setOf("heute", "guten", "am", "jeden")) null else today.plusDays(1)
             }
             ?: take(words("tonight|heute\\s(?:abend|nacht)")) { part = Part.EVENING; today }
@@ -192,7 +197,7 @@ private class Reader(private val title: String, private val today: LocalDate, pr
         for (p in Part.entries) take(p.pattern) { m ->
             val before = left.substring(0, m.range.first).trimEnd(); val after = left.substring(m.range.last + 1).trimStart()
             val inSentence = ' ' in m.value || m.value.lowercase().let { it.endsWith("s") && it.length > 6 }
-            p.takeIf { before.endsWith(TAKEN) || inSentence || CLOCK_NEXT.containsMatchIn(after) }
+            p.takeIf { before.lastOrNull().isRead || inSentence || CLOCK_NEXT.containsMatchIn(after) }
         }?.let { part = it; return }
     }
 
@@ -239,7 +244,8 @@ private class Reader(private val title: String, private val today: LocalDate, pr
             ?: emptyList()
     }
 
-    private fun besideDay(m: MatchResult) = left.substring(0, m.range.first).trimEnd(' ', ',').endsWith(TAKEN) || (left.substring(m.range.last + 1).trimStart(' ', ',').startsWith(TAKEN))
+    private fun besideDay(m: MatchResult) = left.substring(0, m.range.first).trimEnd(' ', ',').lastOrNull().isRead || left.substring(m.range.last + 1).trimStart(' ', ',').firstOrNull().isRead
+    private val Char?.isRead get() = this == TAKEN || this == PLAIN
 
     private fun lengths() {
         if (lastDay != null || times.any { it.second != null }) return
@@ -257,7 +263,8 @@ private class Reader(private val title: String, private val today: LocalDate, pr
     /** The title without what was read, and without what only led to it. */
     private fun rest(): String {
         val gap = Regex("(?:\\s*[,;:–—|@-]?\\s*(?:\\b(?:$ON|um|at|from|von|ab|gegen)\\s+)?)?$TAKEN+(?:[\\s,;:–—|-]*$TAKEN+)*", RegexOption.IGNORE_CASE)
-        val rest = left.replace(gap, " ").replace(Regex("\\(\\s*\\)"), " ").replace(Regex("\\s+"), " ").replace(Regex("\\s+([,.;:!?)])"), "$1")
+        val shown = left.indices.joinToString("") { i -> "${if (left[i] == PLAIN) title[i] else left[i]}" }
+        val rest = shown.replace(gap, " ").replace(Regex("\\(\\s*\\)"), " ").replace(Regex("\\s+"), " ").replace(Regex("\\s+([,.;:!?)])"), "$1")
         return rest.trim(' ', ',', ';', ':', '–', '—', '-', '|')
     }
 
@@ -295,6 +302,7 @@ private class Reader(private val title: String, private val today: LocalDate, pr
 
     companion object {
         const val TAKEN = '\u0001'
+        const val PLAIN = '\u0002'
         const val ON = "(?:on|am|vom|den)"
         const val AT = "(?:at|um|ab|gegen|around|from|@)"
         const val TO = "\\s?(?:-|–|—|\\bto\\b|\\bbis(?:\\szum)?\\b|\\buntil\\b|\\btill\\b|\\bthrough\\b|\\band\\b|\\bund\\b)\\s?"
@@ -322,7 +330,7 @@ private class Reader(private val title: String, private val today: LocalDate, pr
         /** what a number at the beginning counts, when it is no hour */
         private val MEASURE = Regex("^\\s+(?:x|km|kg|m|min|mins|minutes?|minuten?|h|hours?|stunden?|days?|tage?|weeks?|wochen?|years?|jahre?|people|personen|leute|%|€|euro)(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
         /** a time follows, or something read already */
-        private val CLOCK_NEXT = Regex("^[\\s,.]*(?:(?:at|um|ab|from|von)\\s+)?(?:\\d|$TAKEN)", RegexOption.IGNORE_CASE)
+        private val CLOCK_NEXT = Regex("^[\\s,.]*(?:(?:at|um|ab|from|von)\\s+)?(?:\\d|[$TAKEN$PLAIN])", RegexOption.IGNORE_CASE)
 
         private val REPEATS = listOf(
             words("every\\sday|daily|jeden\\stag|täglich") to Repeat.DAILY,
