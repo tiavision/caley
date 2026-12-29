@@ -68,6 +68,7 @@ import app.caley.core.Fetched
 import app.caley.core.HttpError
 import app.caley.core.Markdown
 import app.caley.core.Page
+import app.caley.core.PageMark
 import app.caley.core.SignedOut
 import app.caley.core.Stage
 import app.caley.core.Target
@@ -128,8 +129,9 @@ import java.time.ZoneId
                                 Modifier.weight(1f).clickable { nav.page(space, r.node.id, r.node.title) }.heightIn(min = 56.dp).padding(start = 18.dp + 26.dp * r.depth.coerceAtMost(7), end = 8.dp, top = 6.dp, bottom = 6.dp),
                                 Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
                             ) {
-                                if (r.depth == 0) IconTile(Icons.Wiki)
-                                Text(r.node.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, fontWeight = if (r.depth == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val mark = if (r.depth == 0) remember(r.node.title) { PageMark.of(r.node.title) } else null
+                                if (mark != null) PageTile(mark)
+                                Text((mark?.title ?: r.node.title).ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, fontWeight = if (r.depth == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (r.hasBelow) {
                                 val label = stringResource(if (r.open) R.string.fold else R.string.unfold, r.node.title)
@@ -231,7 +233,7 @@ import java.time.ZoneId
         }
         val below = tree?.below(id).orEmpty()
         if (below.isNotEmpty()) Head(stringResource(R.string.pages_below), "${below.size}")
-        for (n in below) { val more = tree!!.below(n.id).size; LinkRow(Icons.Wiki, n.title, if (more > 0) pluralStringResource(R.plurals.pages_below, more, more) else "") { nav.page(space, n.id, n.title) } }
+        for (n in below) { val more = tree!!.below(n.id).size; PageRow(n.title, if (more > 0) pluralStringResource(R.plurals.pages_below, more, more) else "") { nav.page(space, n.id, n.title) } }
         if (writable) LinkRow(Icons.Plus, stringResource(R.string.new_page_below)) { nav.over = Over.NewPage(space = space, parent = id) }
         if (tasks.isNotEmpty()) { Head(stringResource(R.string.connected)); for (t in tasks) LinkRow(Icons.Tasks, t.summary, taskLine(t)) { nav.over = Over.OneTask(t) } }
         Spacer(Modifier.height(120.dp))

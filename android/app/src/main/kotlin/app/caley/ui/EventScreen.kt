@@ -537,7 +537,7 @@ private val WHOLE = listOf(Alarm("after-start", "9", "60"), Alarm("before-start"
         }
         for (a in e.attendees) SheetOption(Icons.Person, a.cn.ifBlank { a.email }, stringResource(answer(a))) { close(); nav.person(a.email, a.cn.ifBlank { a.email }) }
         if (e.description.isNotBlank()) MarkdownView(e.description, Modifier.padding(horizontal = 22.dp, vertical = 10.dp), { close(); nav.link(it) })
-        for (p in pages) SheetOption(Icons.Wiki, p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
+        for (p in pages) PageOption(p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
         SheetOption(Icons.Plus, stringResource(R.string.take_notes), stringResource(R.string.take_notes_text)) {
             nav.over = Over.NewPage(notesTitle, start = "[${plainInMarkdown(title)}](${Target.eventLink(e)})", from = title, own = "- ")
         }

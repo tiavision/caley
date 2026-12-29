@@ -200,7 +200,7 @@ private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: 
         }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp), label = { Text(stringResource(R.string.or_to_page)) }, singleLine = true)
         val found = spaces.flatMap { s -> trees[caley.repo.tree(s.param)]?.let { t -> t.items.filter { !t.isTemplate(it.id) } }.orEmpty().map { s to it } }.filter { q.isNotBlank() && it.second.title.contains(q.trim(), ignoreCase = true) }.take(8)
-        for ((space, node) in found) SheetOption(Icons.Wiki, node.title, space.name.ifBlank { stringResource(R.string.my_wiki) }) {
+        for ((space, node) in found) PageOption(node.title, space.name.ifBlank { stringResource(R.string.my_wiki) }) {
             close()
             ask(caley, caley.scope) {
                 val (links, failed) = addFiles(caley, space.param, mail.ref, files.filter(::isChosen))
@@ -317,7 +317,7 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
             val label = when (target) { is Target.MailMessage, is Target.OpenMail -> stringResource(R.string.open_mail); is Target.WikiPage -> stringResource(R.string.open_page); is Target.Person -> stringResource(R.string.open_contact); else -> url }
             if (target != null) SheetOption(icon, label) { close(); nav.open(target) }
         }
-        for (p in pages) SheetOption(Icons.Wiki, p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
+        for (p in pages) PageOption(p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
         if (!t.readOnly) {
             if (!t.isDone) SheetOption(Icons.Clock, stringResource(R.string.another_day)) { nav.over = Over.AnotherDay(t) }
             SheetOption(Icons.Compose, stringResource(R.string.edit)) { editing = true }
@@ -402,7 +402,7 @@ object Maps {
     val node = tree.items.firstOrNull { it.id == o.id }
     Sheet(stringResource(R.string.where_is), close = close) {
         SheetOption(Icons.Wiki, stringResource(R.string.all_pages)) { close(); caley.settings.space = o.space; nav.tab(WikiRoute) }
-        up.forEachIndexed { i, n -> SheetOption(Icons.Wiki, n.title, indent = i + 1) { close(); nav.page(o.space, n.id, n.title) } }
-        for (n in tree.below(node?.parent)) SheetOption(Icons.Wiki, n.title, if (n.id == o.id) stringResource(R.string.you_are_here) else "", indent = up.size + 1, on = n.id == o.id) { close(); if (n.id != o.id) nav.page(o.space, n.id, n.title) }
+        up.forEachIndexed { i, n -> PageOption(n.title, indent = i + 1) { close(); nav.page(o.space, n.id, n.title) } }
+        for (n in tree.below(node?.parent)) PageOption(n.title, if (n.id == o.id) stringResource(R.string.you_are_here) else "", indent = up.size + 1, on = n.id == o.id) { close(); if (n.id != o.id) nav.page(o.space, n.id, n.title) }
     }
 }

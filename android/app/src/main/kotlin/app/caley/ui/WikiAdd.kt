@@ -108,7 +108,7 @@ private class Elsewhere(val q: String, val mails: List<Mail>, val events: List<E
         val mails = found?.mails.orEmpty().filter { !it.messageId.isNullOrBlank() }.distinctBy { it.messageId }.take(5)
         val events = found?.events.orEmpty().distinctBy { it.uid }.take(5)
         if (pages.isNotEmpty()) Head(stringResource(R.string.wiki))
-        for (n in pages) SheetOption(Icons.Wiki, n.title.ifBlank { untitled }, tree!!.above(n.id).joinToString(" / ") { it.title }) { picked(n.title.ifBlank { untitled }, "entry:${n.id}") }
+        for (n in pages) PageOption(n.title.ifBlank { untitled }, tree!!.above(n.id).joinToString(" / ") { it.title }) { picked(n.title.ifBlank { untitled }, "entry:${n.id}") }
         if (mails.isNotEmpty()) Head(stringResource(R.string.mail))
         for (m in mails) { val title = m.subject?.trim()?.ifEmpty { null } ?: none; SheetOption(Icons.Mail, title, mailName(m) + ", " + mailTime(m.sentAt)) { picked(title, Target.mailLink(m.messageId!!)) } }
         if (events.isNotEmpty()) Head(stringResource(R.string.calendar))
