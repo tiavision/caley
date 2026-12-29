@@ -1461,6 +1461,7 @@
   "invite_accepted": "Du hast zugesagt, und {who} weiß Bescheid. Der Termin steht in deinem Kalender.",
   "invite_tentative": "Du hast „vielleicht“ geantwortet, und {who} weiß Bescheid. Der Termin steht in deinem Kalender.",
   "invite_declined": "Du hast abgesagt, und {who} weiß Bescheid.",
+  "invite_gone": "Du hast {who} geantwortet, aber der Termin steht nicht mehr in deinem Kalender.",
   "invite_notInCalendar": "Er steht nicht in deinem Kalender.",
   "invite_notInvited": "Keine deiner Adressen ist eingeladen, deshalb gibt es nichts zu beantworten.",
   "invite_older": "Dein Kalender hat schon eine neuere Fassung dieses Termins.",

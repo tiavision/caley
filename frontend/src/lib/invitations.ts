@@ -73,12 +73,23 @@ export function canRemove(inv: Invitation): boolean {
   return inv.kind === 'cancel' && (inv.standing === 'newer' || inv.standing === 'same');
 }
 
+/** Whether the event the user accepted has been taken out of the calendar since: it can be put there again. */
+function wasRemoved(inv: Invitation): boolean {
+  return inv.standing === 'new' && (inv.answer === 'ACCEPTED' || inv.answer === 'TENTATIVE');
+}
+
+/** Whether this is the answer given, which there is no need to give again. */
+export function isAnswer(inv: Invitation, answer: InvitationAnswer): boolean {
+  return inv.answer === answer && !wasRemoved(inv);
+}
+
 /** What stands instead of (or, once answered, above) the buttons; '' for nothing. */
 export function invitationState(inv: Invitation): string {
   if (inv.standing === 'foreign') return m.invite_foreign();
   if (inv.standing === 'older') return m.invite_older();
   if (inv.kind === 'cancel') return inv.standing === 'new' ? m.invite_notInCalendar() : '';
   if (!inv.invited) return m.invite_notInvited();
+  if (wasRemoved(inv)) return m.invite_gone({ who: organizerName(inv) });
   switch (inv.answer) {
     case 'ACCEPTED': return m.invite_accepted({ who: organizerName(inv) });
     case 'TENTATIVE': return m.invite_tentative({ who: organizerName(inv) });

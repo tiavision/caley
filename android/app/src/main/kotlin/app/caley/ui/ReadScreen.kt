@@ -225,6 +225,24 @@ private sealed interface Reading {
     val contacts = load(repo.contacts, Topic.CONTACTS).value?.contacts.orEmpty()
     var stands by rememberSaveable { mutableStateOf(false) }
     var secret by remember { mutableStateOf<OpenedMail?>(null) }
+    // an invitation stands over the text, which waits a moment for it
+    var invited by remember { mutableStateOf<ReadInvitation?>(null) }
+    var asked by remember { mutableStateOf(false) }
+    val inside = secret?.files?.firstOrNull { FileKind.of(it.type, it.name) == FileKind.EVENTS && it.size <= Writings.MOST_READ }?.name
+    val invitation = mail?.attachments?.firstOrNull { FileKind.of(it.contentType, it.filename) == FileKind.EVENTS && it.size <= Writings.MOST_READ }?.filename
+    val inviting = invitation != null
+    LaunchedEffect(invitation, inside, near) {
+        // (gone with what was decrypted)
+        if (inside == null && invited?.secret == true) invited = null
+        if (near && (invitation ?: inside) != null) try {
+            val file = if (inside != null) caley.encryption.file(ref, inside) else caley.client.get(repo.attachmentUrl(ref, invitation!!))!!.first
+            // (one's own, in the sent mail or back from somebody, is not answered)
+            val mine = caley.offline.kept(repo.identities)?.identities.orEmpty().map { it.email }
+            invited = repo.invitation(file, ref)?.takeIf { !it.isOwn(mine) }?.let { ReadInvitation(it, file, inside != null) }
+        } catch (_: IOException) { } catch (_: HttpError) { } catch (_: SignedOut) { } catch (_: app.caley.EncryptionError) { } catch (_: app.caley.NotUnlocked) { }  // (it is an attachment still)
+        if (near) asked = true
+    }
+    LaunchedEffect(inviting) { delay(1500); asked = true }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (mail == null) {
             if (loaded.looked) Empty(stringResource(if (loaded.problem == app.caley.core.Fetched.Offline) R.string.needs_connection else R.string.not_here)) else Patience()
@@ -233,11 +251,13 @@ private sealed interface Reading {
         Text(secret?.subject?.ifBlank { null } ?: mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 12.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Header(mail, contacts.byAddress(mail.fromAddress))
         SenderNotes(mail)
+        invited?.let { i -> if (!i.secret || secret != null) InvitationCard(mail, i) { invited = it } }
         when (val c = content) {
             Reading.Busy -> Patience()
             is Reading.Failed -> Note(Icons.Offline, stringResource(if (c.offline) R.string.needs_connection else R.string.server_trouble), action = stringResource(R.string.try_again) to { again++ })
             is Reading.Here -> {
                 if (c.content.closed) Closed(ref, c.content, near, current, sources, { secret = it; opened(it) }) { stands = true }
+                else if (inviting && !asked) Patience()
                 else { if (c.content.pgp == MailContent.Pgp.SIGNED && near) Signed(ref); Body(ref, c.content, near, sources) { stands = true } }
             }
         }

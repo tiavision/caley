@@ -135,6 +135,13 @@ test('accepting sends the answer with the calendar chosen, which is remembered',
   expect(JSON.stringify(storage.getItem('sn:event-default-calendar'))).toContain('/cal/home/');
 });
 
+test('an accepted event that was deleted since can be accepted again', async () => {
+  const r = await show(invitation({ answer: 'ACCEPTED' }));
+  expect(r.card()!.textContent).toContain(m.invite_gone({ who: 'Ann' }));
+  expect(r.buttons().every((b) => !b.disabled)).toBe(true);
+  expect((await show(invitation({ answer: 'DECLINED' }))).buttons().map((b) => b.disabled)).toEqual([false, false, true]);
+});
+
 test('an answer that could not be sent says so and can be tried again', async () => {
   const r = await show(invitation(), { routes: { 'POST /api/invitation/answer': { status: 502, body: { error: 'not_told', detail: 'no' } } as unknown as RouteResponse } });
   await r.press(m.invite_maybe());

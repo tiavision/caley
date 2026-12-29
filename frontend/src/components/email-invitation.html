@@ -65,8 +65,8 @@
         <div role="group" data-tm-layout="row" data-tm-gap="xs" data-sn-attr="{ 'aria-label': m.invite_yourAnswer() }">
           <template data-sn-for="a in invitationAnswers()" data-sn-key="a.answer">
             <button type="button" data-tm-size="sm" data-sn-concurrency="block"
-                    data-sn-attr="{ 'data-tm-variant': inv.answer === a.answer || (!inv.answer && a.answer === 'ACCEPTED') ? null : 'outline',
-                                    'aria-pressed': inv.answer === a.answer ? 'true' : 'false', disabled: inv.answer === a.answer }"
+                    data-sn-attr="{ 'data-tm-variant': isAnswer(inv, a.answer) || (!inv.answer && a.answer === 'ACCEPTED') ? null : 'outline',
+                                    'aria-pressed': isAnswer(inv, a.answer) ? 'true' : 'false', disabled: isAnswer(inv, a.answer) }"
                     data-sn-on-click="error = ''"
                     data-sn-call="invite.answer(file, a.answer, cal, $locale)"
                     data-sn-then="refresh(invitation); emit('invitation-answered', a.answer === 'DECLINED' ? '' : chosen)"

@@ -1461,6 +1461,7 @@
   "invite_accepted": "You accepted, and {who} was told. The event is in your calendar.",
   "invite_tentative": "You said maybe, and {who} was told. The event is in your calendar.",
   "invite_declined": "You declined, and {who} was told.",
+  "invite_gone": "You answered {who}, but the event is no longer in your calendar.",
   "invite_notInCalendar": "It is not in your calendar.",
   "invite_notInvited": "None of your addresses is among the guests, so there is nothing to answer.",
   "invite_older": "Your calendar already has a later version of this event.",

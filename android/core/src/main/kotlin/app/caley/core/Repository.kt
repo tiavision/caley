@@ -4,6 +4,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -245,6 +246,23 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     private fun calendarFile(file: ByteArray, into: Calendar) = MultipartBody.Builder().setType(MultipartBody.FORM)
         .addFormDataPart("account_id", into.account).addFormDataPart("calendar_href", into.href)
         .addFormDataPart("file", "events.ics", readText(file).toRequestBody("text/calendar; charset=utf-8".toMediaType()))
+
+    /** What a mail's calendar file invites to; null for any other. It is asked for each time: the answer depends on the calendar. */
+    suspend fun invitation(file: ByteArray, mail: MailRef): Invitation? = invitation("/api/invitation", file, mail) { }
+
+    /** Answers it: the organizer gets a mail, and the event goes to `into` unless a calendar has it; one declined is kept in none. */
+    suspend fun answerInvitation(file: ByteArray, mail: MailRef, answer: String, into: Calendar?, lang: String): Invitation? = invitation("/api/invitation/answer", file, mail) {
+        put("answer", answer); put("lang", lang)
+        if (into != null) { put("account_id", into.account); put("calendar_href", into.href) }
+    }
+
+    /** Takes a cancelled event out of the calendar. */
+    suspend fun removeCancelled(file: ByteArray, mail: MailRef): Invitation? = invitation("/api/invitation/remove", file, mail) { }
+
+    private suspend fun invitation(path: String, file: ByteArray, mail: MailRef, more: JsonObjectBuilder.() -> Unit): Invitation? = json.decodeFromString(client.send("POST", client.url(path), buildJsonObject {
+        put("file", readText(file)); put("tz", tz); put("email_account_id", mail.account); put("email_mailbox", mail.mailbox); put("email_uid", mail.uid)
+        more()
+    }))
 
     /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
     suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
