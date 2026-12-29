@@ -74,12 +74,13 @@ const newPage = async (title, parent, text, picture) => {
   await page.locator('#wiki-form button[type=submit]').click();
   const field = page.locator('#wiki-editor textarea');
   // (the editor opens as it was used last)
-  const markdown = page.locator('[data-rt-mode=markdown]');
+  const markdown = page.locator('[data-rt-mode=markdown]').filter({ visible: true }).first();
   await field.or(markdown).filter({ visible: true }).first().waitFor();
   if (await markdown.isVisible()) await markdown.click();
   await field.fill(text);
   if (picture) {
-    await page.locator('.wiki-editor [data-tm-icon=image]').click();
+    await page.locator('#wiki-editor').getByRole('button', { name: 'Insert', exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole('menuitem', { name: 'Insert a file' }).click();
     await page.locator('#wiki-file input[type=file]').setInputFiles({ name: 'garden.png', mimeType: 'image/png', buffer: picture });
     await page.waitForFunction(() => /\.sealed\)/.test(document.querySelector('#wiki-editor textarea').value));
   }
@@ -111,7 +112,7 @@ const writeAlong = async () => {
   await edit.or(unlock).filter({ visible: true }).first().waitFor();
   if (await unlock.isVisible()) await unlock.click();
   await edit.click();
-  const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]');
+  const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]').filter({ visible: true }).first();
   await field.or(markdown).filter({ visible: true }).first().waitFor();
   if (await markdown.isVisible()) await markdown.click();
   await page.locator('.wiki-others').waitFor();
