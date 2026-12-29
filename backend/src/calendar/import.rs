@@ -227,24 +227,18 @@ pub async fn import_ics(
     if let Some(refused) = refuse_split(&events) {
         return refused;
     }
-    // the message the events come from is linked to them (event-emails shows it): only one of the user's
-    let email_account = match &email_account_id {
-        Some(ea) => match crate::email::owned_account(&state, &user.user_id, ea).await {
-            Ok(account) => Some(account),
-            Err(response) => return response,
-        },
-        None => None,
+    let source = match SourceMail::named(
+        &state,
+        &user.user_id,
+        email_account_id,
+        email_mailbox,
+        email_uid,
+    )
+    .await
+    {
+        Ok(source) => source,
+        Err(r) => return r,
     };
-    let source_message_identity =
-        if let (Some(ea), Some(em), Some(eu)) = (&email_account, &email_mailbox, email_uid) {
-            email_db::get_message(&state.db, ea.id(), em, eu)
-                .await
-                .ok()
-                .flatten()
-                .map(|msg| (msg.message_id, msg.thread_id, msg.from_addr, msg.sent_at))
-        } else {
-            None
-        };
     let (account, client) = match require_account_client(&state, &user, &account_id).await {
         Ok(c) => c,
         Err(r) => return r,
@@ -309,53 +303,10 @@ pub async fn import_ics(
                 {
                     eprintln!("Cache insert failed for {uid}: {e}");
                 }
-                if let (Some(ea), Some(em), Some(eu)) =
-                    (&email_account_id, &email_mailbox, email_uid)
-                {
-                    // the source mail's sender and Date beside its Message-ID: a mail elsewhere is that mail only
-                    // when all three match
-                    let (email_message_id, email_thread_id, email_from_addr, email_sent_at) =
-                        source_message_identity
-                            .as_ref()
-                            .map(|(message_id, thread_id, from_addr, sent_at)| {
-                                (
-                                    message_id.as_ref(),
-                                    thread_id.as_ref(),
-                                    from_addr.as_ref(),
-                                    *sent_at,
-                                )
-                            })
-                            .unwrap_or((None, None, None, None));
-                    if let Err(e) = sqlx::query(
-                        "INSERT INTO email_imported_events \
-                         (email_account_id, email_mailbox, email_uid, email_message_id, email_thread_id, \
-                          email_from_addr, email_sent_at, email_source_known, cal_account_id, calendar_href, event_uid) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-                         ON CONFLICT(email_account_id, email_mailbox, email_uid, event_uid) DO UPDATE SET \
-                            email_message_id = COALESCE(email_imported_events.email_message_id, excluded.email_message_id), \
-                            email_thread_id = COALESCE(email_imported_events.email_thread_id, excluded.email_thread_id), \
-                            email_from_addr = CASE WHEN email_imported_events.email_source_known = 1 \
-                                THEN email_imported_events.email_from_addr ELSE excluded.email_from_addr END, \
-                            email_sent_at = CASE WHEN email_imported_events.email_source_known = 1 \
-                                THEN email_imported_events.email_sent_at ELSE excluded.email_sent_at END, \
-                            email_source_known = MAX(email_imported_events.email_source_known, excluded.email_source_known)",
-                    )
-                    .bind(ea)
-                    .bind(em)
-                    .bind(i64::from(eu))
-                    .bind(email_message_id)
-                    .bind(email_thread_id)
-                    .bind(email_from_addr)
-                    .bind(email_sent_at)
-                    .bind(source_message_identity.is_some())
-                    .bind(&account_id)
-                    .bind(&calendar_href)
-                    .bind(&uid)
-                    .execute(&state.db)
-                    .await
-                    {
-                        eprintln!("email_imported_events insert failed for {uid}: {e}");
-                    }
+                if let Some(source) = &source {
+                    source
+                        .link(&state.db, account.id(), &calendar_href, &uid)
+                        .await;
                 }
                 imported += 1;
             }
@@ -380,6 +331,88 @@ pub async fn import_ics(
         errors,
     })
     .into_response()
+}
+
+/// The mail an event came from, one of the user's: the event shows it, and the mail the event (`event-emails`).
+pub(super) struct SourceMail {
+    account_id: String,
+    mailbox: String,
+    uid: u32,
+    /// its Message-ID, thread, sender and Date: a mail elsewhere is that mail only when these match. `None` when it
+    /// is not in the cache.
+    identity: Option<(Option<String>, Option<String>, Option<String>, Option<i64>)>,
+}
+
+impl SourceMail {
+    /// The mail a request names, if it names one: a 404 for an account that is not the user's.
+    pub(super) async fn named(
+        state: &crate::oidc::AppState,
+        user_id: &str,
+        account_id: Option<String>,
+        mailbox: Option<String>,
+        uid: Option<u32>,
+    ) -> Result<Option<Self>, Response> {
+        let Some(account_id) = account_id.filter(|a| !a.is_empty()) else {
+            return Ok(None);
+        };
+        let account = crate::email::owned_account(state, user_id, &account_id).await?;
+        let (Some(mailbox), Some(uid)) = (mailbox, uid) else {
+            return Ok(None);
+        };
+        let identity = email_db::get_message(&state.db, account.id(), &mailbox, uid)
+            .await
+            .ok()
+            .flatten()
+            .map(|msg| (msg.message_id, msg.thread_id, msg.from_addr, msg.sent_at));
+        Ok(Some(SourceMail {
+            account_id,
+            mailbox,
+            uid,
+            identity,
+        }))
+    }
+
+    /// Remembers that the event `event_uid` came from this mail.
+    pub(super) async fn link(
+        &self,
+        pool: &SqlitePool,
+        account: db::CalDavAccountId<'_>,
+        calendar_href: &str,
+        event_uid: &str,
+    ) {
+        let known = self.identity.is_some();
+        let (message_id, thread_id, from_addr, sent_at) = self.identity.clone().unwrap_or_default();
+        if let Err(e) = sqlx::query(
+            "INSERT INTO email_imported_events \
+             (email_account_id, email_mailbox, email_uid, email_message_id, email_thread_id, \
+              email_from_addr, email_sent_at, email_source_known, cal_account_id, calendar_href, event_uid) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT(email_account_id, email_mailbox, email_uid, event_uid) DO UPDATE SET \
+                email_message_id = COALESCE(email_imported_events.email_message_id, excluded.email_message_id), \
+                email_thread_id = COALESCE(email_imported_events.email_thread_id, excluded.email_thread_id), \
+                email_from_addr = CASE WHEN email_imported_events.email_source_known = 1 \
+                    THEN email_imported_events.email_from_addr ELSE excluded.email_from_addr END, \
+                email_sent_at = CASE WHEN email_imported_events.email_source_known = 1 \
+                    THEN email_imported_events.email_sent_at ELSE excluded.email_sent_at END, \
+                email_source_known = MAX(email_imported_events.email_source_known, excluded.email_source_known)",
+        )
+        .bind(&self.account_id)
+        .bind(&self.mailbox)
+        .bind(i64::from(self.uid))
+        .bind(message_id)
+        .bind(thread_id)
+        .bind(from_addr)
+        .bind(sent_at)
+        .bind(known)
+        .bind(account.as_str())
+        .bind(calendar_href)
+        .bind(event_uid)
+        .execute(pool)
+        .await
+        {
+            eprintln!("email_imported_events insert failed for {event_uid}: {e}");
+        }
+    }
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
