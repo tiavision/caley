@@ -1,19 +1,22 @@
 <!-- The dialogs of the wiki's shared spaces. It wraps the part of the page that opens them:
-       - `wiki-space-edit` (a space, null for a new one): #wiki-space, its name;
+       - `wiki-space-edit` (a space, null for a new one): #wiki-space, its name, and for a new one whether it is encrypted
+         (src/lib/sealed-wiki.ts), which needs a key in the vault;
        - `wiki-people` (a space): #wiki-people, who is in it and as what. Owners add people by the address their sign-in
          has confirmed, change roles and remove people; everybody can leave;
        - `wiki-space-delete` (a space): #wiki-space-delete, its pages and files with it.
      Emits `wiki-space-changed` (the space to show: '' the user's own wiki). -->
 <template data-sn-props="" data-sn-emits="{ 'wiki-space-edit': WikiSpace | null; 'wiki-people': WikiSpace; 'wiki-space-delete': WikiSpace; 'wiki-space-changed': string }">
-  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), spaceName: '', email: '', role: /** @type {WikiRole} */ ('editor'), seeing: false, refused: 0, busy: false, spaceError: '' }"
-       data-sn-on-wiki-space-edit="of = $event.detail; spaceName = $event.detail?.name ?? ''; openDialog('wiki-space')"
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), spaceName: '', encrypted: false, making: false, email: '', role: /** @type {WikiRole} */ ('editor'), seeing: false, refused: 0, busy: false, spaceError: '' }"
+       data-sn-on-wiki-space-edit="of = $event.detail; spaceName = $event.detail?.name ?? ''; making = !$event.detail; openDialog('wiki-space')"
        data-sn-on-wiki-people="of = $event.detail; seeing = true; openDialog('wiki-people')"
        data-sn-on-wiki-space-delete="of = $event.detail; openDialog('wiki-space-delete')">
     <sn-resource name="me" when="seeing" src="wiki:/admin/api/me"></sn-resource>
     <sn-resource name="members" when="seeing && of" src="wiki:/admin/api/spaces/{of?.id}/members"></sn-resource>
+    <sn-resource name="vault" when="making" src="/pgp/vault"></sn-resource>
     <slot></slot>
 
-    <dialog id="wiki-space" closedby="any" aria-labelledby="wiki-space-title" data-sn-on-close="spaceError = ''; busy = false">
+    <dialog id="wiki-space" closedby="any" aria-labelledby="wiki-space-title" data-sn-on-close="spaceError = ''; busy = false; making = false; encrypted = false"
+            data-sn-let="{ canEncrypt: !!vault?.keys?.length }">
       <header>
         <h2 id="wiki-space-title" data-sn-text="of ? m.wiki_spaceRename() : m.wiki_spaceNew()"></h2>
         <button type="button" commandfor="wiki-space" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -21,15 +24,33 @@
       <template data-sn-if="spaceError">
         <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="spaceError"></div>
       </template>
-      <form data-tm-layout="stack" data-tm-gap="md" data-sn-call="wiki.saveSpace(of?.id ?? '', spaceName)"
+      <form data-tm-layout="stack" data-tm-gap="md" data-sn-call="wiki.saveSpace(of?.id ?? '', spaceName, encrypted)"
             data-sn-on-submit="busy = true; spaceError = ''"
             data-sn-then="busy = false; closeDialog(); emit('wiki-space-changed', $result.id)"
-            data-sn-catch="busy = false; spaceError = m.wiki_spaceError()">
+            data-sn-catch="busy = false; spaceError = encrypted ? loadErrorOr($error, $error.detail ?? $error.message) : m.wiki_spaceError()">
         <label>
           <span data-sn-text="m.wiki_spaceName()"></span>
           <input type="text" required maxlength="100" pattern=".*\S.*" autofocus data-sn-model="spaceName">
-          <template data-sn-if="!of"><small data-tm-muted data-sn-text="m.wiki_spaceHint()"></small></template>
         </label>
+        <template data-sn-if="!of">
+          <fieldset data-tm-layout="stack" data-tm-gap="sm">
+            <legend data-sn-text="m.sealed_kind()"></legend>
+            <label>
+              <input type="radio" name="wiki-kind" value="shared" data-sn-attr="{ checked: !encrypted }" data-sn-on-change="encrypted = false">
+              <span data-tm-layout="stack" data-tm-gap="none"><span data-sn-text="m.sealed_kindShared()"></span><small data-tm-muted data-sn-text="m.wiki_spaceHint()"></small></span>
+            </label>
+            <label>
+              <input type="radio" name="wiki-kind" value="encrypted" data-sn-attr="{ checked: encrypted, disabled: !canEncrypt }" data-sn-on-change="encrypted = true">
+              <span data-tm-layout="stack" data-tm-gap="none"><span data-sn-text="m.sealed_kindEncrypted()"></span><small data-tm-muted data-sn-text="m.sealed_kindHint()"></small></span>
+            </label>
+            <template data-sn-if="making && !!$meta.vault.loadedAt && !canEncrypt">
+              <small><span data-sn-text="m.sealed_needsVault()"></span> <a href="/settings/?tab=encryption" data-sn-text="m.sealed_toSettings()"></a></small>
+            </template>
+          </fieldset>
+          <template data-sn-if="encrypted">
+            <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.sealed_warning()"></div>
+          </template>
+        </template>
         <footer>
           <button type="button" data-tm-variant="ghost" commandfor="wiki-space" command="close" data-sn-text="m.tasks_cancel()"></button>
           <button type="submit" data-sn-attr="{ disabled: busy }" data-sn-text="of ? m.tasks_save() : m.wiki_create()"></button>

@@ -9,6 +9,9 @@
      <wiki-spaces> makes them and says who is in one; who is in one as a viewer reads only (`writable`).
      `id`: a link to a page by its id, as a reminder has ("Remind me": a task, <task-form>, src/lib/wiki-links.ts), goes on
      to its path (`byId`); a page's open reminders (`pageTasks`) are listed below it.
+     An encrypted wiki (`wikiSealed(space)`, src/lib/sealed-wiki.ts) is read by the browser: the resources `sealed…` stand in
+     for hazel-cms's, by the same names below (`wikiPages`, `current`, …), and until the vault is open <wiki-lock> stands in the page's
+     place. What it cannot have (public pages, templates, import and export, people, agents) is not offered.
      A bar between the two sets the tree's width (`sideW`, kept in the browser). On phones the tree is the page without `path`, and a page shown takes its place (Back returns to the tree).
      Reading: the page's Markdown comes parsed (`md=tree`), its `entry:` links as `/wiki/?path=…`, a link to a page
      that is gone as `#missing`; a checklist's boxes are ticked right there, each tick a save (<wiki-checklist>); below it the pages under it and the pages that link to it.
@@ -16,14 +19,23 @@
      the addresses in `current` do not, so `current` is never saved): <wiki-editor> in the page's place. A save is what everyone reads at once and is kept
      in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs, deleted pages are in <wiki-trash>; pages also move in
      the tree (<wiki-tree>). A page moved since its link was made is still found at the old path; `at` is where it is now. Changes made in another tab come through the CMS's own events. -->
-<app-layout data-sn-with="{ here: '/wiki/', title: 'Caley - ' + ($url.path && current ? wikiTitle(current.data) : m.nav_wiki()) }">
+<app-layout data-sn-with="{ here: '/wiki/', title: 'Caley - ' + ($url.path && !wikiSealed($url.space) && plainPage ? wikiTitle(plainPage.data) : m.nav_wiki()) }"
+            data-sn-state="{ find: '' }">
   <sn-resource name="spaces" src="wiki:/admin/api/spaces"></sn-resource>
+  <sn-resource name="sealedSpaces" src="/wiki/encrypted" key="space"></sn-resource>
   <!-- (a space the user is not in is a 404: embed.rs gives an empty list then, and the page says so) -->
-  <sn-resource name="wikiPages" src="wiki:/admin/api/collections/pages/tree?space={$url.space}"></sn-resource>
+  <sn-resource name="plainTree" when="!wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/tree?space={$url.space}"></sn-resource>
   <!-- (its 404 is the page's note: embed.rs leaves it to the browser) -->
-  <sn-resource name="current" when="$url.path" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"
+  <sn-resource name="plainPage" when="$url.path && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/by-path?path={$url.path}&md=tree&space={$url.space}"
                then="$url.edit && run('wiki-edit')"></sn-resource>
-  <sn-resource name="byId" when="$url.id && !$url.path" call="wiki.stored($url.id, $url.space ?? '')"
+  <!-- an encrypted wiki: what the browser decrypts, once the vault is open (`lock`) -->
+  <sn-resource name="lock" when="wikiSealed($url.space)" call="wiki.lockOf($url.space ?? '')"></sn-resource>
+  <sn-resource name="sealedTree" when="wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedTree($url.space ?? '')" type="WikiNode[]" key="id"></sn-resource>
+  <sn-resource name="sealedPage" when="$url.path && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedPage($url.path ?? '', $url.space ?? '')"></sn-resource>
+  <sn-resource name="sealedLinks" when="sealedPage && $url.path && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedLinks($url.path ?? '', $url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="sealedRecent" when="!$url.path && !$url.id && $url.view !== 'board' && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedRecent($url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="sealedHits" when="find.trim() && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedSearch(find, $url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="byId" when="$url.id && !$url.path && (!wikiSealed($url.space) || lock?.lock === 'open')" call="wiki.stored($url.id, $url.space ?? '')"
                then="$result.path && navigate(wikiHref($result.path, $url.space ?? ''), { replace: true })"></sn-resource>
   <sn-resource name="pageTasks" when="$url.path" src="/tasks?tz={userTz()}"></sn-resource>
   <sn-resource name="taskCalendars" src="/calendars"></sn-resource>
@@ -34,37 +46,45 @@
     <sn-event name="calendars_changed" resource="taskCalendars" op="refresh"></sn-event>
     <sn-event name="calendars_changed" resource="pageTasks" op="refresh"></sn-event>
   </sn-sync>
-  <sn-resource name="linkedFrom" when="$url.path && current" src="wiki:/admin/api/collections/pages/entries/{current?.id}/backlinks?space={$url.space}"></sn-resource>
-  <sn-resource name="board" when="$url.view === 'board' && !$url.path" call="wiki.board($url.space ?? '')" key="id"></sn-resource>
-  <sn-resource name="recent" when="!$url.path && !$url.id && $url.view !== 'board'" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
-  <sn-resource name="hits" when="$url.q" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
-  <sn-sync src="wiki:/admin/api/events?space={$url.space}" heartbeat="30s">
-    <sn-event name="content" resource="wikiPages" op="refresh"></sn-event>
-    <sn-event name="content" resource="current" op="refresh"></sn-event>
-    <sn-event name="content" resource="linkedFrom" op="refresh"></sn-event>
-    <sn-event name="content" resource="recent" op="refresh"></sn-event>
+  <sn-resource name="plainLinks" when="$url.path && plainPage && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/entries/{plainPage?.id}/backlinks?space={$url.space}"></sn-resource>
+  <sn-resource name="board" when="$url.view === 'board' && !$url.path && (!wikiSealed($url.space) || lock?.lock === 'open')" call="wiki.board($url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="plainRecent" when="!$url.path && !$url.id && $url.view !== 'board' && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
+  <sn-resource name="plainHits" when="$url.q && !wikiSealed($url.space)" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
+  <sn-sync src="wiki:/admin/api/events?space={wikiSpaceId($url.space)}" heartbeat="30s">
+    <sn-event name="content" resource="plainTree" op="refresh"></sn-event>
+    <sn-event name="content" resource="plainPage" op="refresh"></sn-event>
+    <sn-event name="content" resource="plainLinks" op="refresh"></sn-event>
+    <sn-event name="content" resource="plainRecent" op="refresh"></sn-event>
+    <sn-event name="content" resource="sealedTree" op="refresh"></sn-event>
+    <sn-event name="content" resource="sealedPage" op="refresh"></sn-event>
+    <sn-event name="content" resource="sealedLinks" op="refresh"></sn-event>
+    <sn-event name="content" resource="sealedRecent" op="refresh"></sn-event>
     <sn-event name="content" resource="board" op="refresh"></sn-event>
   </sn-sync>
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
-        data-sn-let="{ inSpace: $url.space ?? '', here: wikiSpace(spaces, $url.space ?? ''), writable: wikiWritable(spaces, $url.space ?? ''),
-                       at: current?.moved_from && current.moved_from === $url.path ? current.path : ($url.path ?? '') }">
-    <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length)" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
+        data-sn-let="{ inSpace: $url.space ?? '', sealed: wikiSealed($url.space), all: wikiSpaces(spaces, sealedSpaces), here: wikiSpaceIn(spaces, sealedSpaces, inSpace),
+                       shut: wikiShut($url.space, lock), writable: wikiMayWrite(here, inSpace, shut),
+                       wikiPages: sealed ? sealedTree : plainTree, current: sealed ? sealedPage : plainPage, linkedFrom: sealed ? sealedLinks : plainLinks,
+                       recent: sealed ? sealedRecent : plainRecent, hits: sealed ? sealedHits : plainHits, sought: sealed ? find.trim() : $url.q,
+                       pageError: sealed ? $meta.sealedPage.error : $meta.plainPage.error,
+                       at: wikiAt(current, $url.path) }">
+    <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length) && !shut" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
           data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
-    <wiki-spaces data-sn-on-wiki-space-changed="refresh(spaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
+    <wiki-spaces data-sn-on-wiki-space-changed="find = ''; refresh(spaces, sealedSpaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
     <wiki-agents>
     <!-- the list a reminder goes to: the one used last here -->
     <div class="wiki-around" data-sn-state="{ taskList: '' }" data-sn-persist="wiki-task-list">
     <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(pageTasks)">
-    <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(wikiPages, recent, current)">
+    <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(plainTree, sealedTree, plainRecent, sealedRecent, plainPage, sealedPage)">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
-    <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(current, wikiPages)">
-    <wiki-trash data-sn-with="{ space: inSpace }" data-sn-on-wiki-trash-changed="refresh(wikiPages, current)"
-                data-sn-on-wiki-trash-restored="wikiError = ''; refresh(wikiPages, current); navigate(wikiHref($event.detail, inSpace))">
-    <wiki-manage data-sn-with="{ pages: wikiPages, space: inSpace }" data-sn-on-wiki-shared="refresh(current, wikiPages)"
-                 data-sn-on-wiki-created="wikiError = ''; editing = $event.detail; refresh(wikiPages); navigate(wikiHref($event.detail.path, inSpace))"
-                 data-sn-on-wiki-moved="wikiError = ''; refresh(wikiPages, current); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
-                 data-sn-on-wiki-deleted="wikiError = ''; refresh(wikiPages); navigate(wikiHref($event.detail, inSpace), { replace: true })">
+    <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(plainPage, sealedPage, plainTree, sealedTree)">
+    <wiki-trash data-sn-with="{ space: inSpace }" data-sn-on-wiki-trash-changed="refresh(plainTree, sealedTree, plainPage, sealedPage)"
+                data-sn-on-wiki-trash-restored="wikiError = ''; refresh(plainTree, sealedTree, plainPage, sealedPage); navigate(wikiHref($event.detail, inSpace))">
+    <wiki-manage data-sn-with="{ pages: wikiPages, space: inSpace }" data-sn-on-wiki-shared="refresh(plainPage, sealedPage, plainTree, sealedTree)"
+                 data-sn-on-wiki-created="wikiError = ''; editing = $event.detail; refresh(plainTree, sealedTree); navigate(wikiHref($event.detail.path, inSpace))"
+                 data-sn-on-wiki-moved="wikiError = ''; refresh(plainTree, sealedTree, plainPage, sealedPage); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
+                 data-sn-on-wiki-deleted="wikiError = ''; refresh(plainTree, sealedTree); navigate(wikiHref($event.detail, inSpace), { replace: true })">
       <div class="wiki-layout" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch" data-tm-grow
            data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id || $url.view === 'board' }">
         <!-- (value + change, not data-sn-model: the fields' own `change` events bubble here too) -->
@@ -75,6 +95,7 @@
             <nav-toggle></nav-toggle>
             <h1 class="wiki-heading">
               <button type="button" data-tm-variant="outline" popovertarget="wiki-space-menu" data-sn-attr="{ title: m.wiki_spaces() }">
+                <template data-sn-if="sealed"><span class="wiki-sealed" data-tm-icon="lock" role="img" data-sn-attr="{ 'aria-label': m.sealed_wiki() }"></span></template>
                 <span data-tm-truncate data-tm-grow data-sn-text="wikiSpaceName(here)"></span>
               </button>
             </h1>
@@ -83,24 +104,25 @@
                  data-sn-attr="{ href: wikiBoardHref(inSpace), 'aria-label': m.wiki_board(), 'aria-current': $url.view === 'board' && !$url.path ? 'page' : null }"></a>
             </template>
             <div popover id="wiki-space-menu" data-tm-menu>
-              <template data-sn-for="s in spaces" data-sn-key="s.id">
-                <a data-sn-attr="{ href: wikiHref('', s.personal ? '' : s.id), 'aria-current': s.id === here?.id ? 'page' : null, 'data-tm-icon': s.personal ? 'user' : 'users' }"
+              <template data-sn-for="s in all" data-sn-key="s.id">
+                <a data-sn-attr="{ href: wikiHref('', s.personal ? '' : s.id), 'aria-current': s.id === here?.id ? 'page' : null, 'data-tm-icon': s.personal ? 'user' : s.sealed ? 'lock' : 'users' }"
                    data-sn-on-click="closePopover()" data-sn-text="wikiSpaceName(s)"></a>
               </template>
               <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-space-edit', null)" data-sn-text="m.wiki_spaceNewItem()"></button>
-              <template data-sn-if="here">
+              <template data-sn-if="here && !sealed">
                 <hr>
                 <a download data-tm-icon="download" data-sn-attr="{ href: wikiExportUrl(inSpace) }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_exportItem()"></a>
               </template>
               <template data-sn-if="here && writable">
-                <button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button>
+                <template data-sn-if="sealed"><hr></template>
+                <template data-sn-else><button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button></template>
                 <button type="button" data-tm-icon="trash-2" data-sn-on-click="closePopover(); emit('wiki-trash', null)" data-sn-text="m.wiki_trashItem()"></button>
               </template>
-              <template data-sn-if="here && !here.personal">
+              <template data-sn-if="here && !here.personal && !sealed">
                 <hr>
                 <button type="button" data-tm-icon="users" data-sn-on-click="closePopover(); here && emit('wiki-people', here)" data-sn-text="m.wiki_peopleItem()"></button>
               </template>
-              <template data-sn-if="here">
+              <template data-sn-if="here && !sealed">
                 <button type="button" data-tm-icon="bot" data-sn-on-click="closePopover(); here && emit('wiki-agents', here)" data-sn-text="m.agents_wikiItem()"></button>
               </template>
               <template data-sn-if="here && !here.personal && here.role === 'owner'">
@@ -113,21 +135,31 @@
             <button type="button" class="wiki-new" data-tm-icon="plus" data-tm-show="wide" data-shortcut="c"
                     data-sn-attr="{ disabled: !!editing && editing.id === current?.id }" data-sn-on-click="emit('wiki-new', '')" data-sn-text="m.wiki_newPage()"></button>
           </template>
-          <template data-sn-if="!!$meta.spaces.loadedAt && !here">
+          <template data-sn-if="!!(sealed ? $meta.sealedSpaces.loadedAt : $meta.spaces.loadedAt) && !here">
             <div data-tm-callout data-tm-tone="warning" role="alert" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start">
               <span data-sn-text="m.wiki_noSpace()"></span>
               <a href="/wiki/" data-sn-text="m.wiki_mine()"></a>
             </div>
           </template>
-          <input type="search" data-sn-model="$url.q" data-sn-model-debounce="250"
-                 data-sn-attr="{ placeholder: m.wiki_search(), 'aria-label': m.wiki_search() }">
+          <!-- (what is searched for in an encrypted wiki stays out of the URL: it would reach the server) -->
+          <template data-sn-if="sealed">
+            <input type="search" autocomplete="off" data-sn-model="find" data-sn-model-debounce="250"
+                   data-sn-attr="{ placeholder: m.wiki_search(), 'aria-label': m.wiki_search(), disabled: shut }">
+          </template>
+          <template data-sn-else>
+            <input type="search" data-sn-model="$url.q" data-sn-model-debounce="250"
+                   data-sn-attr="{ placeholder: m.wiki_search(), 'aria-label': m.wiki_search() }">
+          </template>
+          <template data-sn-if="here && shut && lock">
+            <wiki-lock data-sn-early="off" data-tm-show="narrow" data-sn-with="{ lock: lock.lock }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
+          </template>
           <template data-sn-if="wikiError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="wikiError"></div>
           </template>
-          <template data-sn-if="($meta.wikiPages.error && here) || ($url.q && $meta.hits.error)">
+          <template data-sn-if="((sealed ? $meta.sealedTree.error : $meta.plainTree.error) && here) || (sought && (sealed ? $meta.sealedHits.error : $meta.plainHits.error))">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.wiki_loadError()"></div>
           </template>
-          <template data-sn-if="$url.q">
+          <template data-sn-if="sought">
             <ul class="wiki-hits" data-tm-list data-sn-attr="{ 'aria-label': m.wiki_results() }">
               <template data-sn-for="h in hits" data-sn-key="h.id">
                 <li>
@@ -138,21 +170,32 @@
                 </li>
               </template>
             </ul>
-            <template data-sn-if="!!$meta.hits.loadedAt && !$meta.hits.loading && !hits.length">
+            <template data-sn-if="!!(sealed ? $meta.sealedHits.loadedAt : $meta.plainHits.loadedAt) && !(sealed ? $meta.sealedHits.loading : $meta.plainHits.loading) && !hits.length">
               <p data-tm-muted data-sn-text="m.wiki_noResults()"></p>
             </template>
           </template>
           <template data-sn-else>
             <wiki-tree data-sn-with="{ items: wikiPages, path: at, space: inSpace, writable }"
                        data-sn-on-wiki-failed="wikiError = $event.detail"></wiki-tree>
-            <template data-sn-if="!!$meta.wikiPages.loadedAt && !wikiPages.length && here">
+            <template data-sn-if="!!(sealed ? $meta.sealedTree.loadedAt : $meta.plainTree.loadedAt) && !wikiPages.length && here">
               <p data-tm-muted data-sn-text="m.wiki_empty()"></p>
             </template>
           </template>
         </section>
 
         <section slot="end" class="wiki-content" data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
-          <template data-sn-if="$url.view === 'board' && !$url.path">
+          <template data-sn-if="shut">
+            <template data-sn-if="$url.path || $url.id || $url.view === 'board'">
+              <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_back()"></a>
+            </template>
+            <template data-sn-if="here && lock">
+              <wiki-lock data-sn-early="off" data-sn-with="{ lock: lock.lock }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
+            </template>
+            <template data-sn-else data-sn-if="$meta.lock.error">
+              <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="loadErrorOr($meta.lock.error, m.wiki_loadError())"></div>
+            </template>
+          </template>
+          <template data-sn-else data-sn-if="$url.view === 'board' && !$url.path">
             <header data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
               <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
               <h2 data-sn-text="m.wiki_board()"></h2>
@@ -182,9 +225,9 @@
                 </li>
               </template>
             </ul>
-            <template data-sn-if="!!$meta.recent.loadedAt && !recent.length && here">
+            <template data-sn-if="!!(sealed ? $meta.sealedRecent.loadedAt : $meta.plainRecent.loadedAt) && !recent.length && here">
               <div data-tm-layout="stack" data-tm-gap="md" data-tm-align="start">
-                <p data-tm-muted data-sn-text="inSpace ? m.wiki_welcomeShared() : m.wiki_welcome()"></p>
+                <p data-tm-muted data-sn-text="sealed ? m.sealed_welcome() : inSpace ? m.wiki_welcomeShared() : m.wiki_welcome()"></p>
                 <template data-sn-if="writable">
                   <button type="button" data-tm-icon="plus" data-sn-on-click="emit('wiki-new', '')" data-sn-text="m.wiki_firstPage()"></button>
                 </template>
@@ -193,18 +236,18 @@
           </template>
 
           <!-- (not while the page is edited: moved or deleted from elsewhere, its draft stays) -->
-          <template data-sn-else data-sn-if="$meta.byId.error || $meta.current.error && !(editing && editing.id === current?.id && current.path === at)">
+          <template data-sn-else data-sn-if="$meta.byId.error || pageError && !(editing && editing.id === current?.id && current.path === at)">
             <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_back()"
                data-sn-call="wiki.leave()" data-sn-then="!$result && navigate(wikiHref('', inSpace))"></a>
             <div data-tm-callout role="alert"
-                 data-sn-attr="{ 'data-tm-tone': ($meta.byId.error ?? $meta.current.error)?.status === 404 ? 'warning' : 'danger' }"
-                 data-sn-text="($meta.byId.error ?? $meta.current.error)?.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
+                 data-sn-attr="{ 'data-tm-tone': ($meta.byId.error ?? pageError)?.status === 404 ? 'warning' : 'danger' }"
+                 data-sn-text="($meta.byId.error ?? pageError)?.status === 404 ? m.wiki_noPage() : m.wiki_loadError()"></div>
           </template>
 
           <!-- (on the way to another page the one before stays until that is loaded, so its head and buttons do not flash) -->
           <template data-sn-else data-sn-if="current">
             <!-- (`inColor`: the text with its code coloured, undefined until that has loaded) -->
-            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== at && $meta.current.loading ? 'true' : null }"
+            <div class="wiki-article" data-tm-layout="stack" data-tm-gap="md" data-sn-attr="{ 'aria-busy': current.path !== at && (sealed ? $meta.sealedPage.loading : $meta.plainPage.loading) ? 'true' : null }"
                  data-sn-let="{ text: wikiFormulas(wikiSteady(current.md?.body)), inColor: wikiHasCode(text) ? code.colored(text) : null }">
               <wiki-top data-sn-with="{ page: current.id }"></wiki-top>
               <!-- (wide: the title and the buttons in one row, the way up above them; phones: the title below) -->
@@ -229,13 +272,13 @@
                           <template data-sn-for="s in wikiStages()" data-sn-key="s.id">
                             <button type="button" data-sn-attr="{ 'aria-pressed': s.id === current?.data.stage ? 'true' : 'false', 'data-tm-icon': s.id === current?.data.stage ? 'check' : 'circle' }"
                                     data-sn-on-click="closePopover()"
-                                    data-sn-call="wiki.setStage(current?.id ?? '', s.id, inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                    data-sn-call="wiki.setStage(current?.id ?? '', s.id, inSpace)" data-sn-then="wikiError = ''; refresh(plainPage, sealedPage)"
                                     data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="s.name"></button>
                           </template>
                           <hr>
                           <a data-tm-icon="square-kanban" data-sn-attr="{ href: wikiBoardHref(inSpace) }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_board()"></a>
                           <button type="button" data-tm-icon="x" data-sn-on-click="closePopover()"
-                                  data-sn-call="wiki.setStage(current.id, null, inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                  data-sn-call="wiki.setStage(current.id, null, inSpace)" data-sn-then="wikiError = ''; refresh(plainPage, sealedPage)"
                                   data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="m.wiki_stageNone()"></button>
                         </div>
                       </template>
@@ -266,19 +309,19 @@
                     <div popover id="wiki-page-menu" data-tm-menu>
                       <template data-sn-if="writable">
                         <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-new', current.id)" data-sn-text="m.wiki_newBelow()"></button>
-                        <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="m.wiki_rename()"></button>
+                        <button type="button" data-tm-icon="text-cursor-input" data-sn-on-click="closePopover(); emit('wiki-rename', renameWikiDraft(current))" data-sn-text="sealed ? m.sealed_rename() : m.wiki_rename()"></button>
                         <button type="button" data-tm-icon="folder-input" data-sn-on-click="closePopover(); emit('wiki-move', current.id)" data-sn-text="m.wiki_move()"></button>
-                        <button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button>
+                        <template data-sn-if="!sealed"><button type="button" data-tm-icon="globe" data-sn-on-click="closePopover(); emit('wiki-share', { id: current.id, title: wikiTitle(current.data), public: current.public })" data-sn-text="m.wiki_shareItem()"></button></template>
                         <template data-sn-if="!current.data.stage && !wikiAmongTemplates(wikiPages, current.id)">
                           <button type="button" data-tm-icon="square-kanban" data-sn-on-click="closePopover()"
-                                  data-sn-call="wiki.setStage(current.id, 'open', inSpace)" data-sn-then="wikiError = ''; refresh(current)"
+                                  data-sn-call="wiki.setStage(current.id, 'open', inSpace)" data-sn-then="wikiError = ''; refresh(plainPage, sealedPage)"
                                   data-sn-catch="wikiError = loadErrorOr($error, m.wiki_stageError())" data-sn-text="m.wiki_stageAdd()"></button>
                         </template>
-                        <template data-sn-if="!wikiAmongTemplates(wikiPages, current.id)">
+                        <template data-sn-if="!sealed && !wikiAmongTemplates(wikiPages, current.id)">
                           <button type="button" data-tm-icon="copy-plus" data-sn-on-click="closePopover()"
                                   data-sn-call="wiki.saveTemplate(current.id, wikiTemplatesPage(wikiPages), inSpace)"
                                   data-sn-then="emit('wiki-created', $result)"
-                                  data-sn-catch="refresh(wikiPages); wikiError = $error.status === 422 ? m.wiki_templateTaken() : loadErrorOr($error, m.wiki_saveError())"
+                                  data-sn-catch="refresh(plainTree, sealedTree); wikiError = $error.status === 422 ? m.wiki_templateTaken() : loadErrorOr($error, m.wiki_saveError())"
                                   data-sn-text="m.wiki_templateSave()"></button>
                         </template>
                       </template>
@@ -300,7 +343,7 @@
 
               <template data-sn-if="editing && editing.id === current.id">
                 <wiki-editor data-sn-with="{ page: editing, space: inSpace, rev: current.rev, open: current.public }"
-                             data-sn-on-wiki-saved="editing = null; refresh(current, wikiPages); $event.detail.path && $event.detail.path !== $url.path && navigate(wikiHref($event.detail.path, inSpace, $url.q), { replace: true })"
+                             data-sn-on-wiki-saved="editing = null; refresh(plainPage, sealedPage, plainTree, sealedTree); $event.detail.path && $event.detail.path !== $url.path && navigate(wikiHref($event.detail.path, inSpace, $url.q), { replace: true })"
                              data-sn-on-wiki-cancel="editing = null"></wiki-editor>
               </template>
               <template data-sn-else>
@@ -312,12 +355,12 @@
                   <wiki-checklist data-sn-with="{ tasks: wikiTicked(wikiTasks(current.md?.body), current.id, current.rev, ticks), writable }"
                                   data-sn-on-wiki-tick="tickError = { id: '', text: '' }; ticks = wikiTickAdded(ticks, current.id, $event.detail)"
                                   data-sn-call="wiki.tick(current.id, $event.detail, inSpace)" data-sn-trigger="wiki-tick" data-sn-concurrency="queue"
-                                  data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(current)"
+                                  data-sn-then="ticks = wikiTickDone(ticks, $event.detail, $result?.rev ?? null); tickError = { id: current?.id ?? '', text: $result ? '' : m.wiki_tickGone() }; refresh(plainPage, sealedPage)"
                                   data-sn-catch="ticks = wikiTickDone(ticks, $event.detail, null); tickError = { id: current?.id ?? '', text: loadErrorOr($error, m.wiki_saveError()) }">
                   <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                     <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url), 'data-tm-icon': { mail: 'mail', calendar: 'calendar', contacts: 'users', tasks: 'list-checks' }[wikiLinkKind($slot.node.url) ?? ''], title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer' : null }"><slot></slot></a>
                     <span slot="image"><wiki-image data-sn-with="{ node: $slot.node, doc: text }"></wiki-image></span>
-                    <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang }"></wiki-diagram></template>
+                    <template slot="code" data-sn-if="wikiIsDiagram($slot.node, inSpace)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang }"></wiki-diagram></template>
                     <template data-sn-else>
                       <template data-sn-if="wikiIsFormula($slot.node)"><figure><wiki-formula data-sn-with="{ text: $slot.node.value, block: true }"></wiki-formula></figure></template>
                       <template data-sn-else><pre><slot></slot></pre></template>

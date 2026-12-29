@@ -1,11 +1,14 @@
 // `wiki` actions: the wiki's writes. hazel-cms wants a header on each (`X-CMS-Request`, which another site's form
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
-// action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts).
+// action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts). An encrypted wiki's
+// pages go through src/lib/sealed-wiki.ts, which encrypts and decrypts them here.
 import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { wikiConflict, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type WikiCard, type WikiDraft, type WikiImport, type WikiMove, type WikiMoved, type WikiOutcome, type WikiRole, type WikiSaved, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import * as sealed from '../lib/sealed-wiki.ts';
+import { unlockVault } from '../lib/pgp/unlock.ts';
+import { wikiConflict, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type WikiCard, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
@@ -16,7 +19,7 @@ const PAGES = `${API}/collections/pages/entries`;
 const TRASH = `${API}/collections/pages/trash`;
 const SPACES = `${API}/spaces`;
 
-const spaceUrl = (id: string) => `${SPACES}/${encodeURIComponent(id)}`;
+const spaceUrl = (id: string) => `${SPACES}/${encodeURIComponent(wikiSpaceId(id) ?? '')}`;
 const memberUrl = (space: string, person: string) => `${spaceUrl(space)}/members/${encodeURIComponent(person)}`;
 
 function headers(rev?: number): Record<string, string> {
@@ -32,7 +35,14 @@ function at(url: string, space: string, params: Record<string, string> = {}): st
 const page = (id: string) => `${PAGES}/${encodeURIComponent(id)}`;
 
 async function create(parent: string, data: { title: string; body?: string }, space: string, ctx: CallContext): Promise<WikiSaved> {
+  if (wikiSealed(space)) return sealed.add(parent, data, space, ctx);
   return (await ctx.request(at(PAGES, space), { method: 'POST', headers: headers(), body: { parent_id: parent || null, data } })) as WikiSaved;
+}
+
+/** Saves what changed of a page (`data`) over its revision `rev`; a 409 with the page as it is now when that is another. */
+async function change(id: string, rev: number, data: { title?: string; slug?: string; body?: string; stage?: WikiStage | null }, space: string, ctx: CallContext): Promise<WikiSaved> {
+  if (wikiSealed(space)) return sealed.change(id, rev, data, space, ctx);
+  return (await ctx.request(at(page(id), space), { method: 'PATCH', headers: headers(rev), body: { data } })) as WikiSaved;
 }
 
 /** Creates the page of the form, or saves its title and address; the page as it is now. */
@@ -43,12 +53,12 @@ export async function saveDraft(draft: WikiDraft, space: string, ctx: CallContex
     return create(draft.parent, text ? { title, body: text } : { title }, space, ctx);
   }
   const slug = draft.slug.trim();
-  const body = { data: slug ? { title, slug } : { title } };
-  return (await ctx.request(at(page(draft.id), space), { method: 'PATCH', headers: headers(draft.rev), body })) as WikiSaved;
+  return change(draft.id, draft.rev, slug && !wikiSealed(space) ? { title, slug } : { title }, space, ctx);
 }
 
 /** The page as stored, to edit: read by its path it has the addresses of the pages it links to in place of `entry:<id>`. */
 export async function stored(id: string, space: string, ctx: CallContext): Promise<WikiSaved> {
+  if (wikiSealed(space)) return sealed.stored(id, space, ctx);
   return (await ctx.request(at(page(id), space))) as WikiSaved;
 }
 
@@ -68,9 +78,7 @@ export async function save(base: WikiSaved, title: string, body: string, space: 
   if (live?.joined) return { saved: await live.save(title.trim(), body, (url, init) => ctx.request(url, init)), merged: null };
   for (let i = 0; ; i++) {
     try {
-      const data = { title: title.trim(), body };
-      const saved = await ctx.request(at(page(base.id), space), { method: 'PATCH', headers: headers(base.rev), body: { data } });
-      return { saved: saved as WikiSaved, merged: null };
+      return { saved: await change(base.id, base.rev, { title: title.trim(), body }, space, ctx), merged: null };
     } catch (e) {
       const now = wikiConflict(e as { status: number | null; body: unknown });
       if (!now || i === 4) throw e;
@@ -93,7 +101,7 @@ export async function tick(id: string, item: WikiTick, space: string, ctx: CallC
     if (body === null) return null;
     if (body === text) return now;
     try {
-      return (await ctx.request(at(page(id), space), { method: 'PATCH', headers: headers(now.rev), body: { data: { body } } })) as WikiSaved;
+      return await change(id, now.rev, { body }, space, ctx);
     } catch (e) {
       if (!wikiConflict(e as { status: number | null; body: unknown }) || i === 4) throw e;
     }
@@ -106,7 +114,7 @@ export async function setStage(id: string, stage: WikiStage | null, space: strin
     const now = await stored(id, space, ctx);
     if ((now.data.stage ?? null) === stage) return now;
     try {
-      return (await ctx.request(at(page(id), space), { method: 'PATCH', headers: headers(now.rev), body: { data: { stage } } })) as WikiSaved;
+      return await change(id, now.rev, { stage }, space, ctx);
     } catch (e) {
       if (!wikiConflict(e as { status: number | null; body: unknown }) || i === 4) throw e;
     }
@@ -120,6 +128,7 @@ interface Listed {
 
 /** The pages with a status, the last changed first. (Sorted by it, those without one come last.) */
 export async function board(space: string, ctx: CallContext): Promise<WikiCard[]> {
+  if (wikiSealed(space)) return sealed.board(space, ctx);
   const cards: WikiCard[] = [];
   for (let cursor: string | null = ''; cursor !== null; ) {
     const params: Record<string, string> = { sort: '-stage', limit: '100', fields: 'title,stage', ...(cursor ? { cursor } : {}) };
@@ -142,6 +151,10 @@ export async function discard(ctx: CallContext): Promise<null> {
 
 /** Moves a page, with the pages below it; its path before (`from`) and after. */
 export async function move(plan: WikiMove, from: string, space: string, ctx: CallContext): Promise<WikiMoved> {
+  if (wikiSealed(space)) {
+    await sealed.move(plan.id, plan.parent, plan.after, space, ctx);
+    return { from, to: from };
+  }
   const body = { parent_id: plan.parent || null, after: plan.after || null };
   const moved = (await ctx.request(at(`${page(plan.id)}/move`, space), { method: 'POST', headers: headers(), body })) as WikiSaved;
   return { from, to: moved.path ?? from };
@@ -149,6 +162,10 @@ export async function move(plan: WikiMove, from: string, space: string, ctx: Cal
 
 /** Puts pages in the trash, given parents first: the deepest go first, since a page with pages below it is not deleted. */
 export async function remove(ids: readonly string[], space: string, ctx: CallContext): Promise<null> {
+  if (wikiSealed(space)) {
+    await sealed.remove(ids, space, ctx);
+    return null;
+  }
   for (const id of [...ids].reverse()) {
     await ctx.request(at(page(id), space, { force: 'true' }), { method: 'DELETE', headers: headers() });
   }
@@ -157,6 +174,7 @@ export async function remove(ids: readonly string[], space: string, ctx: CallCon
 
 /** What is in the trash, last deleted first. */
 export async function trash(space: string, ctx: CallContext): Promise<WikiTrashed[]> {
+  if (wikiSealed(space)) return sealed.trash(space, ctx);
   const items: WikiTrashItem[] = [];
   for (let before: string | null = ''; before !== null; ) {
     const page = (await ctx.request(at(TRASH, space, before ? { limit: '100', before } : { limit: '100' }))) as { items: WikiTrashItem[]; next: string | null };
@@ -174,7 +192,8 @@ export async function untrash(ids: readonly string[], space: string, ctx: CallCo
   let first: WikiSaved | null = null;
   for (const id of ids) {
     try {
-      const page = (await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}/restore`, space), { method: 'POST', headers: headers() })) as WikiSaved;
+      const page = wikiSealed(space) ? await sealed.untrash(id, space, ctx)
+        : (await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}/restore`, space), { method: 'POST', headers: headers() })) as WikiSaved;
       first ??= page;
     } catch (e) {
       if (!first || !isGone(e)) throw e;
@@ -188,7 +207,8 @@ export async function untrash(ids: readonly string[], space: string, ctx: CallCo
 export async function erase(ids: readonly string[], space: string, ctx: CallContext): Promise<null> {
   for (const id of [...ids].reverse()) {
     try {
-      await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}`, space), { method: 'DELETE', headers: headers() });
+      if (wikiSealed(space)) await sealed.erase(id, space, ctx);
+      else await ctx.request(at(`${TRASH}/${encodeURIComponent(id)}`, space), { method: 'DELETE', headers: headers() });
     } catch (e) {
       if (!isGone(e)) throw e;
     }
@@ -198,6 +218,7 @@ export async function erase(ids: readonly string[], space: string, ctx: CallCont
 
 /** Makes revision `old` the page again, as a new revision over `rev`. */
 export async function restore(id: string, old: number, rev: number, space: string, ctx: CallContext): Promise<WikiSaved> {
+  if (wikiSealed(space)) return sealed.restore(id, old, rev, space, ctx);
   return (await ctx.request(at(`${page(id)}/revisions/${old}/restore`, space), { method: 'POST', headers: headers(rev) })) as WikiSaved;
 }
 
@@ -227,10 +248,12 @@ export async function importPages(file: File, plan: boolean, space: string, ctx:
   return (await ctx.request(url, { method: 'POST', headers: headers(), body: form })) as WikiImport;
 }
 
-/** Makes a space (`id` empty), or gives one another name. */
-export async function saveSpace(id: string, name: string, ctx: CallContext): Promise<WikiSpace> {
+/** Makes a space (`id` empty; `encrypted`: an encrypted wiki), or gives one another name. */
+export async function saveSpace(id: string, name: string, encrypted: boolean, ctx: CallContext): Promise<WikiSpace> {
+  if (!id && encrypted) return sealed.create(name.trim(), ctx);
   const body = { name: name.trim() };
-  return (await ctx.request(id ? spaceUrl(id) : SPACES, { method: id ? 'PATCH' : 'POST', headers: headers(), body })) as WikiSpace;
+  const saved = (await ctx.request(id ? spaceUrl(id) : SPACES, { method: id ? 'PATCH' : 'POST', headers: headers(), body })) as WikiSpace;
+  return id ? { ...saved, id } : saved;
 }
 
 /** Deletes a space with its pages and files. */
@@ -275,4 +298,45 @@ export async function setAgentLevels(agents: readonly AgentConnection[], wiki: s
  *  opened from another page of the app (the arrow then leads to the list of pages). */
 export function leave(): boolean {
   return backOutside(['path', 'id']);
+}
+
+// ── Reading an encrypted wiki ─────────────────────────────────────────────────────────────────────────────
+// What the page asks hazel-cms for by URL in a readable one (wiki/index.html).
+
+/** Whether the encrypted wiki can be read here, or why not. */
+export async function lockOf(space: string, ctx: CallContext): Promise<{ lock: WikiLock }> {
+  return { lock: await sealed.lockOf(space, ctx) };
+}
+
+/** Unlocks the vault with this browser's passkey. */
+export async function unlock(): Promise<boolean> {
+  return await unlockVault();
+}
+
+export async function sealedTree(space: string, ctx: CallContext): Promise<WikiNode[]> {
+  return sealed.tree(space, ctx);
+}
+
+export async function sealedPage(path: string, space: string, ctx: CallContext): Promise<WikiShown> {
+  return sealed.read(path, space, ctx);
+}
+
+export async function sealedRecent(space: string, ctx: CallContext): Promise<WikiRecent[]> {
+  return sealed.recent(space, ctx);
+}
+
+export async function sealedSearch(q: string, space: string, ctx: CallContext): Promise<WikiHit[]> {
+  return sealed.search(q, space, ctx);
+}
+
+export async function sealedLinks(id: string, space: string, ctx: CallContext): Promise<{ id: string; title: string; path: string }[]> {
+  return sealed.linkedFrom(id, space, ctx);
+}
+
+export async function sealedVersions(id: string, space: string, ctx: CallContext): Promise<WikiRevision[]> {
+  return sealed.versions(id, space, ctx);
+}
+
+export async function sealedVersion(id: string, rev: number, space: string, ctx: CallContext): Promise<WikiRevisionShown> {
+  return sealed.version(id, rev, space, ctx);
 }

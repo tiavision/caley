@@ -236,7 +236,7 @@ impl Access {
     /// The access as asked for, without what is not the user's; adding only where they may write themselves, and in
     /// calendars and task lists only where nobody else sees it.
     async fn checked(mut self, state: &AppState, user_id: &str) -> anyhow::Result<Self> {
-        let wikis = crate::wiki::wikis_of(&state.wiki, user_id).await?;
+        let wikis = crate::wiki::wikis_of(&state.wiki, &state.db, user_id).await?;
         let mut kept: Vec<WikiAccess> = Vec::new();
         for asked in self.wikis {
             let Some(wiki) = wikis.iter().find(|w| w.space == asked.space) else {

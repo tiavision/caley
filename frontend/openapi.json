@@ -5488,6 +5488,135 @@
           }
         }
       }
+    },
+    "/wiki/encrypted": {
+      "get": {
+        "summary": "The encrypted wikis the user is in. hazel-cms's list of spaces does not name them.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EncryptedWiki"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Makes an encrypted wiki that the user owns, still without a key: the browser binds the key to the wiki's id, so it\nstores the key next (`PUT /wiki/encrypted/keys`). A wiki that is there cannot become an encrypted one.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEncryptedWiki"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncryptedWiki"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "no name, or one too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/encrypted/keys": {
+      "put": {
+        "summary": "Stores the user's own copies of the keys of encrypted wikis, all or none: a new wiki's, or every wiki's when the keys\nthey are encrypted to change.",
+        "operationId": "store_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiKeys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "not an OpenPGP message, or too much",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not an encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7207,6 +7336,37 @@
           }
         }
       },
+      "EncryptedWiki": {
+        "type": "object",
+        "description": "An encrypted wiki the user is in.",
+        "required": [
+          "space",
+          "name",
+          "role",
+          "key"
+        ],
+        "properties": {
+          "space": {
+            "type": "string",
+            "description": "what `?space=` names it by"
+          },
+          "name": {
+            "type": "string",
+            "description": "its name, which is not encrypted"
+          },
+          "role": {
+            "type": "string",
+            "description": "`owner`, `editor` or `viewer`"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the wiki's key: an armored OpenPGP message to the user's own keys, signed by one of them; null when none was stored"
+          }
+        }
+      },
       "EventForm": {
         "type": "object",
         "description": "An event to create (no `uid`) or save. The alarm and attendee fields repeat, once\nper alarm / attendee, in the same order. Empty optional fields count as missing.",
@@ -8383,6 +8543,18 @@
           },
           "dest_mailbox": {
             "type": "string"
+          }
+        }
+      },
+      "NewEncryptedWiki": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters"
           }
         }
       },
@@ -10286,6 +10458,36 @@
           "on_purpose": {
             "type": "boolean",
             "description": "the user lets it add to this shared wiki although it reads more than wikis, having been told what that risks;\nwithout it, `add` counts for nothing there"
+          }
+        }
+      },
+      "WikiKey": {
+        "type": "object",
+        "required": [
+          "space",
+          "key"
+        ],
+        "properties": {
+          "space": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "an armored OpenPGP message"
+          }
+        }
+      },
+      "WikiKeys": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WikiKey"
+            }
           }
         }
       }

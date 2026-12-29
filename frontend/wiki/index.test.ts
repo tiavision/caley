@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
 import * as wiki from '../src/actions/wiki.ts';
@@ -40,10 +40,11 @@ const conflict = (body: string) => ({ status: 409, body: { code: 'conflict', mes
 const home = { id: 'home', name: '', personal: true, role: 'owner', created_at: null };
 const family = { id: 'S1', name: 'Family', personal: false, role: 'owner', created_at: '2026-12-01T10:00:00Z' };
 
-async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
+async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), own: Record<string, unknown> = {}) {
   const requests = mockRequests({
     'GET /api/user': user,
     [`GET ${API}/spaces`]: { items: [home, family], can_create: true },
+    'GET /api/wiki/encrypted': [], 'GET /api/pgp/vault': { status: 204, body: null },
     'GET /api/calendars': [], 'GET /api/tasks': [],
     [`GET ${API}/me`]: { id: 'u', via: 'host', scopes: [], name: 'Demo User' },
     [`GET ${PAGES}/tree`]: { items: tree },
@@ -56,7 +57,7 @@ async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, 
     ...routes,
   });
   const stream = mockStream();
-  const actions = { wiki, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
+  const actions = { wiki: { ...wiki, ...own }, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, locale: 'en', url, storage,
     streams: { '/api/events/stream': mockStream(), [`${API}/events`]: stream },
@@ -285,7 +286,7 @@ test('who only reads a shared wiki sees nothing to change it with', async () => 
   expect([...r.root.querySelectorAll('#wiki-page-menu button')].map(words)).toEqual([messages.en.wiki_remind, 'History']);
   expect([...r.root.querySelectorAll('button')].map(words).filter((w) => w === 'Edit' || w === 'New page')).toEqual([]);
   expect(r.root.querySelector('[data-al-drag]')).toBeNull();
-  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New shared wiki…', 'People…', 'AI agents…']);
+  expect([...r.root.querySelectorAll('#wiki-space-menu button')].map(words)).toEqual(['New wiki…', 'People…', 'AI agents…']);
 });
 
 test('a shared wiki the user is not in says so', async () => {
@@ -783,4 +784,63 @@ test('a board without a page says how one gets there; who only reads has nothing
   const viewer = await show('/wiki/?space=S1&view=board', { [`GET ${API}/spaces`]: { items: [home, { ...family, role: 'viewer' }] }, [`GET ${PAGES}/entries`]: { items: [listed('h', 'open', 1)], next: null } });
   expect(viewer.root.querySelector('.wiki-card a')!.getAttribute('href')).toBe('/wiki/?space=S1&path=home');
   expect(viewer.root.querySelector('.wiki-board button')).toBeNull();
+});
+
+const locked = { space: 'S9', name: 'Private', role: 'owner', key: 'message' };
+
+test('an encrypted wiki asks for the passkey, then shows its pages; nothing of it is asked for by URL', async () => {
+  let open = false;
+  const sealed = { ...lisbon, id: 'a1', path: 'a1', data: { title: 'Secret plans', body: 'the text' }, breadcrumbs: [], md: { body: { type: 'root', children: [{ type: 'paragraph', children: [text('the text')] }] } } };
+  const search = vi.fn(async () => [{ id: 'a1', path: 'a1', title: 'Secret plans', snippet: { parts: [{ text: 'tram', hit: true }] } }]);
+  const r = await show('/wiki/?space=e.S9&path=a1', { 'GET /api/wiki/encrypted': [locked] }, memoryStorage(), {
+    lockOf: async () => ({ lock: open ? 'open' : 'locked' }), unlock: async () => (open = true),
+    sealedTree: async () => [{ ...node('a1', 'Secret plans', 'a1', null) }], sealedPage: async () => sealed, sealedLinks: async () => [], sealedSearch: search,
+  });
+  const content = () => words(r.root.querySelector('.wiki-content'));
+  expect(content()).toContain(messages.en.sealed_locked);
+  expect(r.root.querySelector('.wiki-title')).toBeNull();
+  expect(r.root.querySelector<HTMLInputElement>('.wiki-side input[type=search]')!.disabled).toBe(true);
+  await click(r, '.wiki-content .wiki-lock button');
+  expect(words(r.root.querySelector('.wiki-title'))).toBe('Secret plans');
+  expect(content()).toContain('the text');
+  expect(document.title).not.toContain('Secret');
+  // what it cannot have is not offered
+  const items = (id: string) => [...r.root.querySelectorAll(`#${id} button, #${id} a`)].map(words);
+  expect(items('wiki-page-menu')).not.toContain(messages.en.wiki_shareItem);
+  expect(items('wiki-page-menu')).not.toContain(messages.en.wiki_templateSave);
+  expect(items('wiki-page-menu')).toContain(messages.en.sealed_rename);
+  for (const m of ['wiki_exportItem', 'wiki_importItem', 'wiki_peopleItem', 'agents_wikiItem'] as const) expect(items('wiki-space-menu')).not.toContain(messages.en[m]);
+  expect(items('wiki-space-menu')).toContain(messages.en.wiki_spaceDeleteItem);
+  // the words searched for stay in the page
+  type(r.root.querySelector('.wiki-side input[type=search]'), 'tram');
+  await expect.poll(async () => { await r.settle(); return words(r.root.querySelector('.wiki-hits mark')); }).toBe('tram');
+  expect(search).toHaveBeenCalled();
+  expect(r.requests.calls.filter((c) => c.url.startsWith('/wiki-api/') && !/\/(spaces|me)\b/.test(c.url)).map((c) => c.url)).toEqual([]);
+  expect(r.requests.calls.map((c) => c.url).join()).not.toContain('tram');
+});
+
+test('an encrypted wiki this browser cannot open leads to the settings', async () => {
+  const r = await show('/wiki/?space=e.S9', { 'GET /api/wiki/encrypted': [locked] }, memoryStorage(), { lockOf: async () => ({ lock: 'device' }) });
+  expect(words(r.root.querySelector('.wiki-content .wiki-lock'))).toContain(messages.en.sealed_device);
+  expect(r.root.querySelector('.wiki-content .wiki-lock a')?.getAttribute('href')).toBe('/settings/?tab=encryption');
+  expect(r.root.querySelector('.wiki-content .wiki-lock button')).toBeNull();
+});
+
+test('a new wiki can be an encrypted one only with a key in the vault', async () => {
+  const without = await show();
+  await click(without, '#wiki-space-menu button', messages.en.wiki_spaceNewItem);
+  const choice = (r: Shown) => r.root.querySelector<HTMLInputElement>('#wiki-space input[value=encrypted]')!;
+  expect(choice(without).disabled).toBe(true);
+  expect(words(without.root.querySelector('#wiki-space'))).toContain(messages.en.sealed_needsVault);
+
+  const make = vi.fn(async (_id: string, name: string) => ({ id: 'e.S9', name, personal: false, role: 'owner', sealed: true }));
+  const vault = { revision: 1, keys: [{ fingerprint: 'f' }], devices: [], manifest: null, recovery: null };
+  const r = await show('/wiki/', { 'GET /api/pgp/vault': vault }, memoryStorage(), { saveSpace: make, lockOf: async () => ({ lock: 'locked' }) });
+  await click(r, '#wiki-space-menu button', messages.en.wiki_spaceNewItem);
+  type(r.root.querySelector('#wiki-space input[type=text]'), 'Private');
+  choice(r).click();
+  await r.settle();
+  expect(words(r.root.querySelector('#wiki-space [role=note]'))).toBe(messages.en.sealed_warning);
+  await click(r, '#wiki-space button[type=submit]');
+  expect(make.mock.calls[0].slice(0, 3)).toEqual(['', 'Private', true]);
 });

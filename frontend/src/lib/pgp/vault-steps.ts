@@ -45,6 +45,7 @@ import { enroll, unlock as webauthnUnlock, listCredentials } from './webauthn.ts
 import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, extractPublicKey } from './keyring.ts';
 import { parsePublicKey, listPublicKeys, type StoredPublicKey } from './public-keys.ts';
 import { openVault, addKey as sessionAddKey, removeKey as sessionRemoveKey, getWrappingKey, getKeys, lock as sessionLock, isUnlocked } from './session.ts';
+import { rewrapWikiKeys } from './wiki-key.ts';
 import { SinterError } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../api.ts';
 import { downloadFile } from '../share.ts';
@@ -464,9 +465,12 @@ export async function rotate(): Promise<VaultView> {
   return view();
 }
 
-/** Removes a private key from the vault. */
+/** Removes a private key from the vault; the keys of encrypted wikis go over to those that stay. */
 export async function removeKey(fingerprint: string): Promise<VaultView> {
-  await rekey(getKeys().filter((k) => getFingerprint(k) !== fingerprint), null, fingerprint);
+  requireUnlocked();
+  const stay = getKeys().filter((k) => getFingerprint(k) !== fingerprint);
+  await rewrapWikiKeys(stay);
+  await rekey(stay, null, fingerprint);
   sessionRemoveKey(fingerprint);
   return view();
 }

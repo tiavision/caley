@@ -364,3 +364,6 @@
   .al-column { flex: 1 1 0; min-inline-size: 11rem; }
 }
 .wiki-card { min-inline-size: 0; padding: var(--tm-space-xs); overflow-wrap: anywhere; }
+
+// (the lock before an encrypted wiki's name)
+.wiki-sealed { font-size: 0.7em; flex: none; }

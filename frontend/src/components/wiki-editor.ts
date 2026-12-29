@@ -3,7 +3,7 @@
 // in as they type. Without one (`unavailable`: a proxy that passes no WebSockets, say) the editor saves by itself.
 import type { LiveContent, LiveCursors, LiveSession } from '@tiavision/hazel-cms-live';
 import { setLiveEditor } from '../lib/wiki-live.ts';
-import type { WikiSaved } from '../lib/wiki.ts';
+import { wikiSealed, type WikiSaved } from '../lib/wiki.ts';
 import { WikiEditorComponent } from './wiki-editor.html';
 
 const API = '/wiki-api/admin/api';
@@ -20,6 +20,8 @@ export class WikiEditor extends WikiEditorComponent {
   #met = false;
 
   connected() {
+    // (the server would have to read what is typed)
+    if (wikiSealed(this.props.space)) return;
     this.#says = content(this.props.page);
     // (on the root, after the fields' own handlers wrote the state)
     for (const type of ['input', 'change']) this.root.addEventListener(type, this.#typed);
