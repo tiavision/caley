@@ -203,9 +203,11 @@ class PhoneTest {
             app.repo.movePage(at, shed.id, garden.id, null)
             check(app.sealed.tree(at).items.first { it.id == shed.id }.parent == garden.id) { "not moved" }
             val versions = app.repo.versions(at, shed.id)
-            check(versions.first { it.current }.rev == changed.rev) { "the versions: $versions" }
+            // (moving makes a version too)
+            val current = versions.first { it.current }.rev
+            check(current > changed.rev && versions.map { it.rev }.containsAll(listOf(shed.rev, changed.rev))) { "the versions: $versions" }
             check(app.repo.version(at, shed.id, shed.rev).data.body.startsWith("Rake, see")) { "not the version" }
-            app.repo.restoreVersion(at, shed.id, shed.rev, changed.rev)
+            app.repo.restoreVersion(at, shed.id, shed.rev, current)
             check(app.sealed.links(at, garden.id).items.any { it.id == shed.id }) { "not linked" }
             app.repo.deletePages(at, listOf(shed.id))
             val gone = app.repo.trash(at).first { it.title == "Shed" }
