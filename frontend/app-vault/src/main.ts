@@ -147,6 +147,16 @@ const calls = {
   async wikiSave({ space, id, rev, title, body, stage }: { space: string; id: string; rev: number; title?: string; body?: string; /** '' takes it away */ stage?: string }) {
     return wiki.change(id, rev, { title, body, stage: stage === undefined ? undefined : stage || null }, space, ctx());
   },
+  async wikiLinks({ space, id }: { space: string; id: string }) { return { items: await wiki.linkedFrom(id, space, ctx()) }; },
+  /** `parent`, `after`: '' the wiki's top, the first place */
+  async wikiMove({ space, id, parent, after }: { space: string; id: string; parent: string; after: string }) { await wiki.move(id, parent, after, space, ctx()); },
+  async wikiDelete({ space, ids }: { space: string; ids: string[] }) { await wiki.remove(ids, space, ctx()); },
+  async wikiVersions({ space, id }: { space: string; id: string }) { return { items: await wiki.versions(id, space, ctx()) }; },
+  async wikiVersion({ space, id, rev }: { space: string; id: string; rev: number }) { return wiki.version(id, rev, space, ctx()); },
+  async wikiRestore({ space, id, old, rev }: { space: string; id: string; old: number; rev: number }) { return wiki.restore(id, old, rev, space, ctx()); },
+  async wikiTrash({ space }: { space: string }) { return { items: await wiki.trash(space, ctx()) }; },
+  async wikiUntrash({ space, item }: { space: string; item: string }) { return wiki.untrash(item, space, ctx()); },
+  async wikiErase({ space, item }: { space: string; item: string }) { await wiki.erase(item, space, ctx()); },
   /** encrypts and uploads an image or a PDF, which the app lends at `from` (`/file/<n>`) */
   async wikiUpload({ space, name, type, from }: { space: string; name: string; type: string; from: string }) {
     const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx());

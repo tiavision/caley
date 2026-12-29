@@ -13,9 +13,14 @@ val json = Json {
 }
 
 @Serializable data class User(
+    /** whose sign-in it is; empty from a server that does not say */
+    val id: String = "",
     @SerialName("display_name") val displayName: String = "",
     @SerialName("map_url") val mapUrl: String = "",
-)
+) {
+    /** Whether both are one person of one server. Two people may have one name, so it counts only where no server ever said an ID; in doubt they are two. */
+    fun isSame(other: User) = if (id.isEmpty() && other.id.isEmpty()) displayName.isNotBlank() && displayName == other.displayName else id == other.id
+}
 
 // ── Mail ─────────────────────────────────────────────────────────────────────
 
@@ -82,6 +87,8 @@ val json = Json {
     @SerialName("is_encrypted") val isEncrypted: Boolean = false,
     val attachments: List<Attachment> = emptyList(),
     val draft: DraftFields? = null,
+    /** its place among the found */
+    val rowid: Long? = null,
 ) {
     val ref get() = MailRef(account, mailbox, uid)
 }
@@ -175,6 +182,19 @@ val json = Json {
 ) {
     val key get() = "$account|$calendar|$uid|$recurrenceId"
 }
+/** An event of a calendar file before it is added; [event] shows it. */
+@Serializable data class FileEvent(
+    val uid: String = "", val summary: String = "", val dtstart: String = "", val dtend: String = "", @SerialName("is_all_day") val isAllDay: Boolean = false, val location: String = "",
+    /** the calendar has it already: it takes that one's place */
+    val replaces: Boolean = false,
+) {
+    // (an all-day event's end is the day after its last)
+    val event get() = Event(
+        account = "", uid = uid, summary = summary, dtstart = dtstart, dtend = dtend.ifEmpty { dtstart }, isAllDay = isAllDay, location = location,
+        endDate = if (isAllDay) runCatching { "${java.time.LocalDate.parse(dtend).minusDays(1)}" }.getOrDefault(dtstart) else "",
+    )
+}
+@Serializable data class Imported(val imported: Int = 0, val errors: Int = 0)
 /** The day of the last mail or event with an address of the contacts. */
 @Serializable data class LastTouch(val email: String, val day: String)
 /** How an event repeats, as far as the server reads it: an RRULE's parts. */
@@ -211,7 +231,11 @@ val json = Json {
     val dtstart: TaskTime? = null,
     @SerialName("parent_uid") val parent: String? = null,
     @SerialName("sort_order") val sortOrder: Long? = null,
+    val rrule: String? = null,
     val repeats: String? = null,
+    val categories: List<String> = emptyList(),
+    /** another app set when it reminds */
+    @SerialName("has_alarm") val hasAlarm: Boolean = false,
     val color: String = "",
     @SerialName("list_name") val listName: String = "",
     @SerialName("read_only") val readOnly: Boolean = false,
@@ -226,7 +250,8 @@ val json = Json {
 
 // ── People ───────────────────────────────────────────────────────────────────
 
-@Serializable data class Contacts(val contacts: List<Contact> = emptyList())
+@Serializable data class Contacts(val contacts: List<Contact> = emptyList(), val addressbooks: List<AddressBook> = emptyList())
+@Serializable data class AddressBook(@SerialName("account_id") val account: String, val href: String, val name: String = "") { val key get() = "$account|$href" }
 @Serializable data class Contact(
     @SerialName("account_id") val account: String,
     val uid: String,
@@ -245,6 +270,7 @@ val json = Json {
 @Serializable data class Typed(val value: String, @SerialName("type_label") val type: String = "", val name: String = "")
 @Serializable data class PostalAddress(
     val street: String = "", val city: String = "", val region: String = "", val postal: String = "", val country: String = "",
+    @SerialName("type_label") val type: String = "",
 ) {
     val oneLine get() = listOf(street, "$postal $city".trim(), region, country).filter { it.isNotBlank() }.joinToString(", ")
 }
@@ -283,6 +309,20 @@ val json = Json {
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+/** An earlier state of a page, or the one it has now ([current]); its text only when it is asked for by itself. */
+@Serializable data class Version(
+    val rev: Long, @SerialName("created_at") val at: String = "", @SerialName("by_name") val by: String = "", val current: Boolean = false, val data: PageData = PageData(),
+)
+@Serializable data class Versions(val items: List<Version> = emptyList())
+/** The pages that link to one. */
+@Serializable data class Linking(val items: List<Crumb> = emptyList())
+/** A deleted page. [ids]: what it and the pages that went with it are called in the trash, itself first, those above before those below. */
+@Serializable data class Trashed(
+    val id: String, val title: String = "", val path: String = "", @SerialName("parent_missing") val parentMissing: Boolean = false,
+    @SerialName("deleted_by") val by: String = "", @SerialName("deleted_by_name") val byName: String = "", @SerialName("deleted_at") val at: String = "",
+    @SerialName("purge_at") val until: String = "", val ids: List<String> = emptyList(),
+)
+@Serializable data class Trash(val items: List<Trashed> = emptyList(), val next: String? = null)
 /** An uploaded file as the wiki has it. */
 @Serializable data class WikiFile(val url: String, @SerialName("mime_type") val type: String = "")
 @Serializable data class Pages(val items: List<Page> = emptyList())

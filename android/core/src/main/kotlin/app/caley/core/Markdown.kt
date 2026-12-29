@@ -94,22 +94,25 @@ object Markdown {
         return MailBody(textBlocks(children(doc)), htmlBlocks(children(doc)), isPlain(doc))
     }
 
-    private fun target(url: String) = url.takeIf { Regex("^(https?|mailto|tel):", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    private fun target(url: String) = url.takeIf { LinkText.isAddress(it) }
     private fun bare(n: Link): Boolean {
         val to = target(n.destination) ?: return true
         val says = plain(n)
         return says == to || "mailto:$says" == to || "tel:$says" == to || to.replace(Regex("^https?://"), "").trimEnd('/') == says
     }
 
+    /** a link that every mail program makes of the bare text: `example.com` alone is a link only in some */
+    private fun says(n: Link) = target(n.destination).let { it == null || plain(n) == it || "mailto:${plain(n)}" == it }
+
     private fun isPlain(n: Node): Boolean = when (n) {
         is Document, is Paragraph, is BlockQuote -> children(n).all { isPlain(it) }
         is Text, is SoftLineBreak, is HardLineBreak -> true
-        is Link -> bare(n)
+        is Link -> says(n)
         else -> false
     }
 
     private fun textInline(n: Node): String = when (n) {
-        is Link -> children(n).joinToString("") { textInline(it) }.let { if (bare(n)) it else "$it (${target(n.destination)!!.replace(Regex("^(mailto|tel):"), "")})" }
+        is Link -> children(n).joinToString("") { textInline(it) }.let { if (it.isBlank()) target(n.destination).orEmpty() else if (bare(n)) it else "$it (${target(n.destination)!!.replace(Regex("^(mailto|tel):"), "")})" }
         is Image -> plain(n)
         is SoftLineBreak -> "\n"
         is TaskListItemMarker -> ""
@@ -146,12 +149,13 @@ object Markdown {
 
     private fun htmlInline(n: Node): String = when (n) {
         is HardLineBreak -> "<br>\n"
-        is SoftLineBreak -> "\n"
+        // (a line's end is one: the app's text field shows it so, and a mail without HTML keeps it)
+        is SoftLineBreak -> "<br>\n"
         is StrongEmphasis -> "<strong>${inner(n)}</strong>"
         is Emphasis -> "<em>${inner(n)}</em>"
         is Strikethrough -> "<del>${inner(n)}</del>"
         is Code -> "<code style=\"$MONO\">${Html.escape(n.literal)}</code>"
-        is Link -> target(n.destination)?.let { "<a href=\"${Html.escape(it)}\">${inner(n)}</a>" } ?: inner(n)
+        is Link -> target(n.destination)?.let { "<a href=\"${Html.escape(it)}\">${inner(n).ifBlank { Html.escape(it) }}</a>" } ?: inner(n)
         is Image -> Html.escape(plain(n))
         is TaskListItemMarker -> ""
         else -> if (n.firstChild != null) inner(n) else Html.escape(plain(n))
@@ -184,6 +188,23 @@ object Markdown {
     }
 
     private fun htmlBlocks(list: List<Node>) = list.joinToString("\n") { htmlBlock(it) }
+
+    /** `source` with the lines of its paragraphs ending as `change` has them */
+    private fun lineEnds(source: String, change: (String) -> String): String {
+        val doc = Parser.builder().extensions(extensions).includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS).build().parse(source)
+        val ends = HashSet<Int>()
+        fun walk(n: Node) { if (n is Paragraph) n.sourceSpans.dropLast(1).forEach { ends += it.lineIndex } else children(n).forEach(::walk) }
+        walk(doc)
+        return if (ends.isEmpty()) source else source.lines().mapIndexed { i, line -> if (i in ends) change(line) else line }.joinToString("\n")
+    }
+
+    private val HARD = Regex("""(?<!\\)(?:\\\\)*\\$""")
+
+    /** Lines that end where they end, for the web, where a bare line end is a space. */
+    fun hardLines(source: String) = lineEnds(source) { if (HARD.containsMatchIn(it) || it.endsWith("  ")) it else "$it\\" }
+
+    /** The same for the app's text field, without the signs for it. */
+    fun bareLines(source: String) = lineEnds(source) { if (HARD.containsMatchIn(it)) it.dropLast(1) else it }
 
     /** Plain text as the Markdown that reads as exactly that text. */
     fun ofText(text: String): String {

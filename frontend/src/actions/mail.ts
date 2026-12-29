@@ -25,6 +25,7 @@ import { autocryptKeys } from '../lib/pgp/autocrypt.ts';
 import {
   keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, savePublicKey, trustedKeys, type PublicKeyBody, type StoredPublicKey,
 } from '../lib/pgp/public-keys.ts';
+import { isQuantumSafe, withNewerCopy } from '../lib/pgp/keyring.ts';
 import { attachedKey, harvestsAutocrypt, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
 import { knownKeys, settle, type KnownKey, type Results } from '../lib/pgp/steps.ts';
 import {
@@ -167,7 +168,17 @@ async function harvestAutocrypt(headers: readonly string[], msg: Message) {
   const sender = msg.from_address;
   if (headers.length === 0 || !sender || !harvestsAutocrypt(msg)) return;
   const raw = new TextEncoder().encode(`${headers.map((v) => `Autocrypt: ${v}`).join('\r\n')}\r\n\r\n`);
-  for (const key of await autocryptKeys(raw, sender)) {
+  const keys = await autocryptKeys(raw, sender);
+  const known = keys.length ? trustedKeys(await listPublicKeys()).filter((r) => !r.is_own) : [];
+  for (const key of keys) {
+    // the key the user trusts already, with something new that it signed itself, such as a post-quantum subkey: kept
+    // under the address and trust it has
+    const record = known.find((r) => r.fingerprint.toUpperCase() === key.getFingerprint().toUpperCase());
+    if (record) {
+      const newer = await withNewerCopy(await parsePublicKey(record.armored), key);
+      if (newer) await savePublicKey(newer, 'imported', record.email).catch(() => {});
+      continue;
+    }
     await savePublicKey(key, 'harvested_autocrypt', sender).catch(() => {});
   }
 }
@@ -531,7 +542,7 @@ export async function composeKeys(): Promise<ComposeKeys> {
       if (keyFacts(key).fingerprint !== record.fingerprint.toUpperCase()) continue;
       if (record.trust === 'trusted' && (!record.is_own || own(record))) {
         const emails = record.is_own ? keyFacts(key).emails : [record.email.trim().toLowerCase()].filter(Boolean);
-        keys.push({ fingerprint: record.fingerprint, emails, is_own: record.is_own });
+        keys.push({ fingerprint: record.fingerprint, emails, is_own: record.is_own, quantum: await isQuantumSafe(key) });
       } else if (!record.is_own && record.email) {
         pending.push({ fingerprint: record.fingerprint, email: record.email.trim().toLowerCase(), userIds: keyFacts(key).userIds, change: keyChanges(record, records) });
       }
@@ -583,12 +594,17 @@ export function encryptionRecords(records: StoredPublicKey[], recipients: string
 export async function original(b: ReaderBody | null, whole = true): Promise<string | null> {
   if (!b?.html || (whole && (b.mode !== 'html' || b.parts.filter((p) => p.depth === 0 && !p.opened && (p.kind === 'html' || p.kind === 'text')).length !== 1))) return null;
   const legacyDisplay = b.parts.some((p) => p.html === b.html && p.legacyDisplay);
-  const body = await mail.parse(b.html, { images: 'allow', cid: Object.fromEntries(cidReferencesFromHtml(b.html).map((cid) => [cid, b.forwardCids?.[cid] ?? `${CID}${encodeURIComponent(cid)}`])), dataImages: 32 * 1024 * 1024, legacyDisplay });
+  const cids = cidReferencesFromHtml(b.html);
+  const body = await mail.parse(b.html, { images: 'allow', cid: Object.fromEntries(cids.map((cid, i) => [cid, b.forwardCids?.[cid] ?? `${CID}${i}`])), dataImages: 32 * 1024 * 1024, legacyDisplay });
   const { originalHtml } = await import('../lib/mail-format.ts');
-  return originalHtml(body).replace(new RegExp(`${CID}([^"')]*)`, 'g'), (_, cid: string) => `cid:${decodeURIComponent(cid)}`);
+  // (in the tree's images alone: replaced in the HTML, whatever the sender wrote after such an address would be HTML too)
+  return originalHtml(body, (src) => {
+    const cid = src.startsWith(CID) ? cids[Number(src.slice(CID.length))] : undefined;
+    return cid === undefined ? src : `cid:${cid}`;
+  });
 }
 
-/** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme */
+/** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme; then which of the mail's it is */
 const CID = 'https://cid.invalid/';
 
 /** The attachments a forward carries (all but the inline images the HTML body references), and the HTML it forwards. */
@@ -643,10 +659,11 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
     const [records, vault] = await Promise.all([listPublicKeys(), readVault().catch(() => null)]);
     const own = ownKeyFilter(vault, unlockedFingerprints(), vouchedOwnFingerprints(vault));
     const parsed = new Map<string, openpgp.PublicKey>();
+    const mine = new Map(getKeys().map((k) => [k.getFingerprint().toUpperCase(), k]));
     for (const r of trustedKeys(records)) {
       const key = await parsePublicKey(r.armored).catch((e) => { if (e instanceof SinterError) throw e; return null; });
       // a record whose armor is another key than its fingerprint says is no key at all
-      if (key && key.getFingerprint().toUpperCase() === r.fingerprint.toUpperCase()) parsed.set(r.fingerprint, key);
+      if (key && key.getFingerprint().toUpperCase() === r.fingerprint.toUpperCase()) parsed.set(r.fingerprint, (r.is_own && mine.get(r.fingerprint.toUpperCase())?.toPublic()) || key);
     }
     const ownMatches = (r: StoredPublicKey) => { const key = parsed.get(r.fingerprint); return own(r) && !!key && keyHasEmail(key, identity.email); };
     encryptionKeys = encryptionRecords(records, [...to, ...cc, ...bcc], ownMatches).flatMap((r) => parsed.get(r.fingerprint) ?? []);

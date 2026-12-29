@@ -178,6 +178,8 @@ class Offline(private val client: Client, private val store: Store, private val 
     suspend fun send(): Unit = sending.withLock {
         for (c in io { store.changes() }) {
             if (c.after > now()) continue
+            // (cleared meanwhile, for somebody else who signed in: not to be sent in their name)
+            if (io { store.changes().none { it.id == c.id } }) continue
             try {
                 val answer = client.send(c.method, url(c.path, c.params), c.body, c.headers)
                 // (of several mails the server says which it could not move or delete: they are shown again)

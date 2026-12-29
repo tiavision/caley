@@ -1,6 +1,7 @@
 package app.caley.ui
 
 import android.text.format.Formatter
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,9 +66,11 @@ import app.caley.core.MailRef
 import app.caley.core.Markdown
 import app.caley.core.OutgoingMail
 import app.caley.core.Page
+import app.caley.core.Priority
 import app.caley.core.SignedOut
 import app.caley.core.Target
 import app.caley.core.Task
+import app.caley.core.TaskDraft
 import app.caley.core.WikiFiles
 import app.caley.core.above
 import app.caley.core.below
@@ -94,6 +97,8 @@ import java.time.ZoneOffset
         is Over.AnotherDay -> AnotherDay(over.task, close)
         is Over.OneTask -> TaskSheet(over.task, close)
         is Over.OneEvent -> EventSheet(over.event, close)
+        is Over.AddEvents -> AddEvents(over, close)
+        is Over.AddPeople -> AddPeople(over, close)
         is Over.Place -> PlaceSheet(over, close)
     }
 }
@@ -256,26 +261,6 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
 )
 
-@Composable private fun NewTaskSheet(o: Over.NewTask, close: () -> Unit) {
-    val caley = LocalCaley.current
-    val lists = load(caley.repo.calendars, Topic.EVENTS).value.orEmpty().filter { it.takesTasks() }
-    var title by rememberSaveable { mutableStateOf(o.title) }
-    var day by remember { mutableStateOf(o.day) }
-    var chosen by rememberSaveable { mutableStateOf(caley.settings.taskList) }
-    val list = lists.firstOrNull { it.key == chosen } ?: lists.firstOrNull { !it.shared } ?: lists.firstOrNull()
-    Sheet(stringResource(R.string.new_task), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close) {
-        if (o.secret) Note(Icons.Warn, stringResource(R.string.task_unencrypted))
-        Title(title, R.string.task) { title = it }
-        Group(stringResource(R.string.due_label)) { Days(day, true) { day = it } }
-        if (lists.size > 1) Group(stringResource(R.string.list_label)) { Choices(lists, list, { it.name }) { chosen = it.key; caley.settings.taskList = it.key } }
-        SheetButton(stringResource(R.string.add_task), title.isNotBlank() && list != null) {
-            close()
-            // (goes in line without a connection)
-            caley.scope.launch { caley.repo.addTask(list!!, title.trim(), day, o.notes, o.url); caley.say(R.string.task_added) }
-        }
-    }
-}
-
 @Composable private fun AnotherDay(t: Task, close: () -> Unit) {
     val caley = LocalCaley.current
     var choosing by remember { mutableStateOf(false) }
@@ -296,19 +281,19 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
     val t = load(caley.repo.tasks(), Topic.TASKS).value?.firstOrNull { it.key == given.key } ?: given
     val subs = load(caley.repo.tasks(done = true), Topic.TASKS).value.orEmpty().filter { it.parent == t.uid && it.account == t.account }
     val pages = load(caley.repo.linkedPages("task", t.uid)).value.orEmpty()
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var title by rememberSaveable(t.summary) { mutableStateOf(t.summary) }
-    var notes by rememberSaveable(t.description) { mutableStateOf(t.description) }
-    if (editing) return Sheet(stringResource(R.string.edit_task), t.listName, close) {
-        Title(title, R.string.task) { title = it }
-        Title(notes, R.string.notes, 4) { notes = it }
-        SheetButton(stringResource(R.string.save), title.isNotBlank()) { close(); caley.scope.launch { caley.repo.editTask(t, title.trim(), notes) } }
-    }
     Sheet(t.summary, taskLine(t), close) {
+        // what else there is to know of it
+        val priority = when (Priority.of(t.priority)) { Priority.HIGH -> R.string.high_priority; Priority.MEDIUM -> R.string.medium_priority; Priority.LOW -> R.string.low_priority; Priority.NONE -> null }
+        val more = listOfNotNull(
+            t.dtstart?.takeIf { t.due != null }?.let { s -> runCatching { LocalDate.parse(s.date) }.getOrNull()?.let { stringResource(R.string.starts_on, dayName(it)) } },
+            t.rrule?.let { ruleText(it, t.day?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }) }, priority?.let { stringResource(it) },
+            if (t.percent in 1..99) stringResource(R.string.progress, t.percent) else null, t.categories.joinToString(" ") { "#$it" }.ifEmpty { null },
+        )
+        if (more.isNotEmpty()) Text(more.joinToString(" · "), Modifier.padding(horizontal = 22.dp).padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (t.description.isNotBlank()) MarkdownView(t.description, Modifier.padding(horizontal = 22.dp, vertical = 8.dp), { close(); nav.link(it) })
         for (s in subs) Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Ring(s.isDone, calendarColor(s.color), s.summary, !s.readOnly) { caley.scope.launch { caley.repo.tick(s, !s.isDone) } }
-            Text(s.summary, textDecoration = if (s.isDone) TextDecoration.LineThrough else null)
+            Text(s.summary, Modifier.weight(1f).clickable { nav.over = Over.OneTask(s) }.padding(vertical = 14.dp), textDecoration = if (s.isDone) TextDecoration.LineThrough else null)
         }
         // a mail, a page or a person the task was made from
         t.url?.let { url ->
@@ -320,7 +305,8 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
         for (p in pages) PageOption(p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
         if (!t.readOnly) {
             if (!t.isDone) SheetOption(Icons.Clock, stringResource(R.string.another_day)) { nav.over = Over.AnotherDay(t) }
-            SheetOption(Icons.Compose, stringResource(R.string.edit)) { editing = true }
+            SheetOption(Icons.Compose, stringResource(R.string.edit)) { close(); nav.task(TaskForm(TaskDraft.of(t))) }
+            if (!t.isDone) SheetOption(Icons.Plus, stringResource(R.string.add_subtask)) { nav.over = Over.NewTask(day = null, parent = t) }
             SheetOption(Icons.Trash, stringResource(R.string.delete)) { close(); caley.undoable(R.string.task_deleted) { caley.repo.deleteTask(t) } }
             SheetButton(stringResource(if (t.isDone) R.string.open_again else R.string.done)) { close(); caley.scope.launch { caley.repo.tick(t, !t.isDone) } }
         }

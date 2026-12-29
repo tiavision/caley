@@ -28,6 +28,12 @@ data class MailView(val account: String? = null, val mailbox: String? = null, va
     val key get() = folder?.let { "folder:$it" } ?: "$account|$mailbox"
 }
 
+/** What mails are searched for; [place]: null everywhere, [addresses]: from or to one of them. */
+data class MailQuery(val words: String = "", val place: MailView? = null, val addresses: List<String> = emptyList(), val from: LocalDate? = null, val until: LocalDate? = null, val unread: Boolean = false) {
+    /** nothing is found then: it would be every mail there is */
+    val isEmpty get() = words.isBlank() && addresses.isEmpty() && from == null && until == null && !unread
+}
+
 /** Caley as the app uses it: the server's answers as queries, what the user does as changes. */
 class Repository(val client: Client, val offline: Offline, private val zone: () -> ZoneId = ZoneId::systemDefault, private val now: () -> Long = System::currentTimeMillis) {
     private val tz get() = zone().id
@@ -143,6 +149,13 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun searchMail(q: String = "", addresses: List<String> = emptyList(), limit: Int = 30): List<Mail> =
         client.read<MailFound>(client.url("/api/email/search", "q" to q.ifBlank { null }, "addrs" to addresses.joinToString(",").ifEmpty { null }, "limit" to limit)).messages
 
+    /** The newest of what is found, or those that come [after] one of them. */
+    suspend fun searchMail(q: MailQuery, after: Mail? = null, limit: Int = PAGE): MailFound = client.read(client.url(
+        "/api/email/search", "q" to q.words.trim().ifEmpty { null }, "addrs" to q.addresses.joinToString(",").ifEmpty { null },
+        "account_id" to q.place?.account, "mailbox" to q.place?.mailbox, "folder_id" to q.place?.folder, "date_from" to q.from, "date_to" to q.until, "unread_only" to (if (q.unread) true else null),
+        "cursor_sent_at" to after?.sentAt, "cursor_rowid" to after?.rowid, "limit" to limit,
+    ))
+
     suspend fun locate(messageId: String): MailRef = client.read(client.url("/api/email/locate", "mid" to messageId))
     suspend fun knownAddresses(q: String): List<String> = client.read<Addresses>(client.url("/api/email/suggest-addrs", "q" to q)).addrs
 
@@ -219,6 +232,20 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         client.send("POST", client.url("/api/event"), form)
     }
 
+    /** The events of a calendar file, and which of them the calendar has already; a 400 when there are none, or too many. */
+    suspend fun fileEvents(file: ByteArray, into: Calendar): List<FileEvent> = json.decodeFromString(client.send("POST", client.url("/api/import/preview"), calendarFile(file, into).build()))
+
+    /** Puts a calendar file's events into a calendar; `mail` is the one it came with, which then shows them. Nobody is invited or answered by it. */
+    suspend fun addEvents(file: ByteArray, into: Calendar, mail: MailRef? = null): Imported {
+        val form = calendarFile(file, into)
+        if (mail != null) form.addFormDataPart("email_account_id", mail.account).addFormDataPart("email_mailbox", mail.mailbox).addFormDataPart("email_uid", "${mail.uid}")
+        return json.decodeFromString(client.upload(client.url("/api/import"), form.build()))
+    }
+
+    private fun calendarFile(file: ByteArray, into: Calendar) = MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("account_id", into.account).addFormDataPart("calendar_href", into.href)
+        .addFormDataPart("file", "events.ics", readText(file).toRequestBody("text/calendar; charset=utf-8".toMediaType()))
+
     /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
     suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
 
@@ -262,29 +289,11 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         ))
     }
 
-    suspend fun editTask(t: Task, title: String, notes: String) {
-        editTasks { if (it.key == t.key) it.copy(summary = title, description = notes) else it }
-        offline.change(Change(
-            method = "POST", path = "/api/task", params = listOf("tz" to tz),
-            body = buildJsonObject {
-                put("account_id", t.account); put("href", t.href)
-                if (title != t.summary) put("summary", title)
-                if (notes != t.description) put("description", notes)
-            }, touches = listOf("tasks:"),
-        ))
-    }
-
-    suspend fun addTask(list: Calendar, title: String, day: LocalDate? = null, notes: String = "", url: String? = null, important: Boolean = false) {
-        offline.change(Change(
-            method = "POST", path = "/api/task", params = listOf("tz" to tz),
-            body = buildJsonObject {
-                put("account_id", list.account); put("calendar_href", list.href); put("summary", title)
-                if (notes.isNotBlank()) put("description", notes)
-                if (url != null) put("url", url)
-                if (important) put("priority", 1)
-                if (day != null) due(TaskTime("$day"))
-            }, touches = listOf("tasks:"),
-        ))
+    /** Saves a new task, or what was changed of one. */
+    suspend fun saveTask(d: TaskDraft) {
+        val body = d.body(zone()) ?: return
+        if (d.task != null) d.applied(zone(), LocalDate.now(zone())).let { new -> editTasks { if (it.key == new.key) new else it } }
+        offline.change(Change(method = "POST", path = "/api/task", params = listOf("tz" to tz), body = body, touches = listOf("tasks:")))
     }
 
     suspend fun deleteTask(t: Task): Long = offline.change(Change(
@@ -305,6 +314,18 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── People ───────────────────────────────────────────────────────────────
 
     val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    /** Saves a contact, a new one too, and answers it as it is now. It is not put in line: the user is told when it did not work. */
+    suspend fun saveContact(d: ContactDraft): Contact = json.decodeFromString(client.send("POST", client.url("/api/contact"), d.body()))
+    suspend fun deleteContact(c: Contact): Long = offline.change(Change(
+        method = "DELETE", path = "/api/contact", body = buildJsonObject { put("account_id", c.account); put("uid", c.uid); put("addressbook_href", c.book) },
+        hides = setOf(c.key), touches = listOf("contacts"), after = now() + UNDO_MS,
+    ))
+    /** Makes a contact of what a vCard says ([VCard]). */
+    suspend fun addContact(c: Contact, book: AddressBook): Contact = json.decodeFromString(client.send("POST", client.url("/api/contact"), buildJsonObject {
+        put("account_id", book.account); put("addressbook_href", book.href); put("fn_name", c.name); put("org", c.org); put("company", c.company)
+        for ((name, list) in listOf("emails" to c.emails, "phones" to c.phones)) putJsonArray(name) { for (e in list) addJsonObject { put("value", e.value); put("type_label", e.type); if (e.name.isNotEmpty()) put("name", e.name) } }
+        putJsonArray("addresses") { for (a in c.addresses) addJsonObject { put("street", a.street); put("city", a.city); put("region", a.region); put("postal", a.postal); put("country", a.country); put("type_label", a.type) } }
+    }))
     val lastTouch get() = Query("lastTouch", ListSerializer(LastTouch.serializer()), "/api/contacts/last-touch", listOf("tz" to tz))
     fun contactEvents(c: List<String>) = Query("contactEvents:${c.sorted().joinToString(",")}", ContactEvents.serializer(), "/api/contact/events", c.map { "email" to it } + ("tz" to tz))
     fun contactMail(c: List<String>) = Query("contactMail:${c.sorted().joinToString(",")}", MailFound.serializer(), "/api/email/search", listOf("addrs" to c.joinToString(","), "limit" to "20"))
@@ -365,6 +386,64 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
                 if (e.status != 409 || ++tries == 5) throw e
             }
         }
+    }
+
+    /** The pages that link to one. */
+    fun links(space: String, id: String) = if (isSealed(space)) Query("${SECRET}links:$space:$id", Linking.serializer(), "") { sealed.links(space, id) } else Query("links:$space:$id", Linking.serializer(), "$WIKI/collections/pages/entries/$id/backlinks", space(space))
+
+    private suspend fun wiki(method: String, path: String, space: String, body: JsonElement? = null, headers: Map<String, String> = CMS, vararg params: Pair<String, String>) =
+        client.send(method, client.url("$WIKI/collections/pages/$path", *space(space).toTypedArray(), *params), body, headers)
+
+    /** Moves a page, with those below it, to under [parent] (null: the wiki's top), there after [after] (null: first). */
+    suspend fun movePage(space: String, id: String, parent: String?, after: String?) {
+        if (isSealed(space)) sealed.move(space, id, parent, after)
+        else wiki("POST", "entries/$id/move", space, buildJsonObject { put("parent_id", parent?.let { JsonPrimitive(it) } ?: JsonNull); put("after", after?.let { JsonPrimitive(it) } ?: JsonNull) })
+    }
+
+    /** Puts pages in the wiki's trash ([Tree.within]): the deepest go first, since one with pages below it is not deleted. */
+    suspend fun deletePages(space: String, ids: List<String>) {
+        if (isSealed(space)) sealed.delete(space, ids)
+        else for (id in ids.reversed()) unlessGone { wiki("DELETE", "entries/$id", space, null, CMS, "force" to "true") }
+    }
+
+    /** Somebody else has done it meanwhile. */
+    private suspend fun unlessGone(block: suspend () -> Unit) = try { block() } catch (e: HttpError) { if (e.status != 404) throw e else Unit }
+
+    /** A page's last 100 versions, the newest first. */
+    suspend fun versions(space: String, id: String): List<Version> =
+        (if (isSealed(space)) sealed.versions(space, id) else client.read<Versions>(client.url("$WIKI/collections/pages/entries/$id/revisions", *space(space).toTypedArray(), "limit" to 100))).items
+    suspend fun version(space: String, id: String, rev: Long): Version =
+        if (isSealed(space)) sealed.version(space, id, rev) else client.read(client.url("$WIKI/collections/pages/entries/$id/revisions/$rev", *space(space).toTypedArray()))
+    /** Makes a version the page again, as a new one over [rev]; a [HttpError] 409 when that is not the page's any more. */
+    suspend fun restoreVersion(space: String, id: String, old: Long, rev: Long): Page =
+        if (isSealed(space)) sealed.restore(space, id, old, rev) else json.decodeFromString(wiki("POST", "entries/$id/revisions/$old/restore", space, null, CMS + ("If-Match" to "\"$rev\"")))
+
+    /** The pages deleted in the last 30 days. */
+    suspend fun trash(space: String): List<Trashed> {
+        if (isSealed(space)) return sealed.trash(space).items
+        val all = mutableListOf<Trashed>()
+        var before: String? = null
+        do {
+            val some = client.read<Trash>(client.url("$WIKI/collections/pages/trash", *space(space).toTypedArray(), "limit" to 100, "before" to before))
+            all += some.items
+            before = some.next
+        } while (before != null)
+        return trashed(all)
+    }
+
+    /** Brings a page back with those that were deleted with it: those above first, so that each finds its place. */
+    suspend fun untrash(space: String, t: Trashed): Page {
+        var first: Page? = null
+        for (id in t.ids) try {
+            val page: Page = if (isSealed(space)) sealed.untrash(space, id) else json.decodeFromString(wiki("POST", "trash/$id/restore", space))
+            if (first == null) first = page
+        } catch (e: HttpError) { if (first == null || e.status != 404) throw e }
+        return first ?: throw HttpError(404, "gone")
+    }
+
+    /** Deletes them for good, those below first: what is left after a failure is still one deletion. */
+    suspend fun erase(space: String, t: Trashed) {
+        for (id in t.ids.reversed()) unlessGone { if (isSealed(space)) sealed.erase(space, id) else { wiki("DELETE", "trash/$id", space) } }
     }
 
     /** Puts an image or a PDF into a wiki, for its pages to show. */

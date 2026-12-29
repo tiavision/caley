@@ -210,6 +210,8 @@ fn verified_email(
 /// The signed-in user (an OIDC or a demo session alike).
 #[derive(serde::Serialize, ToSchema)]
 pub struct User {
+    /// says whether two sign-ins are the same person's, which a name does not; a hash, nothing to show
+    pub id: String,
     /// the name to show; the user ID when there is none
     pub display_name: String,
     /// whether a CalDAV account is set up
@@ -232,6 +234,14 @@ pub struct AuthConfig {
     pub oidc_enabled: bool,
     /// whether this is the demo (`DEMO_MODE`): it signs in without credentials, `POST /auth/login`
     pub demo_mode: bool,
+}
+
+/// The user ID as the apps get it (`User.id`): the same at every sign-in, another for every person.
+fn opaque_id(user_id: &str) -> String {
+    use base64::Engine;
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(format!("caley user\0{user_id}"));
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&hash[..16])
 }
 
 /// The signed-in user; starts the user's sync task.
@@ -258,6 +268,7 @@ pub async fn user_info(
     let oidc_signed_in = state.oidc_enabled && state.oidc_tokens.has(&user.user_id).await;
 
     Json(User {
+        id: opaque_id(&user.user_id),
         oidc_signed_in,
         display_name,
         has_settings,
@@ -731,6 +742,13 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         serde_json::from_value(claims).unwrap()
+    }
+
+    #[test]
+    fn the_id_the_apps_get_is_the_persons_and_does_not_say_the_user_id() {
+        assert_eq!(opaque_id("u-1"), opaque_id("u-1"));
+        assert_ne!(opaque_id("u-1"), opaque_id("u-2"));
+        assert!(!opaque_id("ann@example.org").contains("ann"));
     }
 
     #[test]

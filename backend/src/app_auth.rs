@@ -131,7 +131,8 @@ impl AppAuth {
         }
         let exp = claims["exp"].as_f64().ok_or(Refused::Malformed)? as i64;
         let nbf = claims["nbf"].as_f64().unwrap_or(0.0) as i64;
-        if now > exp + LEEWAY_SECS || now + LEEWAY_SECS < nbf {
+        // (the claims are not checked yet: a number as large as there is must not overflow)
+        if now > exp.saturating_add(LEEWAY_SECS) || now + LEEWAY_SECS < nbf {
             return Err(Refused::Expired);
         }
         Ok(())
@@ -541,6 +542,11 @@ mod tests {
         }
         // signed by somebody else, or changed after it was signed
         let forged = token(&key(2), header("k1"), &claims());
+        assert_eq!(auth.claims(&forged).await.unwrap_err(), Refused::Signature);
+        // (an expiry as far off as a number goes, read before the signature is checked, does not overflow)
+        let mut endless = claims();
+        endless["exp"] = json!(1e300);
+        let forged = token(&key(2), header("k1"), &endless);
         assert_eq!(auth.claims(&forged).await.unwrap_err(), Refused::Signature);
         let unsigned = {
             let part = |v: Value| URL_SAFE_NO_PAD.encode(v.to_string());

@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -81,6 +82,7 @@ import app.caley.core.ComposeMode
 import app.caley.core.Contact
 import app.caley.core.HttpError
 import app.caley.core.Identity
+import app.caley.core.LinkText
 import app.caley.core.Links
 import app.caley.core.MailAddress
 import app.caley.core.Markdown
@@ -144,6 +146,7 @@ import java.io.IOException
     var attaching by remember { mutableStateOf(false) }
     var storage by remember { mutableStateOf<Storage?>(null) }
     var linked by remember { mutableStateOf<SharedFile?>(null) }
+    var linking by remember { mutableStateOf(false) }
     var staying by remember { mutableStateOf(false) }
     val files = w.files.filter { it.contentId == null }
     val most = Links.most(w.encrypt)
@@ -238,7 +241,7 @@ import java.io.IOException
     val go = { if (uploads.isNotEmpty()) staying = true else leave() }
     BackHandler(onBack = go)
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    fun attach(uris: List<Uri>) {
         scope.launch {
             for (uri in uris) try {
                 val (name, size) = caley.writings.look(uri)
@@ -249,6 +252,9 @@ import java.io.IOException
             }
         }
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach(it) }
+    // what another app shared
+    LaunchedEffect(Unit) { caley.arriving.remove(w.id)?.let { attach(it) } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         val title = when (mail.mode) { ComposeMode.NEW -> R.string.new_message; ComposeMode.FORWARD -> R.string.forward; else -> R.string.reply }
@@ -294,24 +300,25 @@ import java.io.IOException
             LaunchedEffect(Unit) { if (start.mail.mode == ComposeMode.REPLY || start.mail.mode == ComposeMode.REPLY_ALL) runCatching { focus.requestFocus() } }
             val hint = stringResource(R.string.your_message)
             BasicTextField(
-                body, { body = it; if (it.text != mail.body) set { copy(body = it.text) } },
+                body, { new -> withLinks(body, new).let { body = it; if (it.text != mail.body) set { copy(body = it.text) } } },
                 Modifier.fillMaxWidth().heightIn(min = 180.dp).padding(horizontal = 20.dp, vertical = 14.dp).focusRequester(focus).semantics { contentDescription = hint },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences), visualTransformation = linksShown(),
                 decorationBox = { inner -> Box { if (body.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } },
             )
             mail.originalText?.let { original ->
                 Original(
                     original, remove = { w = w.copy(mail = w.mail.copy(originalText = null, originalHtml = null), files = w.files.filter { it.contentId == null }) },
                     intoText = {
-                        val text = body.text.trimEnd() + (if (body.text.isBlank()) "" else "\n\n") + Markdown.ofText(original.trim())
+                        val text = body.text.trimEnd() + (if (body.text.isBlank()) "" else "\n\n") + Markdown.bareLines(Markdown.ofText(original.trim()))
                         body = TextFieldValue(text, TextRange(0))
                         w = w.copy(mail = w.mail.copy(body = text, originalText = null, originalHtml = null), files = w.files.filter { it.contentId == null })
                     }.takeIf { mail.mode != ComposeMode.FORWARD },
                 )
             }
         }
-        FormatBar(body, { body = it; set { copy(body = it.text) } }) { Act(Icons.Text, stringResource(R.string.templates)) { templates = true } }
+        LinkText.at(body.text, body.selection.min, body.selection.max)?.let { LinkLine(it) { linking = true } }
+        FormatBar(body, { body = it; set { copy(body = it.text) } }, link = { linking = true }, linkLabel = R.string.link) { Act(Icons.Text, stringResource(R.string.templates)) { templates = true } }
     }
     if (attaching) Sheet(stringResource(R.string.attach), if (canLink) stringResource(R.string.storages_text, size(most)) else "", { attaching = false }) {
         SheetOption(Icons.File, stringResource(R.string.attach_phone)) { attaching = false; pick.launch(arrayOf("*/*")) }
@@ -343,8 +350,10 @@ import java.io.IOException
         confirmButton = { TextButton({ staying = false }) { Text(stringResource(R.string.cancel)) } },
         dismissButton = { TextButton({ staying = false; for (u in uploads.toList()) u.job?.cancel(); leave() }) { Text(stringResource(R.string.uploads_stop), color = MaterialTheme.colorScheme.error) } },
     )
-    if (templates) TemplatesSheet({ templates = false }) { text ->
+    if (linking) WebLinkSheet(body, { linking = false }) { linking = false; write(it.text, it.selection.max) }
+    if (templates) TemplatesSheet({ templates = false }) { page ->
         templates = false
+        val text = Markdown.bareLines(page)
         val at = body.selection.min
         val new = body.text.substring(0, at) + text + body.text.substring(body.selection.max)
         body = TextFieldValue(new, TextRange(at + text.length))
@@ -458,19 +467,19 @@ private class Upload(val name: String, val size: Long, val file: Attached? = nul
     }
 }
 
-/** What Markdown can do, above the keyboard: for mails and wiki pages alike. `file`, `link`: what a page has besides, and in place of an ordinary link. */
-@Composable fun FormatBar(value: TextFieldValue, change: (TextFieldValue) -> Unit, page: Boolean = false, file: (() -> Unit)? = null, link: (() -> Unit)? = null, extra: @Composable () -> Unit = {}) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+/** What Markdown can do, above the keyboard: for mails and wiki pages alike. `file`, `link`: what a page has besides, and the link button with its name. */
+@Composable fun FormatBar(value: TextFieldValue, change: (TextFieldValue) -> Unit, page: Boolean = false, file: (() -> Unit)? = null, link: () -> Unit, linkLabel: Int = R.string.link_to, extra: @Composable () -> Unit = {}) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 6.dp)) {
         @Composable fun act(icon: ImageVector, label: Int, edit: (TextFieldValue) -> TextFieldValue) = Act(icon, stringResource(label)) { change(edit(value)) }
         file?.let { Act(Icons.Image, stringResource(R.string.add_file), onClick = it) }
-        link?.let { Act(Icons.Link, stringResource(R.string.link_to), onClick = it) }
+        if (page) Act(Icons.Link, stringResource(linkLabel), onClick = link)
         act(Icons.Bold, R.string.bold) { Format.around(it, "**") }
         act(Icons.Italic, R.string.italic) { Format.around(it, "*") }
         if (page) act(Icons.Heading, R.string.heading) { Format.lines(it, "## ") }
         act(Icons.List, R.string.list) { Format.lines(it, "- ") }
         if (page) act(Icons.Checklist, R.string.checklist) { Format.lines(it, "- [ ] ") }
         act(Icons.Quote, R.string.quote) { Format.lines(it, "> ") }
-        if (link == null) act(Icons.Link, R.string.link) { Format.link(it) }
+        if (!page) Act(Icons.Link, stringResource(linkLabel), onClick = link)
         extra()
     }
 }
@@ -492,14 +501,6 @@ object Format {
         val old = t.substring(from, to).split('\n')
         val new = if (old.all { it.startsWith(mark) }) old.joinToString("\n") { it.removePrefix(mark) } else old.joinToString("\n") { mark + it }
         return TextFieldValue(t.substring(0, from) + new + t.substring(to), TextRange((v.selection.max + new.length - (to - from)).coerceIn(from, from + new.length)))
-    }
-
-    fun link(v: TextFieldValue): TextFieldValue {
-        val a = v.selection.min; val b = v.selection.max
-        val text = v.text.substring(a, b)
-        val address = Regex("^(https?://|mailto:)\\S+$").matches(text)
-        val new = if (address) "[]($text)" else "[$text](https://)"
-        return TextFieldValue(v.text.substring(0, a) + new + v.text.substring(b), TextRange(if (address || text.isEmpty()) a + 1 else a + new.length - 1))
     }
 }
 

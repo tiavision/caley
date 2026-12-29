@@ -1,8 +1,10 @@
 package app.caley
 
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -13,17 +15,28 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.Linking
+import app.caley.core.Trash
+import app.caley.core.Version
+import app.caley.core.Versions
+import app.caley.core.MailAddress
 import app.caley.core.MailView
 import app.caley.core.EventDraft
+import app.caley.core.OutgoingMail
 import app.caley.core.Page
 import app.caley.core.PageData
 import app.caley.core.Problem
@@ -141,6 +154,52 @@ class LiveScreensTest {
         tap("Wiki"); await("Travel"); rule.onAllNodesWithContentDescription("Show the pages below", substring = true).onFirst().performClick(); shot("unfolded")
     }
 
+    @Test fun `links in a mail are shown as links`() {
+        val res = rule.activity.resources
+        fun text() = rule.onNodeWithContentDescription(res.getString(R.string.your_message))
+        fun shown() = text().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        tapLabel(res.getString(R.string.new_message)); await(res.getString(R.string.your_message))
+        text().performTextInput("Hi Bob,\nsee ")
+        rule.onNodeWithContentDescription(res.getString(R.string.link)).performClick(); await("Address")
+        shot("link-new")
+        rule.onNode(hasText("Address") and hasSetTextAction()).performTextInput("no address")
+        tap("Save"); await(res.getString(R.string.link_no_address))
+        rule.onNode(hasText("Address") and hasSetTextAction()).performTextReplacement("caley.example/plan_a")
+        rule.onNode(hasText("Text") and hasSetTextAction()).performTextInput("the plan")
+        shot("link-filled")
+        tap("Save"); rule.waitForIdle(); assertEquals("Hi Bob,\nsee the plan", shown())
+        await("https://caley.example/plan_a")
+        shot("link-in-mail")
+        // the key deletes a character of its words, not a sign of the Markdown
+        text().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Backspace) }
+        assertEquals("Hi Bob,\nsee the pla", shown())
+        tap("https://caley.example/plan_a"); await("Remove link"); shot("link-edit")
+        tap("Remove link"); rule.waitForIdle(); assertEquals("Hi Bob,\nsee the pla", shown())
+        rule.onAllNodesWithText("https://caley.example/plan_a").assertCountEquals(0)
+    }
+
+    /** Signing in once more: as oneself everything stays, as somebody of the same name nothing of the one before does. */
+    @Test fun another_person_of_the_same_name() {
+        val caley = rule.activity.caley
+        val opened = File(rule.activity.cacheDir, "attachments/bill.pdf")
+        fun signIn() { caley.enterAt(server!!) { true }; rule.waitUntil(15_000) { shadowOf(android.os.Looper.getMainLooper()).idle(); caley.entering.value == Entering.Idle } }
+        // (one that waits for its time, as an undo has it)
+        runBlocking { caley.offline.change(app.caley.core.Change(method = "PATCH", path = "/api/nothing", after = Long.MAX_VALUE)) }
+        opened.apply { parentFile!!.mkdirs() }.writeText("x")
+        signIn()
+        assertEquals(1, caley.offline.waiting.value.size)
+        assertTrue(opened.exists())
+        // what the phone has is of another (said until the sign-in's own reading of everything is over)
+        runBlocking {
+            do { caley.offline.edit(caley.repo.user) { it.copy(id = "another") }; Thread.sleep(1500) } while (caley.offline.kept(caley.repo.user)?.id != "another")
+        }
+        signIn()
+        assertEquals(0, caley.offline.waiting.value.size)
+        assertFalse(opened.exists())
+        assertEquals(SignedIn.YES, caley.signedIn.value)
+        await("Bob Chen")
+    }
+
     /** Half way back: the page before is there already, whole, and covered by the one that goes. */
     @Test @Config(qualifiers = "+night") fun going_back() {
         prefix = "back-"
@@ -205,6 +264,15 @@ class LiveScreensTest {
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
             override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
+            override suspend fun links(space: String, id: String) = Linking()
+            override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
+            override suspend fun delete(space: String, ids: List<String>) = Unit
+            override suspend fun versions(space: String, id: String) = Versions()
+            override suspend fun version(space: String, id: String, rev: Long) = Version(rev)
+            override suspend fun restore(space: String, id: String, old: Long, rev: Long) = Page(id, rev + 1)
+            override suspend fun trash(space: String) = Trash()
+            override suspend fun untrash(space: String, item: String) = Page(item)
+            override suspend fun erase(space: String, item: String) = Unit
         }
         tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
         await("Tresor"); shot("closed")
@@ -269,6 +337,71 @@ class LiveScreensTest {
 
     @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
+
+    /** A page with one below it and one that links to it: moved, its history, deleted, brought back, deleted for good. */
+    private fun wikiPages() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = (rule.activity.application as CaleyApp).caley
+        val name = "Attic ${System.nanoTime()}"
+        fun tree() = runBlocking { app.offline.refresh(app.repo.tree("")); app.offline.kept(app.repo.tree(""))!!.items }
+        val page = runBlocking {
+            val first = app.repo.addPage("", null, name, "Boxes by the window")
+            app.repo.addPage("", first.id, "$name shelf", "Lamps")
+            app.repo.addPage("", null, "$name plan", "See [it](entry:${first.id})")
+            app.repo.savePage("", first, name, "Boxes by the door")
+        }
+        val home = tree().first { it.title == "Travel" }
+        fun row(text: String) { rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)); tap(text) }
+        fun menu(item: Int) { tapLabel(s(R.string.more)); await(s(item)); shot("menu"); tap(s(item)) }
+        tap(s(R.string.wiki)); await("Travel"); rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(name); await("Boxes by the door"); await(s(R.string.linked_from)); await("$name plan"); shot("page")
+
+        menu(R.string.move); await(s(R.string.wiki_top)); shot("move")
+        rule.onAllNodesWithText("Travel").onLast().performScrollTo().performClick()
+        // (with pages below it already it asks for the place)
+        if (tree().any { it.parent == home.id }) { await(s(R.string.place_first)); shot("place"); tap(s(R.string.place_first)) }
+        rule.waitUntil(15_000) { tree().first { it.id == page.id }.parent == home.id }
+        await("Travel"); shot("moved")
+
+        menu(R.string.history); await(s(R.string.version_now)); shot("history")
+        val versions = runBlocking { app.repo.versions("", page.id) }
+        assertTrue(versions.size >= 2)
+        rule.onAllNodes(hasClickAction()).onLast().performClick(); await("Boxes by the window"); shot("version"); tap(s(R.string.restore))
+        await(s(R.string.version_restored)); await("Boxes by the window"); shot("restored")
+
+        menu(R.string.delete); await(s(R.string.delete_page_text)); shot("delete"); rule.onAllNodesWithText(s(R.string.delete)).onLast().performClick()
+        await(s(R.string.page_deleted)); assertTrue(tree().none { it.id == page.id || it.title == "$name shelf" })
+        rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(s(R.string.trash)); await(name); shot("trash"); tap(name); await(s(R.string.restore)); shot("trashed"); tap(s(R.string.restore))
+        await("Boxes by the window"); assertEquals(home.id, tree().first { it.id == page.id }.parent); assertEquals(page.id, tree().first { it.title == "$name shelf" }.parent)
+
+        runBlocking { app.repo.deletePages("", listOf(page.id, tree().first { it.title == "$name shelf" }.id)) }
+        back(); await(s(R.string.wiki)); row(s(R.string.trash)); await(name); tap(name); await(s(R.string.erase)); tap(s(R.string.erase)); await(s(R.string.erase_text)); shot("erase"); tap(s(R.string.erase))
+        rule.waitUntil(15_000) { runBlocking { app.repo.trash("") }.none { it.title == name } }
+    }
+    @Test fun wiki_pages() { prefix = "pages-"; wikiPages() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_pages_on_a_small_phone() { prefix = "pages-de-"; wikiPages() }
+
+    private fun mailSearch() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        fun none(text: String) = rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+        val word = rule.onNode(hasSetTextAction())
+        tapLabel(s(R.string.search)); await(s(R.string.search_all_text)); shot("empty")
+        word.performTextInput("invoice"); await("2405"); shot("found")
+        // from a mail back to the same results
+        tap("2405", true); await(s(R.string.reply)); back(); await("2405")
+        tap(s(R.string.all_mail)); await(s(R.string.mailboxes)); shot("places"); rule.onAllNodesWithText(s(R.string.sent)).onFirst().performScrollTo().performClick()
+        none("2405"); shot("sent")
+        tap(s(R.string.sent)); await(s(R.string.mailboxes)); tap(s(R.string.all_mail)); await("2405")
+        word.performTextReplacement("")
+        tap(s(R.string.from_or_to)); await(s(R.string.name_or_address)); rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("bob"); shot("who"); tap("Bob Chen")
+        await("Bob Chen"); shot("person")
+        rule.onNodeWithText(s(R.string.any_time)).performScrollTo().performClick(); await(s(R.string.when_sent)); shot("when"); tap(s(R.string.touch_month)); await(s(R.string.since, "").trim()); shot("since")
+        rule.onNodeWithText(s(R.string.unread)).performScrollTo().performClick(); shot("unread")
+        back(); await(s(R.string.all_inboxes))
+    }
+    @Test fun mail_search() { prefix = "search-"; mailSearch() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun mail_search_on_a_small_phone() { prefix = "search-de-"; mailSearch() }
 
     private fun problemsAndLinks() {
         fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
@@ -384,9 +517,138 @@ class LiveScreensTest {
     }
 
     @Test fun more() { prefix = "more-"; sheets() }
+    private fun contacts() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = rule.activity.caley
+        val stamp = "${System.currentTimeMillis()}"
+        val name = "Nora $stamp"
+        fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
+        // (a notice lies over what is below it for a while)
+        fun page() = rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription(s(R.string.delete)).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText(s(R.string.contact_added)).fetchSemanticsNodes().isEmpty() }
+        fun now() = runBlocking { app.offline.refresh(app.repo.contacts); app.offline.kept(app.repo.contacts)!!.contacts }
+        app.openings.trySend(Opening.To(Target.Person(now().first { it.name == "Alice Brennan" }.uid))); await(s(R.string.contact_details)); shot("person"); back()
+        tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); shot("people")
+        tap(s(R.string.sort_recent)); await(s(R.string.touch_week)); shot("recent"); tap(s(R.string.sort_quiet)); shot("quiet"); tap(s(R.string.sort_name))
+        // a new one leads to their page
+        tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        field(R.string.name).performTextInput(name); field(R.string.organization).performTextInput("Acm"); await("Acme Corp"); tap("Acme Corp")
+        field(R.string.email).performTextInput("nora$stamp@example.org"); field(R.string.phone).performTextInput("+49 30 1")
+        shot("form"); tap(s(R.string.save)); await(s(R.string.contact_added)); shot("added"); page()
+        val made = now().single { it.name == name }
+        assertEquals("Acme Corp" to listOf("nora$stamp@example.org"), made.org to made.emails.map { it.value })
+        // changed, with a name of its own for the number, and an address
+        tapLabel(s(R.string.edit)); await(s(R.string.edit_contact))
+        rule.onAllNodesWithText(s(R.string.type_mobile)).onFirst().performScrollTo().performClick(); await(s(R.string.type_own)); shot("types"); tap(s(R.string.type_own)); rule.onAllNodes(hasText(s(R.string.own_name)) and hasSetTextAction()).onLast().performTextInput("Desk")
+        rule.onNodeWithText(s(R.string.add_address)).performScrollTo().performClick(); field(R.string.city).performScrollTo().performTextInput("Berlin"); shot("edited")
+        back(); await(s(R.string.leave_title)); shot("leaving"); tap(s(R.string.discard)); page()
+        assertEquals(made, now().single { it.key == made.key })
+        tapLabel(s(R.string.edit)); await(s(R.string.edit_contact))
+        rule.onNodeWithText(s(R.string.add_address)).performScrollTo().performClick(); field(R.string.city).performScrollTo().performTextInput("Berlin")
+        tap(s(R.string.save)); page()
+        assertEquals("Berlin", now().single { it.key == made.key }.addresses.single().city)
+        tapLabel(s(R.string.delete)); await(s(R.string.contact_deleted)); rule.waitUntil(20_000) { now().none { it.key == made.key } }
+        // somebody who wrote and is no contact (not the one the app warns about, who is not offered)
+        val known = now()
+        val mail = runBlocking { val q = app.repo.mails(MailView("demo-work", "INBOX")); app.offline.refresh(q); app.offline.kept(q)!!.messages }.first { m -> "acrne" !in m.from!! && known.none { c -> c.emails.any { it.value.equals(MailAddress.bare(m.from!!), true) } } }
+        app.openings.trySend(Opening.To(Target.OpenMail(mail.ref))); await(s(R.string.reply)); rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.add_contact)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(s(R.string.add_contact)).performScrollTo(); rule.onAllNodes(isRoot()).onFirst().performTouchInput { swipeUp(durationMillis = 400) } // out from under the buttons
+        rule.waitForIdle(); shot("sender"); tap(s(R.string.add_contact)); await(s(R.string.is_company)); await(MailAddress.bare(mail.from!!)!!); shot("sender-form")
+    }
+
+    @Test fun contacts_are_kept() { prefix = "contacts-"; contacts() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun contacts_on_a_small_phone() { prefix = "contacts-de-"; contacts() }
+
+    private fun wholeTasks() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = rule.activity.caley
+        fun now() = runBlocking { app.offline.refresh(app.repo.tasks()); app.offline.kept(app.repo.tasks())!! }
+        val title = "Paint ${System.currentTimeMillis()}"
+        fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
+        tap(s(R.string.tasks)); await(s(R.string.overdue)); tapLabel(s(R.string.new_task)); await(s(R.string.add_task))
+        field(R.string.task).performTextInput(title); tap(s(R.string.pick_time)); shot("time"); tap(s(R.string.choose)); shot("sheet")
+        tap(s(R.string.more_options)); await(s(R.string.priority)); shot("form")
+        tap(s(R.string.repeat_weekly)); rule.onAllNodesWithText(s(R.string.priority_high)).onLast().performScrollTo().performClick()
+        field(R.string.tags).performScrollTo().performTextInput("house, paint"); shot("form2")
+        rule.onNodeWithText(s(R.string.pick_task)).performScrollTo().performClick(); shot("parents"); back()
+        rule.onNodeWithText(s(R.string.progress, 0)).performScrollTo(); shot("form3")
+        tap(s(R.string.save)); await(s(R.string.task_added)); rule.waitUntil(15_000) { now().any { it.summary == title } }
+        val made = now().single { it.summary == title }
+        assertEquals(listOf("FREQ=WEEKLY", 1, listOf("house", "paint")), listOf(made.rrule, made.priority, made.categories))
+        assertTrue(made.due!!.time != null)
+        app.openings.trySend(Opening.To(Target.OneTask(made.uid))); await(s(R.string.add_subtask)); shot("task")
+        tap(s(R.string.add_subtask)); await(s(R.string.new_subtask)); field(R.string.task).performTextInput("Buy brushes"); shot("subtask"); tap(s(R.string.add_task))
+        rule.waitUntil(15_000) { now().any { it.parent == made.uid } }
+        app.openings.trySend(Opening.To(Target.OneTask(made.uid))); await("Buy brushes"); shot("task2")
+        tap(s(R.string.edit)); await(s(R.string.edit_task)); tap(s(R.string.no_time)); tap(s(R.string.save)); rule.waitUntil(15_000) { now().single { it.key == made.key }.due?.time == null }
+        assertEquals(made.copy(due = null, dtstart = null), now().single { it.key == made.key }.copy(due = null, dtstart = null))
+    }
+
+    @Test fun whole_tasks() { prefix = "tasks-"; wholeTasks() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun whole_tasks_on_a_small_phone() { prefix = "tasks-de-"; wholeTasks() }
+
     /** A full month: titles over several lines, days over several columns, what has no room counted. */
     private fun month(name: String) { prefix = "$name-"; tap(rule.activity.getString(R.string.calendar)); tap(rule.activity.getString(R.string.month)); shot("month") }
     /** From a day tapped in the month Back leads to the month, which is what the calendar opens with from then on. */
+    @Test fun files_and_sharing() { prefix = "files-"; filesAndSharing() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun files_and_sharing_on_a_small_phone() { prefix = "files-de-"; filesAndSharing() }
+
+    /** What other apps open Caley with: a calendar file, contacts, a mail link, files to send. */
+    private fun filesAndSharing() {
+        fun text(id: Int, vararg a: Any) = rule.activity.getString(id, *a)
+        fun plural(id: Int, n: Int) = rule.activity.resources.getQuantityString(id, n, n)
+        val id = System.nanoTime()
+        val day = java.time.LocalDate.now().plusDays(3)
+        fun days(n: Long) = "${day.plusDays(n)}".replace("-", "")
+        fun event(n: Int, title: String, times: String) = "BEGIN:VEVENT\nUID:$id-$n\n$times\nSUMMARY:$title\nEND:VEVENT\n"
+        val calendar = "BEGIN:VCALENDAR\nVERSION:2.0\n" + event(1, "Concert at the harbour", "DTSTART;TZID=Europe/Berlin:${days(0)}T190000\nDTEND;TZID=Europe/Berlin:${days(0)}T213000\nLOCATION:Pier 9") + event(2, "Trip to Hamburg", "DTSTART;VALUE=DATE:${days(1)}\nDTEND;VALUE=DATE:${days(4)}") + "END:VCALENDAR"
+        fun card(name: String, more: String) = "BEGIN:VCARD\nVERSION:3.0\nFN:$name\n$more\nEND:VCARD\n"
+        val nora = "Nora $id"
+        SharedFiles.all = mapOf(
+            "party.ics" to calendar, "none.ics" to "nothing", "nora.vcf" to card(nora, "ORG:Harbour GmbH\nEMAIL;TYPE=WORK:nora$id@x.example\nTEL;TYPE=CELL:+49 151 1234567\nADR;TYPE=WORK:;;Pier 9;Kiel;;24103;Germany"),
+            "all.vcf" to card("Alice Brennan", "EMAIL:alice@acme.example") + card("Otto $id", "TEL:0431 1") + card("Paula $id", "TEL:0431 2"), "photo.jpg" to "not one", "notes.txt" to "Hello",
+        )
+        org.robolectric.Robolectric.buildContentProvider(SharedFiles::class.java).create("other.app")
+        fun uri(name: String) = android.net.Uri.parse("content://other.app/$name")
+        fun arrive(i: Intent) { rule.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, i) }; rule.waitForIdle() }
+        fun view(name: String, type: String) = arrive(Intent(Intent.ACTION_VIEW).setDataAndType(uri(name), type))
+
+        view("party.ics", "text/calendar"); await("Concert at the harbour"); await(plural(R.plurals.add_events, 2)); shot("events")
+        tap(plural(R.plurals.add_events, 2)); await(text(R.string.month)); await("Concert at the harbour"); shot("events-added")
+        // (again: it is there already; a type that says nothing, a name that does)
+        view("party.ics", "application/octet-stream"); await(text(R.string.file_replaces)); shot("events-again"); back()
+        view("none.ics", "text/calendar"); await(text(R.string.file_no_events)); shot("events-none"); back()
+
+        view("nora.vcf", "text/x-vcard"); await(nora); await(plural(R.plurals.add_people, 1)); shot("person")
+        tap(plural(R.plurals.add_people, 1)); await(text(R.string.notes)); shot("person-added"); back()
+        // several, shared: who is known is not chosen
+        arrive(Intent(Intent.ACTION_SEND).setType("text/x-vcard").putExtra(Intent.EXTRA_STREAM, uri("all.vcf")))
+        await(text(R.string.file_person_known)); await(plural(R.plurals.add_people, 2)); shot("people")
+        tap(text(R.string.file_attach)); await("all.vcf"); shot("people-attached"); tapLabel(text(R.string.discard))
+
+        // a mail link with its text beside it, as many apps send it, and files
+        arrive(Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:")).putExtra(Intent.EXTRA_EMAIL, arrayOf("bob@acme.example")).putExtra(Intent.EXTRA_SUBJECT, "Minutes").putExtra(Intent.EXTRA_TEXT, "Hello Bob"))
+        await("Minutes"); await("bob@acme.example"); await("Hello Bob"); tapLabel(text(R.string.discard))
+        arrive(Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putExtra(Intent.EXTRA_SUBJECT, "Two files").putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri("photo.jpg"), uri("notes.txt"))))
+        await("Two files"); await("photo.jpg"); await("notes.txt"); shot("shared"); tapLabel(text(R.string.discard))
+        // the same files on a mail: they open here, not in another app
+        val caley = (rule.activity.application as CaleyApp).caley
+        val ref = runBlocking {
+            suspend fun identities() = caley.repo.identities.let { caley.offline.refresh(it); caley.offline.kept(it)!!.identities }
+            if (identities().isEmpty()) caley.client.send("POST", caley.client.url("/api/email/identity"), buildJsonObject { put("account_id", "demo-work"); put("name", "Demo"); put("email", "demo@work.example"); put("is_default", true) })
+            val files = listOf("invite.ics" to "text/calendar", "party.vcf" to "text/vcard").map { (name, type) -> val b = SharedFiles.all.getValue(if (type == "text/calendar") "party.ics" else "nora.vcf").toByteArray(); app.caley.core.OutgoingFile(name, type, b.size.toLong()) { b } }
+            val draft = app.caley.core.OutgoingMail(to = listOf("a@b.example"), subject = "With files $id", body = "Hello", files = files).named()
+            caley.repo.saveDraft(draft, identities().first())
+            caley.repo.locate(draft.draftId!!)
+        }
+        arrive(Intent(Intent.ACTION_VIEW).putExtra(MainActivity.LINK, "/mail/?account_id=${ref.account}&mailbox=${ref.mailbox}&uid=${ref.uid}"))
+        await("invite.ics"); tap("invite.ics"); await(text(R.string.file_replaces)); shot("attached-events"); tap(plural(R.plurals.add_events, 2))
+        rule.waitUntilDoesNotExist(hasText(text(R.string.file_events)), 15_000)
+        tap("party.vcf"); await(text(R.string.file_person_known)); shot("attached-person"); back(); back()
+        // not the app's own storage, whoever says so
+        arrive(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_SUBJECT, "Own file").putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse("content://${rule.activity.packageName}.files/attachments/x")))
+        await(text(R.string.file_unreadable)); shot("refused")
+    }
+
     @Test fun the_month_and_back() {
         val settings = rule.activity.caley.settings
         val aDay = { rule.onAllNodesWithContentDescription("New event").fetchSemanticsNodes().isNotEmpty() }
@@ -402,6 +664,53 @@ class LiveScreensTest {
         assertFalse(settings.month)
         back(); rule.waitUntil(15_000) { !aDay() }
         rule.onAllNodesWithText("Month").assertCountEquals(0)
+    }
+    /** The launcher's shortcuts lead to their screens from anywhere, and nothing being written is lost on the way. */
+    @Test fun shortcuts() {
+        prefix = "shortcut-"
+        fun s(id: Int) = rule.activity.getString(id)
+        val offered = {
+            rule.activity.getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts.sortedBy { it.rank }
+        }
+        rule.waitUntil(5000) { offered().isNotEmpty() }
+        assertEquals(listOf("Calendar", "Tasks", "Wiki", "Mail", "Today"), offered().map { it.shortLabel })
+        fun go(to: Shortcut) {
+            val intent = offered().single { it.id == to.id }.intent!!
+            assertEquals(to, Shortcut.of(intent))
+            rule.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent) }
+            rule.waitForIdle()
+        }
+        val newEvent = { rule.onAllNodesWithContentDescription(s(R.string.new_event)).fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithText(s(R.string.month)).fetchSemanticsNodes().isNotEmpty() }
+        // from two pages deep; the wiki is itself again, not the page that was open in it
+        tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough")
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }; shot("calendar")
+        go(Shortcut.WIKI); await("Work notes"); shot("wiki")
+        go(Shortcut.TASKS); await("Send the quarterly report"); shot("tasks")
+        go(Shortcut.TODAY); shot("today")
+        go(Shortcut.MAIL); await("Bob Chen")
+        // a mail being written goes to the drafts
+        val app = rule.activity.caley
+        val subject = "Half written ${System.currentTimeMillis()}"
+        app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), subject = subject, body = "Not done")))
+        await(subject)
+        go(Shortcut.TASKS); await("Send the quarterly report")
+        // (what puts it away may need this very thread to go on)
+        rule.waitUntil(15_000) { runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } == true } }
+        // an event with something typed asks first, and stays when nobody answers
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }
+        tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Half an event")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); shot("asks")
+        // (a quick answer goes on to where the shortcut leads, a late one back to where the form was opened)
+        fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
+        discard()
+        // so do a contact and a task
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
+        go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))
+        rule.onAllNodes(hasText(s(R.string.task)) and hasSetTextAction()).onFirst().performTextInput("Half a task"); shot("task")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")

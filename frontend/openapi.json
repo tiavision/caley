@@ -7684,9 +7684,16 @@
             "type": "object",
             "description": "the device's public ECDH key, a JWK"
           },
+          "mlkem_public": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "its ML-KEM-768 public key, base64url (absent in a pair from before there was one)"
+          },
           "encrypted_private_jwk": {
             "type": "string",
-            "description": "the device's private JWK, encrypted with its PRF-derived key"
+            "description": "the device's private keys, encrypted with its PRF-derived key"
           },
           "private_iv": {
             "type": "string"
@@ -7710,6 +7717,7 @@
           "device_label",
           "status",
           "public_jwk",
+          "mlkem_public",
           "encrypted_private_jwk",
           "private_iv",
           "prf_salt",
@@ -7734,6 +7742,13 @@
           "public_jwk": {
             "type": "object",
             "description": "the device's public ECDH key, a JWK (null if the stored one could not be read)"
+          },
+          "mlkem_public": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "its ML-KEM-768 public key, base64url; null in a pair from before there was one. Always written: the phone's\napp, which may be newer than the server, tells by it that the server keeps such keys."
           },
           "encrypted_private_jwk": {
             "type": "string"
@@ -10869,6 +10884,17 @@
             ],
             "description": "a credential ID whose credential, device and wrap are deleted"
           },
+          "replace_device": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceBundle",
+                "description": "an active device's new key pair, under its same credential: only with `replace_wraps`, since the wrap it had\ndoes not open with it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "replace_wraps": {
             "type": [
               "array",
@@ -10900,6 +10926,7 @@
         "type": "object",
         "description": "The signed-in user (an OIDC or a demo session alike).",
         "required": [
+          "id",
           "display_name",
           "has_settings",
           "has_caldav",
@@ -10909,6 +10936,10 @@
           "logout_token"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "says whether two sign-ins are the same person's, which a name does not; a hash, nothing to show"
+          },
           "display_name": {
             "type": "string",
             "description": "the name to show; the user ID when there is none"
@@ -11013,9 +11044,16 @@
             "type": "object",
             "description": "the public ECDH key, a JWK"
           },
+          "mlkem_public": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "its ML-KEM-768 public key, base64url (absent in a pair from before there was one)"
+          },
           "encrypted_private_jwk": {
             "type": "string",
-            "description": "the private JWK, encrypted with the key derived from the printed secret"
+            "description": "the private keys, encrypted with the key derived from the printed secret"
           },
           "private_iv": {
             "type": "string"
@@ -11049,7 +11087,7 @@
       },
       "VaultWrap": {
         "type": "object",
-        "description": "The vault key wrapped for one device (ECDH with an ephemeral key, then AES-GCM); opaque to the\nserver.",
+        "description": "The vault key wrapped for one device (ECDH with an ephemeral key and ML-KEM-768 together, then AES-GCM);\nopaque to the server.",
         "required": [
           "cred_id",
           "ephemeral_public_jwk",
@@ -11065,6 +11103,13 @@
           "ephemeral_public_jwk": {
             "type": "object",
             "description": "the ephemeral public ECDH key, a JWK (null if the stored one could not be read)"
+          },
+          "mlkem_ciphertext": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the ML-KEM-768 ciphertext, base64url (absent for a device without such a key)"
           },
           "hkdf_salt": {
             "type": "string"

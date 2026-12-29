@@ -919,6 +919,8 @@ fn cases() -> Vec<Case> {
                 "delete_keys": ["ALICEFPR"],
                 "approve_device": { "cred_id": A_CRED, "wrap": wrap },
                 "remove_device": A_CRED,
+                "replace_device": device,
+                "replace_wraps": [wrap],
                 "remove_recovery": true,
             })),
         ),

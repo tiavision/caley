@@ -9,6 +9,7 @@ import {
   resetVault,
   generateVaultKey,
   createDeviceBundle,
+  keepsHybrid,
   wrapVaultKey,
   unwrapVaultKey,
   pairingSas,
@@ -39,10 +40,11 @@ import {
   type VaultWrap,
   type EncryptedBlob,
   type RecoveryBundle,
+  type DeviceBundle,
 } from './vault.ts';
 import { createRecovery, newRecoveryText, openWithRecovery, RecoveryError, wrapForRecovery } from './recovery.ts';
 import { enroll, unlock as webauthnUnlock, listCredentials } from './webauthn.ts';
-import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, extractPublicKey } from './keyring.ts';
+import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, addQuantumSubkey, extractPublicKey, isQuantumSafe } from './keyring.ts';
 import { parsePublicKey, listPublicKeys, type StoredPublicKey } from './public-keys.ts';
 import { openVault, addKey as sessionAddKey, removeKey as sessionRemoveKey, getWrappingKey, getKeys, lock as sessionLock, isUnlocked } from './session.ts';
 import { rewrapWikiKeys } from './wiki-key.ts';
@@ -60,6 +62,8 @@ export interface VaultDeviceView {
   local: boolean;
   /** pending devices: the pairing code both browsers show */
   sas: string;
+  /** the vault key is locked to it safely against quantum computers (src/lib/pgp/hybrid.ts) */
+  quantum: boolean;
 }
 
 /** A private key in the vault: its User IDs come from the unlocked key, else from its stored public copy. */
@@ -68,6 +72,8 @@ export interface VaultKeyView {
   identities: string[];
   /** its public key can be downloaded (unlocked, or a public copy is stored) */
   exportable: boolean;
+  /** what is encrypted to it is safe against quantum computers; null while neither it nor a public copy can be read */
+  quantum: boolean | null;
 }
 
 /** What the settings page shows of the vault. */
@@ -83,6 +89,8 @@ export interface VaultView {
   pairingSas: string;
   /** when the recovery key was made (RFC 3339); null without one */
   recovery: string | null;
+  /** the recovery key is made as the devices' pairs are (VaultDeviceView.quantum); true without one */
+  recoveryQuantum: boolean;
 }
 
 let vault: VaultData | null = null;
@@ -91,12 +99,14 @@ let openedBy: string | null = null;                  // the device (credential i
 let imported: openpgp.PrivateKey | null = null;      // a key being imported, until it is added or the dialog closes
 let ownPublic = new Map<string, StoredPublicKey>();
 let storedIdentities = new Map<string, string[]>();
+let storedQuantum = new Map<string, boolean>();
 let hasCredentials = false;
 let pairing = '';
 
 async function cacheOwnPublicKeys(keys: StoredPublicKey[]) {
   ownPublic = new Map();
   storedIdentities = new Map();
+  storedQuantum = new Map();
   for (const record of keys.filter((k) => k.is_own)) {
     try {
       // a copy whose armor is another key than its fingerprint (any request in the session can store one) is not
@@ -105,6 +115,7 @@ async function cacheOwnPublicKeys(keys: StoredPublicKey[]) {
       if (getFingerprint(key) !== record.fingerprint) continue;
       ownPublic.set(record.fingerprint, record);
       storedIdentities.set(record.fingerprint, getKeyIdentities(key).map((i) => i.userID));
+      storedQuantum.set(record.fingerprint, await isQuantumSafe(key));
     } catch {
       // A malformed public copy (or openpgp that could not be loaded) must not prevent the private vault from loading.
     }
@@ -121,7 +132,7 @@ function unlockedKey(fingerprint: string): openpgp.PrivateKey | undefined {
 
 async function view(): Promise<VaultView> {
   const unlocked = isUnlocked();
-  if (!vault) return { exists: false, unlocked, hasCredentials, keys: [], active: [], pending: [], pairingSas: '', recovery: null };
+  if (!vault) return { exists: false, unlocked, hasCredentials, keys: [], active: [], pending: [], pairingSas: '', recovery: null, recoveryQuantum: true };
   const localActive = new Set(localActiveDevices(vault).map((d) => d.cred_id));
   const localPending = new Set(localPendingDevices(vault).map((d) => d.cred_id));
   const device = async (d: DeviceRecord): Promise<VaultDeviceView> => ({
@@ -130,24 +141,27 @@ async function view(): Promise<VaultView> {
     status: d.status,
     local: d.status === 'active' ? localActive.has(d.cred_id) : localPending.has(d.cred_id),
     sas: d.status === 'pending' ? await pairingSas(d) : '',
+    quantum: !!d.mlkem_public,
   });
   const devices = await Promise.all(vault.devices.map(device));
   return {
     exists: true,
     unlocked,
     hasCredentials,
-    keys: vault.keys.map(({ fingerprint }) => {
+    keys: await Promise.all(vault.keys.map(async ({ fingerprint }) => {
       const key = unlockedKey(fingerprint);
       return {
         fingerprint,
         identities: key ? getKeyIdentities(key).map((i) => i.userID) : (storedIdentities.get(fingerprint) ?? []),
         exportable: unlocked || ownPublic.has(fingerprint),
+        quantum: key ? await isQuantumSafe(key) : (storedQuantum.get(fingerprint) ?? null),
       };
-    }),
+    })),
     active: devices.filter((d) => d.status === 'active'),
     pending: devices.filter((d) => d.status === 'pending'),
     pairingSas: localPending.size ? pairing : '',
     recovery: vault.recovery ? new Date(vault.recovery.created_at * 1000).toISOString() : null,
+    recoveryQuantum: !vault.recovery || !!vault.recovery.mlkem_public,
   };
 }
 
@@ -234,12 +248,26 @@ export async function unlock(credId: string): Promise<VaultView> {
     const keys = await decryptPrivateKeys(key, vault.keys);
     openVault(key, keys);
     openedBy = d.cred_id;
+    if (!d.mlkem_public && keepsHybrid(vault)) await upgradeDevice(d, prfOutput);
     for (const [fp, privateKey] of keys) await uploadPublicKey(privateKey, fp);
     await reloadPublicKeys();
     rememberLocalDevice(d.cred_id);
     return view();
   } finally {
     eraseBytes(raw);
+  }
+}
+
+/**
+ * A device from before its key pair was safe against quantum computers gets a new pair, which only its own passkey can
+ * give it, so when it opens the vault. The vault key is a new one too: whoever kept the old wrap could find the old
+ * vault key in it one day. What fails here is tried again the next time.
+ */
+async function upgradeDevice(d: DeviceRecord, prfOutput: ArrayBuffer): Promise<void> {
+  try {
+    await rekey(getKeys(), { replaceDevice: await createDeviceBundle(d.cred_id, d.prf_salt, prfOutput) });
+  } catch (err) {
+    console.warn('[pgp] the device keeps its old key pair:', err);
   }
 }
 
@@ -357,6 +385,22 @@ export async function addIdentity(fingerprint: string, name: string, email: stri
   return view();
 }
 
+/**
+ * Gives an unlocked key a post-quantum encryption subkey, then locks the encrypted wikis' keys to it. Only once the
+ * vault is locked safely against quantum computers for every device and the recovery key: the server's copy of the
+ * vault would else give the new subkey away with the old ones. A wiki that fails here is tried again when it is opened
+ * (src/lib/sealed-wiki.ts).
+ */
+export async function makeQuantumSafe(fingerprint: string): Promise<VaultView> {
+  const { vault: v } = requireUnlocked();
+  const key = unlockedKey(fingerprint);
+  if (!key) throw new Error('vault is locked');
+  if (v.devices.some((d) => d.status === 'active' && !d.mlkem_public) || (v.recovery && !v.recovery.mlkem_public)) throw new Error(m.pgp_quantumLocksFirst());
+  if (!await isQuantumSafe(key)) await storeKey(await addQuantumSubkey(key));
+  await rewrapWikiKeys(getKeys()).catch((e) => console.warn('[pgp] wikis keep their old locks:', e));
+  return view();
+}
+
 /** Merges an updated public key (new User IDs, subkeys, expiry) into its unlocked private key. */
 export async function updatePublic(fingerprint: string, armored: string): Promise<VaultView> {
   const key = unlockedKey(fingerprint);
@@ -377,8 +421,9 @@ export function exportPublic(fingerprint: string): void {
 /** Registers a passkey of this browser as a pending device; an unlocked approved device approves it. */
 export async function register(label: string): Promise<VaultView> {
   const name = label || 'My device';
+  vault ??= await readVault();
   const result = await enroll(name);
-  const bundle = await createDeviceBundle(result.credentialId, result.prfSalt, result.prfOutput);
+  const bundle = await createDeviceBundle(result.credentialId, result.prfSalt, result.prfOutput, keepsHybrid(vault));
   await storePendingDevice(bundle);
   rememberLocalDevice(bundle.cred_id);
   pairing = await pairingSas(bundle);
@@ -418,9 +463,13 @@ export async function approve(credId: string): Promise<VaultView> {
 /**
  * Re-encrypts the vault under a new vault key for the remaining devices: rotation, removing a key
  * (so its old ciphertext cannot be decrypted with a key a removed device might still hold), removing a device, or
- * another recovery key (`recovery`: a new one, null none; left out, the vault's own stays).
+ * another recovery key (`recovery`: a new one, null none; left out, the vault's own stays), or an active device's new
+ * key pair (`replaceDevice`).
  */
-async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, deleteKey: string | null, recovery?: RecoveryBundle | null): Promise<void> {
+async function rekey(
+  keys: openpgp.PrivateKey[],
+  { removeDevice, deleteKey, recovery, replaceDevice }: { removeDevice?: string; deleteKey?: string; recovery?: RecoveryBundle | null; replaceDevice?: DeviceBundle } = {},
+): Promise<void> {
   const { vault: v, manifest: current } = requireUnlocked();
   const devices = current.devices.filter((d) => d.cred_id !== removeDevice);
   const { raw, key: vaultKey } = await generateVaultKey();
@@ -428,10 +477,14 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
     const records: VaultKeyRecord[] = await Promise.all(keys.map((k) => encryptPrivateKey(vaultKey, getFingerprint(k), k)));
     const bundle = recovery === undefined ? v.recovery : recovery;
     const nextRecovery = bundle && await wrapForRecovery(raw, bundle);
-    const wraps: VaultWrap[] = await Promise.all(devices.map((d) => wrapVaultKey(raw, d)));
+    const replaced = (credId: string) => (replaceDevice?.cred_id === credId ? replaceDevice : null);
+    const wraps: VaultWrap[] = await Promise.all(devices.map((d) => wrapVaultKey(raw, replaced(d.cred_id) ?? d)));
     const next = await nextManifest({
       keys: await Promise.all(records.map(async (r) => ({ fingerprint: r.fingerprint, commitment: await keyCommitment(r) }))),
-      devices: await Promise.all(devices.map((d, i) => updatedManifestDevice(d, wraps[i]!))),
+      devices: await Promise.all(devices.map((d, i) => {
+        const bundle = replaced(d.cred_id);
+        return bundle ? manifestDevice(bundle, d.device_label, wraps[i]!) : updatedManifestDevice(d, wraps[i]!);
+      })),
       recovery: nextRecovery && await recoveryCommitment(nextRecovery),
     });
     const encrypted = await encryptManifest(vaultKey, next);
@@ -442,6 +495,7 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
       replace_wraps: wraps,
       ...(deleteKey ? { delete_keys: [deleteKey] } : {}),
       ...(removeDevice ? { remove_device: removeDevice } : {}),
+      ...(replaceDevice ? { replace_device: replaceDevice } : {}),
       ...(nextRecovery ? { recovery: nextRecovery } : { remove_recovery: true }),
     });
     await checkpoint(next, encrypted);
@@ -455,7 +509,7 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
       recovery: nextRecovery,
       devices: v.devices
         .filter((d) => d.cred_id !== removeDevice)
-        .map((d) => (wrapsById.has(d.cred_id) ? { ...d, wrap: wrapsById.get(d.cred_id)! } : d)),
+        .map((d) => (wrapsById.has(d.cred_id) ? { ...d, ...replaced(d.cred_id), wrap: wrapsById.get(d.cred_id)! } : d)),
     };
     openVault(vaultKey, new Map(keys.map((k) => [getFingerprint(k), k])));
   } finally {
@@ -465,7 +519,7 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
 
 /** Replaces the vault key (all keys re-encrypted, all devices re-wrapped). */
 export async function rotate(): Promise<VaultView> {
-  await rekey(getKeys(), null, null);
+  await rekey(getKeys());
   return view();
 }
 
@@ -474,7 +528,7 @@ export async function removeKey(fingerprint: string): Promise<VaultView> {
   requireUnlocked();
   const stay = getKeys().filter((k) => getFingerprint(k) !== fingerprint);
   await rewrapWikiKeys(stay);
-  await rekey(stay, null, fingerprint);
+  await rekey(stay, { deleteKey: fingerprint });
   sessionRemoveKey(fingerprint);
   return view();
 }
@@ -484,7 +538,7 @@ export async function removeDevice(credId: string): Promise<VaultView> {
   const { manifest: current } = requireUnlocked();
   const d = device(credId);
   if (d.status === 'active' && current.devices.every((x) => x.cred_id === credId)) throw new Error('cannot remove the last active device');
-  await rekey(getKeys(), credId, null);
+  await rekey(getKeys(), { removeDevice: credId });
   return view();
 }
 
@@ -496,13 +550,13 @@ export async function newRecovery(): Promise<{ text: string; address: string }> 
 /** Makes `text` (from newRecovery()) the vault's recovery key, in place of an earlier one, which opens nothing from
  *  then on: the vault key is a new one. */
 export async function storeRecovery(text: string): Promise<VaultView> {
-  await rekey(getKeys(), null, null, await createRecovery(text));
+  await rekey(getKeys(), { recovery: await createRecovery(text) });
   return view();
 }
 
 /** Ends the recovery key: the vault gets a new key that is not wrapped for it. */
 export async function removeRecovery(): Promise<VaultView> {
-  await rekey(getKeys(), null, null, null);
+  await rekey(getKeys(), { recovery: null });
   return view();
 }
 

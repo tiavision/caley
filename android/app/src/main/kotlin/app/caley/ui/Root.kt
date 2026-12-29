@@ -55,7 +55,6 @@ import app.caley.Opening
 import app.caley.R
 import app.caley.SignedIn
 import app.caley.Topic
-import app.caley.Writing
 import app.caley.core.MailRef
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -99,7 +98,9 @@ private val tabs = listOf(
     LaunchedEffect(nav) {
         for (o in caley.openings) when (o) {
             is Opening.To -> nav.open(o.target)
-            is Opening.Write -> nav.write(Writing(o.mail))
+            is Opening.Write -> nav.write(o)
+            is Opening.File -> nav.file(o.kind, o.bytes, shared = o.mail)
+            is Opening.Go -> nav.go(o.to)
         }
     }
     // the first mail opens as fast as the ones after it
@@ -137,9 +138,14 @@ private val tabs = listOf(
                 composable<PageRoute> { val r = it.toRoute<PageRoute>(); Ground { PageScreen(r.space, r.id) } }
                 composable<EditRoute> { val r = it.toRoute<EditRoute>(); Ground { EditScreen(r.space, r.id) } }
                 composable<EventRoute> { Ground { EventScreen() } }
+                composable<TaskRoute> { Ground { TaskScreen() } }
+                composable<ContactRoute> { Ground { ContactScreen() } }
                 composable<PeopleRoute> { Ground { PeopleScreen() } }
                 composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
                 composable<SearchRoute> { Ground { SearchScreen() } }
+                composable<HistoryRoute> { val r = it.toRoute<HistoryRoute>(); Ground { HistoryScreen(r.space, r.id, r.title) } }
+                composable<TrashRoute> { val r = it.toRoute<TrashRoute>(); Ground { TrashScreen(r.space) } }
+                composable<MailSearchRoute> { val r = it.toRoute<MailSearchRoute>(); Ground { MailSearchScreen(r) } }
                 composable<SealedSearchRoute> { val r = it.toRoute<SealedSearchRoute>(); Ground { SealedSearchScreen(r.space, r.q) } }
                 composable<SettingsRoute> { Ground { SettingsScreen() } }
                 composable<EncryptionRoute> { Ground { EncryptionScreen() } }
@@ -158,7 +164,7 @@ private val tabs = listOf(
     Column { Box(Modifier.weight(1f)) { content() }; Problems(); Tabs(tabs.first { it.route == route }, nav) }
 }
 
-private fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }
+internal fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }
 
 @Composable private fun Tabs(here: Tab, nav: Nav) {
     val caley = LocalCaley.current

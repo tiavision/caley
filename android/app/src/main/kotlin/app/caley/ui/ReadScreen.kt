@@ -72,7 +72,10 @@ import app.caley.Encryption
 import app.caley.OpenedMail
 import app.caley.R
 import app.caley.Topic
+import app.caley.Writings
 import app.caley.core.ComposeMode
+import app.caley.core.ContactDraft
+import app.caley.core.FileKind
 import app.caley.core.FolderKind
 import app.caley.core.Html
 import app.caley.core.HttpError
@@ -409,6 +412,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
 }
 
 @Composable private fun Attachments(mail: Mail, content: MailContent?, secret: OpenedMail?) {
+    val nav = LocalNav.current
     val caley = LocalCaley.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -423,7 +427,11 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val open = { a: app.caley.core.Attachment ->
         if (busy == null) scope.launch {
             busy = a.filename
-            if (own.any { it === a }) attempt { Files.open(context, caley, a.filename, a.contentType, secret = true) { it.writeBytes(caley.encryption.file(mail.ref, a.filename)) } }?.let { caley.say(R.string.said, it) } else try { Files.open(context, caley, mail.ref, a) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } catch (_: SignedOut) { caley.say(R.string.needs_connection) }
+            val kind = FileKind.of(a.contentType, a.filename).takeIf { a.size <= Writings.MOST_READ }
+            // an invitation, a contact: for the app itself
+            if (kind != null && own.any { it === a }) attempt { nav.file(kind, caley.encryption.file(mail.ref, a.filename), secret = true) }?.let { caley.say(R.string.said, it) }
+            else if (kind != null) ask(caley, scope) { nav.file(kind, caley.client.get(caley.repo.attachmentUrl(mail.ref, a.filename))!!.first, mail.ref) }.join()
+            else if (own.any { it === a }) attempt { Files.open(context, caley, a.filename, a.contentType, secret = true) { it.writeBytes(caley.encryption.file(mail.ref, a.filename)) } }?.let { caley.say(R.string.said, it) } else try { Files.open(context, caley, mail.ref, a) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } catch (_: SignedOut) { caley.say(R.string.needs_connection) }
             busy = null
         }
         Unit
@@ -464,6 +472,12 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     if (from == null && tasks.isEmpty() && pages.isEmpty()) return
     Head(stringResource(R.string.connected))
     if (from != null && !mail.isSent()) LinkRow(Icons.Person, from, stringResource(R.string.person_text)) { nav.person(mail.fromAddress, from) }
+    val address = mail.fromAddress
+    val mine = load(repo.identities).value?.identities.orEmpty().any { it.email.equals(address, true) }
+    val contacts = load(repo.contacts, Topic.CONTACTS).value?.contacts
+    // not for a sender that is warned about above: as a contact there would be no warning about them any more
+    val doubtful = mail.sender?.let { it.impersonates != null || it.resembles != null || it.auth?.result == "fail" } == true
+    if (from != null && address != null && !mail.isSent() && !mine && !doubtful && contacts != null && contacts.byAddress(address) == null) LinkRow(Icons.Plus, stringResource(R.string.add_contact), address) { nav.editContact(ContactDraft.of(from, address)) }
     for (t in tasks) LinkRow(Icons.Tasks, t.summary, taskLine(t)) { nav.over = Over.OneTask(t) }
     LinkedPages(pages)
 }

@@ -6,7 +6,7 @@ import type { CallContext } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { generateVaultKey } from './pgp/vault.ts';
 import { lock, openVault } from './pgp/session.ts';
-import { fileType, open, upload } from './sealed-files.ts';
+import { fileType, open, savedName, upload } from './sealed-files.ts';
 import { create } from './sealed-wiki.ts';
 import { sealedFileUrl } from './wiki.ts';
 
@@ -70,4 +70,11 @@ test('only images and PDFs go in, by their bytes, up to 20 MB, a photo without i
   const photo = await upload(new File([text('\xff\xd8\xff <x exif:GPSLatitude="52,31.2N"/>')], 'a.jpg'), 'e.S', ctx);
   expect(new TextDecoder('latin1').decode((await open(photo.url, 'e.S')).bytes)).not.toContain('52,31');
   expect(['GIF89a', 'RIFF1234WEBP', '\0\0\0\x20ftypavif', '\0\0\0\x20ftypheic', 'BM'].map((s) => fileType(text(s)))).toEqual(['image/gif', 'image/webp', 'image/avif', null, null]);
+});
+
+test('a file is saved under a name that says what it is, whatever its writer called it', () => {
+  const named = (name: string, type = 'application/pdf') => savedName({ name, type });
+  expect(['Müller contract.pdf', 'A.PDF', 'invoice.exe', 'invoice.pdf.html', 'x\u202efdp.exe', ''].map((n) => named(n)))
+    .toEqual(['Müller contract.pdf', 'A.PDF', 'invoice.exe.pdf', 'invoice.pdf.html.pdf', 'xfdp.exe.pdf', 'file.pdf']);
+  expect([named('a.jpeg', 'image/jpeg'), named('a.svg', 'image/png')]).toEqual(['a.jpeg', 'a.svg.png']);
 });

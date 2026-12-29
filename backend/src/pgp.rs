@@ -567,7 +567,10 @@ pub struct DeviceBundle {
     /// the device's public ECDH key, a JWK
     #[schema(value_type = Object)]
     pub public_jwk: serde_json::Value,
-    /// the device's private JWK, encrypted with its PRF-derived key
+    /// its ML-KEM-768 public key, base64url (absent in a pair from before there was one)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mlkem_public: Option<String>,
+    /// the device's private keys, encrypted with its PRF-derived key
     pub encrypted_private_jwk: String,
     pub private_iv: String,
     pub prf_salt: String,
@@ -575,8 +578,8 @@ pub struct DeviceBundle {
     pub pairing_nonce: String,
 }
 
-/// The vault key wrapped for one device (ECDH with an ephemeral key, then AES-GCM); opaque to the
-/// server.
+/// The vault key wrapped for one device (ECDH with an ephemeral key and ML-KEM-768 together, then AES-GCM);
+/// opaque to the server.
 #[derive(Deserialize, Serialize, ToSchema)]
 pub struct VaultWrap {
     /// the device's WebAuthn credential ID
@@ -584,6 +587,9 @@ pub struct VaultWrap {
     /// the ephemeral public ECDH key, a JWK (null if the stored one could not be read)
     #[schema(value_type = Object)]
     pub ephemeral_public_jwk: serde_json::Value,
+    /// the ML-KEM-768 ciphertext, base64url (absent for a device without such a key)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mlkem_ciphertext: Option<String>,
     pub hkdf_salt: String,
     pub iv: String,
     pub ciphertext: String,
@@ -596,7 +602,10 @@ pub struct VaultRecovery {
     /// the public ECDH key, a JWK
     #[schema(value_type = Object)]
     pub public_jwk: serde_json::Value,
-    /// the private JWK, encrypted with the key derived from the printed secret
+    /// its ML-KEM-768 public key, base64url (absent in a pair from before there was one)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mlkem_public: Option<String>,
+    /// the private keys, encrypted with the key derived from the printed secret
     pub encrypted_private_jwk: String,
     pub private_iv: String,
     pub hkdf_salt: String,
@@ -642,6 +651,9 @@ pub struct UpdateVaultBody {
     pub approve_device: Option<ApproveDeviceBody>,
     /// a credential ID whose credential, device and wrap are deleted
     pub remove_device: Option<String>,
+    /// an active device's new key pair, under its same credential: only with `replace_wraps`, since the wrap it had
+    /// does not open with it
+    pub replace_device: Option<DeviceBundle>,
     /// when given, replaces all wraps
     pub replace_wraps: Option<Vec<VaultWrap>>,
     /// the recovery key, new or with the vault key wrapped anew
@@ -662,6 +674,10 @@ pub struct DeviceRecord {
     /// the device's public ECDH key, a JWK (null if the stored one could not be read)
     #[schema(value_type = Object)]
     pub public_jwk: serde_json::Value,
+    /// its ML-KEM-768 public key, base64url; null in a pair from before there was one. Always written: the phone's
+    /// app, which may be newer than the server, tells by it that the server keeps such keys.
+    #[schema(required = true)]
+    pub mlkem_public: Option<String>,
     pub encrypted_private_jwk: String,
     pub private_iv: String,
     pub prf_salt: String,
@@ -754,7 +770,8 @@ pub async fn get_vault(State(state): State<AppState>, user: CurrentUser) -> impl
     let devices = match sqlx::query(
         "SELECT d.cred_id, w.device_label, d.status, d.public_jwk, d.encrypted_private_jwk,
                 d.private_iv, d.prf_salt, d.hkdf_salt, d.pairing_nonce,
-                v.ephemeral_public_jwk, v.hkdf_salt, v.iv, v.ciphertext
+                v.ephemeral_public_jwk, v.hkdf_salt, v.iv, v.ciphertext,
+                d.mlkem_public, v.mlkem_ciphertext
          FROM pgp_devices d
          JOIN webauthn_credentials w ON w.cred_id = d.cred_id
          LEFT JOIN pgp_vault_wraps v ON v.user_id = d.user_id AND v.cred_id = d.cred_id
@@ -771,6 +788,7 @@ pub async fn get_vault(State(state): State<AppState>, user: CurrentUser) -> impl
                     cred_id: r.get::<String, _>(0),
                     ephemeral_public_jwk: serde_json::from_str::<serde_json::Value>(&jwk)
                         .unwrap_or(serde_json::Value::Null),
+                    mlkem_ciphertext: r.get(14),
                     hkdf_salt: r.get::<Option<String>, _>(10).unwrap_or_default(),
                     iv: r.get::<Option<String>, _>(11).unwrap_or_default(),
                     ciphertext: r.get::<Option<String>, _>(12).unwrap_or_default(),
@@ -781,6 +799,7 @@ pub async fn get_vault(State(state): State<AppState>, user: CurrentUser) -> impl
                     status: r.get::<String, _>(2),
                     public_jwk: serde_json::from_str::<serde_json::Value>(&r.get::<String, _>(3))
                         .unwrap_or(serde_json::Value::Null),
+                    mlkem_public: r.get(13),
                     encrypted_private_jwk: r.get::<String, _>(4),
                     private_iv: r.get::<String, _>(5),
                     prf_salt: r.get::<String, _>(6),
@@ -864,12 +883,12 @@ pub async fn initialize_vault(
         .bind(&user.user_id).bind(&body.key.fingerprint).bind(&body.key.iv).bind(&body.key.ciphertext)
         .execute(&mut *tx).await?;
         sqlx::query(
-            "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at)
-             VALUES(?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at, mlkem_public)
+             VALUES(?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&body.device.cred_id).bind(&user.user_id).bind(body.device.public_jwk.to_string())
         .bind(&body.device.encrypted_private_jwk).bind(&body.device.private_iv).bind(&body.device.prf_salt)
-        .bind(&body.device.hkdf_salt).bind(&body.device.pairing_nonce).bind(now)
+        .bind(&body.device.hkdf_salt).bind(&body.device.pairing_nonce).bind(now).bind(&body.device.mlkem_public)
         .execute(&mut *tx).await?;
         insert_wrap(&mut tx, &user.user_id, &body.wrap).await?;
         sqlx::query("UPDATE webauthn_credentials SET has_prf = 1 WHERE cred_id = ? AND user_id = ?")
@@ -897,13 +916,14 @@ async fn insert_wrap(
     wrap: &VaultWrap,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO pgp_vault_wraps(user_id, cred_id, ephemeral_public_jwk, hkdf_salt, iv, ciphertext)
-         VALUES(?, ?, ?, ?, ?, ?)
+        "INSERT INTO pgp_vault_wraps(user_id, cred_id, ephemeral_public_jwk, hkdf_salt, iv, ciphertext, mlkem_ciphertext)
+         VALUES(?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, cred_id) DO UPDATE SET ephemeral_public_jwk = excluded.ephemeral_public_jwk,
-           hkdf_salt = excluded.hkdf_salt, iv = excluded.iv, ciphertext = excluded.ciphertext",
+           hkdf_salt = excluded.hkdf_salt, iv = excluded.iv, ciphertext = excluded.ciphertext,
+           mlkem_ciphertext = excluded.mlkem_ciphertext",
     )
     .bind(user_id).bind(&wrap.cred_id).bind(wrap.ephemeral_public_jwk.to_string())
-    .bind(&wrap.hkdf_salt).bind(&wrap.iv).bind(&wrap.ciphertext)
+    .bind(&wrap.hkdf_salt).bind(&wrap.iv).bind(&wrap.ciphertext).bind(&wrap.mlkem_ciphertext)
     .execute(&mut **tx).await?;
     Ok(())
 }
@@ -939,12 +959,12 @@ pub async fn create_pending_device(
     }
     let now = chrono::Utc::now().timestamp();
     let result = sqlx::query(
-        "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at)
-         VALUES(?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at, mlkem_public)
+         VALUES(?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&body.device.cred_id).bind(&user.user_id).bind(body.device.public_jwk.to_string())
     .bind(&body.device.encrypted_private_jwk).bind(&body.device.private_iv).bind(&body.device.prf_salt)
-    .bind(&body.device.hkdf_salt).bind(&body.device.pairing_nonce).bind(now)
+    .bind(&body.device.hkdf_salt).bind(&body.device.pairing_nonce).bind(now).bind(&body.device.mlkem_public)
     .execute(&state.db).await;
     match result {
         Ok(_) => {
@@ -1034,6 +1054,23 @@ pub async fn update_vault(
         if let Some(cred_id) = &body.remove_device {
             sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ? AND cred_id = ?")
                 .bind(&user.user_id).bind(cred_id).execute(&mut *tx).await?;
+        }
+        if let Some(device) = &body.replace_device {
+            if body.replace_wraps.is_none() {
+                return Err(sqlx::Error::Protocol("a new device key without new wraps".into()));
+            }
+            let replaced = sqlx::query(
+                "UPDATE pgp_devices SET public_jwk = ?, mlkem_public = ?, encrypted_private_jwk = ?, private_iv = ?,
+                   prf_salt = ?, hkdf_salt = ?, pairing_nonce = ?
+                 WHERE user_id = ? AND cred_id = ? AND status = 'active'",
+            )
+            .bind(device.public_jwk.to_string()).bind(&device.mlkem_public).bind(&device.encrypted_private_jwk)
+            .bind(&device.private_iv).bind(&device.prf_salt).bind(&device.hkdf_salt).bind(&device.pairing_nonce)
+            .bind(&user.user_id).bind(&device.cred_id)
+            .execute(&mut *tx).await?;
+            if replaced.rows_affected() != 1 {
+                return Err(sqlx::Error::Protocol("active device not found".into()));
+            }
         }
         if let Some(wraps) = &body.replace_wraps {
             sqlx::query("DELETE FROM pgp_vault_wraps WHERE user_id = ?")
@@ -1558,6 +1595,68 @@ mod recovery_tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    async fn an_active_device_gets_a_new_key_pair_only_with_new_wraps() {
+        let state = app_state().await;
+        for sql in [
+            "INSERT INTO pgp_vaults(user_id, revision, manifest_iv, encrypted_manifest, created_at, updated_at) VALUES(?, 1, 'i', 'm', 0, 0)",
+            "INSERT INTO webauthn_credentials(cred_id, user_id, passkey, created_at, last_seen) VALUES('c', ?, '{}', 0, 0)",
+            "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at) VALUES('c', ?, 'active', '{}', 'old', '', '', '', '', 0)",
+            "INSERT INTO pgp_vault_wraps(user_id, cred_id, ephemeral_public_jwk, hkdf_salt, iv, ciphertext) VALUES(?, 'c', '{}', '', '', 'old')",
+        ] {
+            sqlx::query(sql)
+                .bind(USER)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        let device = async || {
+            let response = get_vault(State(state.clone()), user())
+                .await
+                .into_response();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["devices"][0].clone()
+        };
+        // null, not left out: the app tells by it that this server keeps such keys
+        assert_eq!(device().await.get("mlkem_public"), Some(&Value::Null));
+        let bundle = |cred_id: &str| {
+            json!({ "cred_id": cred_id, "public_jwk": { "x": "2" }, "mlkem_public": "pq", "encrypted_private_jwk": "new",
+                    "private_iv": "i", "prf_salt": "p", "hkdf_salt": "h", "pairing_nonce": "n" })
+        };
+        let mut wrapped = wrap("c", "new");
+        wrapped["mlkem_ciphertext"] = "kem".into();
+        assert_eq!(
+            update(&state, 1, json!({ "replace_device": bundle("c") })).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            update(
+                &state,
+                1,
+                json!({ "replace_device": bundle("other"), "replace_wraps": [wrapped] })
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(device().await["encrypted_private_jwk"], "old");
+        assert_eq!(
+            update(
+                &state,
+                1,
+                json!({ "replace_device": bundle("c"), "replace_wraps": [wrapped] })
+            )
+            .await,
+            StatusCode::OK
+        );
+        let now = device().await;
+        assert_eq!(now["mlkem_public"], "pq");
+        assert_eq!(now["encrypted_private_jwk"], "new");
+        assert_eq!(now["status"], "active");
+        assert_eq!(now["wrap"], wrapped);
     }
 }
 

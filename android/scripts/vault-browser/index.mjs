@@ -67,16 +67,22 @@ await page.locator('#wiki-space input[type=text]').fill('Diary');
 await page.locator('#wiki-space input[value=encrypted]').check();
 await page.locator('#wiki-space button[type=submit]').click();
 await page.waitForURL(/space=e\./);
+/** The editor opens as it was used last; a click while it is still being set up is lost, so it is asked until the Markdown is there. */
+const openAsMarkdown = async () => {
+  const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]').filter({ visible: true }).first();
+  await field.or(markdown).filter({ visible: true }).first().waitFor();
+  for (let i = 0; i < 20 && !await field.isVisible(); i++) {
+    if (await markdown.isVisible()) await markdown.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+};
 const newPage = async (title, parent, text, picture) => {
   await page.locator('.wiki-side').getByRole('button', { name: 'New page' }).first().click();
   await page.locator('#wiki-form input[type=text]').fill(title);
   if (parent) await page.locator('#wiki-form select').first().selectOption({ label: parent });
   await page.locator('#wiki-form button[type=submit]').click();
   const field = page.locator('#wiki-editor textarea');
-  // (the editor opens as it was used last)
-  const markdown = page.locator('[data-rt-mode=markdown]').filter({ visible: true }).first();
-  await field.or(markdown).filter({ visible: true }).first().waitFor();
-  if (await markdown.isVisible()) await markdown.click();
+  await openAsMarkdown();
   await field.fill(text);
   if (picture) {
     await page.locator('#wiki-editor').getByRole('button', { name: 'Insert', exact: true }).filter({ visible: true }).first().click();
@@ -112,9 +118,8 @@ const writeAlong = async () => {
   await edit.or(unlock).filter({ visible: true }).first().waitFor();
   if (await unlock.isVisible()) await unlock.click();
   await edit.click();
-  const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]').filter({ visible: true }).first();
-  await field.or(markdown).filter({ visible: true }).first().waitFor();
-  if (await markdown.isVisible()) await markdown.click();
+  const field = page.locator('#wiki-editor textarea');
+  await openAsMarkdown();
   await page.locator('.wiki-others').waitFor();
   await field.press('Control+End');
   await field.pressSequentially(' and by the web', { delay: 60 });

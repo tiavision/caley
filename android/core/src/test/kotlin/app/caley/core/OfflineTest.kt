@@ -50,6 +50,27 @@ class OfflineTest {
 
     @AfterTest fun stop() = web.close()
 
+    @Test fun `what somebody else left waiting is not sent once the phone forgot them`() = runBlocking {
+        val soon = clock + 1
+        repeat(2) { offline.change(Change(method = "PATCH", path = "/api/email/message/flags", after = soon)) }
+        clock = soon
+        // while the first is on its way another person signs in
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse { seen += request.method; store.clear(); return MockResponse(code = 200, body = "{}") }
+        }
+        offline.send()
+        assertEquals(listOf("PATCH"), seen.toList())
+    }
+
+    @Test fun `two people are told apart by their ID, not by their name`() {
+        assertTrue(User("a", "Ann").isSame(User("a", "Ann B.")))
+        assertFalse(User("a", "Ann").isSame(User("b", "Ann")))
+        // an answer from before the server said IDs
+        assertFalse(User("", "Ann").isSame(User("b", "Ann")))
+        assertTrue(User("", "Ann").isSame(User("", "Ann")))
+        assertFalse(User("", "").isSame(User("", "")))
+    }
+
     @Test fun `a change shows at once and survives being offline`() = runBlocking {
         assertEquals(Fetched.Fresh, offline.refresh(repo.mails(view)))
         val address = web.url("/")
@@ -136,6 +157,15 @@ class OfflineTest {
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1, data = PageData("title $title", "body $body"))
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page = error("")
             override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = error("")
+            override suspend fun links(space: String, id: String) = Linking()
+            override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
+            override suspend fun delete(space: String, ids: List<String>) = Unit
+            override suspend fun versions(space: String, id: String) = Versions()
+            override suspend fun version(space: String, id: String, rev: Long) = Version(rev)
+            override suspend fun restore(space: String, id: String, old: Long, rev: Long) = Page(id, rev + 1)
+            override suspend fun trash(space: String) = Trash()
+            override suspend fun untrash(space: String, item: String) = Page(item)
+            override suspend fun erase(space: String, item: String) = Unit
         }
         val page = repo.page("e.1", "p")
         assertEquals(Fetched.Fresh, offline.refresh(page))
