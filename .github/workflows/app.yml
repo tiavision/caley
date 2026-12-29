@@ -73,7 +73,20 @@ jobs:
         run: |
           if [ "$RELEASE" = true ]; then
             store="$RUNNER_TEMP/caley.jks"
-            echo "$KEYSTORE" | base64 -d > "$store"
+            # (says which of the secrets is wrong, never what is in it)
+            wrong() { echo "::error::$1"; exit 1; }
+            echo "$KEYSTORE" | base64 -d > "$store" || wrong "ANDROID_KEYSTORE is not base64"
+            case "$(head -c4 "$store" | od -An -tx1 | tr -d ' ')" in
+              30*|feedfeed) ;;
+              *) wrong "ANDROID_KEYSTORE is not a keystore" ;;
+            esac
+            if printf '%s' "$PASSWORD" | LC_ALL=C grep -q '[^ -~]\|\\'; then
+              wrong "ANDROID_KEYSTORE_PASSWORD may hold neither a backslash nor letters outside ASCII"
+            fi
+            keytool -list -keystore "$store" -storepass:env PASSWORD > /dev/null 2>&1 \
+              || wrong "ANDROID_KEYSTORE_PASSWORD does not open the keystore"
+            keytool -list -keystore "$store" -storepass:env PASSWORD -alias "$ALIAS" > /dev/null 2>&1 \
+              || wrong "ANDROID_KEY_ALIAS is not in the keystore"
           else
             echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a stand-in key (see .github/workflows/app.yml)"
             store="$RUNNER_TEMP/stand-in/caley.jks"
@@ -98,6 +111,12 @@ jobs:
           if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
           mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/caley-app-$version$suffix.apk"
+          # who signed it and which app it is: a certificate is public, it is in every APK
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          signer="$("$tools/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E 'certificate (DN|SHA-256)' | sed 's/.*certificate //' | paste -sd ' ')"
+          id="$("$tools/aapt2" dump packagename app/build/outputs/apk/release/app-release.apk)"
+          echo "::notice::$id, signed by $signer"
+          if [ "$RELEASE" = true ] && [[ -z "$signer" || "$signer" == *stand-in* ]]; then echo "::error::not signed with the release key"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           # the Release workflow attaches what is called app-*
