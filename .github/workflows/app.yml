@@ -147,11 +147,3 @@ jobs:
           name: caley-app-pictures
           path: android/app/build/outputs/connected_android_test_additional_output/**
           if-no-files-found: ignore
-      - if: always()
-        name: TEMPORARY pictures into the log
-        working-directory: android/app/build/outputs/connected_android_test_additional_output
-        run: |
-          which ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg >/dev/null; }
-          find . -name '*.png' -exec cp {} /tmp/ ';'
-          for f in /tmp/*vault*.png /tmp/encrypted*.png; do ffmpeg -loglevel error -y -i $f -vf scale=360:-1 -q:v 6 /tmp/$(basename $f .png).jpg < /dev/null || true; done
-          for f in /tmp/*.jpg; do echo "PICTURE $(basename $f) $(base64 -w0 $f)"; done
