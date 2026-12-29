@@ -14,6 +14,7 @@ import app.caley.core.Client
 import app.caley.core.Fetched
 import app.caley.core.FileKind
 import app.caley.core.MailRef
+import app.caley.core.MemoryVault
 import app.caley.core.Offline
 import app.caley.core.OutgoingMail
 import app.caley.core.readText
@@ -258,37 +259,51 @@ class Caley(private val context: Context, val keys: Vault) {
     }
 
     private suspend fun enter(tokens: Tokens) {
-        val old = keys.tokens
-        keys.session = null
-        keys.tokens = tokens
-        // Caley itself must take the token, not only the provider give it
+        // Caley itself must take the token, not only the provider give it. Asked apart from the app's own requests: until it
+        // is known whose sign-in this is, nothing that waits on the phone may go out with it
+        val new = MemoryVault(tokens)
         val user = try {
-            client.read<User>(client.url(repo.user.path))
+            Client(new, OkHttpClient(), signIn).let { it.read<User>(it.url(repo.user.path)) }
         } catch (e: Exception) {
-            keys.tokens = old
             throw if (e is IOException) SignInError(SignInError.Why.UNREACHABLE, cause = e) else if (e is CancellationException) e else SignInError(SignInError.Why.REFUSED, e.message, e)
         }
         // another server, or another person: nothing of the one before stays, and nothing of theirs is sent
-        if (old?.server != tokens.server || old.demo != tokens.demo || offline.kept(repo.user)?.displayName != user.displayName) forget()
-        encryption.belongTo("${tokens.server} ${user.displayName}")
+        val old = keys.tokens
+        if (old == null) forget()
+        else if (old.server != tokens.server || old.demo != tokens.demo || offline.kept(repo.user)?.isSame(user) != true) leave()?.let { scope.launch { signIn.end(it) } }
+        encryption.belongTo("${tokens.server} ${user.id.ifEmpty { user.displayName }}", "${tokens.server} ${user.displayName}")
+        keys.session = new.session
+        keys.tokens = new.tokens
         offline.refresh(repo.user)
         signedIn.value = SignedIn.YES
         SyncWorker.every(context)
         start()
     }
 
-    private suspend fun forget() { offline.clear(); lately.evictAll(); writings.forget() }
+    /** Drops everything there is of whoever was signed in, pictures and opened files included. */
+    private suspend fun forget() {
+        offline.clear()
+        lately.evictAll()
+        writings.forget()
+        SingletonImageLoader.get(context).memoryCache?.clear()
+        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
 
-    suspend fun signOut() {
+    /** Ends what runs for whoever is signed in, and forgets them; the sign-in, to be ended at the server too. */
+    private suspend fun leave(): Tokens? {
         live?.cancel()
         Push.off(context)
-        SyncWorker.stop(context)
         encryption.signedOut()
         val tokens = keys.tokens
         keys.session = null
         keys.tokens = null
         forget()
-        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        return tokens
+    }
+
+    suspend fun signOut() {
+        SyncWorker.stop(context)
+        val tokens = leave()
         signedIn.value = SignedIn.NO
         tokens?.let { signIn.end(it) }
     }
