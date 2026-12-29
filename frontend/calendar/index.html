@@ -202,7 +202,7 @@
                item (data-al-drag: its chipKey, the event on that day), a day of the week or a cell of the month a target
                (data-al-drop: the date; the chip's own day refuses it). The event moves by as many days as its chip did (an
                event of several days dragged by any of its chips) and keeps its times, length and everything else; an occurrence of a recurring event moves alone
-               (movedEventBody, #event-move). The keyboard's way is the event form's date.
+               (movedEventBody, #event-move). One its guests know of opens the form on the new day, which asks whether to tell them. The keyboard's way is the event form's date.
                A task row is dragged the same way (data-al-drag: taskDragKey(), its own prefix): dropped on a day, its DUE
                (else DTSTART) goes to that date, its time and zone kept (movedTaskBody(), #task-move); its own date's day
                refuses it. Done tasks stay where they are.
@@ -218,7 +218,7 @@
                 data-sn-then="movingTask = null; refresh(taskDays)" data-sn-catch="movingTask = null; taskMoveError = true"></span>
           <alloy-drop data-sn-on-lift="moving = chipByKey(view === 'week' ? weekShown : monthShown, $event.detail); movingTask = taskByDragKey(shownTasks, $event.detail); moveError = false; taskMoveError = false"
                       data-sn-on-cancel="moving = null; movingTask = null"
-                      data-sn-on-move="dropDay = $event.detail.target; moving && run('event-move'); movingTask && run('task-move')">
+                      data-sn-on-move="dropDay = $event.detail.target; moving && knownToGuests(moving.event, identities) && emit('event-new', movedDraft(moving, dropDay)); moving && !knownToGuests(moving.event, identities) && run('event-move'); movingTask && run('task-move')">
           <div class="pane" data-tm-grow data-tm-scroll="y">
             <template data-sn-if="view === 'week'">
               <!-- Arrow keys move between chips; at the edge of the grid they keep their default (they scroll), so one
@@ -411,7 +411,7 @@
         <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
         <dialog-shown data-sn-with="{ dialog: 'event-detail', param: 'event', shown: isOpenEvent(detail, $url.event) ? $url.event : null, waiting: $meta.eventPages.loading || $meta.eventEmails.loading }"
                       data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
-        <event-detail data-sn-with="{ event: detail, threads: true, deletable: true }"
+        <event-detail data-sn-with="{ event: detail, threads: true, deletable: true, identities }"
                       data-sn-on-event-threads="threadRef = threadOfEmail($event.detail.email, $event.detail.event); openDialog('thread-dialog')"></event-detail>
         <thread-dialog data-sn-with="{ nodes: threadNodes, eventGroups: threadEventGroups, current: threadRef, links: true,
                                        loading: $meta.threadNodes.loading || $meta.threadEventGroups.loading }"

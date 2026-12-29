@@ -11,8 +11,7 @@ import * as mailTemplates from '../actions/mail-templates.ts';
 import * as fileActions from '../actions/files.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
 import { decryptedFiles } from '../lib/decrypted-files.ts';
-import { invitationGuests, type Invitation, type MailInvitation } from '../lib/invitations.ts';
-import type { MailInvitation as Read } from '../lib/invitations.ts';
+import { invitationGuests, type GuestReply, type Invitation } from '../lib/invitations.ts';
 import type { Message } from '../lib/mail.ts';
 import type { EventJson } from '../types/calendar.ts';
 import '../islands/common.ts';
@@ -41,14 +40,15 @@ const ICS = { filename: 'invite.ics', content_type: 'text/calendar', size: 300, 
 /** Actions no test here reaches. */
 const stubs = (...names: string[]) => Object.fromEntries(names.map((n) => [n, async () => null]));
 
-async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes = {}, storage = memoryStorage() }:
-  { msg?: Partial<Message>; body?: object; routes?: Record<string, RouteResponse>; storage?: Storage } = {}) {
+async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes = {}, storage = memoryStorage(), reply = null }:
+  { msg?: Partial<Message>; reply?: GuestReply | null; body?: object; routes?: Record<string, RouteResponse>; storage?: Storage } = {}) {
   const msg = {
     uid: 16, account_id: 'work', mailbox: 'INBOX', rowid: 16, message_id: '<16@x>', thread_id: null, from: 'Ann <ann@acme.example>', from_address: 'ann@acme.example',
     sender: null, to: ['me@work.example'], cc: [], reply_to: [], subject: 'Invitation', sent_at: 1_700_000_000, flags: ['\\Seen'], has_attachments: true, body_cached: true,
     is_read: true, is_flagged: false, is_encrypted: false, is_signed: false, attachments: [ICS], ...more,
   } as Message;
   let current: RouteResponse = inv as unknown as RouteResponse;
+  let answered = reply;
   const requests = mockRequests({
     'GET /api/user': { display_name: 'Me', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [] },
@@ -62,7 +62,8 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
     'GET /api/calendars': calendars,
     'GET /api/tasks': [],
     'GET /api/linked-pages': [],
-    'POST /api/invitation': () => current,
+    'POST /api/invitation': () => ({ invitation: current, reply: answered }) as unknown as RouteResponse,
+    'POST /api/invitation/reply': () => { answered = { ...reply!, standing: 'noted' }; return answered as unknown as RouteResponse; },
     'POST /api/invitation/answer': () => { current = { ...inv, standing: 'same', answer: 'ACCEPTED' } as unknown as RouteResponse; return current; },
     'POST /api/invitation/remove': () => { current = { ...inv, standing: 'new' } as unknown as RouteResponse; return current; },
     ...routes,
@@ -71,8 +72,8 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
   const key = 'work INBOX 16';
   const post = async (path: string, file: unknown, extra: Record<string, unknown>, ctx: { request: (u: string, i: object) => Promise<unknown> }) => {
     if (path !== '/api/invitation') sent.push({ path, file, extra });
-    const got = (await ctx.request(path, { method: 'POST', body: { file: 'BEGIN:VCALENDAR', ...extra } })) as Read | null;
-    return got && { ...got, key };
+    const got = (await ctx.request(path, { method: 'POST', body: { file: 'BEGIN:VCALENDAR', ...extra } })) as object;
+    return path === '/api/invitation' ? { ...got, key } : got;
   };
   type Ctx = Parameters<typeof post>[3];
   const actions = {
@@ -81,6 +82,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
       read: (file: unknown, ctx: Ctx) => post('/api/invitation', file, {}, ctx),
       answer: (file: unknown, answer: string, cal: string, lang: string, ctx: Ctx) => post('/api/invitation/answer', file, { answer, cal, lang }, ctx),
       remove: (file: unknown, ctx: Ctx) => post('/api/invitation/remove', file, {}, ctx),
+      note: (file: unknown, ctx: Ctx) => post('/api/invitation/reply', file, {}, ctx),
     },
     ics: { preview: async () => [], run: async () => null },
     share: { ...stubs('prepare', 'send', 'download', 'email'), native: () => false }, maps: { open: async () => {} },
@@ -188,7 +190,7 @@ test('a decrypted file is read here, never asked of the server', async () => {
   const { read } = await import('../actions/invitations.ts');
   decryptedFiles.set('invite.ics', new TextEncoder().encode('BEGIN:VCALENDAR Ü'));
   const asked: unknown[] = [];
-  const ctx = { request: async (url: string, init: { body: { file: string } }) => { asked.push([url, init.body.file]); return invitation(); } };
+  const ctx = { request: async (url: string, init: { body: { file: string } }) => { asked.push([url, init.body.file]); return { invitation: invitation(), reply: null }; } };
   const got = await read({ account_id: 'work', mailbox: 'INBOX', uid: 16, filename: 'invite.ics' }, ctx as never);
   decryptedFiles.clear();
   expect(asked).toEqual([['/api/invitation', 'BEGIN:VCALENDAR Ü']]);
@@ -197,5 +199,28 @@ test('a decrypted file is read here, never asked of the server', async () => {
 
 test('many guests are counted', () => {
   const attendees = ['a', 'b', 'c', 'd', 'e', 'f'].map((cn) => ({ cn, email: `${cn}@x`, partstat: 'ACCEPTED' as const }));
-  expect(invitationGuests(invitation({ event: event({ attendees }) }) as MailInvitation)).toBe('a, b, c, d +2');
+  expect(invitationGuests(invitation({ event: event({ attendees }) }))).toBe('a, b, c, d +2');
+});
+
+const reply = (extra: Partial<GuestReply> = {}): GuestReply =>
+  ({ guest: { name: '', email: 'ben@acme.example' }, answer: 'ACCEPTED', standing: 'noted', event: event(), ...extra });
+
+test('a guest’s answer says what it is and that it is noted', async () => {
+  const r = await show(null, { reply: reply() });
+  expect(r.card()!.textContent).toContain(m.reply_accepts({ who: 'ben@acme.example' }));
+  expect(r.card()!.textContent).toContain('Release planning');
+  expect(r.card()!.textContent).toContain(m.reply_noted());
+  expect(r.buttons()).toEqual([]);
+  // to an event that is gone there is nothing to say
+  expect((await show(null, { reply: reply({ event: null, standing: 'stranger' }) })).card()).toBeNull();
+});
+
+test('an answer from another sender is noted on a press only', async () => {
+  const r = await show(null, { reply: reply({ answer: 'DECLINED', standing: 'open' }) });
+  expect(r.card()!.textContent).toContain(m.reply_open({ address: 'ben@acme.example' }));
+  expect(r.sent).toEqual([]);
+  await r.press(m.reply_note());
+  expect(r.sent.map((s) => s.path)).toEqual(['/api/invitation/reply']);
+  expect(r.card()!.textContent).toContain(m.reply_noted());
+  expect(r.buttons()).toEqual([]);
 });

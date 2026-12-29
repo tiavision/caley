@@ -19,6 +19,7 @@ pub(crate) use people::{last_occurrence_day, people_in};
 pub(crate) mod events;
 pub(crate) mod import;
 pub(crate) mod invitations;
+pub(crate) mod inviting;
 pub(crate) mod locate;
 pub(crate) mod people;
 
@@ -34,6 +35,15 @@ pub(crate) fn bad_request(msg: &str) -> Response {
         Json(crate::api::ApiError::new(msg)),
     )
         .into_response()
+}
+
+/// The calendar is as asked, or untouched as the route says, but a mail about the event was not sent.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct NotTold {
+    /// `not_told`
+    error: &'static str,
+    /// what the mail server said
+    detail: String,
 }
 
 // ── JSON response types ────────────────────────────────────────────────────────
@@ -129,9 +139,11 @@ pub struct EventJson {
     pub recurrence_tz: String,
     pub alarms: Vec<AlarmFields>,
     pub attendees: Vec<AttendeeFields>,
-    /// who invited, by address (ORGANIZER); empty for none. Only of an event that has one may the calendar server
-    /// tell the guests or the organizer of a change by itself (RFC 6638).
+    /// who invited, by address (ORGANIZER); empty for none
     pub organizer: String,
+    /// the calendar server may tell the guests or the organizer of a change by itself (RFC 6638); false also for an
+    /// event whose guests Caley mails, when asked (`POST /event/invite`)
+    pub server_tells: bool,
     /// its calendar is read-only (`CalendarJson.read_only`): shown, not changed
     pub read_only: bool,
 }
@@ -463,6 +475,7 @@ pub(super) fn build_event_json(
         alarms,
         attendees,
         organizer: event.organizer.clone(),
+        server_tells: event.server_tells,
         read_only: false,
     }
 }
@@ -958,6 +971,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         ))
         .routes(import)
         .merge(invitations::routes())
+        .routes(routes!(inviting::invite))
+        .routes(routes!(inviting::note_reply))
         .routes(preview)
         .routes(routes!(events::save_event, events::delete_event))
         .routes(routes!(locate::locate_event))
@@ -1026,6 +1041,7 @@ mod viewer_local_tests {
             alarms: vec![],
             attendees: vec![],
             organizer: String::new(),
+            server_tells: false,
         }
     }
 

@@ -2,19 +2,25 @@
      and takes its draft (EventDraft, src/lib/events.ts) from the events its content emits:
        - `event-new` (EventDraft): emit('event-new', newEventDraft(calendars, date, defaultCal));
        - `event-edit` {event, scope} from <event-detail>.
-     It declares the `calendars` (CalendarJson[]) and `caldavAccounts` resources: the page reads them, never redeclares them.
+     It declares the `calendars` (CalendarJson[]), `caldavAccounts` and `identities` resources: the page reads them, never redeclares them.
+     Saving tells no guest: with guests it offers "Save only" (first, so Enter mails nobody) and "Save and send", which mails them
+     (POST /event/invite) once the event is saved; when that fails the form stays open on the saved event.
      Events: `event-saved` and `event-deleted` (the draft) after the server accepted the change; `calendar-chosen`
      (a calendar key) when a calendar is picked or a new event saved: the page remembers it as its default calendar. -->
 <template data-sn-props=""
           data-sn-emits="{ 'event-new': EventDraft; 'event-saved': EventDraft; 'event-deleted': EventDraft; 'calendar-chosen': string }">
-  <div data-sn-state="{ draft: /** @type {EventDraft|null} */ (null), eventError: '', summaryHints: false, attendeeRow: -1, attendeeQuery: '', edited: false }"
-       data-sn-on-event-new="draft = structuredClone($event.detail); openDialog('event-form')"
+  <div data-sn-state="{ draft: /** @type {EventDraft|null} */ (null), eventError: '', summaryHints: false, attendeeRow: -1, attendeeQuery: '', edited: false, tell: false, inviteAs: '' }"
+       data-sn-on-event-new="draft = structuredClone($event.detail); inviteAs = ''; openDialog('event-form')"
        data-sn-on-event-edit="draft = structuredClone(editEventDraft($event.detail.event, $event.detail.scope)); openDialog('event-form')">
     <sn-resource name="calendars" src="/calendars"></sn-resource>
     <sn-resource name="caldavAccounts" src="/caldav/accounts"></sn-resource>
+    <sn-resource name="identities" src="/email/identities"></sn-resource>
     <!-- attendee suggestions: loaded when the form first opens -->
     <sn-resource name="attendeeContacts" src="/contacts" select="contacts" key="account_id,uid,addressbook_href" when="draft"></sn-resource>
     <slot></slot>
+    <span hidden id="event-invite" data-sn-post="/event/invite" data-sn-body="inviteBody(draft, identities, inviteAs, $locale)"
+          data-sn-then="closeDialog('event-form')"
+          data-sn-catch="eventError = inviteError($error); edited = false"></span>
     <!-- (toggle: not of the buttons a phone has over its keyboard for the description, which are a popover in here) -->
     <!-- Leaving the page while the open form has been edited (Back or Forward: the modal keeps the page's links out
          of reach) is refused, with a note: save or discard first. An event runs only the nearest handler, so a
@@ -36,7 +42,8 @@
       <template data-sn-if="draft">
         <form data-tm-layout="stack" data-tm-gap="md"
               data-sn-post="/event" data-sn-encoding="form" data-sn-body="eventFormBody(draft)"
-              data-sn-then="draft.mode === 'create' && emit('calendar-chosen', draft.cal); closeDialog(); emit('event-saved', draft)"
+              data-sn-let="{ asks: asksGuests(draft, identities), note: guestsNote(draft, identities), known: draft.mode === 'edit' && knownToGuests(draft, identities) }"
+              data-sn-then="draft.mode === 'create' && emit('calendar-chosen', draft.cal); draft = structuredClone(savedDraft(draft, $result.uid)); emit('event-saved', draft); tell ? run('event-invite') : closeDialog('event-form')"
               data-sn-catch="eventError = $error.body?.error === 'uid_exists' ? m.event_uidExists() : ($error.detail ?? m.event_error())">
           <label>
             <span data-sn-text="m.event_summary()"></span>
@@ -156,7 +163,7 @@
             </template>
             <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
                     data-sn-on-click="draft.attendees.push(newAttendee())" data-sn-text="m.event_attendeeAdd()"></button>
-            <template data-sn-if="draft.attendees.length > 0"><small data-tm-muted data-sn-text="m.event_attendeesNotTold()"></small></template>
+            <template data-sn-if="note"><small data-tm-muted data-sn-text="note"></small></template>
           </fieldset>
 
           <!-- Recurrence (was RecurrenceBuilder.svelte) -->
@@ -260,20 +267,58 @@
             </select>
           </label>
 
+          <template data-sn-if="asks">
+            <div class="event-ask" data-tm-callout data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <span data-tm-icon="mail" aria-hidden="true"></span>
+              <span data-tm-grow data-sn-text="m.event_askGuests()"></span>
+              <template data-sn-if="asksIdentity(draft, identities)">
+                <label data-tm-layout="row" data-tm-gap="xs" data-tm-align="center">
+                  <span data-sn-text="m.event_inviteAs()"></span>
+                  <select data-tm-size="sm" data-sn-attr="{ value: invitesAs(draft, identities, inviteAs) }" data-sn-on-change="inviteAs = $el.value; edited = true">
+                    <template data-sn-for="i in identities" data-sn-key="i.identity_id">
+                      <option data-sn-attr="{ value: i.identity_id, selected: i.identity_id === invitesAs(draft, identities, inviteAs) }" data-sn-text="i.email"></option>
+                    </template>
+                  </select>
+                </label>
+              </template>
+            </div>
+          </template>
+
           <footer data-tm-layout="row" data-tm-gap="sm">
             <template data-sn-if="draft.mode === 'edit'">
+              <template data-sn-if="known">
+                <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2" popovertarget="event-form-delete" data-sn-text="m.event_delete()"></button>
+              </template>
+              <template data-sn-else>
               <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2"
                       data-sn-delete="/event?account_id={draft.cal.split('\0')[0]}&uid={draft.uid}&calendar_href={draft.cal.split('\0')[1]}&scope={draft.scope === 'this_instance' && draft.original_dtstart ? 'this_instance' : null}&original_dtstart={draft.scope === 'this_instance' && draft.original_dtstart ? draft.original_dtstart : null}&tz={draft.scope === 'this_instance' && draft.original_dtstart ? draft.original_tz : null}"
                       data-sn-confirm="draft.scope === 'this_instance' && draft.original_dtstart ? m.event_deleteInstanceConfirm() : draft.repeats ? m.event_deleteSeriesConfirm() : m.event_deleteConfirm()"
                       data-sn-then="closeDialog('event-form'); emit('event-deleted', draft)"
                       data-sn-catch="eventError = $error.detail ?? m.event_error()"
                       data-sn-text="m.event_delete()"></button>
+              </template>
               <span data-tm-grow></span>
             </template>
             <button type="button" data-tm-variant="ghost" commandfor="event-form" command="close" data-sn-text="m.event_cancel()"></button>
-            <button type="submit" data-sn-attr="{disabled: endsBeforeStart(draft)}" data-sn-text="m.event_save()"></button>
+            <template data-sn-if="asks">
+              <button type="submit" data-tm-variant="secondary" data-sn-attr="{disabled: endsBeforeStart(draft)}" data-sn-on-click="tell = false" data-sn-text="m.event_saveOnly()"></button>
+              <button type="submit" class="event-send" data-sn-attr="{disabled: endsBeforeStart(draft)}" data-sn-on-click="tell = true" data-sn-text="m.event_saveAndSend()"></button>
+            </template>
+            <template data-sn-else>
+              <button type="submit" data-sn-attr="{disabled: endsBeforeStart(draft)}" data-sn-on-click="tell = false" data-sn-text="m.event_save()"></button>
+            </template>
           </footer>
         </form>
+        <!-- an event its guests know of: whether they are told that it (or the occurrence) is off -->
+        <div popover id="event-form-delete" data-tm-menu data-sn-let="{ one: draft.scope === 'this_instance' && !!draft.original_dtstart }">
+          <template data-sn-for="told in [true, false]" data-sn-key="told">
+            <button type="button" data-tm-tone="danger"
+                    data-sn-delete="/event?account_id={draft.cal.split('\0')[0]}&uid={draft.uid}&calendar_href={draft.cal.split('\0')[1]}&scope={one ? 'this_instance' : null}&original_dtstart={one ? draft.original_dtstart : null}&tz={one ? draft.original_tz : null}&tell={told}&lang={$locale}"
+                    data-sn-then="closePopover(); closeDialog('event-form'); emit('event-deleted', draft)"
+                    data-sn-catch="closePopover(); eventError = deleteEventError($error)"
+                    data-sn-text="deleteLabel(one ? 'one' : draft.repeats ? 'series' : 'event', told)"></button>
+          </template>
+        </div>
       </template>
     </dialog>
   </div>

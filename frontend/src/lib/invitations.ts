@@ -25,9 +25,19 @@ export interface Invitation {
   clashes: EventJson[];
 }
 
-/** An invitation as it was read from a message (`key`: messageKey()). */
-export interface MailInvitation extends Invitation {
+/** A guest's answer to an event of the user's. */
+export interface GuestReply {
+  guest: { name: string; email: string };
+  answer: PartStat;
+  standing: 'noted' | 'open' | 'outdated' | 'stranger' | 'one_date' | 'server';
+  event: EventJson | null;
+}
+
+/** What the calendar file of a message was read as (`key`: messageKey()). */
+export interface MailedInvitation {
   key: string;
+  invitation: Invitation | null;
+  reply: GuestReply | null;
 }
 
 /** The calendar file of a message, and the message. */
@@ -48,10 +58,38 @@ export function invitationFile(msg: Message | null, body: FileBody | null): Invi
 }
 
 /** The invitation the reader shows on `msg`: its own, and not one the user sent themselves. */
-export function invitationOf(inv: MailInvitation | null, msg: Message, identities: readonly Pick<Identity, 'email'>[]): MailInvitation | null {
-  if (!inv || inv.key !== messageKey(msg)) return null;
+export function invitationOf(read: MailedInvitation | null, msg: Message, identities: readonly Pick<Identity, 'email'>[]): Invitation | null {
+  const inv = read?.key === messageKey(msg) ? read.invitation : null;
+  if (!inv) return null;
   const organizer = inv.organizer.email.toLowerCase();
   return identities.some((i) => i.email.toLowerCase() === organizer) ? null : inv;
+}
+
+/** The guest's answer the reader shows on `msg`; none to an event that is no longer there. */
+export function guestReplyOf(read: MailedInvitation | null, msg: Message): GuestReply | null {
+  return read?.key === messageKey(msg) && read.reply?.event ? read.reply : null;
+}
+
+/** "Ann accepts" */
+export function replyTitle(reply: GuestReply): string {
+  const who = reply.guest.name || reply.guest.email;
+  switch (reply.answer) {
+    case 'ACCEPTED': return m.reply_accepts({ who });
+    case 'TENTATIVE': return m.reply_maybe({ who });
+    default: return m.reply_declines({ who });
+  }
+}
+
+/** What became of the answer. */
+export function replyState(reply: GuestReply): string {
+  switch (reply.standing) {
+    case 'noted': return m.reply_noted();
+    case 'open': return m.reply_open({ address: reply.guest.email });
+    case 'outdated': return m.reply_outdated();
+    case 'stranger': return m.reply_stranger({ address: reply.guest.email });
+    case 'one_date': return m.reply_oneDate();
+    case 'server': return m.reply_server();
+  }
 }
 
 const organizerName = (inv: Invitation) => inv.organizer.name || inv.organizer.email;

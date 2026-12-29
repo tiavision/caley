@@ -38,6 +38,7 @@ struct RawIcalEvent {
     alarms: Vec<Alarm>,
     attendees: Vec<Attendee>,
     organizer: String,
+    server_tells: bool,
 }
 
 /// A resolved iCalendar TZID, produced by `resolve_tzid` and reused by every
@@ -1134,6 +1135,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
         let mut recurrence_id_tzid: Option<String> = None;
         let mut attendees: Vec<Attendee> = Vec::new();
         let mut organizer = String::new();
+        let mut server_tells = false;
 
         for property in event.properties {
             match property.name.as_str() {
@@ -1262,6 +1264,12 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                     let raw = property.value.as_deref().unwrap_or("");
                     let email = without_mailto(raw);
                     organizer = bounded(email.to_string(), MAX_ATTENDEE_TEXT_BYTES);
+                    let agent = property.params.iter().flatten().find_map(|(key, vals)| {
+                        key.eq_ignore_ascii_case("SCHEDULE-AGENT")
+                            .then(|| vals.first())?
+                    });
+                    server_tells = !organizer.is_empty()
+                        && agent.is_none_or(|a| a.eq_ignore_ascii_case("SERVER"));
                 }
                 "ATTENDEE" if attendees.len() < MAX_ATTENDEES => {
                     let raw = property.value.as_deref().unwrap_or("");
@@ -1419,6 +1427,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
             alarms,
             attendees,
             organizer,
+            server_tells,
         });
     }
 
@@ -1682,11 +1691,11 @@ fn expand_events(
                 };
                 occurrence.recurrence_id = recurrence_id;
                 occurrence.recurrence_tz = recurrence_tz;
-                occurrence.organizer = matched_override
-                    .map(|o| &o.organizer)
-                    .filter(|o| !o.is_empty())
-                    .unwrap_or(&master.organizer)
-                    .clone();
+                let invites = matched_override
+                    .filter(|o| !o.organizer.is_empty())
+                    .unwrap_or(master);
+                occurrence.organizer = invites.organizer.clone();
+                occurrence.server_tells = invites.server_tells;
                 events.push(occurrence);
             }
         } else {
@@ -1707,6 +1716,7 @@ fn expand_events(
                 master.attendees.clone(),
             );
             event.organizer = master.organizer.clone();
+            event.server_tells = master.server_tells;
             events.push(event);
         }
     }
@@ -1966,6 +1976,7 @@ fn create_event(
         alarms,
         attendees,
         organizer: String::new(),
+        server_tells: false,
     }
 }
 

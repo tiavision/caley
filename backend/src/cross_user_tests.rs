@@ -837,6 +837,29 @@ fn cases() -> Vec<Case> {
                 "file": MALLORY_INVITATION.replace("REQUEST", "CANCEL"), "email_account_id": A_MAIL,
             })),
         ),
+        // a guest's answer to Alice's event
+        case(
+            "POST",
+            "/api/invitation/reply",
+            Payload::Json(json!({
+                "file": MALLORY_INVITATION.replace("REQUEST", "REPLY"), "email_account_id": A_MAIL,
+                "email_mailbox": "INBOX", "email_uid": 1,
+            })),
+        ),
+        case(
+            "POST",
+            "/api/event/invite",
+            Payload::Json(json!({
+                "account_id": A_CAL, "calendar_href": "/cal/", "uid": "ev1", "identity_id": A_IDENTITY,
+            })),
+        ),
+        case(
+            "POST",
+            "/api/event/invite",
+            Payload::Json(json!({
+                "account_id": M_CAL, "calendar_href": "/cal/", "uid": "ev1", "identity_id": A_IDENTITY,
+            })),
+        ),
         case("POST", "/api/push/webhook?token=", Payload::None),
         case("POST", "/api/push/webhook?token=unknown", Payload::None),
         // ── contacts ──

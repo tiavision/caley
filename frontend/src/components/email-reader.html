@@ -67,6 +67,7 @@
                /* (the reader may still show the mail before the one they were asked for) */
                pages: message && isRef(msg, message) && !$meta.mailPages.loading ? mailPages ?? [] : [],
                invited: invitationOf(invitation, msg, identities),
+               guestReply: guestReplyOf(invitation, msg),
                invitedBy: invitationFile(msg, body),
                asContact: senderContact(msg, sent),
              }">
@@ -400,6 +401,10 @@
           <template data-sn-if="invited && invitedBy">
             <email-invitation data-sn-with="{ inv: invited, file: invitedBy, warnings: invitationWarnings(invited, msg, encrypted), calendars: taskCalendars ?? [], defaultCal }"
                               data-sn-on-invitation-answered="refresh(threadEvents); $event.detail && emit('invitation-calendar', $event.detail)"></email-invitation>
+          </template>
+
+          <template data-sn-if="guestReply && invitedBy">
+            <email-guest-reply data-sn-with="{ reply: guestReply, file: invitedBy }"></email-guest-reply>
           </template>
 
           <div class="detail-body" data-tm-layout="stack" data-tm-gap="sm">

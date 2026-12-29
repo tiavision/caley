@@ -108,6 +108,8 @@ export {
   newCalendarDraft,
   newCalendarBody,
 } from './lib/events.ts';
+// The guests of the user's own events (src/components/event-form.html, event-detail.html).
+export { guestsNote, asksGuests, asksIdentity, invitesAs, knownToGuests, inviteBody, savedDraft, movedDraft, inviteError, deleteEventError, deleteLabel } from './lib/guests.ts';
 
 // Thread dialog (src/components/thread-dialog.html).
 export { threadRows } from './lib/thread.ts';
@@ -136,7 +138,7 @@ export { ownLayout } from './lib/mail-html.ts';
 // An invitation in the mail shown (src/components/email-invitation.html).
 export {
   invitationFile, invitationOf, invitationTitle, invitationState, invitationWarnings, invitationGuests, invitationClashes, invitationCalendar, invitationAnswers, invitationError,
-  canAnswer, canRemove, asksCalendar, isAnswer,
+  canAnswer, canRemove, asksCalendar, isAnswer, guestReplyOf, replyTitle, replyState,
 } from './lib/invitations.ts';
 
 // Mail pages (mail/index.html, mail/view/index.html, src/components/mail-*.html).
