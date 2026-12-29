@@ -2,16 +2,17 @@
        - `wiki-space-edit` (a space, null for a new one): #wiki-space, its name, and for a new one whether it is encrypted
          (src/lib/sealed-wiki.ts), which needs a key in the vault;
        - `wiki-people` (a space): #wiki-people, who is in it and as what. Owners add people by the address their sign-in
-         has confirmed, change roles and remove people; everybody can leave;
+         has confirmed, change roles and remove people; everybody can leave. In an encrypted wiki these changes hand out
+         its key, and stop first at the OpenPGP keys the user has to confirm (`people.asks`, src/lib/sealed-people.ts);
        - `wiki-space-delete` (a space): #wiki-space-delete, its pages and files with it.
-     Emits `wiki-space-changed` (the space to show: '' the user's own wiki). -->
-<template data-sn-props="" data-sn-emits="{ 'wiki-space-edit': WikiSpace | null; 'wiki-people': WikiSpace; 'wiki-space-delete': WikiSpace; 'wiki-space-changed': string }">
-  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), spaceName: '', encrypted: false, making: false, email: '', role: /** @type {WikiRole} */ ('editor'), seeing: false, refused: 0, busy: false, spaceError: '' }"
+     `wiki-people-changed` is its own. Emits `wiki-space-changed` (the space to show: '' the user's own wiki). -->
+<template data-sn-props="" data-sn-emits="{ 'wiki-space-edit': WikiSpace | null; 'wiki-people': WikiSpace; 'wiki-space-delete': WikiSpace; 'wiki-people-changed': null; 'wiki-space-changed': string }">
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiSpace|null} */ (null), spaceName: '', encrypted: false, making: false, email: '', role: /** @type {WikiRole} */ ('editor'), seeing: false, people: wikiPeopleWork(), refused: 0, busy: false, spaceError: '' }"
        data-sn-on-wiki-space-edit="of = $event.detail; spaceName = $event.detail?.name ?? ''; making = !$event.detail; openDialog('wiki-space')"
        data-sn-on-wiki-people="of = $event.detail; seeing = true; openDialog('wiki-people')"
        data-sn-on-wiki-space-delete="of = $event.detail; openDialog('wiki-space-delete')">
     <sn-resource name="me" when="seeing" src="wiki:/admin/api/me"></sn-resource>
-    <sn-resource name="members" when="seeing && of" src="wiki:/admin/api/spaces/{of?.id}/members"></sn-resource>
+    <sn-resource name="members" when="seeing && of" src="wiki:/admin/api/spaces/{wikiSpaceId(of?.id)}/members"></sn-resource>
     <sn-resource name="vault" when="making" src="/pgp/vault"></sn-resource>
     <slot></slot>
 
@@ -58,7 +59,8 @@
       </form>
     </dialog>
 
-    <dialog id="wiki-people" closedby="any" aria-labelledby="wiki-people-title" data-sn-on-close="spaceError = ''; busy = false; seeing = false; email = ''">
+    <dialog id="wiki-people" closedby="any" aria-labelledby="wiki-people-title" data-sn-on-close="spaceError = ''; people = wikiPeopleWork(); seeing = false; email = ''"
+            data-sn-on-wiki-people-changed="email = ''; refresh(members); of = wikiAfterPeople(of, people.change); emit('wiki-space-changed', of?.id ?? '')">
       <header>
         <h2 id="wiki-people-title" data-sn-text="m.wiki_peopleIn({ name: of?.name ?? '' })"></h2>
         <button type="button" commandfor="wiki-people" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -66,7 +68,28 @@
       <template data-sn-if="spaceError || $meta.members.error">
         <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="spaceError || m.wiki_peopleError()"></div>
       </template>
+      <!-- (what every change of an encrypted wiki's people goes through, the first time and once the keys are confirmed) -->
+      <button type="button" id="wiki-people-change" hidden data-sn-concurrency="block" data-sn-call="wiki.changePeople(of?.id ?? '', people.change, people.asks.map((a) => a.fingerprint))"
+              data-sn-then="people = { ...people, asks: $result, busy: false }; !$result.length && emit('wiki-people-changed', null)"
+              data-sn-catch="people = wikiPeopleWork(); spaceError = loadErrorOr($error, wikiPeopleError($error))"></button>
+      <template data-sn-if="people.asks.length">
+        <div data-tm-layout="stack" data-tm-gap="md">
+          <p data-sn-text="people.change.do === 'add' ? m.sealed_askAdd() : m.sealed_askStay()"></p>
+          <wiki-key-ask data-sn-with="{ asks: people.asks }"></wiki-key-ask>
+          <footer>
+            <button type="button" data-tm-variant="ghost" data-sn-on-click="people = wikiPeopleWork()" data-sn-text="m.tasks_cancel()"></button>
+            <button type="button" data-sn-attr="{ disabled: people.busy }" data-sn-on-click="spaceError = ''; people = { ...people, busy: true }; run('wiki-people-change')" data-sn-text="people.change.do === 'add' ? m.sealed_trustAndAdd() : m.sealed_trustAndGo()"></button>
+          </footer>
+        </div>
+      </template>
+      <template data-sn-else>
       <div data-tm-layout="stack" data-tm-gap="md">
+        <template data-sn-if="of?.renew && of.role === 'owner'">
+          <div data-tm-callout role="note" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start">
+            <span data-sn-text="m.sealed_renewHint()"></span>
+            <button type="button" data-tm-size="sm" data-sn-attr="{ disabled: people.busy }" data-sn-on-click="spaceError = ''; people = wikiPeopleWork({ do: 'renew' }, true); run('wiki-people-change')" data-sn-text="m.sealed_renew()"></button>
+          </div>
+        </template>
         <ul class="wiki-people" role="list" data-sn-attr="{ 'aria-label': m.wiki_people() }">
           <template data-sn-for="p in members" data-sn-key="p.id">
             <li data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="none">
@@ -87,22 +110,19 @@
               <template data-sn-else><small data-tm-muted data-sn-text="wikiRoles().find((r) => r.value === p.role)?.label ?? ''"></small></template>
               <template data-sn-if="of?.role === 'owner' && p.id !== me?.id">
                 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="user-minus" data-tm-tooltip
-                        data-sn-attr="{ 'aria-label': m.wiki_removePerson({ name: p.name || m.wiki_somebody() }) }"
-                        data-sn-call="wiki.removeMember(of?.id ?? '', p.id)" data-sn-then="spaceError = ''; refresh(members)"
-                        data-sn-catch="spaceError = wikiPeopleError($error)"></button>
+                        data-sn-attr="{ 'aria-label': m.wiki_removePerson({ name: p.name || m.wiki_somebody() }), disabled: people.busy }"
+                        data-sn-on-click="spaceError = ''; people = wikiPeopleWork({ do: 'remove', person: p.id }, true); run('wiki-people-change')"></button>
               </template>
             </li>
           </template>
         </ul>
         <template data-sn-if="of?.role === 'owner'">
-          <form data-tm-layout="stack" data-tm-gap="sm" data-sn-call="wiki.addMember(of?.id ?? '', email, role)"
-                data-sn-on-submit="busy = true; spaceError = ''"
-                data-sn-then="busy = false; email = ''; refresh(members)"
-                data-sn-catch="busy = false; spaceError = wikiPeopleError($error)">
+          <form data-tm-layout="stack" data-tm-gap="sm"
+                data-sn-on-submit="$event.preventDefault(); spaceError = ''; people = wikiPeopleWork({ do: 'add', email, role }, true); run('wiki-people-change')">
             <label>
               <span data-sn-text="m.wiki_addPerson()"></span>
               <input type="email" required maxlength="320" autocomplete="off" data-sn-model="email" data-sn-attr="{ placeholder: m.wiki_emailPlaceholder() }">
-              <small data-tm-muted data-sn-text="m.wiki_addHint()"></small>
+              <small data-tm-muted data-sn-text="of?.sealed ? m.sealed_addHint() : m.wiki_addHint()"></small>
             </label>
             <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
               <select class="wiki-role" data-sn-model="role" data-sn-attr="{ 'aria-label': m.wiki_role() }">
@@ -110,15 +130,16 @@
                   <option data-sn-attr="{ value: r.value }" data-sn-text="r.label"></option>
                 </template>
               </select>
-              <button type="submit" data-tm-icon="user-plus" data-sn-attr="{ disabled: busy }" data-sn-text="m.wiki_add()"></button>
+              <button type="submit" data-tm-icon="user-plus" data-sn-attr="{ disabled: people.busy }" data-sn-text="m.wiki_add()"></button>
             </div>
           </form>
         </template>
         <button type="button" data-tm-variant="outline" data-tm-self="start" data-tm-icon="log-out" data-sn-attr="{ disabled: !me }"
-                data-sn-call="wiki.removeMember(of?.id ?? '', me?.id ?? '')" data-sn-confirm="m.wiki_leaveConfirm({ name: of?.name ?? '' })"
+                data-sn-call="wiki.leaveSpace(of?.id ?? '', me?.id ?? '')" data-sn-confirm="m.wiki_leaveConfirm({ name: of?.name ?? '' })"
                 data-sn-then="closeDialog(); emit('wiki-space-changed', '')"
                 data-sn-catch="spaceError = wikiPeopleError($error)" data-sn-text="m.wiki_leave()"></button>
       </div>
+      </template>
     </dialog>
 
     <dialog id="wiki-space-delete" closedby="any" aria-labelledby="wiki-space-delete-title" data-sn-on-close="spaceError = ''; busy = false">

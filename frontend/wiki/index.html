@@ -55,6 +55,8 @@
     <sn-event name="content" resource="plainPage" op="refresh"></sn-event>
     <sn-event name="content" resource="plainLinks" op="refresh"></sn-event>
     <sn-event name="content" resource="plainRecent" op="refresh"></sn-event>
+    <!-- (the wiki may have got a new key) -->
+    <sn-event name="content" resource="lock" op="refresh"></sn-event>
     <sn-event name="content" resource="sealedTree" op="refresh"></sn-event>
     <sn-event name="content" resource="sealedPage" op="refresh"></sn-event>
     <sn-event name="content" resource="sealedLinks" op="refresh"></sn-event>
@@ -71,7 +73,7 @@
                        at: wikiAt(current, $url.path) }">
     <span hidden id="wiki-edit" data-sn-when="current && (writable || !spaces.length) && !shut" data-sn-call="wiki.stored(current?.id ?? '', inSpace)"
           data-sn-then="wikiError = ''; editing = $result; $url.edit = null" data-sn-catch="wikiError = loadErrorOr($error, m.wiki_loadError())"></span>
-    <wiki-spaces data-sn-on-wiki-space-changed="find = ''; refresh(spaces, sealedSpaces); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
+    <wiki-spaces data-sn-on-wiki-space-changed="find = ''; refresh(spaces, sealedSpaces, lock); $event.detail !== inSpace && navigate(wikiHref('', $event.detail))">
     <wiki-agents>
     <!-- the list a reminder goes to: the one used last here -->
     <div class="wiki-around" data-sn-state="{ taskList: '' }" data-sn-persist="wiki-task-list">
@@ -119,7 +121,7 @@
                 <template data-sn-else><button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button></template>
                 <button type="button" data-tm-icon="trash-2" data-sn-on-click="closePopover(); emit('wiki-trash', null)" data-sn-text="m.wiki_trashItem()"></button>
               </template>
-              <template data-sn-if="here && !here.personal && !sealed">
+              <template data-sn-if="here && !here.personal && !shut">
                 <hr>
                 <button type="button" data-tm-icon="users" data-sn-on-click="closePopover(); here && emit('wiki-people', here)" data-sn-text="m.wiki_peopleItem()"></button>
               </template>
@@ -152,7 +154,13 @@
                    data-sn-attr="{ placeholder: m.wiki_search(), 'aria-label': m.wiki_search() }">
           </template>
           <template data-sn-if="here && shut && lock">
-            <wiki-lock data-sn-early="off" data-tm-show="narrow" data-sn-with="{ lock: lock.lock }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
+            <wiki-lock data-sn-early="off" data-tm-show="narrow" data-sn-with="{ lock: lock.lock, asked: lock.asked, space: inSpace }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
+          </template>
+          <template data-sn-if="here && here.renew && here.role === 'owner' && !shut">
+            <div data-tm-callout role="note" data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start">
+              <span data-sn-text="m.sealed_renewNote()"></span>
+              <button type="button" data-tm-size="sm" data-tm-variant="outline" data-sn-on-click="here && emit('wiki-people', here)" data-sn-text="m.wiki_peopleItem()"></button>
+            </div>
           </template>
           <template data-sn-if="wikiError">
             <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="wikiError"></div>
@@ -190,7 +198,7 @@
               <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_back()"></a>
             </template>
             <template data-sn-if="here && lock">
-              <wiki-lock data-sn-early="off" data-sn-with="{ lock: lock.lock }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
+              <wiki-lock data-sn-early="off" data-sn-with="{ lock: lock.lock, asked: lock.asked, space: inSpace }" data-sn-on-wiki-unlocked="refresh(lock)"></wiki-lock>
             </template>
             <template data-sn-else data-sn-if="$meta.lock.error">
               <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="loadErrorOr($meta.lock.error, m.wiki_loadError())"></div>

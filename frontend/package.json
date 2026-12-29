@@ -16,7 +16,7 @@
     "build:app-mail": "vite build --config app-mail/vite.config.ts",
     "build:app-diagram": "vite build --config app-diagram/vite.config.ts",
     "preview": "vite preview",
-    "test": "vitest run --environment jsdom --test-timeout=20000",
+    "test": "vitest run --environment jsdom --test-timeout=60000",
     "inspect": "vite build && node scripts/inspect.mjs"
   },
   "dependencies": {

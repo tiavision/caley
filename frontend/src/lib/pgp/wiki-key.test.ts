@@ -8,6 +8,7 @@ import { lockWikiKey, openWikiKey, rewrapWikiKeys, type EncryptedWiki } from './
 const make = async (date?: Date) => (await openpgp.generateKey({
   userIDs: [{ email: 'me@work.example' }], format: 'object', ...(date ? { date, keyExpirationTime: 86400 } : {}),
 })).privateKey;
+const plain = { role: 'owner', key_generation: 1, generation: 1, offer: null, renew: false };
 const raw = new Uint8Array(32).fill(7);
 
 afterEach(() => {
@@ -18,11 +19,11 @@ afterEach(() => {
 
 test('a wiki\'s key opens with any of the keys it was made for, and only for that wiki', async () => {
   const [a, b, stranger] = [await make(), await make(), await make()];
-  const message = await lockWikiKey('S', raw, [a, b]);
-  expect(await openWikiKey('S', message, [b, a])).toEqual(raw);
+  const message = await lockWikiKey('S', [raw], [a, b]);
+  expect(await openWikiKey('S', message, [b, a])).toEqual([raw]);
   await expect(openWikiKey('T', message, [a, b])).rejects.toThrow('another wiki');
   await expect(openWikiKey('S', message, [stranger])).rejects.toThrow();
-  await expect(lockWikiKey('S', raw, [])).rejects.toThrow();
+  await expect(lockWikiKey('S', [raw], [])).rejects.toThrow();
 });
 
 test('a key the user did not sign is refused: anyone can encrypt to the user', async () => {
@@ -39,19 +40,19 @@ test('a wiki still opens once the key it was made with has expired', async () =>
   const then = new Date('2026-01-01T12:00:00Z');
   vi.useFakeTimers({ now: then, toFake: ['Date'] });
   const old = await make(new Date(then.getTime() - 3600_000));
-  const message = await lockWikiKey('S', raw, [old]);
+  const message = await lockWikiKey('S', [raw], [old]);
   vi.setSystemTime(new Date('2026-06-01T12:00:00Z'));
-  expect(await openWikiKey('S', message, [old])).toEqual(raw);
-  await expect(lockWikiKey('S', raw, [old])).rejects.toThrow();
+  expect(await openWikiKey('S', message, [old])).toEqual([raw]);
+  await expect(lockWikiKey('S', [raw], [old])).rejects.toThrow();
 });
 
 test('before a key leaves the vault, the wikis are encrypted to those that stay', async () => {
   const [goes, stays] = [await make(), await make()];
   openVault((await generateVaultKey()).key, new Map([['goes', goes], ['stays', stays]]));
   const wikis: EncryptedWiki[] = [
-    { space: 'S', name: 'Private', role: 'owner', key: await lockWikiKey('S', raw, [goes]) },
-    { space: 'T', name: 'Broken off', role: 'owner', key: null },
-    { space: 'U', name: 'Lost', role: 'owner', key: await lockWikiKey('U', raw, [await make()]) },
+    { space: 'S', name: 'Private', ...plain, key: await lockWikiKey('S', [raw], [goes]) },
+    { space: 'T', name: 'Broken off', ...plain, key: null },
+    { space: 'U', name: 'Lost', ...plain, key: await lockWikiKey('U', [raw], [await make()]) },
   ];
   const put = vi.fn();
   vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
@@ -65,7 +66,7 @@ test('before a key leaves the vault, the wikis are encrypted to those that stay'
   await rewrapWikiKeys([stays]);
   const [{ keys }] = put.mock.calls[0] as [{ keys: { space: string; key: string }[] }];
   expect(keys.map((k) => k.space)).toEqual(['S']);
-  expect(await openWikiKey('S', keys[0].key, [stays])).toEqual(raw);
+  expect(await openWikiKey('S', keys[0].key, [stays])).toEqual([raw]);
   await expect(openWikiKey('S', keys[0].key, [goes])).rejects.toThrow();
   // a server that does not keep them stops the removal
   vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => (init?.method === 'PUT' ? new Response(null, { status: 500 }) : Response.json(wikis)));
