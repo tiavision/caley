@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import app.caley.core.MailAddress
 import app.caley.core.MailView
 import app.caley.core.EventDraft
+import app.caley.core.OutgoingMail
 import app.caley.core.Page
 import app.caley.core.PageData
 import app.caley.core.Problem
@@ -584,6 +585,52 @@ class LiveScreensTest {
         assertFalse(settings.month)
         back(); rule.waitUntil(15_000) { !aDay() }
         rule.onAllNodesWithText("Month").assertCountEquals(0)
+    }
+    /** The launcher's shortcuts lead to their screens from anywhere, and nothing being written is lost on the way. */
+    @Test fun shortcuts() {
+        prefix = "shortcut-"
+        fun s(id: Int) = rule.activity.getString(id)
+        val offered = {
+            rule.activity.getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts.sortedBy { it.rank }
+        }
+        rule.waitUntil(5000) { offered().isNotEmpty() }
+        assertEquals(listOf("Calendar", "Tasks", "Wiki", "Mail", "Today"), offered().map { it.shortLabel })
+        fun go(to: Shortcut) {
+            val intent = offered().single { it.id == to.id }.intent!!
+            assertEquals(to, Shortcut.of(intent))
+            rule.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent) }
+            rule.waitForIdle()
+        }
+        val newEvent = { rule.onAllNodesWithContentDescription(s(R.string.new_event)).fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithText(s(R.string.month)).fetchSemanticsNodes().isNotEmpty() }
+        // from two pages deep; the wiki is itself again, not the page that was open in it
+        tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough")
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }; shot("calendar")
+        go(Shortcut.WIKI); await("Work notes"); shot("wiki")
+        go(Shortcut.TASKS); await("Send the quarterly report"); shot("tasks")
+        go(Shortcut.TODAY); shot("today")
+        go(Shortcut.MAIL); await("Bob Chen")
+        // a mail being written goes to the drafts
+        val app = rule.activity.caley
+        val subject = "Half written ${System.currentTimeMillis()}"
+        app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), subject = subject, body = "Not done")))
+        await(subject)
+        go(Shortcut.TASKS); await("Send the quarterly report")
+        rule.waitUntil(15_000) { runBlocking { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } }
+        // an event with something typed asks first, and stays when nobody answers
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }
+        tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Half an event")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); shot("asks")
+        // (a quick answer goes on to where the shortcut leads, a late one back to where the form was opened)
+        fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
+        discard()
+        // so do a contact and a task
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
+        go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))
+        rule.onAllNodes(hasText(s(R.string.task)) and hasSetTextAction()).onFirst().performTextInput("Half a task"); shot("task")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")

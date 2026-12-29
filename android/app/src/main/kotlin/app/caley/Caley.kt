@@ -85,13 +85,14 @@ sealed interface Entering {
     data class Failed(val why: SignInError.Why) : Entering
 }
 
-/** Something to open: a tapped notification, a shared text, a link. */
+/** Something to open: a tapped notification, a shared text, a link, a shortcut of the launcher. */
 sealed interface Opening {
     data class To(val target: Target) : Opening
     /** `files`: what another app shared, attached once the mail is open */
     data class Write(val mail: OutgoingMail, val files: List<Uri> = emptyList()) : Opening
     /** a calendar file or contacts; `mail`: what it was shared as, when it may be meant for a mail instead */
     data class File(val kind: FileKind, val name: String, val bytes: ByteArray, val mail: Write? = null) : Opening
+    data class Go(val to: Shortcut) : Opening
 }
 
 /** The app's one of everything. */
