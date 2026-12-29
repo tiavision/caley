@@ -18,8 +18,10 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
 import app.caley.core.Target
+import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
 import org.junit.Before
@@ -162,6 +164,23 @@ class LiveScreensTest {
     @Test fun more() { prefix = "more-"; sheets() }
     /** A full month: titles over several lines, days over several columns, what has no room counted. */
     private fun month(name: String) { prefix = "$name-"; tap(rule.activity.getString(R.string.calendar)); tap(rule.activity.getString(R.string.month)); shot("month") }
+    /** From a day tapped in the month Back leads to the month, which is what the calendar opens with from then on. */
+    @Test fun the_month_and_back() {
+        val settings = rule.activity.caley.settings
+        val aDay = { rule.onAllNodesWithContentDescription("New event").fetchSemanticsNodes().isNotEmpty() }
+        val today = java.time.LocalDate.now()
+        tap("Calendar"); rule.waitUntil(15_000) { aDay() }
+        tap("Month"); rule.waitUntil(15_000) { !aDay() }
+        rule.onAllNodesWithContentDescription(formatDay(today, "EEEEdMMMM"), substring = true).onFirst().performClick()
+        rule.waitUntil(15_000) { aDay() }
+        assertTrue(settings.month)
+        back(); rule.waitUntil(15_000) { !aDay() }
+        // chosen by its button, a day is a day: Back leaves the calendar
+        tap("Day"); rule.waitUntil(15_000) { aDay() }
+        assertFalse(settings.month)
+        back(); rule.waitUntil(15_000) { !aDay() }
+        rule.onAllNodesWithText("Month").assertCountEquals(0)
+    }
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun a_month_held_sideways() = month("wide")

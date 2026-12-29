@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -118,9 +119,14 @@ class Days(private val events: Map<String, List<Event>>, private val tasks: Map<
 @Composable fun CalendarScreen() {
     val nav = LocalNav.current
     var day by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
-    var month by rememberSaveable { mutableStateOf(false) }
+    val settings = LocalCaley.current.settings
+    var month by rememberSaveable { mutableStateOf(settings.month) }
+    // a day tapped in the month: Back leads there, and the month stays what is remembered
+    var inMonth by rememberSaveable { mutableStateOf(false) }
+    val choose = { m: Boolean -> month = m; inMonth = false; settings.month = m }
+    BackHandler(inMonth && !month) { month = true; inMonth = false }
     val shown = LocalDate.ofEpochDay(day)
-    LaunchedEffect(nav.day) { nav.day?.let { day = it.toEpochDay(); month = false; nav.day = null } }
+    LaunchedEffect(nav.day) { nav.day?.let { day = it.toEpochDay(); month = false; inMonth = false; nav.day = null } }
     val today = LocalDate.now()
     var picking by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
@@ -129,11 +135,11 @@ class Days(private val events: Map<String, List<Event>>, private val tasks: Map<
             val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 330
             TopBar(formatDay(shown, if (shown.year != today.year) "MMMy" else if (narrow) "MMM" else "MMMM"), titleTap = { picking = true }) {
                 if (shown != today) Act(Icons.Today, stringResource(R.string.today)) { day = today.toEpochDay() }
-                Segments(month) { month = it }
+                Segments(month, choose)
                 Act(Icons.Search, stringResource(R.string.search)) { nav.controller.navigate(SearchRoute) }
             }
-            if (month) MonthView(shown, { day = it.toEpochDay() }, Modifier.weight(1f)) { day = it.toEpochDay(); month = false }
-            else DayView(shown, { day = it.toEpochDay() }, Modifier.weight(1f)) { month = true }
+            if (month) MonthView(shown, { day = it.toEpochDay() }, Modifier.weight(1f)) { day = it.toEpochDay(); month = false; inMonth = true }
+            else DayView(shown, { day = it.toEpochDay() }, Modifier.weight(1f)) { choose(true) }
         }
         // (the month uses the whole height: there a tap on a day leads to its events and to this button)
         if (!month) Fab(Icons.Plus, stringResource(R.string.event), stringResource(R.string.new_event), Modifier.align(Alignment.BottomEnd)) { nav.over = Over.NewEvent(day = shown) }
