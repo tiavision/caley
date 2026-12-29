@@ -22,6 +22,10 @@ data class MailContent(val parts: List<Part>, val encrypted: Boolean = false) {
     /** the whole mail as text: for a quote, a preview, a task's notes */
     val text: String by lazy { parts.joinToString("\n\n") { it.text ?: Html.toText(it.html!!) }.trim() }
 
+    /** where its remote images are, and which of its own its text shows */
+    val imageOrigins: Set<String> by lazy { parts.flatMapTo(HashSet()) { p -> p.html?.let { Html.imageOrigins(it) }.orEmpty() } }
+    val contentIds: Set<String> by lazy { parts.flatMapTo(HashSet()) { p -> p.html?.let { Html.contentIds(it) }.orEmpty() } }
+
     companion object {
         fun read(source: ByteArray): MailContent {
             val builder = DefaultMessageBuilder().apply { setMimeEntityConfig(MimeConfig.copy(MimeConfig.PERMISSIVE).setMaxHeaderLen(-1).setMaxLineLen(-1).setMaxHeaderCount(-1).build()) }

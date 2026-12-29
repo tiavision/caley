@@ -84,6 +84,7 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     }
 
     fun mail(mail: Mail, among: List<Mail> = emptyList()) {
+        caley.scope.launch { caley.ready(mail.ref) }
         caley.listed = (among + mail).associateBy { it.ref }
         mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref })
     }

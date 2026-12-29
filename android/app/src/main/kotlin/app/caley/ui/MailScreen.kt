@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -64,6 +65,10 @@ import app.caley.core.folderKind
 import app.caley.core.inOrder
 import app.caley.core.isDraft
 import app.caley.core.isSent
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /** What one does with mails, from the list, the open mail and a selection alike. */
@@ -142,6 +147,12 @@ private val viewSaver = listSaver<MailView?, String>({ v -> if (v == null) empty
     val atEnd by remember { derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.layoutInfo.totalItemsCount - 8 } }
     LaunchedEffect(atEnd, mails.size) { if (atEnd && lists.looked && lists.problem == null && lists.all.any { it.messages.size == limit && it.total > limit }) limit += Repository.PAGE }
     LaunchedEffect(view) { state.scrollToItem(0) }
+    // the mails in sight are loaded before one is tapped
+    LaunchedEffect(mails) {
+        val refs = mails.associate { it.ref.key to it.ref }
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { refs[it.key] } }.distinctUntilChanged()
+            .collectLatest { seen -> delay(250); seen.chunked(3).forEach { some -> coroutineScope { some.forEach { launch { caley.ready(it) } } } } }
+    }
 
     BackHandler(chosen.isNotEmpty()) { chosen = emptySet() }
     BackHandler(chosen.isEmpty() && view != null) { view = null }

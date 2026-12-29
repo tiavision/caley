@@ -55,27 +55,31 @@ private const val LINK_HOST = "link.invalid"
  * reads the HTML and builds what is safe of it. Only that script runs (the policy; the reader makes elements, no markup),
  * and there is no network: the page, the mail and its images are requests answered here, the images with what the server
  * or the phone has (the mail's own ones, remote ones from the origins allowed). [open] gets a link tapped and, when it is
- * to be asked about first, what it claims to be. [lost]: the mail cannot be shown so.
+ * to be asked about first, what it claims to be. [stands]: it is there, as high as it is. [lost]: the mail cannot be shown so.
  */
-@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (url: String, says: String?) -> Unit, lost: () -> Unit) {
+@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (url: String, says: String?) -> Unit, stands: () -> Unit = {}, lost: () -> Unit) {
     val caley = LocalCaley.current
     val dark = LocalDark.current
     val go by rememberUpdatedState(open)
     val end by rememberUpdatedState(lost)
+    val there by rememberUpdatedState(stands)
     // as high as it was until it is drawn again: gone back to, the screen is where it was scrolled to
     var height by rememberSaveable(ref.key) { mutableIntStateOf(0) }
     key(html, dark, allowed) {
+        var told by remember { mutableStateOf(false) }
         var drawn by remember { mutableStateOf(false) }
+        // its height follows a moment after the page said it
+        LaunchedEffect(told) { if (told) { delay(400); drawn = true; there() } }
         // a web view too old for the page draws nothing
         LaunchedEffect(Unit) { delay(10_000); if (!drawn) end() }
         val room = if (drawn) 40.dp else with(LocalDensity.current) { height.toDp() }.coerceAtLeast(40.dp)
         AndroidView(
             { context ->
                 val page = caley.mailPages.take(context, dark)
-                page.show(MailShown(html, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { drawn = true }, { end() }))
+                page.show(MailShown(html, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { told = true }, { end() }))
                 page.view
             },
-            Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (drawn) height = it.height },
+            Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (told) { height = it.height; drawn = true; there() } },
             onRelease = { it.destroy() },
         )
     }
@@ -136,8 +140,7 @@ internal class MailPage(app: Context, val dark: Boolean) {
                     "/" -> asset(view.context.assets, "mail", "/index.html", POLICY)
                     "/message" -> answer("application/json", buildJsonObject { put("html", shown?.html.orEmpty()) }.toString().encodeToByteArray(), POLICY)
                     "/image" -> shown?.image?.invoke(url) ?: nothing()
-                    // (its height follows a moment later)
-                    "/drawn" -> { view.postDelayed({ shown?.drawn?.invoke() }, 400); answer("text/plain", ByteArray(0), POLICY) }
+                    "/drawn" -> { view.post { shown?.drawn?.invoke() }; answer("text/plain", ByteArray(0), POLICY) }
                     else -> if (path.startsWith("/assets/") && ".." !in path) asset(view.context.assets, "mail", path, POLICY) else nothing()
                 }
             }

@@ -87,16 +87,39 @@ class PhoneTest {
     private fun openMail(ref: MailRef) = app.openings.trySend(Opening.To(Target.of("/mail/?account_id=${ref.account}&mailbox=${ref.mailbox}&uid=${ref.uid}", SERVER)!!))
     private fun back() { shell("input keyevent 4"); Thread.sleep(1500) }
 
+    private val blue = { it: Int -> Color.blue(it) in 110..145 && Color.red(it) < 20 && Color.green(it) in 35..60 }
+
     @Test fun mails_open_quickly() {
         val statement = runBlocking { app.repo.searchMail("statement") }.first { "statement" in it.subject.orEmpty() }
         // (the first pass is the app just started)
         Thread.sleep(8000)
         repeat(3) { i ->
             openMail(statement.ref)
-            time("mail-$i") { Color.blue(it) in 110..145 && Color.red(it) < 20 && Color.green(it) in 35..60 }
+            time("mail-$i", blue)
             if (i == 0) { Thread.sleep(1000); picture("mail") }
             back()
         }
+        // as from a notification: nothing of it is on the phone
+        runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
+        app.lately.evictAll()
+        openMail(statement.ref)
+        time("mail-from-the-server", blue)
+        back()
+    }
+
+    /** From the list, as a person does it, filmed: whether it comes in one piece. */
+    @Test fun a_mail_comes_in_one_piece() {
+        runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
+        app.lately.evictAll()
+        tap(text(R.string.mail)); await("City Bank"); Thread.sleep(4000)
+        filmed("mail") { tap("Your May statement is ready"); Thread.sleep(3000) }
+    }
+
+    private fun filmed(name: String, act: () -> Unit) {
+        val filming = Thread { shell("screenrecord --time-limit 7 --size 360x800 /data/local/tmp/$name.mp4") }.apply { start() }
+        Thread.sleep(1500)
+        act()
+        filming.join()
     }
 
     @Test fun diagrams_are_drawn() {
@@ -117,15 +140,13 @@ class PhoneTest {
         tap(text(R.string.wiki)); await("Work notes")
         tap("Home"); await("Pages below"); Thread.sleep(1000)
         val (w, h) = screen().let { it.width to it.height }
-        val film = "/data/local/tmp/back.mp4"
-        val filming = Thread { shell("screenrecord --time-limit 7 --size 360x800 $film") }.apply { start() }
-        Thread.sleep(1500)
-        shell("input swipe 2 ${h / 2} ${w * 2 / 3} ${h / 2} 700")
-        Thread.sleep(1500)
-        assertTrue(has("Work notes"))
-        tap("Home"); Thread.sleep(1500)
-        shell("input keyevent 4")
-        filming.join()
+        filmed("back") {
+            shell("input swipe 2 ${h / 2} ${w * 2 / 3} ${h / 2} 700")
+            Thread.sleep(1500)
+            assertTrue(has("Work notes"))
+            tap("Home"); Thread.sleep(1500)
+            shell("input keyevent 4")
+        }
     }
 
     private companion object { const val SERVER = "http://localhost:3000" }

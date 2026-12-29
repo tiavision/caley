@@ -42,7 +42,7 @@ class HtmlViewTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     /** the picture of the screen, and how high the mail is there, in dp */
-    private fun show(name: String, html: String, dark: Boolean = false) = show(name, dark) { lost -> HtmlView(MailRef("a", "INBOX", 1), html, emptySet(), { _, _ -> }, lost) }
+    private fun show(name: String, html: String, dark: Boolean = false) = show(name, dark) { lost -> HtmlView(MailRef("a", "INBOX", 1), html, emptySet(), { _, _ -> }, lost = lost) }
 
     private fun show(name: String, dark: Boolean, content: @Composable (lost: () -> Unit) -> Unit): Pair<Bitmap, Float> {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CaleyApp
@@ -124,7 +124,7 @@ class HtmlViewTest {
     @Test fun a_link_that_claims_another_site_is_told_with_what_it_claims() {
         var tapped: Pair<String, String?>? = null
         show("link", false) { lost ->
-            HtmlView(MailRef("a", "INBOX", 1), "<a href=\"https://evil.example/x\" style=\"display:block;height:200px\">https://bank.example/login</a>", emptySet(), { url, says -> tapped = url to says }, lost)
+            HtmlView(MailRef("a", "INBOX", 1), "<a href=\"https://evil.example/x\" style=\"display:block;height:200px\">https://bank.example/login</a>", emptySet(), { url, says -> tapped = url to says }, lost = lost)
         }
         rule.onRoot().performTouchInput { click(Offset(centerX, 100.dp.toPx())) }
         rule.waitUntil(20_000) { tapped != null }

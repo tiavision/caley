@@ -106,6 +106,10 @@ jobs:
           docker run -d --name caley -p 3000:3000 --tmpfs /data -w /data -e DEMO_MODE=true -e APP_BASE_URL=http://localhost:3000 -e ENCRYPTION_KEY=demo-key ghcr.io/tiavision/caley:main
           for i in $(seq 30); do curl -sf http://localhost:3000/api/auth/config && break; sleep 1; done
           docker logs caley 2>&1 | tail -20
+      # what the phone reaches: the server 150 ms away, as on the road
+      - name: a slow way there
+        run: |
+          nohup node -e "require('net').createServer(a=>{const b=require('net').connect(3000,'127.0.0.1');const late=(x,y)=>{x.on('data',d=>setTimeout(()=>y.destroyed||y.write(d),75));x.on('close',()=>setTimeout(()=>y.destroy(),75));x.on('error',()=>{})};late(a,b);late(b,a)}).listen(3001)" >/dev/null 2>&1 &
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -115,7 +119,7 @@ jobs:
           disable-animations: true
           working-directory: android
           script: |
-            adb reverse tcp:3000 tcp:3000
+            adb reverse tcp:3000 tcp:3001
             adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural
             adb shell settings put global animator_duration_scale 1
             adb shell settings put global hide_error_dialogs 1
@@ -124,15 +128,15 @@ jobs:
             adb logcat -d -s CaleyTest
             grep -rhE -A12 "<testcase|<failure" app/build/outputs/androidTest-results --include=*.xml | grep -vE "at (androidx|java|kotlin|android|org.junit)" | cut -c1-300 || true
             adb logcat -d -s Caley chromium AndroidRuntime | tail -60
-            adb pull /data/local/tmp/back.mp4 app/build/outputs/connected_android_test_additional_output/ || true
+            for f in back mail; do adb pull /data/local/tmp/$f.mp4 app/build/outputs/connected_android_test_additional_output/ || true; done
             test ! -e ../failed
       - if: always()
         name: TEMPORARY pictures into the log
         working-directory: android/app/build/outputs/connected_android_test_additional_output
         run: |
           which ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg >/dev/null; }
-          find . -name '*.mp4' -exec cp {} /tmp/back.mp4 ';'
-          ffmpeg -loglevel error -i /tmp/back.mp4 -vf "fps=12,scale=150:-1,tile=14x6" -frames:v 1 -q:v 6 /tmp/film.jpg || true
+          ffmpeg -loglevel error -ss 1 -t 5 -i mail.mp4 -vf "mpdecimate=hi=600:lo=300:frac=0.005,setpts=N/20/TB,scale=200:-1,tile=10x3" -frames:v 1 -q:v 5 /tmp/film-mail.jpg || true
+          ffprobe -v error -f lavfi -i "movie=mail.mp4,mpdecimate=hi=600:lo=300:frac=0.005" -show_entries frame=pts_time -of csv=p=0 | tr '\n' ' ' || true
           find . -name '*.png' | grep -E 'd2|mermaid|mail|failed' | while read -r f; do ffmpeg -nostdin -loglevel error -y -i "$f" -vf scale=360:-1 -q:v 6 "/tmp/$(basename "$f" .png).jpg" || true; done
           for f in /tmp/*.jpg; do echo "PICTURE $(basename $f) $(base64 -w0 $f)"; done
       - if: always()
