@@ -3,6 +3,7 @@ package app.caley.ui
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -124,6 +125,8 @@ internal val DIAGRAMS = setOf("d2", "mermaid")
 }
 
 private fun picture(context: Context, svg: String, large: Boolean, lost: () -> Unit) = WebView(context).apply {
+    // without it a web view takes its height from its page, which is laid out 0 high then: and the drawing is as high as the page
+    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     settings.apply {
         javaScriptEnabled = false
         allowFileAccess = false

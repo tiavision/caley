@@ -136,6 +136,7 @@ class HtmlViewTest {
         val svg = InstrumentationRegistry.getInstrumentation().context.assets.open("diagram.svg").use { it.readBytes().decodeToString() }
         val size = Drawing(svg).size!!
         val (picture, _) = show("diagram", true) { lost -> Picture(svg, false, Modifier.fillMaxWidth().aspectRatio(size.first / size.second), lost) }
-        assertTrue(picture.count { Color.luminance(it) > 0.5 } > 50)
+        // (its violet arrows: nothing else on the screen has a colour)
+        assertTrue(picture.count { Color.blue(it) > 200 && Color.green(it) < 180 } > 20)
     }
 }
