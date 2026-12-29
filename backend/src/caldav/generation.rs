@@ -1048,6 +1048,8 @@ fn rebuild_vevent(
     let mut kept = String::new();
     let mut original_attendee_lines: Vec<String> = Vec::new();
     let mut preserved_valarns: Vec<String> = Vec::new();
+    let mut original_rrule: Option<&str> = None;
+    let mut was_all_day = false;
     let mut in_valarm = false;
     let mut current_valarm: Vec<&str> = Vec::new();
     for line in block.lines() {
@@ -1086,6 +1088,14 @@ fn rebuild_vevent(
             original_attendee_lines.push(line.to_string());
             continue;
         }
+        if pname == "RRULE" {
+            original_rrule = line.split_once(':').map(|(_, rule)| rule);
+        }
+        if pname == "DTSTART" {
+            was_all_day = line
+                .rsplit_once(':')
+                .is_some_and(|(_, value)| !value.contains('T'));
+        }
         if REPLACE_PROPS.contains(&pname.as_str()) {
             continue;
         }
@@ -1112,7 +1122,15 @@ fn rebuild_vevent(
     }
 
     if let Some(rec) = recurrence {
-        if FREQS.contains(&rec.freq.to_ascii_uppercase().as_str()) {
+        // the rule sent back as it was read stays as written: `RecurrenceInfo` does not hold all a rule may
+        // say (BYMONTHDAY=-1, BYWEEKNO, WKST). (UNTIL is of DTSTART's kind: a date or a time.)
+        let unchanged = original_rrule.filter(|rule| {
+            (rec.until.is_none() || was_all_day == is_all_day)
+                && super::parsing::parse_rrule_info(rule) == *rec
+        });
+        if let Some(rule) = unchanged {
+            out.push_str(&format!("RRULE:{rule}\n"));
+        } else if FREQS.contains(&rec.freq.to_ascii_uppercase().as_str()) {
             out.push_str(&format!(
                 "RRULE:{}\n",
                 recurrence_info_to_rrule(rec, tz, is_all_day)
@@ -1592,6 +1610,51 @@ mod injection_tests {
                 line.split([';', ':']).next().unwrap().to_string()
             })
             .collect()
+    }
+
+    /// A rule that is sent back as it was read stays as it is written, what Caley does not read of it
+    /// included; a changed one, or one whose UNTIL is no longer of DTSTART's kind, is written anew.
+    #[test]
+    fn an_unchanged_rule_stays_as_written() {
+        let stored = "FREQ=MONTHLY;WKST=MO;BYMONTHDAY=-1;UNTIL=20271231T080000Z";
+        let ical = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART;TZID=Europe/Berlin:20261130T090000\r\n\
+             RRULE:{stored}\r\nSUMMARY:Pay\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let read = crate::caldav::parsing::parse_rrule_info(stored);
+        let edit = |rule: &RecurrenceInfo, all_day: bool| {
+            update_vcalendar_event(
+                &ical,
+                "Pay rent",
+                "",
+                "",
+                "2026-11-30",
+                None,
+                Some("09:00"),
+                Some("09:30"),
+                "Europe/Berlin",
+                all_day,
+                None,
+                Some(rule),
+                &[],
+                &[],
+            )
+            .unwrap()
+        };
+        let same = edit(&read, false);
+        assert!(same.contains(&format!("\r\nRRULE:{stored}\r\n")), "{same}");
+        let other = edit(
+            &RecurrenceInfo {
+                interval: 2,
+                ..read.clone()
+            },
+            false,
+        );
+        assert!(
+            other.contains("\r\nRRULE:FREQ=MONTHLY;INTERVAL=2;UNTIL=20271231T080000Z\r\n"),
+            "{other}"
+        );
+        assert!(!edit(&read, true).contains(stored));
     }
 
     /// Values from the event form never start a line of their own, whatever they hold.
