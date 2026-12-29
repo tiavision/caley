@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import app.caley.core.MailRef
 import app.caley.core.Target
 import kotlinx.coroutines.runBlocking
@@ -34,10 +33,10 @@ import java.net.URL
  */
 @OptIn(ExperimentalTestApi::class)
 class PhoneTest {
-    // asked for after the sign-in, over what the pictures are to show
-    @get:Rule(order = 0) val allowed: GrantPermissionRule = GrantPermissionRule.grant(android.Manifest.permission.POST_NOTIFICATIONS)
-    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val instrument = InstrumentationRegistry.getInstrumentation()
+    // asked for after the sign-in, over what the pictures are to show
+    init { instrument.uiAutomation.grantRuntimePermission(instrument.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS) }
     private val app get() = (instrument.targetContext.applicationContext as CaleyApp).caley
     private val out by lazy { (InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File) ?: instrument.targetContext.getExternalFilesDir(null)!!).apply { mkdirs() } }
 
