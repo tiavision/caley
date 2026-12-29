@@ -1,5 +1,5 @@
 //! `/f/<id>`: a file sent as a link, for whoever has the link. Outside the sessions and the sign-in, and the only paths a
-//! proxy with a sign-in of its own must let through for it (README): the page loads nothing else, no script, no style, no
+//! proxy with a sign-in of its own must let through for it (docs/deployment.md): the page loads nothing else, no script, no style, no
 //! font. It names the file and downloads it when asked (mail scanners open links, and see a page).
 //!
 //! A link that never was, has ended or was withdrawn is the same 404. A file is always a download, never shown on

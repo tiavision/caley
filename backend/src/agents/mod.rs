@@ -552,7 +552,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// What agents call themselves, without Caley's session: the only paths a proxy in front of Caley that asks for a
-/// sign-in of its own has to leave open for them (README, "AI agents"), so keep them few.
+/// sign-in of its own has to leave open for them (docs/deployment.md), so keep them few.
 pub fn open_routes() -> axum::Router<AppState> {
     use oauth::{authorization_server, protected_resource};
     axum::Router::new()
