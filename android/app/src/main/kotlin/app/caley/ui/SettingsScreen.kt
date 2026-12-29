@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
     val waiting by caley.offline.waiting.collectAsState()
     val user = load(caley.repo.user).value
     var on by remember { mutableStateOf(caley.settings.notifications) }
+    var sources by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val distributor = remember { Push.hasDistributor(context) }
     val switch = { value: Boolean ->
@@ -75,6 +76,8 @@ import kotlinx.coroutines.launch
                 }
                 Switch(on, null, enabled = distributor || on)
             }
+            Head(stringResource(R.string.mail))
+            LinkRow(Icons.Image, stringResource(R.string.image_sources), stringResource(R.string.image_sources_settings)) { sources = true }
             Head(stringResource(R.string.account))
             LinkRow(Icons.Person, user?.displayName.orEmpty(), caley.settings.server) {}
             LinkRow(Icons.Open, stringResource(R.string.web_settings), stringResource(R.string.web_settings_text)) { nav.browse(caley.settings.server + "/settings/") }
@@ -83,6 +86,7 @@ import kotlinx.coroutines.launch
             Text("Caley ${app.caley.BuildConfig.VERSION_NAME}", Modifier.padding(18.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    if (sources) ImageSources(null) { sources = false }
     if (leaving) AlertDialog(
         { leaving = false }, title = { Text(stringResource(R.string.sign_out)) }, text = { Text(stringResource(if (waiting.isEmpty()) R.string.sign_out_text else R.string.sign_out_waiting)) },
         confirmButton = { TextButton({ leaving = false; caley.scope.launch { caley.signOut() } }) { Text(stringResource(R.string.sign_out)) } },

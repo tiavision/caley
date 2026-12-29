@@ -101,12 +101,21 @@ import java.io.IOException
     val among = remember { if (ref in caley.reading) caley.reading else listOf(ref) }
     val pager = rememberPagerState(among.indexOf(ref)) { among.size }
     val now = among[pager.settledPage]
-    val mail = load(caley.repo.mail(now), Topic.MAIL).value
+    val mail = mailOf(now, load(caley.repo.mail(now), Topic.MAIL))
     val content = remember { androidx.compose.runtime.mutableStateMapOf<MailRef, MailContent>() }
     var moving by remember { mutableStateOf(false) }
+    var sources by remember { mutableStateOf<Set<String>?>(null) }
     val answer = rememberAnswer()
     // read once it is looked at, not while swiping past
     LaunchedEffect(now, mail != null) { if (mail != null && !mail.isRead) { delay(600); caley.scope.launch { caley.repo.setFlag(mail, MailView(mail.account, mail.mailbox), Repository.SEEN, true) } } }
+
+    // the ones a swipe away stand there when it comes
+    var beside by remember { mutableStateOf(false) }
+    LaunchedEffect(now) {
+        delay(600)
+        for (i in listOf(pager.settledPage + 1, pager.settledPage - 1)) among.getOrNull(i)?.let { caley.ready(it) }
+        beside = true
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(if (among.size > 1) stringResource(R.string.n_of_m, pager.settledPage + 1, among.size) else "", back = nav::back) {
@@ -117,13 +126,14 @@ import java.io.IOException
                     Act(Icons.More, stringResource(R.string.more)) { more = true }
                     DropdownMenu(more, { more = false }) {
                         @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, act: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { more = false; act() }, leadingIcon = { Icon(icon, null, Modifier.size(20.dp)) })
-                        val c = content[now]
+                        val c = content[now] ?: caley.contentRead(now)
                         if (c != null && !c.encrypted) {
                             item(Icons.ReplyAll, R.string.reply_all) { answer(ComposeMode.REPLY_ALL, mail, c) }
                             item(Icons.Forward, R.string.forward) { answer(ComposeMode.FORWARD, mail, c) }
                         }
                         item(Icons.Star, if (mail.isFlagged) R.string.unstar else R.string.star) { actions.star(mail) }
                         item(Icons.Folder, R.string.move) { moving = true }
+                        if (c != null && c.imageOrigins.isNotEmpty()) item(Icons.Image, R.string.image_sources) { sources = c.imageOrigins }
                         val junk = folderKind(mail.mailbox) == FolderKind.JUNK
                         item(Icons.Spam, if (junk) R.string.no_spam else R.string.spam) { nav.back(); actions.spam(listOf(now), !junk) }
                         item(Icons.Open, R.string.open_in_browser) { nav.browse(webUrl(caley, now)) }
@@ -132,9 +142,9 @@ import java.io.IOException
             }
         }
         Box(Modifier.weight(1f)) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { among[it].key }, verticalAlignment = Alignment.Top) { i -> MailPage(among[i], near = i == pager.settledPage) { content[among[i]] = it } }
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = if (beside) 1 else 0, key = { among[it].key }, verticalAlignment = Alignment.Top) { i -> MailPage(among[i], near = kotlin.math.abs(i - pager.settledPage) <= (if (beside) 1 else 0), { sources = it }) { content[among[i]] = it } }
             if (mail != null) ActionBar(Modifier.align(Alignment.BottomCenter)) {
-                val c = content[now]
+                val c = content[now] ?: caley.contentRead(now)
                 if (mail.isDraft()) BarButton(Icons.Compose, stringResource(R.string.edit_draft), main = true, text = true, enabled = c != null) { c?.let { answer(null, mail, it) } }
                 else if (c?.encrypted == true) BarButton(Icons.Open, stringResource(R.string.open_in_browser), main = true, text = true) { nav.browse(webUrl(caley, now)) }
                 else BarButton(Icons.Reply, stringResource(R.string.reply), main = true, text = true, enabled = c != null) { c?.let { answer(ComposeMode.REPLY, mail, it) } }
@@ -144,6 +154,7 @@ import java.io.IOException
             }
         }
     }
+    sources?.let { ImageSources(it) { sources = null } }
     if (moving) MoveSheet(listOf(now), actions, nav::back) { moving = false }
 }
 
@@ -174,23 +185,26 @@ private fun webUrl(caley: Caley, ref: MailRef) = caley.client.url("/mail/", "acc
     }
 }
 
+/** The mail as the phone or the server has it; until then as the list said it is. */
+@Composable private fun mailOf(ref: MailRef, loaded: Loaded<Mail>): Mail? = loaded.value ?: LocalCaley.current.listed[ref].takeIf { !loaded.looked || loaded.problem != null }
+
 private sealed interface Reading {
     data object Busy : Reading
     data class Here(val content: MailContent) : Reading
     data class Failed(val offline: Boolean) : Reading
 }
 
-@Composable private fun MailPage(ref: MailRef, near: Boolean, read: (MailContent) -> Unit) {
+@Composable private fun MailPage(ref: MailRef, near: Boolean, sources: (Set<String>) -> Unit, read: (MailContent) -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val repo = caley.repo
     val loaded = load(repo.mail(ref), Topic.MAIL)
-    val mail = loaded.value
+    val mail = mailOf(ref, loaded)
     var again by remember { mutableIntStateOf(0) }
-    val content by produceState<Reading>((caley.lately.get("content:${ref.key}") as? MailContent)?.let { Reading.Here(it) } ?: Reading.Busy, ref, again) {
+    val content by produceState<Reading>(caley.contentRead(ref)?.let { Reading.Here(it) } ?: Reading.Busy, ref, again) {
         (value as? Reading.Here)?.let { read(it.content); return@produceState }
         value = try {
-            Reading.Here(repo.content(ref).also { caley.lately.put("content:${ref.key}", it) }.also(read))
+            Reading.Here(caley.content(ref).also(read))
         } catch (e: HttpError) {
             Reading.Failed(false)
         } catch (_: IOException) {
@@ -200,26 +214,36 @@ private sealed interface Reading {
         }
     }
     val contacts = load(repo.contacts, Topic.CONTACTS).value?.contacts.orEmpty()
+    var stands by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (mail == null) {
-            if (loaded.looked) Empty(stringResource(if (loaded.problem == app.caley.core.Fetched.Offline) R.string.needs_connection else R.string.not_here)) else Busy()
+            if (loaded.looked) Empty(stringResource(if (loaded.problem == app.caley.core.Fetched.Offline) R.string.needs_connection else R.string.not_here)) else Patience()
             return@Column
         }
         Text(mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Header(mail, contacts.byAddress(mail.fromAddress))
         SenderNotes(mail)
         when (val c = content) {
-            Reading.Busy -> Busy()
+            Reading.Busy -> Patience()
             is Reading.Failed -> Note(Icons.Offline, stringResource(if (c.offline) R.string.needs_connection else R.string.server_trouble), action = stringResource(R.string.try_again) to { again++ })
-            is Reading.Here -> if (c.content.encrypted) Note(Icons.Lock, stringResource(R.string.encrypted_text)) else Body(ref, c.content, near)
+            is Reading.Here -> if (c.content.encrypted) Note(Icons.Lock, stringResource(R.string.encrypted_text)) else Body(ref, c.content, near, sources) { stands = true }
         }
-        if (mail.attachments.isNotEmpty()) Attachments(mail, (content as? Reading.Here)?.content)
-        ConnectedToMail(mail)
+        // what is below the text comes once that stands there, instead of being pushed down by it
+        if (stands || content is Reading.Failed || (content as? Reading.Here)?.content?.encrypted == true) {
+            if (mail.attachments.isNotEmpty()) Attachments(mail, (content as? Reading.Here)?.content)
+            ConnectedToMail(mail)
+        }
         Spacer(Modifier.height(120.dp))
     }
 }
 
 @Composable fun Busy() = Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() }
+
+/** That something is on its way, once it takes long enough to be asked about. */
+@Composable private fun Patience() {
+    val late by produceState(false) { delay(400); value = true }
+    if (late) Busy()
+}
 
 @Composable private fun Header(mail: Mail, contact: app.caley.core.Contact?) {
     val nav = LocalNav.current
@@ -263,28 +287,33 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     else if (s?.known == "new") Text(stringResource(R.string.first_message, address), Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable private fun Body(ref: MailRef, content: MailContent, near: Boolean) {
+@Composable private fun Body(ref: MailRef, content: MailContent, near: Boolean, sources: (Set<String>) -> Unit, stands: () -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
-    val allowed = load(caley.repo.origins).value?.origins.orEmpty().toSet()
-    val wanted = remember(content) { content.parts.flatMapTo(HashSet()) { p -> p.html?.let { Html.imageOrigins(it) }.orEmpty() } }
+    val origins = load(caley.repo.origins)
+    val ignored = load(caley.repo.ignoredOrigins)
+    val wanted = content.imageOrigins
+    // (a moment: the mail would be drawn twice otherwise)
+    if (wanted.isNotEmpty() && origins.value == null && !origins.looked) return Patience()
+    // only those of this mail: another one allowed changes nothing here
+    val allowed = wanted intersect origins.value?.origins.orEmpty().toSet()
     var asked by remember { mutableStateOf<Pair<String, String>?>(null) }
     val open = { url: String, says: String? -> if (says != null) asked = url to says else nav.link(url) }
-    val blocked = wanted - allowed
-    if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.load_images) to fun() {
-        scope.launch { try { caley.repo.allowImages(blocked) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } }
-    })
+    // (none is offered before the ignored ones are known, which are left out without a word)
+    val blocked = if (ignored.value == null && !ignored.looked) emptySet() else wanted - allowed - ignored.value?.origins.orEmpty().toSet()
+    if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { caley.images { allowImages(blocked) } })
+    else if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.choose) to { sources(wanted) })
     content.parts.forEachIndexed { i, part ->
         if (i > 0) HorizontalDivider(Modifier.padding(20.dp))
         val html = part.html
         // (the page's process ended, by a fault in it or for want of memory: the mail's text then)
         var gone by remember(html) { mutableStateOf(false) }
+        if (html == null || gone) LaunchedEffect(Unit) { stands() }
         if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty())) { open(it, null) } }
-        else if (near) HtmlView(ref, html, allowed, open) { gone = true }
+        else if (near) HtmlView(ref, html, allowed, open, stands) { gone = true }
         else Spacer(Modifier.height(400.dp))
     }
-    if (content.parts.isEmpty()) Empty(stringResource(R.string.empty_mail))
+    if (content.parts.isEmpty()) { Empty(stringResource(R.string.empty_mail)); LaunchedEffect(Unit) { stands() } }
     asked?.let { (url, says) ->
         AlertDialog(
             { asked = null }, title = { Text(stringResource(R.string.link_title)) }, icon = { Icon(Icons.Warn, null) },
@@ -300,7 +329,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // what the mail's text shows itself is not listed again
-    val shown = remember(content) { content?.parts.orEmpty().flatMapTo(HashSet()) { p -> p.html?.let { Html.contentIds(it) }.orEmpty() } }
+    val shown = remember(content) { content?.contentIds.orEmpty() }
     val files = mail.attachments.filter { it.contentId?.trim('<', '>') !in shown }
     var busy by remember { mutableStateOf<String?>(null) }
     var risky by remember { mutableStateOf<app.caley.core.Attachment?>(null) }
@@ -331,9 +360,14 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val nav = LocalNav.current
     val repo = LocalCaley.current.repo
     val id = mail.messageId?.trim('<', '>')
-    val tasks = load(id?.let { repo.mailTasks(it) }, Topic.TASKS).value.orEmpty()
-    val pages = load(id?.let { repo.linkedPages("mail", it) }).value.orEmpty()
-    val thread = load(repo.thread(mail.ref), Topic.MAIL).value?.messages.orEmpty().filter { it.ref != mail.ref }
+    val tasksLoad = load(id?.let { repo.mailTasks(it) }, Topic.TASKS)
+    val pagesLoad = load(id?.let { repo.linkedPages("mail", it) })
+    val threadLoad = load(repo.thread(mail.ref), Topic.MAIL)
+    // all at once, so that none pushes another down
+    if (listOf(tasksLoad, pagesLoad, threadLoad).any { it.value == null && !it.looked }) return
+    val tasks = tasksLoad.value.orEmpty()
+    val pages = pagesLoad.value.orEmpty()
+    val thread = threadLoad.value?.messages.orEmpty().filter { it.ref != mail.ref }
     val gone = hidden()
     val from = mail.from?.let { MailAddress.name(it) }
     if (thread.isNotEmpty()) {

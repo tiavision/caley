@@ -60,6 +60,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -118,21 +127,65 @@ import kotlin.math.roundToInt
 
 @Composable fun Act(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) = IconButton(onClick, enabled = enabled) { Icon(icon, label) }
 
-/** The actions of what is open, in reach of the thumb. */
-@Composable fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Surface(
-    modifier.navigationBarsPadding().padding(bottom = 16.dp), shape = RoundedCornerShape(32.dp),
+/**
+ * The actions of what is open, in reach of the thumb. Every one of them is there whatever the width, the language and the
+ * size of the type: labels stand beside the icons, the first ones first, only where there is room left for the others.
+ */
+@Composable fun ActionBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Surface(
+    modifier.navigationBarsPadding().padding(horizontal = 8.dp).padding(bottom = 16.dp), shape = RoundedCornerShape(32.dp),
     color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
-) { Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content) }
+) {
+    Layout(content, Modifier.padding(6.dp)) { buttons, limits ->
+        val gap = 4.dp.roundToPx()
+        val least = buttons.map { it.minIntrinsicWidth(Constraints.Infinity) }
+        var room = limits.maxWidth - least.sum() - gap * (buttons.size - 1)
+        val placed = buttons.mapIndexed { i, b ->
+            val more = b.maxIntrinsicWidth(Constraints.Infinity) - least[i]
+            val width = if (more <= room) least[i] + more else least[i]
+            room -= width - least[i]
+            b.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = limits.maxHeight))
+        }
+        val height = placed.maxOfOrNull { it.height } ?: 0
+        layout(placed.sumOf { it.width } + gap * (placed.size - 1).coerceAtLeast(0), height) {
+            var x = 0
+            for (p in placed) { p.placeRelative(x, (height - p.height) / 2); x += p.width + gap }
+        }
+    }
+}
 
+/** An action in the bar: its icon, and with [text] its label where the bar has room for it. */
 @Composable fun BarButton(icon: ImageVector, label: String, main: Boolean = false, text: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = Surface(
-    onClick, Modifier.semantics { if (!text) contentDescription = label }, enabled = enabled, shape = CircleShape,
+    onClick, Modifier.semantics { contentDescription = label }, enabled = enabled, shape = CircleShape,
     color = if (main) MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .5f) else Color.Transparent,
     contentColor = if (main) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
 ) {
-    Row(Modifier.heightIn(min = 52.dp).widthIn(min = 52.dp).padding(horizontal = if (text) 18.dp else 0.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+    Layout({
         Icon(icon, null, Modifier.size(22.dp))
-        if (text) Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        if (text) Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+    }, measurePolicy = LabelWhereItFits)
+}
+
+private object LabelWhereItFits : MeasurePolicy {
+    private fun Density.around() = 44.dp.roundToPx()
+    private fun Density.side() = 52.dp.roundToPx()
+
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val icon = measurables[0].measure(Constraints())
+        val words = measurables.getOrNull(1)?.measure(Constraints())
+        val whole = if (words == null) side() else icon.width + words.width + around()
+        val label = words?.takeIf { whole <= constraints.maxWidth }
+        val width = (if (label == null) side() else whole).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = maxOf(side(), icon.height, label?.height ?: 0)
+        return layout(width, height) {
+            val start = if (label == null) (width - icon.width) / 2 else 18.dp.roundToPx()
+            icon.placeRelative(start, (height - icon.height) / 2)
+            label?.placeRelative(start + icon.width + 8.dp.roundToPx(), (height - label.height) / 2)
+        }
     }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = side()
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) =
+        if (measurables.size == 1) side() else measurables.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + around()
 }
 
 /** A notice with its Undo is at the bottom: what floats there makes room. */

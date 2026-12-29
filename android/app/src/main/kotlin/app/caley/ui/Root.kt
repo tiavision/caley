@@ -2,6 +2,7 @@ package app.caley.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -100,6 +102,9 @@ private val tabs = listOf(
             is Opening.Write -> nav.write(Writing(o.mail))
         }
     }
+    // the first mail opens as fast as the ones after it
+    val dark = LocalDark.current
+    LifecycleStartEffect(dark) { caley.mailPages.prepare(dark); onStopOrDispose { caley.mailPages.drop() } }
     val entry by controller.currentBackStackEntryAsState()
     val here = tabs.firstOrNull { t -> entry?.destination?.hasRoute(t.type) == true }
     CompositionLocalProvider(LocalNotice provides (snacks.currentSnackbarData != null), LocalNav provides nav) {
@@ -117,6 +122,10 @@ private val tabs = listOf(
                 exitTransition = { ExitTransition.KeepUntilTransitionsFinished },
                 popEnterTransition = { EnterTransition.None },
                 popExitTransition = { if (isTab(initialState.destination)) fadeOut(tween(120)) else slideOutHorizontally { it } },
+                // the system's back, its gesture and its button alike, has transitions of its own (by default the screen
+                // shrinks while the one before fades in): the same way out, under the finger
+                predictivePopEnterTransition = { EnterTransition.None },
+                predictivePopExitTransition = { if (isTab(initialState.destination)) fadeOut(tween(120)) else slideOutHorizontally(tween(250, easing = LinearEasing)) { it } },
             ) {
                 composable<TodayRoute> { WithTabs(TodayRoute, nav) { TodayScreen() } }
                 composable<MailRoute> { WithTabs(MailRoute, nav) { MailScreen() } }

@@ -39,6 +39,8 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     val identities = Query("identities", Identities.serializer(), "/api/email/identities")
     val unread = Query("unread", UnreadCounts.serializer(), "/api/email/unread-counts")
     val origins = Query("origins", ImageOrigins.serializer(), "/api/email/image-origins")
+    /** the origins whose images are left out without a word */
+    val ignoredOrigins = Query("ignoredOrigins", ImageOrigins.serializer(), "/api/email/image-blacklist")
     fun mailboxes(account: String) = Query("mailboxes:$account", Mailboxes.serializer(), "/api/email/mailboxes", listOf("account_id" to account))
 
     fun mails(view: MailView, limit: Int = PAGE) = Query(
@@ -63,9 +65,15 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun remoteImage(url: String): ByteArray = client.get(client.url("/api/email/proxy-image", "url" to url))!!.first
     fun attachmentUrl(ref: MailRef, filename: String) = client.url("/api/email/attachment", *refParams(ref).toTypedArray(), "filename" to filename)
 
-    suspend fun allowImages(origins: Collection<String>) {
-        for (o in origins) client.send("POST", client.url("/api/email/image-origins"), buildJsonObject { put("origin", o) })
-        offline.refresh(this.origins)
+    /** (Allowing one takes it off the ignored ones, on the server.) */
+    suspend fun allowImages(origins: Collection<String>) = images { for (o in origins) client.send("POST", client.url("/api/email/image-origins"), buildJsonObject { put("origin", o) }) }
+    suspend fun ignoreImages(origin: String) = images { client.send("POST", client.url("/api/email/image-blacklist"), buildJsonObject { put("origin", origin) }) }
+    /** An origin off both lists: its images are asked about again. */
+    suspend fun forgetImages(origin: String) = images {
+        for (q in listOf(this.origins, ignoredOrigins)) if (origin in offline.kept(q)?.origins.orEmpty()) client.send("DELETE", client.url(q.path, "origin" to origin), null as kotlinx.serialization.json.JsonElement?)
+    }
+    private suspend fun images(change: suspend () -> Unit) {
+        try { change() } finally { offline.refresh(origins); offline.refresh(ignoredOrigins) }
     }
 
     suspend fun setFlag(mail: Mail, view: MailView?, flag: String, on: Boolean) {
@@ -141,9 +149,20 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         val key = Drawing.key(text, dark)
         offline.note(key)?.let { return json.decodeFromString(it) }
         val answer = client.send("POST", client.url("/api/diagram"), buildJsonObject { put("text", text); put("dark", dark) })
+        val drawing = json.decodeFromString<Drawing>(answer)
         offline.note(key, answer)
         offline.trim("note:d2:", 100)
-        return json.decodeFromString(answer)
+        return drawing
+    }
+
+    /** A Mermaid diagram, which [draw] draws on the phone; kept there as D2's are. */
+    suspend fun diagram(text: String, dark: Boolean, width: Int, draw: suspend () -> Drawing): Drawing {
+        val key = Drawing.key(text, dark, "mermaid-$width")
+        offline.note(key)?.let { return json.decodeFromString(it) }
+        val drawing = draw()
+        offline.note(key, json.encodeToString(Drawing.serializer(), drawing))
+        offline.trim("note:mermaid-", 100)
+        return drawing
     }
 
     // ── Calendar ─────────────────────────────────────────────────────────────
@@ -301,7 +320,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         if (first != Fetched.Fresh) return first
         coroutineScope {
             val today = LocalDate.now(zone())
-            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, origins, events(today, today.plusDays(1))) +
+            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, origins, ignoredOrigins, events(today, today.plusDays(1))) +
                 Months.around(today).map { events(it.first, it.last) })
                 .map { async { offline.refresh(it) } }.awaitAll()
         }
@@ -310,7 +329,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
             offline.refresh(mailboxes(account.id))
             val inbox = mails(MailView(account.id, "INBOX"))
             offline.refresh(inbox)
-            for (mail in offline.kept(inbox)?.messages.orEmpty().take(KEPT_MAILS)) keep(mail.ref)
+            for (mail in offline.kept(inbox)?.messages.orEmpty().take(KEPT_MAILS)) hold(mail.ref)
         }
         offline.trim("raw:", 600)
         offline.trim("cid:", 300)
@@ -318,7 +337,8 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         return Fetched.Fresh
     }
 
-    private suspend fun keep(ref: MailRef) {
+    /** Has a mail and its text on the phone. */
+    suspend fun hold(ref: MailRef) {
         if (offline.kept(mail(ref)) == null) offline.refresh(mail(ref))
         if (!hasContent(ref)) runCatching { content(ref) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }

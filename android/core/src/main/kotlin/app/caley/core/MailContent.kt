@@ -22,6 +22,11 @@ data class MailContent(val parts: List<Part>, val encrypted: Boolean = false) {
     /** the whole mail as text: for a quote, a preview, a task's notes */
     val text: String by lazy { parts.joinToString("\n\n") { it.text ?: Html.toText(it.html!!) }.trim() }
 
+    /** where its remote images are, and which of its own its text shows */
+    private val images by lazy { parts.mapNotNull { p -> p.html?.let { Html.images(it) } } }
+    val imageOrigins: Set<String> by lazy { images.flatMapTo(HashSet()) { it.origins } }
+    val contentIds: Set<String> by lazy { images.flatMapTo(HashSet()) { it.contentIds } }
+
     companion object {
         fun read(source: ByteArray): MailContent {
             val builder = DefaultMessageBuilder().apply { setMimeEntityConfig(MimeConfig.copy(MimeConfig.PERMISSIVE).setMaxHeaderLen(-1).setMaxLineLen(-1).setMaxHeaderCount(-1).build()) }
@@ -102,23 +107,30 @@ object Html {
         return doc
     }
 
-    /** The origins of the remote images a mail wants to load. */
-    fun imageOrigins(html: String): Set<String> {
-        val doc = cleaned(html)
-        val urls = doc.select("[src]").map { it.attr("src") } + doc.select("[background]").map { it.attr("background") } +
-            Regex("""url\(\s*['"]?(https?:[^'")\s]+)""", RegexOption.IGNORE_CASE).findAll(doc.outerHtml()).map { it.groupValues[1].replace("&amp;", "&") }
-        return urls.mapNotNull { origin(it) }.toSet()
+    /** The images of a mail: where its remote ones are, and which of those it carries itself its text shows, by content id. */
+    class Images(val origins: Set<String>, val contentIds: Set<String>)
+
+    // (a stylesheet's fonts and imports are not loaded, so not asked about)
+    private val NO_IMAGE = Regex("""@font-face\s*\{[^}]*\}|@import[^;]*;""", RegexOption.IGNORE_CASE)
+    private val CSS_IMAGE = Regex("""url\(\s*['"]?(https?:[^'")\s]+)""", RegexOption.IGNORE_CASE)
+
+    /** (Looked through once and as little as it takes: it stands between opening a long mail and seeing it.) */
+    fun images(html: String): Images {
+        val doc = Jsoup.parse(html)
+        val shown = doc.select("img[src]").filterNot { it.isPixel() }.map { it.attr("src").trim() }
+        val css = doc.select("[style*=url]").map { it.attr("style") } + doc.select("style").map { it.data().replace(NO_IMAGE, "") }
+        val urls = shown + doc.select("[background]").map { it.attr("background") } + css.flatMap { c -> CSS_IMAGE.findAll(c).map { it.groupValues[1] } }
+        return Images(urls.mapNotNullTo(HashSet()) { origin(it) }, shown.filter { it.startsWith("cid:", ignoreCase = true) }.mapTo(HashSet()) { it.drop(4) })
     }
+
+    /** Counts who opens the mail and shows nothing: the reader leaves it out. */
+    private fun Element.isPixel() = listOf("width", "height").all { it -> attr(it).trim().removeSuffix("px").toIntOrNull()?.let { n -> n <= 1 } == true }
 
     /** as the server keeps them: scheme, host, and the port unless it is the scheme's own */
     fun origin(url: String): String? {
         val u = with(okhttp3.HttpUrl.Companion) { url.trim().toHttpUrlOrNull() } ?: return null
         return "${u.scheme}://${u.host}" + if (u.port == okhttp3.HttpUrl.defaultPort(u.scheme)) "" else ":${u.port}"
     }
-
-    /** The content ids of the images a mail carries itself. */
-    fun contentIds(html: String): Set<String> =
-        Jsoup.parse(html).select("img[src]").map { it.attr("src").trim() }.filter { it.startsWith("cid:", ignoreCase = true) }.map { it.drop(4) }.toSet()
 
     /** A mail's HTML to go below an answer: without its stylesheet, which would reach what is written above it. */
     fun quotable(html: String): String = cleaned(html).apply { select("style").remove() }.body().let { body ->

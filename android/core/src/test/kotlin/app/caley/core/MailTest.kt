@@ -74,7 +74,15 @@ class MailTest {
         )
         for (bad in listOf("p{color:red}", "<script", "x()", "refresh", "iframe", "file:", "srcset", "<form", "<input", "java", "evil")) assertFalse(bad in page, bad)
         for (good in listOf("https://ok.example", "cid:logo", "kept")) assertContains(page, good)
-        assertEquals(setOf("https://t.example", "http://b.example:8080"), Html.imageOrigins("<img src='https://t.example:443/a'><div style=\"background:url(http://b.example:8080/x)\">"))
+    }
+
+    @Test fun `the images a mail loads are known, not its fonts and counting pixels`() {
+        val images = Html.images(
+            """<style>@import url(https://css.example/x.css); @font-face { src: url(https://font.example/x.woff) } .a { background: url('https://s.example/a.png') }</style>
+            <img src='https://t.example:443/a'><img src="https://count.example/p" width=1 height="1px"><img src="CID:logo"><td background="https://td.example/x"></td><div style="background:url(http://b.example:8080/x)">""",
+        )
+        assertEquals(setOf("https://t.example", "https://s.example", "http://b.example:8080"), images.origins - "https://td.example")
+        assertEquals(setOf("logo"), images.contentIds)
     }
 
     @Test fun `a drawing says how large it is and what is in it`() {

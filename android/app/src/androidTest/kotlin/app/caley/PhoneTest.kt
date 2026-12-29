@@ -1,0 +1,179 @@
+package app.caley
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import androidx.test.platform.app.InstrumentationRegistry
+import app.caley.core.MailRef
+import app.caley.core.Target
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.AssumptionViolatedException
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * The whole app on a phone against a demo server at its port 3000 (`adb reverse tcp:3000 tcp:3000`): what only a real web
+ * view, a real system bar and a real clock show: the app is used from outside, since Compose's test rule holds its clock. Left out without a server; the App workflow has one. The times are in the
+ * log (`adb logcat -s CaleyTest`), the pictures and films in the test's additional output.
+ */
+class PhoneTest {
+    @get:Rule val rule = ActivityScenarioRule(MainActivity::class.java)
+    private val instrument = InstrumentationRegistry.getInstrumentation()
+    // asked for after the sign-in, over what the pictures are to show
+    init { instrument.uiAutomation.grantRuntimePermission(instrument.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS) }
+    private val app get() = (instrument.targetContext.applicationContext as CaleyApp).caley
+    private val out by lazy { (InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File) ?: instrument.targetContext.getExternalFilesDir(null)!!).apply { mkdirs() } }
+
+    @Before fun signIn() {
+        try { signInOnce() } catch (e: AssumptionViolatedException) { throw e } catch (e: Throwable) { picture("signin-failed"); throw e }
+    }
+
+    private fun signInOnce() {
+        assumeTrue(runCatching { (URL("$SERVER/api/auth/config").openConnection() as HttpURLConnection).responseCode == 200 }.getOrDefault(false))
+        if (app.keys.tokens != null) return
+        val server = wait("the server's field") { node { it.isEditable } }
+        server.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, SERVER) })
+        Thread.sleep(1000)
+        tap(text(R.string.signin_go))
+        await("Bob Chen")
+    }
+
+    private fun text(id: Int) = instrument.targetContext.getString(id)
+    private fun node(test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? = n?.let { if (test(it)) it else (0 until it.childCount).firstNotNullOfOrNull { i -> find(it.getChild(i)) } }
+        return find(instrument.uiAutomation.rootInActiveWindow)
+    }
+    private fun has(text: String) = node { text in it.text?.toString().orEmpty() } != null
+    private fun <T : Any> wait(what: String, get: () -> T?): T {
+        val end = SystemClock.uptimeMillis() + 30_000
+        while (true) {
+            get()?.let { return it }
+            if (SystemClock.uptimeMillis() > end) throw AssertionError("$what: not there")
+            Thread.sleep(100)
+        }
+    }
+    private fun await(text: String) = try { wait(text) { true.takeIf { has(text) } } } catch (e: AssertionError) { picture("failed"); throw e }
+    private fun tap(text: String) {
+        val at = Rect().also { wait(text) { node { it.text?.toString() == text } }.getBoundsInScreen(it) }
+        shell("input tap ${at.centerX()} ${at.centerY()}")
+    }
+    private fun shell(command: String) = instrument.uiAutomation.executeShellCommand(command).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() } }
+
+    private fun screen(): Bitmap = instrument.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+    private fun picture(name: String) = screen().also { s -> File(out, "$name.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    private fun Bitmap.has(test: (Int) -> Boolean): Boolean { var n = 0; for (y in 0 until height step 8) for (x in 0 until width step 8) if (test(getPixel(x, y))) n++; return n > 20 }
+
+    /** the time until the screen shows `test`'s colour */
+    private fun time(what: String, test: (Int) -> Boolean): Long {
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val s = screen()
+            val took = SystemClock.uptimeMillis() - start
+            if (s.has(test)) { Log.i("CaleyTest", "$what: $took ms"); return took }
+            if (took > 30_000) { picture("$what-failed"); throw AssertionError("$what: not shown") }
+        }
+    }
+
+    private fun openMail(ref: MailRef) = app.openings.trySend(Opening.To(Target.of("/mail/?account_id=${ref.account}&mailbox=${ref.mailbox}&uid=${ref.uid}", SERVER)!!))
+    private fun back() { shell("input keyevent 4"); Thread.sleep(1500) }
+
+    private val blue = { it: Int -> Color.blue(it) in 110..145 && Color.red(it) < 20 && Color.green(it) in 35..60 }
+
+    @Test fun mails_open_quickly() {
+        val statement = runBlocking { app.repo.searchMail("statement") }.first { "statement" in it.subject.orEmpty() }
+        // (the first pass is the app just started)
+        Thread.sleep(8000)
+        repeat(3) { i ->
+            openMail(statement.ref)
+            time("mail-$i", blue)
+            if (i == 0) { Thread.sleep(1000); picture("mail") }
+            back()
+        }
+        // as from a notification: nothing of it is on the phone
+        runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
+        app.lately.evictAll()
+        openMail(statement.ref)
+        time("mail-from-the-server", blue)
+        back()
+    }
+
+    /** Its beginning stands there as fast as a short mail does, the rest follows. */
+    @Test fun a_long_newsletter_opens_quickly() {
+        val mail = runBlocking { Newsletter.put(app.client) }
+        val magenta = { it: Int -> Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(3000)
+        repeat(3) { i ->
+            openMail(mail)
+            time("newsletter-$i", magenta)
+            if (i == 0) { Thread.sleep(3000); picture("newsletter") }
+            back()
+        }
+    }
+
+    @Test fun an_open_mail_can_be_deleted() {
+        val mail = runBlocking { app.repo.searchMail("digest") }.first { it.mailbox == "INBOX" }
+        openMail(mail.ref); await(mail.subject!!); Thread.sleep(1000)
+        val bin = Rect().also { wait("the delete button") { node { it.contentDescription?.toString() == text(R.string.delete) } }.getBoundsInScreen(it) }
+        assertTrue("$bin", bin.width() >= 48 * instrument.targetContext.resources.displayMetrics.density - 1 && bin.right <= screen().width)
+        shell("input tap ${bin.centerX()} ${bin.centerY()}")
+        await(text(R.string.undo))
+        wait("the mail to be gone from the server") { runBlocking { app.repo.searchMail("digest") }.none { it.ref == mail.ref }.takeIf { it } }
+    }
+
+    /** From the list, as a person does it, filmed: whether it comes in one piece. */
+    @Test fun a_mail_comes_in_one_piece() {
+        runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
+        app.lately.evictAll()
+        // (the list has them loaded when it is come to, not when they are taken from under it)
+        tap(text(R.string.today)); Thread.sleep(1500)
+        tap(text(R.string.mail)); await("Urgent: new bank"); Thread.sleep(4000)
+        filmed("mail") { tap("Urgent: new bank details for invoice #2405"); Thread.sleep(3000) }
+    }
+
+    private fun filmed(name: String, act: () -> Unit) {
+        val filming = Thread { shell("screenrecord --time-limit 7 --size 360x800 /data/local/tmp/$name.mp4") }.apply { start() }
+        Thread.sleep(1500)
+        act()
+        filming.join()
+    }
+
+    @Test fun diagrams_are_drawn() {
+        val d2 = runBlocking { app.repo.addPage("", null, "D2 test", "Before it\n\n```d2\nPhone -> Server: asks {style.stroke: \"#ff00ff\"}\nServer.style.fill: \"#ff00ff\"\n```\n\nAfter it") }
+        app.openings.trySend(Opening.To(Target.WikiPage("", d2.id, null)))
+        await("After it")
+        time("d2") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(500); picture("d2")
+        val mermaid = runBlocking { app.repo.addPage("", null, "Mermaid test", "Before it\n\n```mermaid\nflowchart LR\n  A[Phone] -->|asks| B[Server]\n  style B fill:#ff00ff\n```\n\nAfter mermaid") }
+        app.openings.trySend(Opening.To(Target.WikiPage("", mermaid.id, null)))
+        await("After mermaid")
+        time("mermaid") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(500); picture("mermaid")
+    }
+
+    /** The way back by the system's gesture and by its button, filmed: no assertion sees what looks wrong. */
+    @Test fun the_way_back() {
+        tap(text(R.string.wiki)); await("Work notes")
+        tap("Home"); await("Pages below"); Thread.sleep(1000)
+        val (w, h) = screen().let { it.width to it.height }
+        filmed("back") {
+            shell("input swipe 2 ${h / 2} ${w * 2 / 3} ${h / 2} 700")
+            Thread.sleep(1500)
+            assertTrue(has("Work notes"))
+            tap("Home"); Thread.sleep(1500)
+            shell("input keyevent 4")
+        }
+    }
+
+    private companion object { const val SERVER = "http://localhost:3000" }
+}

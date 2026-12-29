@@ -49,6 +49,8 @@ android {
     }
     androidResources { generateLocaleConfig = true }
     packaging { resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}") }
+    // (what both the tests on the JVM and those on a phone put on the demo server)
+    for (tests in listOf("test", "androidTest")) sourceSets.getByName(tests).kotlin.directories += "src/sharedTest/kotlin"
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 

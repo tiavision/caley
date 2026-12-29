@@ -93,7 +93,15 @@
     <string name="has_task">Mit Aufgabe</string>
     <string name="heading">Überschrift</string>
     <string name="hide_done">Erledigte ausblenden</string>
+    <string name="ignore_source">%1$s ignorieren</string>
+    <string name="image_sources">Bildquellen</string>
+    <string name="image_sources_settings">Von wem Bilder in Mails geladen werden</string>
+    <string name="image_sources_text">Wird ein Bild geladen, erfährt der Absender, dass du die Mail geöffnet hast. Was du hier wählst, gilt für alle Mails, auch im Web.</string>
     <string name="images_blocked">Bilder von %1$d fremden Seiten sind nicht geladen</string>
+    <string name="images_blocked_one">Bilder von %1$s sind nicht geladen</string>
+    <string name="images_ignored">Ignoriert</string>
+    <string name="images_loaded">Geladen</string>
+    <string name="images_not_loaded">Nicht geladen</string>
     <string name="in_browser">Im Browser</string>
     <string name="in_minutes">In %1$d Min.</string>
     <string name="inbox">Posteingang</string>
@@ -113,6 +121,7 @@
     <string name="linked_to">Verknüpft mit %1$s</string>
     <string name="list">Liste</string>
     <string name="list_label">Liste</string>
+    <string name="load_all">Alle laden</string>
     <string name="load_images">Laden</string>
     <string name="mail">Mail</string>
     <string name="mailboxes">Postfächer</string>
@@ -152,6 +161,7 @@
     <string name="no_subject">(Kein Betreff)</string>
     <string name="no_tasks">Nichts zu tun</string>
     <string name="no_templates">Seiten unter einer Wikiseite „mail-vorlagen“ erscheinen hier.</string>
+    <string name="none_yet">Noch keine</string>
     <string name="not_a_contact">Noch nicht in deinen Kontakten</string>
     <string name="not_here">Das ist nicht mehr da</string>
     <string name="not_sent">Der Server hat sie nicht gesendet. Sie ist noch hier.</string>
@@ -196,6 +206,7 @@
     <string name="remind">Erinnern</string>
     <string name="remind_me">Erinnere mich</string>
     <string name="remove">%1$s entfernen</string>
+    <string name="remove_source">%1$s entfernen</string>
     <string name="repeats">Wiederholt sich</string>
     <string name="reply">Antworten</string>
     <string name="reply_all">Allen antworten</string>

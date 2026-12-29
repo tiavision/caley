@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -94,6 +95,8 @@ class Caley(private val context: Context, val keys: Vault) {
     val repo = Repository(client, offline)
     val settings = Settings(context)
     val writings = Writings(context, this)
+    val mermaid = Mermaid(context)
+    val mailPages = app.caley.ui.MailPages(context)
 
     val signedIn = MutableStateFlow(if (keys.tokens == null) SignedIn.NO else SignedIn.YES)
     val isOffline = MutableStateFlow(false)
@@ -104,8 +107,37 @@ class Caley(private val context: Context, val keys: Vault) {
     /** the list the mail being read was opened from, to swipe through */
     var reading: List<MailRef> = emptyList()
 
+    /** what that list says of them, to show until the mail itself is here */
+    var listed: Map<MailRef, app.caley.core.Mail> = emptyMap()
+
     /** what screens showed lately, by its key: one that is gone back to is as it was at once, not after a look into the database */
     val lately = android.util.LruCache<String, Any>(150)
+
+    private val contents = java.util.concurrent.ConcurrentHashMap<MailRef, kotlinx.coroutines.Deferred<app.caley.core.MailContent>>()
+
+    fun contentRead(ref: MailRef) = lately.get("content:${ref.key}") as? app.caley.core.MailContent
+
+    /** A mail's text, read once however many ask, and ready to be shown: its HTML has been looked through. */
+    suspend fun content(ref: MailRef): app.caley.core.MailContent = contentRead(ref) ?: contents.computeIfAbsent(ref) {
+        scope.async(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()) {
+            try { repo.content(ref).also { it.imageOrigins; it.contentIds; lately.put("content:${ref.key}", it) } } finally { contents.remove(ref) }
+        }
+    }.await()
+
+    /** Has a mail on the phone and in mind before it is opened, so that it is there at once when it is. */
+    suspend fun ready(ref: MailRef) {
+        val query = repo.mail(ref)
+        if (contentRead(ref) != null && lately.get(query.key) != null) return
+        try {
+            coroutineScope {
+                launch { if (offline.kept(query) == null) offline.refresh(query); offline.kept(query)?.let { if (lately.get(query.key) == null) lately.put(query.key, it) } }
+                launch { content(ref) }
+            }
+        } catch (_: java.io.IOException) {
+        } catch (_: app.caley.core.HttpError) {
+        } catch (_: app.caley.core.SignedOut) {
+        }
+    }
 
     private var live: Job? = null
 
