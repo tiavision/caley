@@ -132,7 +132,7 @@ Optional variables:
 
 ### Storage
 
-SQLite is the only database. Migrations live in `backend/migrations/`.
+SQLite is the only database. Migrations live in `backend/migrations/`. The file never shrinks by itself: `db/compact.rs` runs `VACUUM` at startup when at least 32 MB and a quarter of it are empty, and then builds the search indexes again, since they name rows by rowid, which `VACUUM` may change (`cached_messages`, `cached_events` have no INTEGER PRIMARY KEY). Never run `VACUUM` without that.
 
 Important persisted data:
 

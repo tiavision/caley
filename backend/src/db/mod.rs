@@ -5,6 +5,7 @@ use std::path::Path;
 pub use sqlx::SqlitePool as Db;
 
 pub(crate) mod calendar_db;
+mod compact;
 pub(crate) mod contact_db;
 #[cfg(test)]
 mod contact_tests;
@@ -24,6 +25,7 @@ pub use calendar_db::{
     upsert_cached_calendar, upsert_cached_event_raw, upsert_caldav_account,
     upsert_push_subscription,
 };
+pub use compact::compact;
 pub use contact_db::{
     CachedAddressbook, CachedContact, ContactListRow, apply_incremental_contact_sync,
     contact_emails, delete_contact_from_cache, get_addressbook_sync_state, get_cached_addressbooks,
