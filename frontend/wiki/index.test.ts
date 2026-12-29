@@ -196,6 +196,24 @@ const edit = async (r: Shown, value: string) => {
   await r.settle();
 };
 
+test('files pasted into the editor are uploaded and put in their places; one that fails leaves none, and is said', async () => {
+  let count = 0;
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`POST ${API}/media`]: () => (++count === 1 ? { status: 413, body: {} } : { url: '/wiki-api/media/f/image.png', filename: 'image.png', alt: '', mime_type: 'image/png' }),
+  });
+  await click(r, '.wiki-toolbar button', 'Edit');
+  const editor = r.root.querySelector('.rv')!, placed: unknown[] = [];
+  editor.addEventListener('rt-place', (e) => placed.push((e as CustomEvent).detail));
+  const file = (name: string) => new File(['x'], name, { type: 'image/png' });
+  editor.dispatchEvent(new CustomEvent('files', { detail: { files: [{ id: '1', file: file('large.png') }, { id: '2', file: file('image.png') }] }, bubbles: true }));
+  await r.flush();
+  expect(r.root.querySelector<HTMLButtonElement>('.wiki-editor button[type=submit]')!.disabled).toBe(true);
+  await r.settle();
+  expect(placed).toEqual([{ id: '1', markdown: null }, { id: '2', markdown: '![](/wiki-api/media/f/image.png)', block: true }]);
+  expect(words(r.root.querySelector('.wiki-file-error'))).toBe(messages.en.wiki_fileTooLarge);
+  expect(r.root.querySelector<HTMLButtonElement>('.wiki-editor button[type=submit]')!.disabled).toBe(false);
+});
+
 test('an edit is saved over the revision it started from', async () => {
   const r = await show('/wiki/?path=travel/lisbon', { [`PATCH ${PAGES}/entries/l`]: entry('l', { rev: 4 }) });
   await edit(r, 'Tram 28');

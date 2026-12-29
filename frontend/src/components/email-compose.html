@@ -55,10 +55,12 @@
     <sn-resource name="storages" src="/storages" when="!!compose"></sn-resource>
     <sn-resource name="links" src="/storage/links" when="!!compose && storages.some((s) => s.link_folder)"></sn-resource>
     <slot></slot>
-    <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
+    <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are,
+         and so is a picture pasted (a screenshot) -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
             data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
             data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
+            data-sn-on-paste="compose && pastedFiles($event).length && (compose.files = [...compose.files, ...pastedFiles($event)]); compose && pastedFiles($event).length && (edited = true); compose && pastedFiles($event).length && $event.preventDefault()"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
             data-sn-on-drop="compose && hasFiles($event) && $event.preventDefault(); compose && hasFiles($event) && (edited = true); compose && (compose.files = [...compose.files, ...droppedFiles($event)])">
       <template data-sn-if="compose">

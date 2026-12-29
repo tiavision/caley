@@ -285,6 +285,12 @@
 }
 
 // in reach below a long text
+// (a file that did not go in: said in sight, however long the text is)
+.wiki-file-error {
+  position: sticky;
+  bottom: var(--rt-dock, 0px);
+}
+
 .wiki-editor-actions {
   position: sticky;
   inset-block-end: 0;

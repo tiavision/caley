@@ -590,10 +590,14 @@ export function wikiPageLink(n: WikiNode): string {
   return `[${linkText(wikiTitle(n))}](entry:${n.id})`;
 }
 
-/** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. */
+/** The files the wiki takes, as a file field's `accept`. */
+export const wikiFileTypes = (): string => 'image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf';
+
+/** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. The
+ *  name stands for an image's description, but not the `image.png` a browser calls a pasted screenshot. */
 export function wikiFileInsert(file: { url: string; filename: string; alt: string; mime_type: string }): { text: string; block: boolean } {
   return file.mime_type.startsWith('image/')
-    ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, ''))}](${file.url})`, block: true }
+    ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, '').replace(/^image$/i, ''))}](${file.url})`, block: true }
     : { text: `[${linkText(file.filename)}](${file.url})`, block: false };
 }
 
@@ -703,6 +707,20 @@ export function wikiEditorText(): Partial<RtText> {
     outdent: m.wiki_rtOutdent(),
     moveUp: m.wiki_rtMoveUp(),
     moveDown: m.wiki_rtMoveDown(),
+    linkText: m.wiki_rtLinkText(),
+    open: m.wiki_rtOpen(),
+    edit: m.wiki_rtEdit(),
+    remove: m.wiki_rtRemove(),
+    picture: m.wiki_rtPicture(),
+    noDescription: m.wiki_rtNoDescription(),
+    describe: m.wiki_rtDescribe(),
+    replace: m.wiki_rtReplace(),
+    description: m.wiki_rtDescription(),
+    descriptionHint: m.wiki_rtDescriptionHint(),
+    saveDescription: m.wiki_rtSaveDescription(),
+    file: m.wiki_rtFile(),
+    uploading: (name) => m.wiki_rtUploading({ name }),
+    noFile: (name) => m.wiki_rtNoFile({ name }),
     writingInColumn: (name) => m.wiki_rtWritingInColumn({ name }),
     writingInRow: (name) => m.wiki_rtWritingInRow({ name }),
     writingInTable: (name) => m.wiki_rtWritingInTable({ name }),

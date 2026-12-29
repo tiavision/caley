@@ -88,11 +88,12 @@ declare module '*/wiki-diagram.html' {
   export class WikiDiagramComponent extends Base<{ text: string, lang?: string | null, page?: string | null }, {}, {  }, { shown: string; mistake: string; line: number }> {}
 }
 declare module '*/wiki-editor.html' {
+  type WikiNode = import('./sinter.types').WikiNode;
   type WikiOutcome = import('./sinter.types').WikiOutcome;
   type WikiSaved = import('./sinter.types').WikiSaved;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `src/components/wiki-editor.ts`: props, events, refs and state as `wiki-editor.html` declares them */
-  export class WikiEditorComponent extends Base<{ page: WikiSaved; space: string; rev: number; open: boolean }, { 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }, {  }, { name: any; draft: any; base: any; saving: boolean; done: boolean; discarding: boolean; merged: boolean; found: boolean; editError: string; live: any; cursors: any[] }> {}
+  export class WikiEditorComponent extends Base<{ page: WikiSaved; space: string; rev: number; open: boolean; pages: WikiNode[] }, { 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }, {  }, { name: any; draft: any; base: any; saving: boolean; done: boolean; discarding: boolean; putting: number; fileError: string; merged: boolean; found: boolean; editError: string; live: any; cursors: any[] }> {}
 }
 declare module '*/wiki-files.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
@@ -233,19 +234,22 @@ declare module '*/md-view.html' {
 }
 declare module '*/rt-editor.html' {
   type RtCursor = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtCursor;
+  type RtFiles = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtFiles;
   type RtPlace = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtPlace;
   type RtText = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtText;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-richtext/sinter/components/rt-editor.ts`: props, events, refs and state as `rt-editor.html` declares them */
-  export class RtEditorComponent extends Base<{ value: string; label: string; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean; text?: Partial<RtText>; cursors?: RtCursor[] }, { change: string; cursor: RtPlace | null }, { toolbar: HTMLElementTagNameMap["div"]; input: HTMLElementTagNameMap["textarea"]; others: HTMLElementTagNameMap["div"]; preview: HTMLElementTagNameMap["div"] | undefined }, { tab: string; holding: boolean; held: string }> {}
+  export class RtEditorComponent extends Base<{ value: string; label: string; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean; text?: Partial<RtText>; cursors?: RtCursor[]; files?: string }, { change: string; cursor: RtPlace | null; files: RtFiles }, { toolbar: HTMLElementTagNameMap["div"]; input: HTMLElementTagNameMap["textarea"]; others: HTMLElementTagNameMap["div"]; preview: HTMLElementTagNameMap["div"] | undefined }, { tab: string; holding: boolean; held: string; waits: string; refused: string }> {}
 }
 declare module '*/rt-visual.html' {
   type RtCursor = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtCursor;
+  type RtFiles = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtFiles;
   type RtFormat = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtFormat;
+  type RtLead = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtLead;
   type RtLink = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtLink;
   type RtPlace = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtPlace;
   type RtText = import('../node_modules/@tiavision/sinter-richtext/sinter/sinter.types').RtText;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `@tiavision/sinter-richtext/sinter/components/rt-visual.ts`: props, events, refs and state as `rt-visual.html` declares them */
-  export class RtVisualComponent extends Base<{ value: string; label: string; mode?: 'visual' | 'markdown'; fixed?: boolean; allow?: RtFormat[]; levels?: number[]; links?: RtLink[]; complete?: boolean; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean; text?: Partial<RtText>; cursors?: RtCursor[] }, { change: string; cursor: RtPlace | null; mode: 'visual' | 'markdown' }, { bar: HTMLElementTagNameMap["div"]; toolbar: HTMLElementTagNameMap["div"]; cells: HTMLElementTagNameMap["span"]; panel: HTMLElementTagNameMap["div"]; host: HTMLElementTagNameMap["div"]; pop: HTMLElementTagNameMap["div"]; check: HTMLElementTagNameMap["input"] }, { chosen: string; linking: boolean; inLink: boolean; to: string; href: string; wrong: boolean; over: number; merged: boolean; menu: string; menuOf: string; items: any[]; busy: string; sheet: boolean; across: number; down: number; squares: any[] }> {}
+  export class RtVisualComponent extends Base<{ value: string; label: string; mode?: 'visual' | 'markdown'; fixed?: boolean; allow?: RtFormat[]; levels?: number[]; links?: RtLink[]; complete?: boolean; layout?: 'tabs' | 'split'; placeholder?: string; rows?: number; required?: boolean; disabled?: boolean; maxlength?: number; describedby?: string; invalid?: boolean; text?: Partial<RtText>; cursors?: RtCursor[]; lead?: (href: string) => RtLead | null; files?: string }, { change: string; cursor: RtPlace | null; mode: 'visual' | 'markdown'; files: RtFiles }, { bar: HTMLElementTagNameMap["div"]; toolbar: HTMLElementTagNameMap["div"]; cells: HTMLElementTagNameMap["span"]; panel: HTMLElementTagNameMap["div"]; host: HTMLElementTagNameMap["div"]; card: HTMLElementTagNameMap["div"]; pop: HTMLElementTagNameMap["div"]; check: HTMLElementTagNameMap["input"] }, { chosen: string; form: string; named: boolean; words: string; card: string; says: string; opens: string; waits: string; refused: string; inLink: boolean; to: string; href: string; wrong: boolean; over: number; merged: boolean; menu: string; menuOf: string; items: any[]; busy: string; sheet: boolean; across: number; down: number; squares: any[] }> {}
 }

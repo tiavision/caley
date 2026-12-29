@@ -1,6 +1,7 @@
 <!-- A wiki page being edited, in the page's place: its title and its text in sinter-richtext's <rt-visual> (the text as it
      will look, or its Markdown with a preview: "Markdown" switches, and the browser keeps the choice), with Caley's
-     own toolbar, which on a phone is above its keyboard; Save is at the top there. "Link to…" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor.
+     own toolbar, which on a phone is above its keyboard; Save is at the top there. "Link to…" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor;
+     a picture or PDF pasted or dropped is uploaded (wiki.place) and stands where it was put, and saving waits for it. `pages` name the pages links lead to.
      People who edit the page at the same time write in one text and see each other's cursors (wiki-editor.ts, the
      `live` state); a save makes it a version for everyone, with what everybody typed. Without that connection the draft is
      this component's own, and a save goes over the page it started from (`base`): what somebody else saved meanwhile
@@ -10,10 +11,10 @@
      In an encrypted wiki the browsers put the text together, and the server passes on what it cannot read (src/lib/sealed-live.ts).
      `rev` is the page's current revision, `open` whether it is public.
      Emits `wiki-saved`, `wiki-cancel` (`wiki-merged` is its own). -->
-<template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean }"
+<template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean; pages: WikiNode[] }"
           data-sn-emits="{ 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }">
   <form class="wiki-editor" data-tm-layout="stack" data-tm-gap="md"
-        data-sn-state="{ name: page.data.title, draft: page.data.body ?? '', base: page, saving: false, done: false, discarding: false, merged: false, found: false, editError: '',
+        data-sn-state="{ name: page.data.title, draft: page.data.body ?? '', base: page, saving: false, done: false, discarding: false, putting: 0, fileError: '', merged: false, found: false, editError: '',
                          live: /** @type {LiveState} */ ({ status: 'connecting', people: [] }), cursors: /** @type {LiveCursor[]} */ ([]) }"
         data-sn-let="{ edited: !done && (name !== base.data.title || draft !== (base.data.body ?? '')), shut: live.reason === 'gone' || live.reason === 'forbidden' }"
         data-sn-call="wiki.save(base, name, draft, space)"
@@ -55,7 +56,11 @@
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image" data-sn-on-click="emit('wiki-pick-file', null)" data-sn-text="m.wiki_insertFile()"></button>
       </div>
       <!-- (a `change` without a text is a native one from a field in the editor) -->
-      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText() }"
+      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText(), files: wikiFileTypes(), lead: wikiLead(pages, space) }"
+                 data-sn-on-files="putting = putting + 1; fileError = ''"
+                 data-sn-call="wiki.place($event.detail, space)" data-sn-trigger="files" data-sn-concurrency="queue"
+                 data-sn-then="putting = putting - 1"
+                 data-sn-catch="putting = putting - 1; fileError = $error.status ? wikiUploadError($error.status) : loadErrorOr($error, $error.detail ?? m.wiki_uploadError())"
                  data-sn-on-mode="mode = $event.detail"
                  data-sn-on-change="typeof $event.detail === 'string' && (draft = $event.detail)">
         <div slot="toolbar" class="wiki-tools">
@@ -96,6 +101,9 @@
           <template data-sn-else><code data-sn-text="$slot.node.value"></code></template>
         </md-doc>
       </rt-visual>
+      <template data-sn-if="fileError">
+        <div class="wiki-file-error" data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="fileError"></div>
+      </template>
     </div>
     <template data-sn-if="open">
       <small data-tm-muted><span data-tm-icon="globe" aria-hidden="true"></span> <span data-sn-text="m.wiki_publicSave()"></span></small>
@@ -113,7 +121,7 @@
                 data-sn-text="live.people.length ? m.wiki_discardAll() : m.wiki_discardButton()"></button>
       </template>
       <button type="button" data-tm-variant="ghost" data-sn-attr="{ hidden: discarding }" data-sn-on-click="edited && !shut ? (discarding = true) : emit('wiki-cancel', null)" data-sn-text="m.tasks_cancel()"></button>
-      <button type="submit" data-sn-attr="{ disabled: saving || shut }" data-sn-text="m.tasks_save()"></button>
+      <button type="submit" data-sn-attr="{ disabled: saving || shut || putting > 0 }" data-sn-text="m.tasks_save()"></button>
     </div>
   </form>
 </template>
