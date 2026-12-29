@@ -66,6 +66,8 @@ import java.time.LocalTime
 /** a contact by its key, or somebody who is not in the contacts by their address */
 @Serializable data class PersonRoute(val key: String? = null, val address: String? = null, val name: String = "")
 @Serializable object SearchRoute
+/** mails alone, as many as there are; `account` and `mailbox`, or `folder`: only there */
+@Serializable data class MailSearchRoute(val q: String = "", val account: String? = null, val mailbox: String? = null, val folder: String? = null, val address: String? = null)
 /** the search of an encrypted wiki, which the server has no part in; `q` is what it begins with */
 @Serializable data class SealedSearchRoute(val space: String, val q: String = "")
 @Serializable object SettingsRoute

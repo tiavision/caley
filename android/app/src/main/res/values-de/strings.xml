@@ -671,4 +671,18 @@
     <string name="erase">Endgültig löschen</string>
     <string name="erase_title">„%1$s“ endgültig löschen?</string>
     <string name="erase_text">Auch der Verlauf geht verloren. Das lässt sich nicht rückgängig machen.</string>
+    <string name="search_mail">In Mails suchen</string>
+    <string name="search_mail_for">In Mails nach „%1$s“ suchen</string>
+    <string name="search_mail_text">Alle, nach Ordner, Person oder Datum</string>
+    <string name="search_all_text">Auch Wiki, Personen, Aufgaben und Termine</string>
+    <string name="all_mail">Alle Mails</string>
+    <string name="all_mails">Alle Mails</string>
+    <string name="from_or_to">Von oder an</string>
+    <string name="name_or_address">Name oder Adresse</string>
+    <string name="anybody">Egal wer</string>
+    <string name="since">Seit %1$s</string>
+    <string name="any_time">Egal wann</string>
+    <string name="when_sent">Wann gesendet</string>
+    <string name="first_day">Ab einem Tag</string>
+    <string name="last_day">Bis zu einem Tag</string>
 </resources>
