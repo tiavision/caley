@@ -227,7 +227,7 @@ async fn generation_of(db: &SqlitePool, space: &str) -> sqlx::Result<Option<i64>
         .await
 }
 
-async fn forget(db: &SqlitePool, space: &str) -> sqlx::Result<()> {
+pub(super) async fn forget(db: &SqlitePool, space: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM encrypted_wikis WHERE space = ?")
         .bind(space)
         .execute(db)

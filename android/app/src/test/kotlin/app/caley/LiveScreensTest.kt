@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -715,6 +717,38 @@ class LiveScreensTest {
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun a_month_held_sideways() = month("wide")
+
+    /** What the settings end with. In a demo of one's own (`DEMO_PUBLIC`) the account is really deleted. */
+    @Test fun about_and_the_end_of_an_account() {
+        prefix = "about-"
+        fun s(id: Int) = rule.activity.getString(id)
+        fun row(id: Int) { rule.onNodeWithText(s(id)).performScrollTo(); rule.waitForIdle() }
+        tap(s(R.string.today)); tapLabel(s(R.string.settings)); await(s(R.string.appearance))
+        row(R.string.licences); row(R.string.delete_account); shot("settings")
+        row(R.string.licences); tap(s(R.string.licences)); await("Apache"); shot("licences")
+        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("lucide", substring = true)); tap("lucide", true); shot("licence"); back()
+        row(R.string.delete_account); tap(s(R.string.delete_account)); await(s(R.string.delete_account_ask)); shot("delete")
+        val ownCopy = java.net.URL("$server/api/auth/config").readText().contains(Regex("\"demo_hours\":\\d"))
+        if (!ownCopy) return
+        rule.onAllNodesWithText(s(R.string.delete_account)).onLast().performClick()
+        await(s(R.string.signin_go)); shot("gone")
+    }
+
+    /** The pictures of the app's page in Google Play, 1080 by 1920. */
+    private fun store(language: String) {
+        prefix = "store-$language-"
+        fun s(id: Int) = rule.activity.getString(id)
+        shot("1-mail")
+        tap(s(R.string.calendar)); tap(s(R.string.month))
+        // (the demo's events begin today: the next month is full)
+        rule.onRoot().performTouchInput { swipeLeft() }; Thread.sleep(1500); shot("2-calendar")
+        tap(s(R.string.tasks)); await("Send the quarterly report"); shot("3-tasks")
+        tap(s(R.string.wiki)); await("Work notes"); tap("Home"); await(s(R.string.pages_below)); tap("Recipes"); await("Sourdough"); tap("Sourdough", true); Thread.sleep(1500); shot("4-wiki")
+        repeat(3) { back() }; tap(s(R.string.today)); await("Send the quarterly report"); shot("5-today")
+        tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tap("Alice Brennan"); await(s(R.string.note_about).substringBefore(" %")); shot("6-person")
+    }
+    @Test @Config(qualifiers = "w432dp-h768dp-400dpi") fun store_pictures() = store("en")
+    @Test @Config(qualifiers = "+de-w432dp-h768dp-400dpi") fun store_pictures_in_german() = store("de")
 
     @Test @Config(qualifiers = "+de-night") fun german() { prefix = "de-"; shot("mail"); tap("Kalender"); tap("Monat"); shot("month"); tap("Heute"); shot("today") }
     @Test fun light() { prefix = "light-"; tour() }

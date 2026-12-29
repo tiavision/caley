@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { licences } from '../scripts/licences.ts';
 
 const here = import.meta.dirname;
 
@@ -17,7 +18,7 @@ export default defineConfig({
       const read = (lang: string) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(resolve(here, `../messages/${lang}.json`), 'utf8')) as Record<string, string>).filter(([key]) => /^(pgp|mail|sealed|wiki)_/.test(key)));
       return `export default ${JSON.stringify({ en: read('en'), de: read('de') })}`;
     },
-  }],
+  }, licences()],
   resolve: { alias: [{ find: /^@tiaforge-ui\/sinter\/messages$/, replacement: resolve(here, 'src/messages.ts') }], dedupe: ['@tiaforge-ui/sinter'] },
   build: { outDir: resolve(here, '../../android/app/src/main/assets/vault'), emptyOutDir: true, modulePreload: false, target: 'es2022', rolldownOptions: { output: { codeSplitting: false } } },
 });

@@ -233,6 +233,10 @@ async fn fetch_document(state: &AppState, client_id: &str) -> Result<Vec<u8>, Re
         .to_string()
         .into_bytes());
     }
+    // (a public demo fetches nothing for visitors)
+    if state.sandboxes.is_some() {
+        return Err("client");
+    }
     let url = document_url(client_id).ok_or("client")?;
     let answer = async {
         let response = state

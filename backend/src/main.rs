@@ -134,6 +134,10 @@ struct Cli {
     webauthn_extra_origins: Vec<String>,
     #[arg(long, env = "DEMO_MODE", default_value_t = false)]
     demo_mode: bool,
+    /// A demo open to anyone: each sign-in gets a copy of its own, deleted after two days, and nothing is fetched,
+    /// published or sent for visitors (demo/sandboxes.rs)
+    #[arg(long, env = "DEMO_PUBLIC", default_value_t = false)]
+    demo_public: bool,
     /// Push endpoints on loopback, private and other non-public addresses allowed (notifications.rs),
     /// for a push service such as ntfy on the server's own network.
     #[arg(long, env = "NOTIFICATIONS_ALLOW_PRIVATE", default_value_t = false)]
@@ -176,6 +180,12 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    if args.demo_public && (!args.demo_mode || use_oidc) {
+        anyhow::bail!(
+            "DEMO_PUBLIC=true is for a demo alone: set DEMO_MODE=true and no OIDC_ variables"
+        );
+    }
+
     // In demo mode use an isolated database so the dev/prod DB is never touched.
     let database_path = if args.demo_mode {
         let data_dir = std::path::Path::new(&args.database_path)
@@ -206,15 +216,24 @@ async fn main() -> anyhow::Result<()> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("./data"));
 
-    if args.demo_mode {
+    // (a public demo is filled for each visitor)
+    let shared_demo = args.demo_mode && !args.demo_public;
+    if shared_demo {
         println!("Demo mode: seeding demo database");
-        demo::seed(&db, &encryption_key, &data_dir, &args.app_base_url).await?;
+        demo::seed(
+            &db,
+            &demo::Demo::shared(),
+            &encryption_key,
+            &data_dir,
+            &args.app_base_url,
+        )
+        .await?;
     }
 
     // the personal wikis: a database and a folder of files of their own, beside Caley's (wiki.rs)
     let wiki_name = if args.demo_mode { "demo-wiki" } else { "wiki" };
     let wiki = wiki::open(&data_dir, wiki_name, &search_mode, db.clone()).await?;
-    if args.demo_mode {
+    if shared_demo {
         wiki::seed_demo(&wiki, demo::DEMO_USER_ID).await?;
         wiki::seed_demo_space(&wiki, demo::DEMO_USER_ID, demo::DEMO_ALICE_ID).await?;
     }
@@ -370,6 +389,9 @@ async fn main() -> anyhow::Result<()> {
         data_dir,
         webauthn,
         demo_mode: args.demo_mode,
+        sandboxes: args
+            .demo_public
+            .then(|| Arc::new(demo::sandboxes::Sandboxes::new(&args.app_base_url))),
         oidc_provider,
         app_auth,
         origin: Arc::new(public_origin::OriginConfig::new(
@@ -397,6 +419,7 @@ async fn main() -> anyhow::Result<()> {
         _ => println!("Auth: OIDC"),
     }
     storage::spawn_cleanup(&state);
+    demo::sandboxes::spawn_cleanup(&state);
     let (sealed_live, live_db) = (Arc::clone(&state.sealed_live), state.db.clone());
     let app = app(state, session_store, &static_dir)?;
 
@@ -539,9 +562,15 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         oidc_enabled: state.oidc_enabled,
     });
 
-    let app = Router::new()
-        .merge(public)
-        .merge(private)
+    let mut app = Router::new().merge(public).merge(private);
+    // what a public demo's visitors may not do, inside the sessions (demo/sandboxes.rs)
+    if state.sandboxes.is_some() {
+        app = app.layer(middleware::from_fn_with_state(
+            state.clone(),
+            demo::sandboxes::guard,
+        ));
+    }
+    let app = app
         // a phone whose sign-in was ended is signed out, whatever it asks for (app_auth/own.rs)
         .layer(middleware::from_fn_with_state(
             state.db.clone(),

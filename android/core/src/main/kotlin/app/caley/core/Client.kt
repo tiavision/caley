@@ -102,6 +102,9 @@ class Client(private val vault: Vault, base: OkHttpClient = OkHttpClient(), priv
         if (used != null && vault.session != null && vault.session != used) return@synchronized
         var tokens = vault.tokens ?: throw SignedOut()
         if (tokens.demo) {
+            // a public demo gives everyone a copy of their own for a while: signing in again would be somebody new, whom
+            // nothing on the phone belongs to
+            if (used != null) throw SignedOut()
             val request = Request.Builder().url("${tokens.server}/auth/login").post(EMPTY).build()
             plain.newCall(request).execute().use { if (!it.isSuccessful) throw HttpError(it.code, "demo") }
             return@synchronized

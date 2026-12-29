@@ -692,4 +692,14 @@
     <string name="when_sent">Wann gesendet</string>
     <string name="first_day">Ab einem Tag</string>
     <string name="last_day">Bis zu einem Tag</string>
+    <string name="about">Über Caley</string>
+    <string name="privacy">Datenschutzerklärung</string>
+    <string name="licences">Open-Source-Lizenzen</string>
+    <string name="licences_row">Was andere gemacht haben und in dieser App steckt</string>
+    <string name="delete_account">Konto löschen</string>
+    <string name="delete_account_row">Dein Konto auf dem Server und alles darin</string>
+    <string name="delete_account_ask">Konto löschen?</string>
+    <string name="delete_account_text">Dein Caley-Konto auf dem Server wird mit allem darin gelöscht: Wikis, Einstellungen, verbundene Konten, Schlüssel und Caleys Kopien deiner Mails, Kalender und Kontakte. Das lässt sich nicht rückgängig machen. Was auf deinen Mail- und Kalenderservern liegt, bleibt dort.</string>
+    <string name="delete_account_wikis">Ein gemeinsames Wiki, in dem noch andere sind, gehört nur dir. Gib im Browser jemandem dieselbe Rolle oder lösche das Wiki, dann lösche das Konto.</string>
+    <string name="delete_account_failed">Das Konto konnte nicht gelöscht werden. Bitte versuche es noch einmal.</string>
 </resources>

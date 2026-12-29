@@ -9,6 +9,8 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `OIDC_ISSUER` | OIDC provider issuer URL. | Yes, except in demo mode |
 | `OIDC_CLIENT_ID` | OIDC client ID. | Yes, except in demo mode |
 | `OIDC_CLIENT_SECRET` | OIDC client secret. | Yes, except in demo mode |
+| `DEMO_MODE` | `true` for a [demo](demo.md) with made-up data instead of a real Caley. | No |
+| `DEMO_PUBLIC` | With `DEMO_MODE`: every visitor gets a copy of their own, deleted after 48 hours. For a [demo on the internet](demo.md#a-demo-for-everyone). | No |
 | `CALDAV_PORT` | Backend listen port. Default: `3000`. | No |
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
 | `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |

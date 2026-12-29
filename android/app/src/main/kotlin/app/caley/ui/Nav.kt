@@ -78,6 +78,7 @@ import java.time.LocalTime
 @Serializable data class SealedSearchRoute(val space: String, val q: String = "")
 @Serializable object SettingsRoute
 @Serializable object EncryptionRoute
+@Serializable object LicencesRoute
 
 /** What comes up over a screen. */
 sealed interface Over {
@@ -297,6 +298,7 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     }
 
     fun encryption() = controller.navigate(EncryptionRoute)
+    fun licences() = controller.navigate(LicencesRoute)
 
     fun call(number: String) = browse("tel:" + Uri.encode(number))
 

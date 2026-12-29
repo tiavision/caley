@@ -1,10 +1,14 @@
 use sqlx::SqlitePool;
 
-use super::{DEMO_PERSONAL_ACCOUNT, DEMO_USER_ID, DEMO_WORK_ACCOUNT};
+use super::{DEMO_PERSONAL_ACCOUNT, DEMO_WORK_ACCOUNT, Demo};
 
 // chrono is used in build_mime for RFC 2822 date formatting
 
-pub(super) async fn seed_imap_accounts(pool: &SqlitePool, key: &[u8; 32]) -> anyhow::Result<()> {
+pub(super) async fn seed_imap_accounts(
+    pool: &SqlitePool,
+    demo: &Demo,
+    key: &[u8; 32],
+) -> anyhow::Result<()> {
     // Account 1 — Work
     let enc_host = crate::crypto::encrypt("imap.work.example", key)?;
     let enc_user = crate::crypto::encrypt("demo@work.example", key)?;
@@ -23,8 +27,8 @@ pub(super) async fn seed_imap_accounts(pool: &SqlitePool, key: &[u8; 32]) -> any
             smtp_host = excluded.smtp_host,
             authserv_id = COALESCE(imap_accounts.authserv_id, excluded.authserv_id)",
     )
-    .bind(DEMO_WORK_ACCOUNT)
-    .bind(DEMO_USER_ID)
+    .bind(demo.id(DEMO_WORK_ACCOUNT))
+    .bind(&demo.user)
     .bind("Work")
     .bind(enc_host)
     .bind(enc_user)
@@ -49,8 +53,8 @@ pub(super) async fn seed_imap_accounts(pool: &SqlitePool, key: &[u8; 32]) -> any
             password = excluded.password,
             smtp_host = excluded.smtp_host",
     )
-    .bind(DEMO_PERSONAL_ACCOUNT)
-    .bind(DEMO_USER_ID)
+    .bind(demo.id(DEMO_PERSONAL_ACCOUNT))
+    .bind(&demo.user)
     .bind("Personal")
     .bind(enc_host2)
     .bind(enc_user2)
@@ -62,7 +66,7 @@ pub(super) async fn seed_imap_accounts(pool: &SqlitePool, key: &[u8; 32]) -> any
     Ok(())
 }
 
-pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_mailboxes(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     let work_mailboxes = ["INBOX", "Sent", "Drafts", "Archive", "Trash", "Junk"];
     for (i, name) in work_mailboxes.iter().enumerate() {
         sqlx::query(
@@ -70,7 +74,7 @@ pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
                 (account_id, name, delimiter, uidvalidity, last_synced, subscribed, special)
              VALUES (?, ?, '.', ?, strftime('%s','now'), 1, '')",
         )
-        .bind(DEMO_WORK_ACCOUNT)
+        .bind(demo.id(DEMO_WORK_ACCOUNT))
         .bind(name)
         .bind(2001 + i as i64)
         .execute(pool)
@@ -83,7 +87,7 @@ pub(super) async fn seed_mailboxes(pool: &SqlitePool) -> anyhow::Result<()> {
                 (account_id, name, delimiter, uidvalidity, last_synced, subscribed, special)
              VALUES (?, ?, '.', ?, strftime('%s','now'), 1, '')",
         )
-        .bind(DEMO_PERSONAL_ACCOUNT)
+        .bind(demo.id(DEMO_PERSONAL_ACCOUNT))
         .bind(name)
         .bind(3001 + i as i64)
         .execute(pool)
@@ -175,6 +179,7 @@ fn build_mime(m: &MessageSeed, sent_at: i64) -> String {
 
 pub(super) async fn seed_messages(
     pool: &SqlitePool,
+    demo: &Demo,
     data_dir: &std::path::Path,
 ) -> anyhow::Result<()> {
     let messages: &[MessageSeed] = &[
@@ -666,6 +671,7 @@ pub(super) async fn seed_messages(
     ];
 
     for m in messages {
+        let account = demo.id(m.account);
         let sent_at: i64 = sqlx::query_scalar("SELECT unixepoch('now', ?)")
             .bind(format!("-{} days", m.days_ago))
             .fetch_one(pool)
@@ -684,7 +690,7 @@ pub(super) async fn seed_messages(
                  subject, sent_at, flags, subject_idx, body_idx, from_idx, is_unread, has_attachments)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(m.account)
+        .bind(&account)
         .bind(m.mailbox)
         .bind(m.uid)
         .bind(m.message_id)
@@ -706,7 +712,7 @@ pub(super) async fn seed_messages(
         sqlx::query(
             "INSERT OR IGNORE INTO cached_message_bodies (account_id, mailbox, uid, is_signed) VALUES (?, ?, ?, 0)",
         )
-        .bind(m.account)
+        .bind(&account)
         .bind(m.mailbox)
         .bind(m.uid)
         .execute(pool)
@@ -723,7 +729,7 @@ pub(super) async fn seed_messages(
                   WHERE NOT EXISTS (SELECT 1 FROM message_addresses
                                      WHERE account_id = ?1 AND mailbox = ?2 AND uid = ?3 AND field = ?4 AND addr = ?5)",
             )
-            .bind(m.account)
+            .bind(&account)
             .bind(m.mailbox)
             .bind(m.uid)
             .bind(field)
@@ -735,7 +741,7 @@ pub(super) async fn seed_messages(
         let cached: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM cached_attachments WHERE account_id = ? AND mailbox = ? AND uid = ?",
         )
-        .bind(m.account)
+        .bind(&account)
         .bind(m.mailbox)
         .bind(m.uid)
         .fetch_one(pool)
@@ -744,7 +750,7 @@ pub(super) async fn seed_messages(
             for a in &attachments {
                 crate::email_db::insert_attachment(
                     pool,
-                    m.account,
+                    &account,
                     m.mailbox,
                     m.uid as u32,
                     a.filename.as_deref().unwrap_or("untitled"),
@@ -760,7 +766,7 @@ pub(super) async fn seed_messages(
         // Write the .eml file so the frontend can render via MIME parse.
         let path = crate::email_sync::eml_path(
             data_dir,
-            crate::email_db::MailAccountId::internal(m.account),
+            crate::email_db::MailAccountId::internal(&account),
             m.mailbox,
             m.uid as u32,
         );

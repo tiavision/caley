@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import woff2 from 'wawoff2';
+import { licences } from '../scripts/licences.ts';
 
 const typletFonts = resolve(import.meta.dirname, '../node_modules/typlet/fonts');
 
@@ -39,7 +40,7 @@ function fonts(): Plugin {
 // builds without Node. Rebuild it after a change here or a new typlet (CI compares).
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [fonts()],
+  plugins: [fonts(), licences()],
   build: {
     outDir: resolve(import.meta.dirname, '../../android/app/src/main/assets/formula'), emptyOutDir: true, modulePreload: false, target: 'es2022',
     rolldownOptions: { output: { codeSplitting: false, entryFileNames: 'assets/[name].js' } },

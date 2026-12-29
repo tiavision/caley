@@ -101,6 +101,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub webauthn: Arc<Webauthn>,
     pub demo_mode: bool,
+    /// a public demo (`DEMO_PUBLIC`): each visitor's own copy (demo/sandboxes.rs)
+    pub sandboxes: Option<Arc<crate::demo::sandboxes::Sandboxes>>,
     pub oidc_provider: Option<Arc<OidcProvider>>,
     /// the phone app's sign-in (app_auth.rs), when it is configured
     pub app_auth: Option<Arc<crate::app_auth::AppAuth>>,
@@ -234,6 +236,9 @@ pub struct AuthConfig {
     pub oidc_enabled: bool,
     /// whether this is the demo (`DEMO_MODE`): it signs in without credentials, `POST /auth/login`
     pub demo_mode: bool,
+    /// a public demo (`DEMO_PUBLIC`): how many hours a visitor's own copy is kept; null for any other instance
+    #[schema(required)]
+    pub demo_hours: Option<i64>,
 }
 
 /// The user ID as the apps get it (`User.id`): the same at every sign-in, another for every person.
@@ -285,6 +290,10 @@ pub async fn auth_config(State(state): State<AppState>) -> impl IntoResponse {
     Json(AuthConfig {
         oidc_enabled: state.oidc_enabled,
         demo_mode: state.demo_mode,
+        demo_hours: state
+            .sandboxes
+            .as_ref()
+            .map(|_| crate::demo::sandboxes::KEPT_HOURS),
     })
 }
 

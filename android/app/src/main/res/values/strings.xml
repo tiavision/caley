@@ -693,4 +693,14 @@
     <string name="when_sent">When it was sent</string>
     <string name="first_day">From a day on</string>
     <string name="last_day">Up to a day</string>
+    <string name="about">About</string>
+    <string name="privacy">Privacy policy</string>
+    <string name="licences">Open-source licences</string>
+    <string name="licences_row">What others made that is in this app</string>
+    <string name="delete_account">Delete account</string>
+    <string name="delete_account_row">Your account on the server and everything in it</string>
+    <string name="delete_account_ask">Delete your account?</string>
+    <string name="delete_account_text">Your Caley account on the server is deleted with everything in it: wikis, settings, connected accounts, encryption keys and Caley’s copies of your mail, calendars and contacts. This cannot be undone. The mail and calendar servers you connected keep what is on them.</string>
+    <string name="delete_account_wikis">You are the only owner of a shared wiki that others are in. Make someone else an owner in the browser, or delete that wiki, then delete the account.</string>
+    <string name="delete_account_failed">The account could not be deleted. Please try again.</string>
 </resources>

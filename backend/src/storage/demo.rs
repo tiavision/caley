@@ -90,14 +90,20 @@ where
     }
 }
 
-pub(crate) async fn seed(pool: &SqlitePool, user_id: &str, key: &[u8; 32]) -> anyhow::Result<()> {
+pub(crate) async fn seed(
+    pool: &SqlitePool,
+    storage_id: &str,
+    user_id: &str,
+    key: &[u8; 32],
+) -> anyhow::Result<()> {
     let secret = |text: &str| crate::crypto::encrypt(text, key);
     sqlx::query(
         "INSERT INTO storages (storage_id, user_id, display_name, base_url, username, password, link_folder, created_at)
-         VALUES ('demo-storage', ?, 'Cloud', ?, ?, ?, 'Mail attachments', ?)
+         VALUES (?, ?, 'Cloud', ?, ?, ?, 'Mail attachments', ?)
          ON CONFLICT (storage_id) DO UPDATE SET base_url = excluded.base_url, username = excluded.username,
             password = excluded.password",
     )
+    .bind(storage_id)
     .bind(user_id)
     .bind(secret("https://cloud.demo.example/dav/")?)
     .bind(secret("demo")?)

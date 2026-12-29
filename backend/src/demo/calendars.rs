@@ -2,9 +2,10 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::{
     DEMO_BIRTHDAYS_CAL, DEMO_CALDAV_ACCOUNT, DEMO_FAMILY_CAL, DEMO_PERSONAL_CAL, DEMO_WORK_CAL,
+    Demo,
 };
 
-pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_calendars(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     let calendars = [
         (DEMO_WORK_CAL, "Work", "#4CAF50"),
         (DEMO_PERSONAL_CAL, "Personal", "#2196F3"),
@@ -16,7 +17,7 @@ pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
                 (account_id, href, name, color, sync_token, last_synced)
              VALUES (?, ?, ?, ?, 'demo-token', strftime('%s','now'))",
         )
-        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(demo.id(DEMO_CALDAV_ACCOUNT))
         .bind(href)
         .bind(name)
         .bind(color)
@@ -25,7 +26,7 @@ pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
     }
     // (shared with others: an AI agent adds nothing to it)
     sqlx::query("UPDATE cached_calendars SET shared = 1 WHERE account_id = ? AND href = ?")
-        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(demo.id(DEMO_CALDAV_ACCOUNT))
         .bind(DEMO_FAMILY_CAL)
         .execute(pool)
         .await?;
@@ -35,7 +36,7 @@ pub(super) async fn seed_calendars(pool: &SqlitePool) -> anyhow::Result<()> {
             (account_id, href, name, color, sync_token, last_synced, has_events, has_tasks, server_read_only)
          VALUES (?, ?, 'Birthdays', '#E91E63', 'demo-token', strftime('%s','now'), 1, 0, 1)",
     )
-    .bind(DEMO_CALDAV_ACCOUNT)
+    .bind(demo.id(DEMO_CALDAV_ACCOUNT))
     .bind(DEMO_BIRTHDAYS_CAL)
     .execute(pool)
     .await?;
@@ -55,7 +56,7 @@ struct EventSeed {
     rrule: Option<&'static str>,
 }
 
-pub(super) async fn seed_events(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_events(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     let events: &[EventSeed] = &[
         // ── Work ──────────────────────────────────────────────────────────────
         EventSeed {
@@ -323,7 +324,7 @@ pub(super) async fn seed_events(pool: &SqlitePool) -> anyhow::Result<()> {
                  summary_idx, description_idx, location_idx)
              VALUES (?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%s','now'), ?, ?, ?)",
         )
-        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(demo.id(DEMO_CALDAV_ACCOUNT))
         .bind(e.calendar_href)
         .bind(e.uid)
         .bind(format!(

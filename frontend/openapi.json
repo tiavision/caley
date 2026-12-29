@@ -6988,7 +6988,8 @@
         "description": "What the login page offers.",
         "required": [
           "oidc_enabled",
-          "demo_mode"
+          "demo_mode",
+          "demo_hours"
         ],
         "properties": {
           "oidc_enabled": {
@@ -6998,6 +6999,14 @@
           "demo_mode": {
             "type": "boolean",
             "description": "whether this is the demo (`DEMO_MODE`): it signs in without credentials, `POST /auth/login`"
+          },
+          "demo_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "a public demo (`DEMO_PUBLIC`): how many hours a visitor's own copy is kept; null for any other instance"
           }
         }
       },

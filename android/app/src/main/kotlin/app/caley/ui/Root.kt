@@ -149,6 +149,7 @@ private val tabs = listOf(
                 composable<SealedSearchRoute> { val r = it.toRoute<SealedSearchRoute>(); Ground { SealedSearchScreen(r.space, r.q) } }
                 composable<SettingsRoute> { Ground { SettingsScreen() } }
                 composable<EncryptionRoute> { Ground { EncryptionScreen() } }
+                composable<LicencesRoute> { Ground { LicencesScreen() } }
             }
         }
         nav.over?.let { Overs(it) { nav.over = null } }

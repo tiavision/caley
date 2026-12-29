@@ -31,6 +31,30 @@ Open `http://localhost:3000`. Or start the Vite dev server alongside it for hot-
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
+## A Demo for Everyone
+
+For a demo on the internet, set `DEMO_PUBLIC=true` as well. Everyone who enters it then gets a copy of the data of their own, so nobody sees what another visitor typed, and it is deleted after 48 hours or with "Delete account".
+
+```yaml
+services:
+  caley-demo:
+    image: ghcr.io/tiavision/caley:main
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DEMO_MODE: "true"
+      DEMO_PUBLIC: "true"
+      APP_BASE_URL: https://demo.example.com
+      ENCRYPTION_KEY: a-long-random-text
+```
+
+Put it behind a reverse proxy with HTTPS on a host of its own (`demo.example.com { reverse_proxy 127.0.0.1:3000 }` in Caddy), never on the address of a Caley you use, and without a sign-in in front. It needs no volume: a new container starts empty.
+
+Visitors are strangers, so in a public demo no remote images are loaded, no notifications are sent, no wiki page can be made public, a visitor can send 50 MB in all, and there are at most 200 copies at once (the oldest one makes room once it is an hour old).
+
+The Android app can use it: enter the demo's address and tap "Sign in", which needs no account.
+
 ## Notes
 
 - Demo data lives in `./data/demo.db`, separate from the regular `caley.db`. Delete it to reset to the original seed data.

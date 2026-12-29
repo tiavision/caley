@@ -6,6 +6,10 @@
 
 **Install it with updates:** in [Obtainium](https://github.com/ImranR98/Obtainium), add the app `https://github.com/tiavision/caley` and filter its APKs (a regular expression) by `caley-app`. It installs the newest [release](https://github.com/tiavision/caley/releases) and offers the later ones. By hand: `caley-app-<version>.apk` of the release.
 
+**Google Play:** a test is being prepared, and [testers are welcome](android-test.md).
+
+[Privacy policy](privacy.md) · [Delete your account](delete-account.md)
+
 **Test builds:** every push that changes `android/` builds an APK (Actions → App, the artifact `caley-app`). To build it yourself: a JDK (17 or later) and the Android SDK, then `./gradlew :app:assembleDebug` in `android/`.
 
 ## The Signing Key
@@ -97,6 +101,10 @@ Once set up, each Caley release also puts the app into Google Play's **internal 
 While the app's setup in the Play Console is not finished, Google may take only drafts from outside. The release then waits under Internal testing, the workflow says so, and you roll it out there with a tap.
 
 To end the access, remove the user in the Play Console, or delete the project.
+
+### The Page in the Store
+
+`LiveScreensTest`'s `store_pictures` takes the pictures of the store page (1080 by 1920, English and German) from a demo server: `CALEY_TEST_URL=http://localhost:3000 ./gradlew :app:testDebugUnitTest --tests '*store_pictures*'`, then `app/build/screens/store-*`. The privacy policy and the page about deleting an account that Google Play asks for are [privacy.md](privacy.md) and [delete-account.md](delete-account.md): what they and the data safety form say must stay true when the app changes.
 
 ## Phone App Sign-In
 

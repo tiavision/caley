@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -31,13 +32,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.caley.Look
 import app.caley.Push
 import app.caley.R
 import app.caley.SignedIn
 import kotlinx.coroutines.launch
+
+/** The app's privacy policy, for the store and here (docs/privacy.md). */
+const val PRIVACY = "https://github.com/tiavision/caley/blob/main/docs/privacy.md"
 
 @Composable fun SettingsScreen() {
     val caley = LocalCaley.current
@@ -52,6 +59,7 @@ import kotlinx.coroutines.launch
     var on by remember { mutableStateOf(caley.settings.notifications) }
     var sources by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     val distributor = remember { Push.hasDistributor(context) }
     val switch = { value: Boolean ->
         on = value
@@ -87,6 +95,10 @@ import kotlinx.coroutines.launch
             if (blocked) Note(Icons.Warn, stringResource(R.string.home_text), warn = true, action = stringResource(R.string.home_allow) to ask)
             if (signedIn == SignedIn.AGAIN) Note(Icons.Warn, stringResource(R.string.again_title), warn = true)
             LinkRow(Icons.Out, stringResource(R.string.sign_out)) { leaving = true }
+            LinkRow(Icons.Trash, stringResource(R.string.delete_account), stringResource(R.string.delete_account_row)) { deleting = true }
+            Head(stringResource(R.string.about))
+            LinkRow(Icons.Shield, stringResource(R.string.privacy)) { nav.browse(PRIVACY) }
+            LinkRow(Icons.Text, stringResource(R.string.licences), stringResource(R.string.licences_row)) { nav.licences() }
             Text("Caley ${app.caley.BuildConfig.VERSION_NAME}", Modifier.padding(18.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -95,5 +107,27 @@ import kotlinx.coroutines.launch
         { leaving = false }, title = { Text(stringResource(R.string.sign_out)) }, text = { Text(stringResource(if (waiting.isEmpty()) R.string.sign_out_text else R.string.sign_out_waiting)) },
         confirmButton = { TextButton({ leaving = false; caley.scope.launch { caley.signOut() } }) { Text(stringResource(R.string.sign_out)) } },
         dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+    if (deleting) DeleteAccount { deleting = false }
+}
+
+/** Deletes the account at the server, with everything Caley keeps there, and signs out. */
+@Composable private fun DeleteAccount(close: () -> Unit) {
+    val caley = LocalCaley.current
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    AlertDialog(
+        { if (!busy) close() }, title = { Text(stringResource(R.string.delete_account_ask)) },
+        text = { Text(stringResource(error ?: R.string.delete_account_text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+        confirmButton = {
+            TextButton({
+                busy = true
+                caley.scope.launch {
+                    error = caley.deleteAccount()
+                    busy = false
+                }
+            }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.delete_account)) }
+        },
+        dismissButton = { TextButton(close, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
     )
 }

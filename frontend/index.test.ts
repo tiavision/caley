@@ -14,7 +14,7 @@ const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, 
 async function show(routes: Record<string, RouteResponse> = {}) {
   const requests = mockRequests({
     'GET /api/user': null,                       // signed out (sinter.config.ts maps the 401 to null here)
-    'GET /api/auth/config': { oidc_enabled: true, demo_mode: false },
+    'GET /api/auth/config': { oidc_enabled: true, demo_mode: false, demo_hours: null },
     ...routes,
   });
   const r = await render(page, { ...options, requests, messages });
@@ -22,7 +22,7 @@ async function show(routes: Record<string, RouteResponse> = {}) {
   return { ...r, requests };
 }
 
-const demo = { 'GET /api/auth/config': { oidc_enabled: false, demo_mode: true } };
+const demo = { 'GET /api/auth/config': { oidc_enabled: false, demo_mode: true, demo_hours: null } };
 
 test('signed out: single sign-on, no credentials form', async () => {
   const { root, navigations } = await show();
@@ -35,7 +35,7 @@ test('signed out: single sign-on, no credentials form', async () => {
 });
 
 test('loading until both answers are in', async () => {
-  const requests = mockRequests({ 'GET /api/user': null, 'GET /api/auth/config': { oidc_enabled: true, demo_mode: false } });
+  const requests = mockRequests({ 'GET /api/user': null, 'GET /api/auth/config': { oidc_enabled: true, demo_mode: false, demo_hours: null } });
   const { root, flush, settle } = await render(page, { ...options, requests, messages });
   await flush();
   expect(root.querySelector('p[aria-busy=true]')!.textContent).toBe('Loading...');
@@ -86,4 +86,11 @@ test('a network error shows the generic message', async () => {
   root.querySelector('form')!.requestSubmit();
   await settle();
   expect(root.querySelector('[role=alert]')!.textContent).toBe('Login failed');
+});
+
+test('a demo open to anyone says that the copy is one\'s own, and for how long', async () => {
+  const { root } = await show({ 'GET /api/auth/config': { oidc_enabled: false, demo_mode: true, demo_hours: 48 } });
+  expect(root.textContent).toContain(m.login_demoCopy({ hours: 48 }));
+  const shared = await show(demo);
+  expect(shared.root.textContent).not.toContain('48');
 });

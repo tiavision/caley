@@ -13,12 +13,21 @@ use crate::api::ApiError;
 use crate::oidc::{AppState, CurrentUser};
 
 /// The demo's sign-in (`POST /auth/login`, registered only with `DEMO_MODE`, main.rs): no credentials, the
-/// session is the fixed demo user's. Answers where the login page goes next.
+/// session is the fixed demo user's, or in a public demo a visitor's own (demo/sandboxes.rs). Answers where the login page goes next.
 pub async fn demo_login(State(state): State<AppState>, session: Session) -> Response {
-    let demo_user_id = crate::demo::DEMO_USER_ID;
-    if let Err(e) = crate::db::ensure_user(&state.db, demo_user_id, Some("Demo User")).await {
-        eprintln!("Demo login: ensure_user failed: {e}");
-    }
+    let demo_user_id = match &state.sandboxes {
+        Some(sandboxes) => match sandboxes.enter(&state, &session).await {
+            Ok(user) => user,
+            Err(response) => return response,
+        },
+        None => {
+            let user = crate::demo::DEMO_USER_ID;
+            if let Err(e) = crate::db::ensure_user(&state.db, user, Some("Demo User")).await {
+                eprintln!("Demo login: ensure_user failed: {e}");
+            }
+            user.to_owned()
+        }
+    };
     // Rotate the session ID on the privilege transition to prevent session fixation.
     if let Err(e) = session.cycle_id().await {
         eprintln!("Session error: {e}");
@@ -28,10 +37,10 @@ pub async fn demo_login(State(state): State<AppState>, session: Session) -> Resp
         )
             .into_response();
     }
-    let _ = session.insert("user_id", demo_user_id).await;
+    let _ = session.insert("user_id", &demo_user_id).await;
     crate::oidc::new_logout_token(&session).await;
     let _ = session.insert("display_name", "Demo User").await;
-    state.sync_manager.ensure_task_for(demo_user_id);
+    state.sync_manager.ensure_task_for(&demo_user_id);
     // where the login page goes next (landing.rs)
     let redirect = crate::landing::take(&session, "").await;
     Json(json!({"status": "ok", "redirect": redirect})).into_response()
@@ -59,6 +68,19 @@ pub async fn delete_account(
     user: CurrentUser,
     session: Session,
 ) -> Response {
+    // a public demo's visitor: the demo's shared wiki has others in it, who are nobody
+    if state.sandboxes.is_some() {
+        if let Err(e) = crate::demo::sandboxes::delete(&state, &user.user_id).await {
+            eprintln!("[demo] a visitor's copy was not deleted: {e:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiError::new("Failed to delete account")),
+            )
+                .into_response();
+        }
+        session.flush().await.ok();
+        return Json(AccountDeleted { redirect: "/" }).into_response();
+    }
     let failed = || {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -104,20 +126,28 @@ pub async fn delete_account(
         return failed();
     }
 
+    remove_mail_files(&state, &accounts).await;
+
+    session.flush().await.ok();
+
+    Json(AccountDeleted { redirect: "/" }).into_response()
+}
+
+/// The cached mail files of `accounts`, whose rows are gone.
+pub(crate) async fn remove_mail_files(
+    state: &AppState,
+    accounts: &[crate::email_db::ImapAccountRow],
+) {
     // The cached mail files, after the rows: a sync still writing a batch removes what it wrote once it finds
     // the account gone (`EmailSyncManager::store_bodies`). No path is built from the user ID, which the identity
     // provider chooses.
-    for account in &accounts {
+    for account in accounts {
         let _ = tokio::fs::remove_dir_all(crate::email_sync::account_dir(
             &state.data_dir,
             account.id(),
         ))
         .await;
     }
-
-    session.flush().await.ok();
-
-    Json(AccountDeleted { redirect: "/" }).into_response()
 }
 
 /// This module's routes that need a signed-in user, relative to `/api` (api.rs).

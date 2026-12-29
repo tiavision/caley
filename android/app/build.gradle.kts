@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
     alias(libs.plugins.android.application)
@@ -79,4 +81,42 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test)
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+// The libraries in the app with their licences, for its settings (Licences.kt): `./gradlew :app:licences` writes the
+// list, committed; the App workflow finds it stale. Those of the built web pages come with each page (frontend/scripts/licences.ts).
+abstract class WriteLicences : DefaultTask() {
+    @get:Input abstract val list: ListProperty<String>
+    @get:OutputFile abstract val into: RegularFileProperty
+
+    @TaskAction fun write() = into.get().asFile.writeText(list.get().joinToString(",\n", "[\n", "\n]\n"))
+}
+
+tasks.register<WriteLicences>("licences") {
+    into = layout.projectDirectory.file("src/main/assets/licences/libraries.json")
+    list = provider {
+        val runtime = configurations.getByName("releaseRuntimeClasspath")
+        val jars = runtime.incoming.artifactView { lenient(true) }.artifacts.associate { it.id.componentIdentifier to it.file }
+        fun pom(group: String, name: String, version: String): org.w3c.dom.Element {
+            val file = configurations.detachedConfiguration(dependencies.create("$group:$name:$version@pom")).apply { isTransitive = false }.singleFile
+            return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).documentElement
+        }
+        fun org.w3c.dom.Element.child(name: String) = (0 until childNodes.length).map { childNodes.item(it) }.filterIsInstance<org.w3c.dom.Element>().firstOrNull { it.tagName == name }
+        // (a library whose own description names no licence has its parent's)
+        fun licence(group: String, name: String, version: String): String {
+            val about = pom(group, name, version)
+            about.child("licenses")?.child("license")?.child("name")?.textContent?.trim()?.let { return it }
+            val parent = about.child("parent") ?: return ""
+            fun of(what: String) = parent.child(what)!!.textContent.trim()
+            return licence(of("groupId"), of("artifactId"), of("version"))
+        }
+        // the library's own licence and notice, where it brings them
+        fun text(file: File?): String = if (file == null || file.extension !in setOf("jar", "aar")) "" else ZipFile(file).use { zip ->
+            zip.entries().toList().filter { Regex("(META-INF/)?([^/]+/)?(LICENSE|NOTICE)(\\.(txt|md))?").matches(it.name) }.sortedBy { it.name }.joinToString("\n\n") { zip.getInputStream(it).reader().readText().trim() }
+        }
+        runtime.incoming.resolutionResult.allComponents.mapNotNull { it.id as? ModuleComponentIdentifier }.distinct().sortedBy { "${it.group}:${it.module}" }
+            // (the libraries of one maker that say the same are one entry)
+            .groupBy { Triple(it.group, licence(it.group, it.module, it.version), text(jars[it])) }.keys
+            .map { (group, licence, text) -> groovy.json.JsonOutput.toJson(linkedMapOf("name" to group, "licence" to licence, "text" to text)) }
+    }
 }

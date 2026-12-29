@@ -4,12 +4,15 @@
 //! INSERT … ON CONFLICT DO UPDATE so stale data from a previous run (e.g. before
 //! an encryption-key change) is always corrected. Content rows (events, messages,
 //! contacts) still use INSERT OR IGNORE so user edits survive a restart.
+//!
+//! With DEMO_PUBLIC=true nothing is seeded at startup: each sign-in gets a copy of its own (sandboxes.rs).
 
 use sqlx::SqlitePool;
 
 pub(crate) mod calendars;
 pub(crate) mod contacts;
 pub(crate) mod email;
+pub(crate) mod sandboxes;
 pub(crate) mod tasks;
 
 pub const DEMO_USER_ID: &str = "demo@demo.example";
@@ -27,32 +30,56 @@ pub(super) const DEMO_BIRTHDAYS_CAL: &str = "/calendars/demo/_birthdays_contacts
 pub(super) const DEMO_HOME_LIST: &str = "/calendars/demo/home/";
 pub(super) const DEMO_CALEY_LIST: &str = "/calendars/demo/caley/";
 
+/// Whose demo data it is: the fixed demo user's, or a visitor's of a public demo.
+pub struct Demo {
+    pub user: String,
+    /// makes a visitor's account ids their own; none for the fixed demo user
+    tag: Option<String>,
+}
+
+impl Demo {
+    pub fn shared() -> Self {
+        Demo {
+            user: DEMO_USER_ID.to_owned(),
+            tag: None,
+        }
+    }
+
+    /// The id of the seeded account `base` in this demo.
+    fn id(&self, base: &str) -> String {
+        match &self.tag {
+            Some(tag) => format!("{base}-{tag}"),
+            None => base.to_owned(),
+        }
+    }
+}
+
 pub async fn seed(
     pool: &SqlitePool,
+    demo: &Demo,
     encryption_key: &[u8; 32],
     data_dir: &std::path::Path,
     app_base_url: &str,
 ) -> anyhow::Result<()> {
-    println!("[demo] seeding demo database for user {DEMO_USER_ID}");
-    seed_user(pool).await?;
-    seed_caldav_account(pool, encryption_key).await?;
-    calendars::seed_calendars(pool).await?;
-    calendars::seed_events(pool).await?;
-    tasks::seed_task_lists(pool).await?;
-    tasks::seed_tasks(pool, app_base_url).await?;
-    contacts::seed_addressbook(pool).await?;
-    contacts::seed_contacts(pool).await?;
-    email::seed_imap_accounts(pool, encryption_key).await?;
-    email::seed_mailboxes(pool).await?;
-    email::seed_messages(pool, data_dir).await?;
-    crate::storage::seed_demo(pool, DEMO_USER_ID, encryption_key).await?;
+    seed_users(pool, demo).await?;
+    seed_caldav_account(pool, demo, encryption_key).await?;
+    calendars::seed_calendars(pool, demo).await?;
+    calendars::seed_events(pool, demo).await?;
+    tasks::seed_task_lists(pool, demo).await?;
+    tasks::seed_tasks(pool, demo, app_base_url).await?;
+    contacts::seed_addressbook(pool, demo).await?;
+    contacts::seed_contacts(pool, demo).await?;
+    email::seed_imap_accounts(pool, demo, encryption_key).await?;
+    email::seed_mailboxes(pool, demo).await?;
+    email::seed_messages(pool, demo, data_dir).await?;
+    crate::storage::seed_demo(pool, &demo.id("demo-storage"), &demo.user, encryption_key).await?;
     Ok(())
 }
 
-async fn seed_user(pool: &SqlitePool) -> anyhow::Result<()> {
+async fn seed_users(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     // (nobody signs in as Alice: she is who the demo's shared wiki is shared with, and can be added to another)
     for (id, name) in [
-        (DEMO_USER_ID, "Demo User"),
+        (demo.user.as_str(), "Demo User"),
         (DEMO_ALICE_ID, "Alice Brennan"),
         ("ben@demo.example", "Ben Okafor"),
     ] {
@@ -61,7 +88,7 @@ async fn seed_user(pool: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn seed_caldav_account(pool: &SqlitePool, key: &[u8; 32]) -> anyhow::Result<()> {
+async fn seed_caldav_account(pool: &SqlitePool, demo: &Demo, key: &[u8; 32]) -> anyhow::Result<()> {
     let enc_url = crate::crypto::encrypt(DEMO_CALDAV_URL, key)?;
     let enc_user = crate::crypto::encrypt("demo", key)?;
     let enc_pass = crate::crypto::encrypt("demo", key)?;
@@ -74,8 +101,8 @@ async fn seed_caldav_account(pool: &SqlitePool, key: &[u8; 32]) -> anyhow::Resul
             caldav_username = excluded.caldav_username,
             caldav_password = excluded.caldav_password",
     )
-    .bind(DEMO_CALDAV_ACCOUNT)
-    .bind(DEMO_USER_ID)
+    .bind(demo.id(DEMO_CALDAV_ACCOUNT))
+    .bind(&demo.user)
     .bind("Demo CalDAV")
     .bind(enc_url)
     .bind(enc_user)
