@@ -35,29 +35,55 @@ Each upload needs a higher version code than the last; it is the minutes since t
 
 Once set up, each Caley release also puts the app into Google Play's **internal test**, and never further: a closed or open test and the public release stay yours to make in the Play Console. Without the setup a release leaves Google Play out. No key or password is stored anywhere: Google trusts this repository's Release workflow on `main` and gives it access for an hour.
 
-1. **Make the access at Google.** Open [Cloud Shell](https://shell.cloud.google.com/) with the Google account you like (it needs no billing) and paste this. It makes a project of its own, in which the service account has no rights at all:
+1. **Make the access at Google.** Open [Cloud Shell](https://shell.cloud.google.com/) with the Google account you like (it needs no billing) and paste this. It makes a project of its own, in which the service account has no rights at all. It takes some minutes, since Google does not take a new project's rights at once, and can be run again: it goes on where it stopped.
 
    ```bash
    cat > play.sh <<'END'
    set -eu
-   project="caley-play-$(openssl rand -hex 3)"
-   gcloud projects create "$project" --name="Caley Play"
+   # the project of an earlier run, else a new one
+   project="$(gcloud projects list --filter='projectId:caley-play-* AND lifecycleState:ACTIVE' --format='value(projectId)' --limit=1)"
+   if [ -z "$project" ]; then
+     project="caley-play-$(openssl rand -hex 3)"
+     gcloud projects create "$project" --name="Caley Play"
+   fi
+   me="$(gcloud config get-value account 2>/dev/null)"
    number="$(gcloud projects describe "$project" --format='value(projectNumber)')"
-   gcloud services enable androidpublisher.googleapis.com iamcredentials.googleapis.com iam.googleapis.com sts.googleapis.com --project="$project"
-   gcloud iam service-accounts create caley-release --display-name="Caley releases" --project="$project"
-   gcloud iam workload-identity-pools create github --location=global --project="$project"
-   gcloud iam workload-identity-pools providers create-oidc caley --location=global --workload-identity-pool=github --project="$project" \
-     --issuer-uri=https://token.actions.githubusercontent.com \
-     --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id" \
-     --attribute-condition="assertion.repository_id == '1471476419' && assertion.workflow_ref in ['tiavision/caley/.github/workflows/release.yml@refs/heads/main', 'tiavision/caley/.github/workflows/play.yml@refs/heads/main']"
    account="caley-release@$project.iam.gserviceaccount.com"
-   for try in 1 2 3 4 5 6; do
-     gcloud iam service-accounts add-iam-policy-binding "$account" --project="$project" --role=roles/iam.workloadIdentityUser \
-       --member="principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/github/attribute.repository_id/1471476419" > /dev/null && break
-     [ "$try" != 6 ] || exit 1
-     sleep 10
-   done
+   here=(--location=global --project="$project")
+   echo "Project $project. Roles of $me in it:" $(gcloud projects get-iam-policy "$project" --flatten=bindings --filter="bindings.members:user:$me" --format='value(bindings.role)')
+
+   # Google needs some minutes until a new project's rights and services count everywhere: asks again until then
+   again() {
+     local answer n
+     for n in $(seq 24); do
+       if answer="$("$@" 2>&1)" || [[ "$answer" == *ALREADY_EXISTS* ]]; then return 0; fi
+       if [[ "$answer" != *PERMISSION_DENIED* && "$answer" != *NOT_FOUND* && "$answer" != *"does not exist"* ]]; then break; fi
+       if [ "$n" = 8 ] && [[ "$answer" == *workloadIdentityPool* ]]; then
+         echo "Still refused: giving $me the role for it"
+         gcloud projects add-iam-policy-binding "$project" --member="user:$me" --role=roles/iam.workloadIdentityPoolAdmin --condition=None > /dev/null || break
+       fi
+       echo "Not ready yet, asking again in 15 seconds ($n of 24)"
+       sleep 15
+     done
+     echo "$answer"
+     echo "This did not work. Run the block again later, or show the lines above."
+     exit 1
+   }
+
+   again gcloud services enable androidpublisher.googleapis.com iamcredentials.googleapis.com iam.googleapis.com sts.googleapis.com --project="$project"
+   gcloud iam service-accounts describe "$account" --project="$project" > /dev/null 2>&1 ||
+     again gcloud iam service-accounts create caley-release --display-name="Caley releases" --project="$project"
+   gcloud iam workload-identity-pools describe github "${here[@]}" > /dev/null 2>&1 ||
+     again gcloud iam workload-identity-pools create github "${here[@]}"
+   gcloud iam workload-identity-pools providers describe caley --workload-identity-pool=github "${here[@]}" > /dev/null 2>&1 ||
+     again gcloud iam workload-identity-pools providers create-oidc caley --workload-identity-pool=github "${here[@]}" \
+       --issuer-uri=https://token.actions.githubusercontent.com \
+       --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id" \
+       --attribute-condition="assertion.repository_id == '1471476419' && assertion.workflow_ref in ['tiavision/caley/.github/workflows/release.yml@refs/heads/main', 'tiavision/caley/.github/workflows/play.yml@refs/heads/main']"
+   again gcloud iam service-accounts add-iam-policy-binding "$account" --project="$project" --role=roles/iam.workloadIdentityUser --condition=None \
+     --member="principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/github/attribute.repository_id/1471476419"
    echo
+   echo "Done:"
    echo "PLAY_SERVICE_ACCOUNT    $account"
    echo "PLAY_IDENTITY_PROVIDER  projects/$number/locations/global/workloadIdentityPools/github/providers/caley"
    END
