@@ -1,10 +1,14 @@
 name: App
 
 # The native Android app (android/): its tests, and the APK ready to install as an artifact of the run ("caley-app"), on
-# every push that changes android/ and from Actions → App → Run workflow. It is signed with the
-# release key when the repository has it (the secrets below), else with a stand-in key the runs share through the Actions
-# cache (kept while a build uses it at least once a week). A build signed with another key does not install over the one
-# before: uninstall the app first (nothing is lost, it is all on the server, except changes not sent yet).
+# every push that changes android/ and from Actions → App → Run workflow. The Release workflow calls it too and attaches
+# the APK (artifact "app-caley") to the release, but only one signed with the release key: whoever installed a release
+# with the stand-in key could not update to the next.
+#
+# It is signed with the release key when the repository has it (the secrets below), else with a stand-in key the runs
+# share through the Actions cache (kept while a build uses it at least once a week). A build signed with another key does
+# not install over the one before: uninstall the app first (nothing is lost, it is all on the server, except changes not
+# sent yet).
 #
 # Android signing (repository secrets):
 #   ANDROID_KEYSTORE           the keystore, base64 (`base64 -w0 caley.jks`)
@@ -18,6 +22,16 @@ on:
       - 'android/**'
       - '.github/workflows/app.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to build (the pushed one when empty)
+        type: string
+        default: ''
+      version:
+        description: the version being released (empty for a test build)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,6 +47,7 @@ jobs:
         with:
           # the version code is the number of commits, so that a later build installs over an earlier one
           fetch-depth: 0
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -58,7 +73,20 @@ jobs:
         run: |
           if [ "$RELEASE" = true ]; then
             store="$RUNNER_TEMP/caley.jks"
-            echo "$KEYSTORE" | base64 -d > "$store"
+            # (says which of the secrets is wrong, never what is in it)
+            wrong() { echo "::error::$1"; exit 1; }
+            echo "$KEYSTORE" | base64 -d > "$store" || wrong "ANDROID_KEYSTORE is not base64"
+            case "$(head -c4 "$store" | od -An -tx1 | tr -d ' ')" in
+              30*|feedfeed) ;;
+              *) wrong "ANDROID_KEYSTORE is not a keystore" ;;
+            esac
+            if printf '%s' "$PASSWORD" | LC_ALL=C grep -q '[^ -~]\|\\'; then
+              wrong "ANDROID_KEYSTORE_PASSWORD may hold neither a backslash nor letters outside ASCII"
+            fi
+            keytool -list -keystore "$store" -storepass:env PASSWORD > /dev/null 2>&1 \
+              || wrong "ANDROID_KEYSTORE_PASSWORD does not open the keystore"
+            keytool -list -keystore "$store" -storepass:env PASSWORD -alias "$ALIAS" > /dev/null 2>&1 \
+              || wrong "ANDROID_KEY_ALIAS is not in the keystore"
           else
             echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a stand-in key (see .github/workflows/app.yml)"
             store="$RUNNER_TEMP/stand-in/caley.jks"
@@ -74,22 +102,33 @@ jobs:
           printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$store" "$PASSWORD" "$ALIAS" > keystore.properties
       - env:
           RELEASE: ${{ steps.signing.outputs.release }}
+          VERSION: ${{ inputs.version }}
         run: |
-          version="0.1.0-$(git rev-parse --short HEAD)"
+          # a test build: the last release's version and the commit
+          version="${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -n1)-$(git rev-parse --short HEAD)}"
           ./gradlew :app:assembleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
           suffix=""
           if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
           mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/caley-app-$version$suffix.apk"
+          # who signed it and which app it is: a certificate is public, it is in every APK
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          signer="$("$tools/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E 'certificate (DN|SHA-256)' | sed 's/.*certificate //' | paste -sd ' ')"
+          id="$("$tools/aapt2" dump packagename app/build/outputs/apk/release/app-release.apk)"
+          echo "::notice::$id, signed by $signer"
+          if [ "$RELEASE" = true ] && [[ -z "$signer" || "$signer" == *stand-in* ]]; then echo "::error::not signed with the release key"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: caley-app
+          # the Release workflow attaches what is called app-*
+          name: ${{ inputs.version != '' && steps.signing.outputs.release == 'true' && 'app-caley' || 'caley-app' }}
           path: ${{ runner.temp }}/out/*
           if-no-files-found: error
 
   # what only a phone has: Android's web view (HtmlViewTest), and the whole app against the demo server (PhoneTest), with
   # pictures, a film of the way back, and how long opening takes
   phone:
+    # (a release's commit is main's, which had this)
+    if: ${{ inputs.version == '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

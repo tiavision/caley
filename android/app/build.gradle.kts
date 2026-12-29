@@ -15,8 +15,9 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
-        // beside the web view shell (native/, app.caley) until this one replaces it
-        applicationId = "app.caley.android"
+        // The app's name for good: Android and Google's registration know it by this, and another one is another app.
+        // (The code's package and the sign-in's address, app.caley://signed-in, are apart from it.)
+        applicationId = "dev.tiaforge.caley"
         minSdk = 26
         targetSdk = 37
         versionCode = providers.gradleProperty("caley.versionCode").getOrElse("1").toInt()
