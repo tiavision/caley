@@ -5564,7 +5564,7 @@
     },
     "/wiki/encrypted/keys": {
       "put": {
-        "summary": "Stores the user's own copies of the keys of encrypted wikis, all or none: a new wiki's, or every wiki's when the keys\nthey are encrypted to change.",
+        "summary": "Stores the user's own copies of the keys of encrypted wikis, all or none: a new wiki's, one an owner gave them, or\nevery wiki's when the keys they are encrypted to change.",
         "operationId": "store_keys",
         "requestBody": {
           "content": {
@@ -5598,6 +5598,353 @@
           },
           "404": {
             "description": "not an encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`wiki_key_changed`: there is a newer key, or none of that number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/encrypted/member": {
+      "post": {
+        "summary": "Adds someone to an encrypted wiki and leaves them its key; someone who is in it already gets the key again.",
+        "operationId": "add_member",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWikiMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "no such role, or not an OpenPGP message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_owner`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`person_not_found`, or no encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`wiki_key_changed`: another owner has made a new key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "The user leaves an encrypted wiki; an owner is then told to make a new key.",
+        "operationId": "leave",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/encrypted/members": {
+      "get": {
+        "summary": "The members of an encrypted wiki with their keys, for an owner who makes a new key.",
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiMembers"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_owner`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/encrypted/person": {
+      "get": {
+        "summary": "Someone to add to an encrypted wiki, by the address their identity provider has verified: for the wiki's owners.",
+        "operationId": "find_person",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "email",
+            "in": "query",
+            "description": "the address the person signs in with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiPerson"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_owner`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`person_not_found`, or no encrypted wiki of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_member`: the user's own address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/encrypted/renew": {
+      "post": {
+        "summary": "Gives an encrypted wiki a new key, and takes a member out with it. Both happen or neither: without the new key, the\none taken out could read on what the server stores.",
+        "operationId": "renew",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewedWikiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "not OpenPGP messages, or none for the user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_owner`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no encrypted wiki of the user's, or nobody of that id in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`wiki_key_changed`: another owner was faster, or the members are others now",
             "content": {
               "application/json": {
                 "schema": {
@@ -7343,7 +7690,11 @@
           "space",
           "name",
           "role",
-          "key"
+          "key",
+          "key_generation",
+          "generation",
+          "offer",
+          "renew"
         ],
         "properties": {
           "space": {
@@ -7364,6 +7715,31 @@
               "null"
             ],
             "description": "the wiki's key: an armored OpenPGP message to the user's own keys, signed by one of them; null when none was stored"
+          },
+          "key_generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the newest key in `key`; 0 without one"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the wiki's key now: with an earlier one only what was written before can be read"
+          },
+          "offer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WikiKeyOffer",
+                "description": "the key as an owner gave it, until the user's browser has made its own copy; null when there is none"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renew": {
+            "type": "boolean",
+            "description": "whether somebody has left since the last key was made: an owner is to make a new one"
           }
         }
       },
@@ -8196,6 +8572,22 @@
           }
         }
       },
+      "MemberKey": {
+        "type": "object",
+        "required": [
+          "user",
+          "key"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "an armored OpenPGP message to that member's key, signed by the user; the user's own as `PUT /wiki/encrypted/keys`\ntakes it"
+          }
+        }
+      },
       "Message": {
         "type": "object",
         "description": "A message, as the list, search and the message endpoint send it.",
@@ -8558,6 +8950,43 @@
           }
         }
       },
+      "NewWikiMember": {
+        "type": "object",
+        "required": [
+          "space",
+          "user",
+          "email",
+          "role",
+          "key",
+          "generation"
+        ],
+        "properties": {
+          "space": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string",
+            "description": "their id (`GET /wiki/encrypted/person`)"
+          },
+          "email": {
+            "type": "string",
+            "description": "the address they were found by, which must still be theirs"
+          },
+          "role": {
+            "type": "string",
+            "description": "`owner`, `editor` or `viewer`; someone who is in the wiki keeps the role they have"
+          },
+          "key": {
+            "type": "string",
+            "description": "the wiki's key as an armored OpenPGP message to the person's key, signed by the user"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the key in it"
+          }
+        }
+      },
       "OrderBody": {
         "type": "object",
         "description": "A list's new order.",
@@ -8755,6 +9184,38 @@
               "null"
             ],
             "description": "whether the authenticator reported the `prf` extension as enabled (default false)"
+          }
+        }
+      },
+      "RenewedWikiKey": {
+        "type": "object",
+        "required": [
+          "space",
+          "generation",
+          "keys"
+        ],
+        "properties": {
+          "space": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the key it replaces"
+          },
+          "remove": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "a member who is taken out in the same step"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberKey"
+            },
+            "description": "the new key for the user and every member who stays and has an OpenPGP key"
           }
         }
       },
@@ -10465,7 +10926,8 @@
         "type": "object",
         "required": [
           "space",
-          "key"
+          "key",
+          "generation"
         ],
         "properties": {
           "space": {
@@ -10474,6 +10936,28 @@
           "key": {
             "type": "string",
             "description": "an armored OpenPGP message"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the newest key in it (`EncryptedWiki.generation`)"
+          }
+        }
+      },
+      "WikiKeyOffer": {
+        "type": "object",
+        "description": "An encrypted wiki's key from an owner.",
+        "required": [
+          "message",
+          "from"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "an armored OpenPGP message to a key of the user's, signed by `from`"
+          },
+          "from": {
+            "$ref": "#/components/schemas/WikiPerson"
           }
         }
       },
@@ -10488,6 +10972,81 @@
             "items": {
               "$ref": "#/components/schemas/WikiKey"
             }
+          }
+        }
+      },
+      "WikiMember": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WikiPerson"
+          },
+          {
+            "type": "object",
+            "required": [
+              "role"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "description": "`owner`, `editor` or `viewer`"
+              }
+            }
+          }
+        ],
+        "description": "A member, for the owner who makes a new key."
+      },
+      "WikiMembers": {
+        "type": "object",
+        "required": [
+          "generation",
+          "people"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the number of the wiki's key now"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WikiMember"
+            }
+          }
+        }
+      },
+      "WikiPerson": {
+        "type": "object",
+        "description": "Someone with their OpenPGP keys, as the server has them.",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "keys"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the address their identity provider has verified; null when it has none"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "their own public keys, armored, those whose private half is in their vault; none: no wiki can be encrypted to them"
           }
         }
       }

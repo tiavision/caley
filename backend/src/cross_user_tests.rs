@@ -552,8 +552,40 @@ fn cases() -> Vec<Case> {
             "PUT",
             "/api/wiki/encrypted/keys",
             Payload::Json(json!({ "keys": [
-                { "space": "alice-space", "key": "-----BEGIN PGP MESSAGE-----" },
+                { "space": "alice-space", "key": "-----BEGIN PGP MESSAGE-----", "generation": 1 },
             ] })),
+        ),
+        // (with a wiki that is there, and its members: `wiki::tests::an_encrypted_wiki_is_shared`)
+        case(
+            "GET",
+            "/api/wiki/encrypted/person?space=alice-space&email=alice%40idp.example",
+            Payload::None,
+        ),
+        case(
+            "GET",
+            "/api/wiki/encrypted/members?space=alice-space",
+            Payload::None,
+        ),
+        case(
+            "POST",
+            "/api/wiki/encrypted/member",
+            Payload::Json(json!({
+                "space": "alice-space", "user": ALICE, "email": "alice@idp.example", "role": "owner",
+                "key": "-----BEGIN PGP MESSAGE-----", "generation": 1,
+            })),
+        ),
+        case(
+            "DELETE",
+            "/api/wiki/encrypted/member?space=alice-space",
+            Payload::None,
+        ),
+        case(
+            "POST",
+            "/api/wiki/encrypted/renew",
+            Payload::Json(json!({
+                "space": "alice-space", "generation": 1, "remove": ALICE,
+                "keys": [{ "user": MALLORY, "key": "-----BEGIN PGP MESSAGE-----" }],
+            })),
         ),
         // ── CalDAV accounts, calendars, events ──
         case("GET", "/api/caldav/accounts", Payload::None),

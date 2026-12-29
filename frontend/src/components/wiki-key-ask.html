@@ -1,0 +1,16 @@
+<!-- Other people's OpenPGP keys the user has to confirm before an encrypted wiki is shared with them or taken from them:
+     whose each is said to be, its fingerprint and user IDs, and how to check it. The button is the page's. -->
+<template data-sn-props="{ asks: KeyAsk[] }">
+  <div data-tm-layout="stack" data-tm-gap="md">
+    <template data-sn-for="a in asks" data-sn-key="a.id">
+      <div data-tm-layout="stack" data-tm-gap="sm">
+        <strong data-sn-text="a.email && a.email !== a.name ? a.name + ' (' + a.email + ')' : a.name"></strong>
+        <template data-sn-if="a.change">
+          <div data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.sealed_keyChange({ name: a.name })"></div>
+        </template>
+        <pgp-key-facts data-sn-with="{ fingerprint: a.fingerprint, userIds: a.userIds }"></pgp-key-facts>
+      </div>
+    </template>
+    <small data-tm-muted data-sn-text="m.sealed_compare()"></small>
+  </div>
+</template>

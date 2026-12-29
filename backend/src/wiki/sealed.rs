@@ -1,6 +1,7 @@
 //! Encrypted wikis: shared spaces of hazel-cms whose pages are a collection of their own (`wiki/sealed.yaml`), written
 //! and read by the browser alone (frontend/src/lib/sealed.ts). Each has a random key, kept here once per member as an
-//! OpenPGP message to that member's own keys, those of encrypted mail; the server can open neither.
+//! OpenPGP message to that member's own keys, those of encrypted mail; the server can open neither. `members` adds people
+//! and takes them out, which gives those who stay a new key.
 //!
 //! Images and PDFs are encrypted as well (`?opaque=true`: hazel-cms does not look into them, and Caley cannot tell what
 //! they are either); each page names those it uses in a field of its own, since hazel-cms deletes files that none does.
@@ -9,6 +10,8 @@
 //! `guard` holds the spaces apart: an encrypted one takes no readable page or file, by whatever client, and an ordinary
 //! one no encrypted page. Everything else of Caley that reads wikis (agents, the pages that link to a mail, the lists of
 //! wikis to add to) goes by `wikis_of` or hazel-cms's list of spaces, and neither names an encrypted wiki.
+
+pub mod members;
 
 use std::collections::HashSet;
 
@@ -35,6 +38,8 @@ const MAX_NAME: usize = 100;
 const MAX_KEY_BYTES: usize = 64 << 10;
 /// How many keys one request may store.
 const MAX_KEYS: usize = 1000;
+/// The header that says which of the wiki's keys (`generation`) a page or file is encrypted with.
+const KEY_HEADER: &str = "x-wiki-key";
 
 /// The ids of the encrypted wikis among `spaces`.
 async fn encrypted_among(db: &SqlitePool, spaces: &[String]) -> sqlx::Result<HashSet<String>> {
@@ -87,8 +92,17 @@ fn is_opaque(query: &str) -> bool {
         .any(|(name, value)| name == "opaque" && value != "false")
 }
 
+/// Whether a request brings a text or a file: `…/sealed/entries` (POST), `…/sealed/entries/{id}` (PATCH), an upload.
+fn brings_ciphertext(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::POST => path == UPLOAD_PATH || path.trim_end_matches('/').ends_with("/entries"),
+        Method::PATCH => path.contains("/entries/"),
+        _ => false,
+    }
+}
+
 /// Why a write to a space is refused, for one that is `encrypted` or not.
-fn refusal(path: &str, query: &str, encrypted: bool) -> Option<&'static str> {
+fn refusal(method: &Method, path: &str, query: &str, encrypted: bool) -> Option<&'static str> {
     // (hazel-cms decodes what stands between the slashes: a name written `p%61ges` is that collection too)
     let parts: Vec<_> = path
         .split('/')
@@ -114,8 +128,9 @@ fn refusal(path: &str, query: &str, encrypted: bool) -> Option<&'static str> {
             (false, true) => Some("this wiki is not encrypted"),
             _ => None,
         },
-        None if encrypted && parts.iter().any(|p| p == "members") => {
-            Some("an encrypted wiki cannot be shared yet")
+        // (a role alone can be changed there)
+        None if encrypted && method != Method::PATCH && parts.iter().any(|p| p == "members") => {
+            Some("use /api/wiki/encrypted/member: a member needs the wiki's key")
         }
         None => None,
     }
@@ -148,10 +163,26 @@ pub(super) async fn guard(State(db): State<SqlitePool>, request: Request, next: 
     };
     let refused = named
         .iter()
-        .find_map(|space| refusal(&path, &query, encrypted.contains(space)));
+        .find_map(|space| refusal(request.method(), &path, &query, encrypted.contains(space)));
     if let Some(message) = refused {
         let body = serde_json::json!({ "code": "encrypted_wiki", "message": message });
         return (StatusCode::FORBIDDEN, Json(body)).into_response();
+    }
+    // what is written with a key that someone taken out still has would be open to them
+    if brings_ciphertext(request.method(), &path) {
+        let with = request.headers().get(KEY_HEADER);
+        let with = with.and_then(|v| v.to_str().ok()?.parse::<i64>().ok());
+        for space in &encrypted {
+            match generation_of(&db, space).await {
+                Ok(now) if now == with => {}
+                Ok(_) => {
+                    let message = "the wiki has another key now";
+                    let body = serde_json::json!({ "code": KEY_CHANGED, "message": message });
+                    return (StatusCode::CONFLICT, Json(body)).into_response();
+                }
+                Err(e) => return failed(&e),
+            }
+        }
     }
     // (the space in the path alone: that is the one hazel-cms deletes)
     let deletes = path
@@ -167,6 +198,17 @@ pub(super) async fn guard(State(db): State<SqlitePool>, request: Request, next: 
         eprintln!("[wiki] the keys of a deleted wiki: {e}");
     }
     response
+}
+
+/// The code of the 409 for what is encrypted with an earlier key of the wiki, or none that is named.
+const KEY_CHANGED: &str = "wiki_key_changed";
+
+/// The number of the wiki's key now.
+async fn generation_of(db: &SqlitePool, space: &str) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar("SELECT generation FROM encrypted_wikis WHERE space = ?")
+        .bind(space)
+        .fetch_optional(db)
+        .await
 }
 
 async fn forget(db: &SqlitePool, space: &str) -> sqlx::Result<()> {
@@ -210,6 +252,23 @@ pub struct EncryptedWiki {
     /// the wiki's key: an armored OpenPGP message to the user's own keys, signed by one of them; null when none was stored
     #[schema(required)]
     pub key: Option<String>,
+    /// the number of the newest key in `key`; 0 without one
+    pub key_generation: i64,
+    /// the number of the wiki's key now: with an earlier one only what was written before can be read
+    pub generation: i64,
+    /// the key as an owner gave it, until the user's browser has made its own copy; null when there is none
+    #[schema(required)]
+    pub offer: Option<WikiKeyOffer>,
+    /// whether somebody has left since the last key was made: an owner is to make a new one
+    pub renew: bool,
+}
+
+/// An encrypted wiki's key from an owner.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct WikiKeyOffer {
+    /// an armored OpenPGP message to a key of the user's, signed by `from`
+    pub message: String,
+    pub from: members::WikiPerson,
 }
 
 fn role_name(role: &SpaceRole) -> String {
@@ -228,18 +287,41 @@ async fn encrypted_wikis_of(state: &AppState, user: &str) -> anyhow::Result<Vec<
         if !is_encrypted(&state.db, &space.id).await? {
             continue;
         }
-        let key: Option<(String,)> = sqlx::query_as(
-            "SELECT message FROM encrypted_wiki_keys WHERE space = ? AND user_id = ?",
+        let key: Option<(String, i64)> = sqlx::query_as(
+            "SELECT message, generation FROM encrypted_wiki_keys WHERE space = ? AND user_id = ?",
         )
         .bind(&space.id)
         .bind(user)
         .fetch_optional(&state.db)
         .await?;
+        let offer: Option<(String, String)> = sqlx::query_as(
+            "SELECT message, from_user FROM encrypted_wiki_offers WHERE space = ? AND user_id = ?",
+        )
+        .bind(&space.id)
+        .bind(user)
+        .fetch_optional(&state.db)
+        .await?;
+        let offer = match offer {
+            Some((message, from)) => Some(WikiKeyOffer {
+                message,
+                from: members::person(&state.db, &from).await?,
+            }),
+            None => None,
+        };
+        let (generation, renew): (i64, bool) =
+            sqlx::query_as("SELECT generation, renew FROM encrypted_wikis WHERE space = ?")
+                .bind(&space.id)
+                .fetch_one(&state.db)
+                .await?;
         wikis.push(EncryptedWiki {
             role: role_name(&role),
             space: space.id,
             name: space.name,
-            key: key.map(|(message,)| message),
+            key_generation: key.as_ref().map_or(0, |(_, generation)| *generation),
+            key: key.map(|(message, _)| message),
+            generation,
+            offer,
+            renew,
         });
     }
     Ok(wikis)
@@ -315,6 +397,10 @@ pub async fn create(
         name: space.name,
         role: role_name(&SpaceRole::Owner),
         key: None,
+        key_generation: 0,
+        generation: 1,
+        offer: None,
+        renew: false,
     })
     .into_response()
 }
@@ -324,6 +410,8 @@ pub struct WikiKey {
     pub space: String,
     /// an armored OpenPGP message
     pub key: String,
+    /// the number of the newest key in it (`EncryptedWiki.generation`)
+    pub generation: i64,
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -331,8 +419,42 @@ pub struct WikiKeys {
     pub keys: Vec<WikiKey>,
 }
 
-/// Stores the user's own copies of the keys of encrypted wikis, all or none: a new wiki's, or every wiki's when the keys
-/// they are encrypted to change.
+fn is_message(key: &str) -> bool {
+    key.len() <= MAX_KEY_BYTES && key.trim_start().starts_with("-----BEGIN PGP MESSAGE-----")
+}
+
+/// Keeps a user's own copy of a wiki's key; false when they have a newer one. What an owner gave them has served then.
+async fn keep(
+    tx: &mut sqlx::SqliteConnection,
+    space: &str,
+    user: &str,
+    generation: i64,
+    message: &str,
+) -> sqlx::Result<bool> {
+    let kept = sqlx::query(
+        "INSERT INTO encrypted_wiki_keys (space, user_id, message, generation) VALUES (?, ?, ?, ?)
+         ON CONFLICT (space, user_id) DO UPDATE SET message = excluded.message, generation = excluded.generation
+            WHERE excluded.generation >= encrypted_wiki_keys.generation",
+    )
+    .bind(space)
+    .bind(user)
+    .bind(message)
+    .bind(generation)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM encrypted_wiki_offers WHERE space = ? AND user_id = ? AND generation <= ?",
+    )
+    .bind(space)
+    .bind(user)
+    .bind(generation)
+    .execute(&mut *tx)
+    .await?;
+    Ok(kept.rows_affected() > 0)
+}
+
+/// Stores the user's own copies of the keys of encrypted wikis, all or none: a new wiki's, one an owner gave them, or
+/// every wiki's when the keys they are encrypted to change.
 #[utoipa::path(
     put,
     path = "/wiki/encrypted/keys",
@@ -341,6 +463,7 @@ pub struct WikiKeys {
         (status = 200, body = StatusOk),
         (status = 400, body = ApiError, description = "not an OpenPGP message, or too much"),
         (status = 404, body = ApiError, description = "not an encrypted wiki of the user's"),
+        (status = 409, body = ApiError, description = "`wiki_key_changed`: there is a newer key, or none of that number"),
         (status = 500, body = ApiError)
     )
 )]
@@ -349,9 +472,6 @@ pub async fn store_keys(
     user: CurrentUser,
     Json(body): Json<WikiKeys>,
 ) -> Response {
-    let is_message = |key: &str| {
-        key.len() <= MAX_KEY_BYTES && key.trim_start().starts_with("-----BEGIN PGP MESSAGE-----")
-    };
     if body.keys.len() > MAX_KEYS || !body.keys.iter().all(|k| is_message(&k.key)) {
         return (StatusCode::BAD_REQUEST, Json(ApiError::new("invalid key"))).into_response();
     }
@@ -368,21 +488,29 @@ pub async fn store_keys(
     }
     let stored = async {
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-        for key in &body.keys {
-            sqlx::query(
-                "INSERT INTO encrypted_wiki_keys (space, user_id, message) VALUES (?, ?, ?)
-                 ON CONFLICT (space, user_id) DO UPDATE SET message = excluded.message",
-            )
-            .bind(&key.space)
-            .bind(&user.user_id)
-            .bind(&key.key)
-            .execute(&mut *tx)
-            .await?;
+        for WikiKey {
+            space,
+            key,
+            generation,
+        } in &body.keys
+        {
+            let now: Option<i64> =
+                sqlx::query_scalar("SELECT generation FROM encrypted_wikis WHERE space = ?")
+                    .bind(space)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if !now.is_some_and(|now| (1..=now).contains(generation))
+                || !keep(&mut tx, space, &user.user_id, *generation, key).await?
+            {
+                return anyhow::Ok(false);
+            }
         }
-        tx.commit().await
+        tx.commit().await?;
+        anyhow::Ok(true)
     };
     match stored.await {
-        Ok(()) => Json(StatusOk::OK).into_response(),
+        Ok(false) => (StatusCode::CONFLICT, Json(ApiError::new(KEY_CHANGED))).into_response(),
+        Ok(true) => Json(StatusOk::OK).into_response(),
         Err(e) => failed("the key of an encrypted wiki", e),
     }
 }
@@ -392,6 +520,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list, create))
         .routes(routes!(store_keys))
+        .merge(members::routes())
 }
 
 #[cfg(test)]
@@ -410,7 +539,7 @@ mod tests {
 
     #[test]
     fn what_is_refused() {
-        let refused = |path: &str, encrypted| refusal(path, "", encrypted).is_some();
+        let refused = |path: &str, encrypted| refusal(&Method::POST, path, "", encrypted).is_some();
         let sealed = "/admin/api/collections/sealed/entries";
         let pages = "/admin/api/collections/pages/entries";
         assert!(!refused(sealed, true) && refused(sealed, false));
@@ -423,12 +552,17 @@ mod tests {
         assert!(refused(&format!("{sealed}/a/live"), true));
         assert!(refused("/admin/api/collections/sealed/import", true));
         assert!(refused("/admin/api/media", true) && !refused("/admin/api/media", false));
-        let upload = |query, encrypted| refusal(UPLOAD_PATH, query, encrypted).is_some();
+        let upload =
+            |query, encrypted| refusal(&Method::POST, UPLOAD_PATH, query, encrypted).is_some();
         for query in ["opaque=true", "space=s&op%61que=true"] {
             assert!(!upload(query, true) && upload(query, false));
         }
         assert!(upload("opaque=false", true) && !upload("opaque=false", false));
-        assert!(refused("/admin/api/spaces/s/members", true));
+        let members = "/admin/api/spaces/s/members";
+        assert!(refused(members, true) && !refused(members, false));
+        let one = format!("{members}/u");
+        assert!(refusal(&Method::DELETE, &one, "", true).is_some());
+        assert!(refusal(&Method::PATCH, &one, "", true).is_none());
         assert!(!refused("/admin/api/spaces/s", true));
     }
 }

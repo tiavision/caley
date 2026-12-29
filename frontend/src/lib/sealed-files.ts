@@ -6,7 +6,7 @@ import type { WikiFile } from '../sinter.types.ts';
 import { apiFetch } from './api.ts';
 import { withoutLocation } from './photo-location.ts';
 import { onLock } from './pgp/session.ts';
-import { headers, id, keyOf } from './sealed-wiki.ts';
+import { headers, id, withKeys, type Request } from './sealed-wiki.ts';
 import { newSlug, sealFile, unsealFile } from './sealed.ts';
 import { sealedFileUrl, wikiUploadError } from './wiki.ts';
 
@@ -41,16 +41,24 @@ export async function upload(file: File, space: string, ctx: CallContext): Promi
   const type = fileType(bytes);
   if (!type) throw refused(415);
   if (type.startsWith('image/')) bytes = withoutLocation(bytes);
-  const slug = newSlug(), sealed = await sealFile(await keyOf(space, ctx), id(space), slug, { name: file.name, bytes });
-  if (sealed.length > MAX_BYTES) throw refused(413);
-  const form = new FormData();
-  form.append('file', new Blob([sealed as BlobPart]), `${slug}.sealed`);
-  const query = new URLSearchParams({ opaque: 'true', space: id(space) }).toString();
-  const made = (await ctx.request(`/wiki-api/admin/api/media?${query}`, { method: 'POST', headers: headers(), body: form })) as WikiFile;
+  const slug = newSlug(), query = new URLSearchParams({ opaque: 'true', space: id(space) }).toString();
+  const made = await withKeys(space, ctx, async (ring) => {
+    const sealed = await sealFile(ring.keys, id(space), slug, { name: file.name, bytes });
+    if (sealed.length > MAX_BYTES) throw refused(413);
+    const form = new FormData();
+    form.append('file', new Blob([sealed as BlobPart]), `${slug}.sealed`);
+    return (await ctx.request(`/wiki-api/admin/api/media?${query}`, { method: 'POST', headers: headers(undefined, ring), body: form })) as WikiFile;
+  });
   return { ...made, filename: file.name, mime_type: type };
 }
 
-const request: Pick<CallContext, 'request'>['request'] = async (url) => (await apiFetch(url)).json() as Promise<never>;
+/** Requests of Caley's API outside an action. */
+const request: Request['request'] = async (url, init) => {
+  const json = init?.body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {};
+  const res = await apiFetch(url, { method: init?.method ?? 'GET', ...json });
+  if (!res.ok) throw Object.assign(new Error(`${url}: ${res.status}`), { status: res.status });
+  return res.json();
+};
 
 /** The file at `url` (sealedFileUrl), decrypted; throws when it is not there, another one, or no image or PDF. */
 export function open(url: string, space: string): Promise<OpenedFile> {
@@ -59,9 +67,10 @@ export function open(url: string, space: string): Promise<OpenedFile> {
   const opening = (async () => {
     const slug = sealedFileUrl(url)?.name;
     if (!slug) throw new Error('not a file of an encrypted wiki');
-    const [key, res] = await Promise.all([keyOf(space, { request }), apiFetch(url)]);
+    const res = await apiFetch(url);
     if (!res.ok) throw refused(res.status);
-    const file = await unsealFile(key, id(space), slug, new Uint8Array(await res.arrayBuffer()));
+    const sealed = new Uint8Array(await res.arrayBuffer());
+    const file = await withKeys(space, { request }, ({ keys }) => unsealFile(keys, id(space), slug, sealed));
     // (whoever may write in the wiki made it, by whatever program)
     const type = fileType(file.bytes);
     if (!type) throw refused(415);

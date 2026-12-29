@@ -15,7 +15,7 @@ interface Page { id: string; rev: number; parent_id: string | null; updated_at: 
 /** hazel-cms's API as far as an encrypted wiki uses it. */
 function server() {
   const pages: Page[] = [], sent: string[] = [];
-  let wikiKey: string | null = null, clock = 0;
+  let wikiKey: string | null = null, keyGeneration = 0, clock = 0;
   const entry = (p: Page) => structuredClone({ ...p, old: undefined });
   const fail = (status: number, body: unknown = {}) => { throw Object.assign(new Error(String(status)), { status, body }); };
   const ctx = { request: async (address: string, init: { method?: string; headers?: Record<string, string>; body?: any } = {}) => {
@@ -23,9 +23,9 @@ function server() {
     const url = new URL(address, 'http://x'), method = init.method ?? 'GET', body = init.body;
     const gone = (body?.data?.files ?? []).flatMap((f: string, i: number) => (f.startsWith('GONE') ? [{ path: `/data/files/${i}`, message: 'no such media' }] : []));
     if (gone.length) fail(422, { errors: gone });
-    if (url.pathname === '/api/wiki/encrypted/keys') return void (wikiKey = body.keys[0].key);
+    if (url.pathname === '/api/wiki/encrypted/keys') return void ([wikiKey, keyGeneration] = [body.keys[0].key, body.keys[0].generation]);
     if (url.pathname === '/api/wiki/encrypted') {
-      const one = { space: 'S', name: body?.name ?? 'Private', role: 'owner', key: wikiKey };
+      const one = { space: 'S', name: body?.name ?? 'Private', role: 'owner', key: wikiKey, key_generation: keyGeneration, generation: 1, offer: null, renew: false };
       return method === 'POST' ? one : [one];
     }
     expect(url.searchParams.get('space')).toBe('S');
@@ -92,7 +92,7 @@ test('pages are written, read, found and linked, and the server sees none of it'
   await wiki.change(trip.id, 3, { body: 'Take the bus' }, space, ctx);
   expect(await wiki.search('tram', space, ctx)).toEqual([]);
 
-  expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|tram|bus|open"/i);
+  expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|take the|open"/i);
 });
 
 test('the server is told which files a text uses, without those that are gone', async () => {
@@ -136,13 +136,13 @@ test('locked, nothing is read; keys that do not open the wiki say so', async () 
   lock();
   await expect(wiki.tree(space, ctx)).rejects.toThrow();
   await unlock();
-  expect(await wiki.lockOf(space, ctx)).toBe('open');
+  expect(await wiki.lockOf(space, ctx)).toEqual({ lock: 'open' });
   expect((await wiki.tree(space, ctx)).map((n) => n.title)).toEqual(['A']);
   lock();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mine = (await openpgp.generateKey({ userIDs: [{ email: 'me@work.example' }], format: 'object' })).privateKey;
   await unlock();
-  expect(await wiki.lockOf(space, ctx)).toBe('broken');
+  expect(await wiki.lockOf(space, ctx)).toEqual({ lock: 'broken' });
 });
 
 test('encrypted wikis are listed after the others, by an id no plain request takes', () => {
