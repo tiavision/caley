@@ -191,6 +191,8 @@ async fn a_changed_object_is_edited_again_and_its_etag_kept() {
             scope: None,
             original_dtstart: None,
             tz: None,
+            tell: None,
+            lang: None,
         }),
     )
     .await;

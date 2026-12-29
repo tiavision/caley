@@ -1,0 +1,22 @@
+<!-- A guest's answer to an event of the user's, in the mail shown (resource `invitation` of <email-reader-data>). Props:
+       `reply` (GuestReply), `file` (InvitationFile): the calendar file, sent again when the user notes the answer.
+     The server noted it in the event already when the mail is the guest's own; else the button does. -->
+<template data-sn-props="{ reply: GuestReply; file: InvitationFile }" data-sn-emits="{}">
+  <section class="invitation" data-tm-layout="stack" data-tm-gap="sm" data-tm-pad="md"
+           data-sn-state="{ error: '' }" data-sn-attr="{ 'aria-label': m.reply_label() }">
+    <div data-tm-layout="stack" data-tm-gap="none">
+      <small data-tm-muted data-sn-text="replyTitle(reply)"></small>
+      <h3 data-sn-text="reply.event?.summary || m.cal_importUntitledEvent()"></h3>
+      <template data-sn-if="reply.event"><small data-tm-muted data-sn-text="formatEventTimes(reply.event).localText"></small></template>
+    </div>
+    <div class="live-region" role="status"><p class="invitation-state" data-sn-text="replyState(reply)"></p></div>
+    <template data-sn-if="error"><p role="alert" data-tm-tone="danger" data-sn-text="error"></p></template>
+    <template data-sn-if="reply.standing === 'open'">
+      <div>
+        <button type="button" data-tm-size="sm" data-sn-concurrency="block" data-sn-on-click="error = ''"
+                data-sn-call="invite.note(file)" data-sn-then="refresh(invitation)" data-sn-catch="error = m.invite_failed()"
+                data-sn-text="m.reply_note()"></button>
+      </div>
+    </template>
+  </section>
+</template>

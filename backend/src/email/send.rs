@@ -213,11 +213,11 @@ async fn deliver(
     StatusCode::OK.into_response()
 }
 
-/// A mail Caley writes itself about an event (`calendar/invitations.rs`): a text, and the calendar part programs act
+/// A mail Caley writes itself about an event (`calendar/invitations.rs`, `inviting.rs`): a text, and the calendar part programs act
 /// on. (A calendar part's `method` is the one of its METHOD property, RFC 6047 2.4.)
 pub(crate) struct CalendarMail<'a> {
     pub identity_id: &'a str,
-    pub to: &'a crate::caldav::itip::Person,
+    pub to: &'a [crate::caldav::itip::Person],
     pub subject: &'a str,
     pub text: &'a str,
     pub method: &'a str,
@@ -240,10 +240,16 @@ pub(crate) async fn send_calendar_mail(
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response());
         }
     };
-    let to = match normalize_envelope_address(&mail.to.email) {
-        Ok(Some(to)) => to,
-        _ => return Err(bad("invalid recipient address")),
-    };
+    let mut to = Vec::new();
+    for person in mail.to {
+        match normalize_envelope_address(&person.email) {
+            Ok(Some(address)) => to.push((person.name.as_str(), address)),
+            _ => {
+                let why = format!("invalid recipient address: {}", person.email);
+                return Err((StatusCode::BAD_REQUEST, why).into_response());
+            }
+        }
+    }
     let from = match normalize_envelope_address(&identity.email) {
         Ok(Some(from)) => from,
         _ => return Err(bad("selected identity address requires SMTPUTF8")),
@@ -260,8 +266,8 @@ pub(crate) async fn send_calendar_mail(
             address.parse().ok()?,
         ))
     };
-    let (Some(from), Some(to_box)) = (mailbox(&identity.name, &from), mailbox(&mail.to.name, &to))
-    else {
+    let boxes: Option<Vec<Mailbox>> = to.iter().map(|(name, a)| mailbox(name, a)).collect();
+    let (Some(from), Some(boxes)) = (mailbox(&identity.name, &from), boxes) else {
         return Err(bad("invalid recipient address"));
     };
     let domain = identity.email.rsplit('@').next().unwrap_or("caley.local");
@@ -273,9 +279,9 @@ pub(crate) async fn send_calendar_mail(
         )
         .expect("base64 takes anything")
     };
-    let message = lettre::Message::builder()
-        .from(from)
-        .to(to_box)
+    let message = boxes
+        .into_iter()
+        .fold(lettre::Message::builder().from(from), |m, to| m.to(to))
         .subject(one_line(mail.subject))
         .message_id(Some(format!("<{}@{domain}>", uuid::Uuid::new_v4())))
         .multipart(
@@ -317,7 +323,9 @@ pub(crate) async fn send_calendar_mail(
         user_id,
         &account,
         &smtp_from,
-        &[to],
+        &to.into_iter()
+            .map(|(_, address)| address)
+            .collect::<Vec<_>>(),
         Bytes::from(raw.clone()),
     )
     .await;

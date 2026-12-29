@@ -11,6 +11,7 @@ use super::{
     require_account_client, require_writable,
 };
 use crate::caldav::generation::{recurrence_is_valid, zone_is_valid};
+use crate::caldav::itip;
 use crate::caldav::{
     Alarm, Attendee, CalDavClient, Components, PartStat, Precondition, RecurrenceInfo, StartForm,
     add_exdate, add_recurrence_override, generate_ical_event, generate_new_uid,
@@ -192,6 +193,12 @@ pub(crate) struct DeleteEventQuery {
     /// the EXDATE takes the master's DTSTART form
     #[serde(default, deserialize_with = "crate::api::empty_as_none")]
     tz: Option<String>,
+    /// mail the guests who know of the event that it (or the occurrence) is off, before it is deleted
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    tell: Option<bool>,
+    /// the language of that mail, `de` or `en` (the default)
+    #[serde(default, deserialize_with = "crate::api::empty_as_none")]
+    lang: Option<String>,
 }
 
 /// What a new collection holds.
@@ -257,12 +264,17 @@ pub(crate) struct DeleteCalendarQuery {
     href: String,
 }
 
+#[derive(serde::Serialize, ToSchema)]
+pub(crate) struct SavedEvent {
+    uid: String,
+}
+
 #[utoipa::path(
     post,
     path = "/event",
     request_body(content = EventForm, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 200, description = "saved (empty body); the event arrives as an `event_updated` SSE event"),
+        (status = 200, body = SavedEvent, description = "saved, nobody told (`POST /event/invite`); the event arrives as an `event_updated` SSE event"),
         (status = 400, description = "a required field is missing, or `tz` is no timezone name or `recurrence` no valid rule (plain text)"),
         (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
@@ -388,7 +400,7 @@ pub async fn save_event(
         // floating time), whatever zone the override is saved in; read from the copy the edit
         // applies to (a fresh one after a 412)
         let rid_value = original_dtstart.unwrap_or("");
-        let edit = |raw_ical: &str| {
+        let changed = |raw_ical: &str| {
             let rid_form = master_start_form(raw_ical)
                 .unwrap_or_else(|| StartForm::from_client(rid_value, &original_tz));
             match update_vcalendar_event(
@@ -430,6 +442,7 @@ pub async fn save_event(
                 }
             }
         };
+        let edit = |raw_ical: &str| itip::own::still_ours(raw_ical, changed(raw_ical));
 
         match put_over(
             &state,
@@ -458,7 +471,7 @@ pub async fn save_event(
                 state
                     .sync_manager
                     .trigger(&user.user_id, SyncTrigger::Incremental);
-                StatusCode::OK.into_response()
+                Json(SavedEvent { uid: uid.clone() }).into_response()
             }
             Err(e) => {
                 eprintln!("Failed to update event instance: {e}");
@@ -508,7 +521,7 @@ pub async fn save_event(
                 &attendees,
             )
         };
-        let edit = |orig_ical: &str| match update_vcalendar_event(
+        let changed = |orig_ical: &str| match update_vcalendar_event(
             orig_ical,
             &summary,
             &description,
@@ -530,6 +543,7 @@ pub async fn save_event(
                 generate()
             }
         };
+        let edit = |orig_ical: &str| itip::own::still_ours(orig_ical, changed(orig_ical));
         // the stored object (and its ETag), for an edit
         let stored = if is_edit {
             match fetch_event_ical(
@@ -641,7 +655,7 @@ pub async fn save_event(
                 state
                     .sync_manager
                     .trigger(&user.user_id, SyncTrigger::Incremental);
-                StatusCode::OK.into_response()
+                Json(SavedEvent { uid: uid.clone() }).into_response()
             }
             Err(e) if e.downcast_ref::<UidExists>().is_some() => (
                 StatusCode::CONFLICT,
@@ -756,7 +770,8 @@ pub(crate) async fn add_event(
         (status = 403, body = crate::api::ApiError, description = "`read_only`: the event's collection (or the one it moves to or from) is read-only"),
         (status = 404, description = "no such CalDAV account or event (plain text)"),
         (status = 409, description = "the event changed on the CalDAV server while it was written, twice (plain text)"),
-        (status = 500, description = "the CalDAV server refused it (plain text)")
+        (status = 500, description = "the CalDAV server refused it (plain text)"),
+        (status = 502, body = super::NotTold, description = "`not_told`: with `tell`, the mail to the guests was not sent; nothing is deleted")
     )
 )]
 pub async fn delete_event(
@@ -769,6 +784,8 @@ pub async fn delete_event(
         scope,
         original_dtstart,
         tz,
+        tell,
+        lang,
     }): Query<DeleteEventQuery>,
 ) -> Response {
     if uid.is_empty() {
@@ -789,7 +806,25 @@ pub async fn delete_event(
         return r;
     }
 
-    if let (Some(EventScope::ThisInstance), Some(original_dtstart)) = (scope, original_dtstart) {
+    let only = original_dtstart.filter(|_| scope == Some(EventScope::ThisInstance));
+    if tell == Some(true) {
+        let told = super::inviting::call_off(
+            &state,
+            &user,
+            &account,
+            &client,
+            &calendar_href,
+            &uid,
+            only.as_deref(),
+            lang.as_deref(),
+        )
+        .await;
+        if let Err(r) = told {
+            return r;
+        }
+    }
+
+    if let Some(original_dtstart) = only {
         let stored =
             match fetch_event_ical(&state, &client, account.id(), &calendar_href, &uid).await {
                 Ok(Some(s)) => s,
@@ -849,6 +884,7 @@ pub async fn delete_event(
     match delete_object(&client, &href, etag.as_deref()).await {
         Ok(_) => {
             let _ = db::delete_cached_event(&state.db, account.id(), &calendar_href, &uid).await;
+            super::inviting::forget(&state.db, &user.user_id, &uid).await;
             state.sse_broadcaster.send(
                 &user.user_id,
                 crate::sse::SseMessage::EventRemoved {

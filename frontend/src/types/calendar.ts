@@ -51,6 +51,10 @@ export interface EventJson {
   recurrence_tz: string;
   alarms: AlarmFields[];
   attendees: AttendeeFields[];
+  /** who invited, by address; '' for none */
+  organizer: string;
+  /** the calendar server may tell the guests or the organizer of a change by itself */
+  server_tells: boolean;
   /** its calendar is read-only (CalendarJson.read_only): shown, not changed */
   read_only: boolean;
 }

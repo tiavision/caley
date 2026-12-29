@@ -38,6 +38,7 @@ import app.caley.R
 import app.caley.SignedIn
 import app.caley.Topic
 import app.caley.core.EventDraft
+import app.caley.core.GuestReply
 import app.caley.core.HttpError
 import app.caley.core.Invitation
 import app.caley.core.Mail
@@ -141,6 +142,56 @@ class ReadInvitation(val invitation: Invitation, val file: ByteArray, val secret
                 }
             }
             if (i.canRemove) OutlinedButton({ act { caley.repo.removeCancelled(read.file, mail.ref) } }, Modifier.padding(top = 4.dp), enabled = !busy) { Text(stringResource(R.string.invite_remove), color = MaterialTheme.colorScheme.error) }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** A guest's answer as it was read from a mail. */
+class ReadReply(val reply: GuestReply, val file: ByteArray, val secret: Boolean)
+
+/** A guest's answer to an event of the user's: what it says, and what became of it. */
+@Composable fun ReplyCard(mail: Mail, read: ReadReply, change: (ReadReply) -> Unit) {
+    val caley = LocalCaley.current
+    val r = read.reply
+    val e = r.event ?: return
+    var busy by remember { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<Int?>(null) }
+    fun note() {
+        busy = true
+        trouble = null
+        caley.scope.launch {
+            try {
+                caley.repo.noteReply(read.file, mail.ref)?.let { change(ReadReply(it, read.file, read.secret)) }
+                caley.topics.emit(Topic.EVENTS)
+            } catch (_: IOException) { trouble = R.string.needs_connection } catch (_: SignedOut) { caley.signedIn.value = SignedIn.AGAIN } catch (_: HttpError) { trouble = R.string.server_trouble }
+            busy = false
+        }
+    }
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
+            Text(
+                stringResource(when (r.answer) { "ACCEPTED" -> R.string.reply_accepts; "TENTATIVE" -> R.string.reply_maybe; else -> R.string.reply_declines }, r.who),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(e.summary.ifBlank { stringResource(R.string.untitled) }, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Fact(Icons.Clock, eventTime(e))
+            Text(
+                when (r.standing) {
+                    "noted" -> stringResource(R.string.reply_noted)
+                    "open" -> stringResource(R.string.reply_open, r.guest.email)
+                    "outdated" -> stringResource(R.string.reply_outdated)
+                    "stranger" -> stringResource(R.string.reply_stranger, r.guest.email)
+                    "one_date" -> stringResource(R.string.reply_one_date)
+                    else -> stringResource(R.string.reply_server)
+                },
+                Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium,
+            )
+            trouble?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+            if (r.standing == "open") OutlinedButton(::note, Modifier.padding(top = 4.dp), enabled = !busy) { Text(stringResource(R.string.reply_note)) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }

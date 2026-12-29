@@ -2,7 +2,8 @@
        - `event` (EventJson|null): the event shown; the page opens it with `detail = ev; showModal('event-detail')`
          and passes `event: detail`;
        - `threads`: offer the button for the mails the event came from;
-       - `deletable`: offer the delete button (a recurring event's asks: this occurrence or the whole series).
+       - `deletable`: offer the delete button (a recurring event's asks: this occurrence or the whole series);
+       - `identities`, with `deletable`: the user's, so that deleting an event its guests know of asks whether to tell them.
      It reads the `user` resource (src/layouts/app-layout.html, or the page's own): `user.map_url` for addresses no map app opens.
      Events, from inside the dialog (handle them on an ancestor):
        - `event-edit` {event, scope: 'series'|'this_instance'}: the edit button (src/components/event-form.html);
@@ -12,9 +13,10 @@
      The wiki pages that link to the event (GET /linked-pages; of a recurring one, to any of its occurrences) are listed in it.
      An event of a read-only calendar (`event.read_only`) has neither the edit nor the delete button.
      Shortcut: e = edit (data-shortcut on the edit button). Uses <share-menu>, so the page must not have another one. -->
-<template data-sn-props="{ event: EventJson | null; threads?: boolean; deletable?: boolean }"
+<template data-sn-props="{ event: EventJson | null; threads?: boolean; deletable?: boolean; identities?: Identity[] }"
           data-sn-emits="{ 'event-edit': { event: EventJson; scope: 'series' | 'this_instance' }; 'event-threads': { email: SourceEmailJson; event: EventJson }; 'event-deleted': EventJson; 'wiki-note': WikiNote }">
   <dialog id="event-detail" closedby="any" data-sn-state="{ deleteError: '' }"
+          data-sn-let="{ known: knownToGuests(event, identities ?? []) }"
           data-sn-on-close="elementIn($el, '#event-edit-choice')?.hidePopover(); elementIn($el, '#event-delete-choice')?.hidePopover(); deleteError = ''">
     <sn-resource name="eventEmails" when="threads && event"
                  src="/calendar/event-emails?cal_account_id={event.account_id}&calendar_href={event.calendar_href}&event_uid={event.uid}"></sn-resource>
@@ -44,7 +46,7 @@
                   data-sn-on-click="closeDialog(); emit('event-edit', { event, scope: 'series'})"></button>
         </template>
         <template data-sn-if="deletable && event && !event.read_only">
-          <template data-sn-if="event.is_recurring">
+          <template data-sn-if="event.is_recurring || known">
             <button type="button" class="event-delete" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="trash-2" data-tm-tooltip
                     popovertarget="event-delete-choice" data-sn-attr="{'aria-label': m.event_delete()}"></button>
           </template>
@@ -80,18 +82,24 @@
     <!-- An occurrence is named by its original start in its series' zone (as the form's "this instance"). -->
     <div popover id="event-delete-choice" data-tm-menu>
       <template data-sn-if="event">
-        <button type="button" data-tm-tone="danger"
-                data-sn-delete="/event?account_id={event.account_id}&uid={event.uid}&calendar_href={event.calendar_href}&scope=this_instance&original_dtstart={occurrenceStart(event)}&tz={occurrenceTz(event)}"
-                data-sn-confirm="m.event_deleteInstanceConfirm()"
-                data-sn-then="closePopover(); closeDialog('event-detail'); emit('event-deleted', event)"
-                data-sn-catch="closePopover(); deleteError = $error.detail ?? m.event_error()"
-                data-sn-text="m.event_deleteInstance()"></button>
-        <button type="button" data-tm-tone="danger"
-                data-sn-delete="/event?account_id={event.account_id}&uid={event.uid}&calendar_href={event.calendar_href}"
-                data-sn-confirm="m.event_deleteSeriesConfirm()"
-                data-sn-then="closePopover(); closeDialog('event-detail'); emit('event-deleted', event)"
-                data-sn-catch="closePopover(); deleteError = $error.detail ?? m.event_error()"
-                data-sn-text="m.event_deleteSeries()"></button>
+        <template data-sn-if="event.is_recurring">
+          <template data-sn-for="told in known ? [true, false] : [null]" data-sn-key="told">
+            <button type="button" data-tm-tone="danger"
+                    data-sn-delete="/event?account_id={event.account_id}&uid={event.uid}&calendar_href={event.calendar_href}&scope=this_instance&original_dtstart={occurrenceStart(event)}&tz={occurrenceTz(event)}&tell={told}&lang={told ? $locale : null}"
+                    data-sn-confirm="m.event_deleteInstanceConfirm()"
+                    data-sn-then="closePopover(); closeDialog('event-detail'); emit('event-deleted', event)"
+                    data-sn-catch="closePopover(); deleteError = deleteEventError($error)"
+                    data-sn-text="deleteLabel('one', told)"></button>
+          </template>
+        </template>
+        <template data-sn-for="told in known ? [true, false] : [null]" data-sn-key="told">
+          <button type="button" data-tm-tone="danger"
+                  data-sn-delete="/event?account_id={event.account_id}&uid={event.uid}&calendar_href={event.calendar_href}&tell={told}&lang={told ? $locale : null}"
+                  data-sn-confirm="event.is_recurring ? m.event_deleteSeriesConfirm() : m.event_deleteConfirm()"
+                  data-sn-then="closePopover(); closeDialog('event-detail'); emit('event-deleted', event)"
+                  data-sn-catch="closePopover(); deleteError = deleteEventError($error)"
+                  data-sn-text="deleteLabel(event.is_recurring ? 'series' : 'event', told)"></button>
+        </template>
       </template>
     </div>
 

@@ -141,10 +141,31 @@ class LiveTest {
         assertEquals("Pier 9, 24103 Kiel", made.addresses.single().oneLine)
     }
 
+    @Test fun `guests are mailed when asked to, and their answers noted`() = runBlocking {
+        val mail = now(repo.mails(inbox)).messages.first { it.subject == "Invitation: Release planning" }
+        val into = now(repo.calendars).first { it.hasEvents && !it.readOnly && !it.shared }
+        val me = now(repo.identities).identities.first()
+        val at = LocalDate.now().plusDays(4).atTime(9, 0)
+        val draft = EventDraft("Asked", at, at.plusHours(1), calendar = into, guests = listOf(Attendee("Ben", "ben@demo.example")))
+        assertTrue(Guests(draft, listOf(me)).asks)
+        val uid = repo.saveEvent(draft)
+        assertEquals("", repo.findEvent(uid, null).organizer.orEmpty())
+        assertEquals(1, repo.invite(uid, into, me, "en"))
+        val sent = repo.findEvent(uid, null)
+        assertTrue(Guests(sent, listOf(me)).know)
+        val said = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20990101T000000Z\r\nSEQUENCE:9\r\nORGANIZER:mailto:${me.email}\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:ben@demo.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".encodeToByteArray()
+        // (the mail is Alice's, not Ben's: only the user can say that it is his answer)
+        assertEquals("open", repo.invitation(said, mail.ref).reply!!.standing)
+        assertEquals("noted", repo.noteReply(said, mail.ref)!!.standing)
+        assertEquals("ACCEPTED", repo.findEvent(uid, null).attendees.single { it.email == "ben@demo.example" }.partstat)
+        repo.deleteEvent(sent, series = true, tell = "en"); delay(Repository.UNDO_MS + 50); offline.send()
+        assertEquals(404, runCatching { repo.findEvent(uid, null) }.exceptionOrNull().let { (it as HttpError).status })
+    }
+
     @Test fun `an invitation is answered, and only by the one invited`() = runBlocking {
         val mail = now(repo.mails(inbox)).messages.first { it.subject == "Invitation: Release planning" }
         val file = client.get(repo.attachmentUrl(mail.ref, "invite.ics"))!!.first
-        val i = assertNotNull(repo.invitation(file, mail.ref))
+        val i = assertNotNull(repo.invitation(file, mail.ref).invitation)
         assertEquals("Alice Brennan", i.who)
         assertEquals("demo@work.example", i.invited!!.email)
         assertEquals(listOf("Ben Carter"), i.guests)
@@ -155,9 +176,9 @@ class LiveTest {
         assertEquals("Release planning", repo.findEvent("release-planning@acme.example", null).summary)
         // one that is cancelled is taken out
         val end = file.decodeToString().replace("METHOD:REQUEST", "METHOD:CANCEL").replace("SEQUENCE:0", "SEQUENCE:1").encodeToByteArray()
-        assertTrue(repo.invitation(end, mail.ref)!!.canRemove)
+        assertTrue(repo.invitation(end, mail.ref).invitation!!.canRemove)
         assertEquals("new", repo.removeCancelled(end, mail.ref)!!.standing)
-        assertNull(repo.invitation("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".encodeToByteArray(), mail.ref))
+        assertEquals(MailedInvitation(), repo.invitation("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".encodeToByteArray(), mail.ref))
     }
 
     @Test fun `files come from a storage and go there as links`() = runBlocking {

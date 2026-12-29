@@ -38,8 +38,8 @@ data class EventDraft(
     val endsBeforeStart get() = if (allDay) lastDay < firstDay else end < start
     val ready get() = title.isNotBlank() && calendar != null && !endsBeforeStart
 
-    /** Whether a change of it may be mailed: calendar servers do that for events somebody invites to (RFC 6638), Caley never does. */
-    val mayMail get() = event != null && event.mayMail(event.attendees + guests)
+    /** Whether the calendar's server may mail a change of it to its guests by itself (RFC 6638). */
+    val mayMail get() = event != null && event.serverTells && (event.attendees + guests).isNotEmpty()
 
     /** Begins at another time: the end goes along, and so do the days of the rule that came from the first. */
     fun begin(to: LocalDateTime) = copy(start = to, end = to.plus(ChronoUnit.MINUTES.between(start, end), ChronoUnit.MINUTES), rule = rule?.follow(firstDay, to.toLocalDate()))
@@ -142,7 +142,7 @@ data class EventDraft(
     }
 }
 
-fun Event.mayMail(guests: List<Attendee> = attendees) = guests.isNotEmpty() && organizer != ""
+val Event.mayMail get() = serverTells && attendees.isNotEmpty()
 
 /** the moment (UTC) of an alarm that does not go by the event's start or end */
 val Alarm.at: LocalDateTime? get() = if (direction == "absolute") runCatching { LocalDateTime.parse(datetime.removeSuffix("Z"), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss", Locale.ROOT)) }.getOrNull() else null

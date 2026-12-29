@@ -17,7 +17,7 @@ const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, 
 const calendars = [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: '#3a3', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false }];
 const event = (uid: string, summary: string, dtstart: string, extra: object = {}) => ({
   account_id: 'acc', uid, time_range: '', summary, color: '#3a3', dtstart, dtend: '', is_all_day: true, tz: '', location: '',
-  description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [],
+  description: '', is_recurring: false, recurrence: null, calendar_href: '/cal/work/', master_dtstart: '', alarms: [], attendees: [], organizer: '', server_tells: false,
   start_date: dtstart.slice(0, 10), end_date: dtstart.slice(0, 10), read_only: false, ...extra,
 });
 const days = (start: string, events: Record<string, ReturnType<typeof event>[]>, n = 7) => Array.from({ length: n }, (_, i) => {
@@ -45,6 +45,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/calendars': calendars,
     'GET /api/linked-pages': [],
+    'GET /api/email/identities': { identities: [] },
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo', sort_order: 0, calendars: [{ account_id: 'acc', href: '/cal/work/', name: 'Work', color: null, is_active: true, has_events: true, has_tasks: true }], addressbooks: [] }] },
     'GET /api/events': (call) => {
       const q = new URL(call.url, 'http://x').searchParams;
@@ -851,4 +852,114 @@ test('meeting notes made before: the dialog says the title is taken and stays op
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(messages.en.wiki_noteTaken);
   expect(dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
   expect(navigations).toEqual([]);
+});
+
+// ── Guests: saving tells nobody unless asked to ───────────────────────────────────────────────────────────────
+
+const IDENTITIES = { identities: [
+  { identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@work.example', is_default: true, sort_order: 0 },
+  { identity_id: 'i2', account_id: 'home', name: 'Me', email: 'me@home.example', is_default: false, sort_order: 1 },
+] };
+const ANN = { cn: 'Ann', email: 'ann@acme.example', partstat: 'ACCEPTED' };
+const weekOf = (ev: ReturnType<typeof event>): RouteResponse => (call) => {
+  const q = new URL(call.url, 'http://x').searchParams;
+  return days(q.get('start')!, { '2026-11-11': [ev] }, Math.round((Date.parse(q.get('end')!) - Date.parse(q.get('start')!)) / 86400000) + 1);
+};
+const saves = (requests: { calls: { method: string; path: string; body?: unknown }[] }) =>
+  requests.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`);
+
+/** The form of a new event with one guest. */
+async function withGuest(routes: Record<string, RouteResponse> = {}, email = 'ann@acme.example') {
+  const r = await show({ 'GET /api/email/identities': IDENTITIES, 'POST /api/event': { uid: 'new-1' }, 'POST /api/event/invite': { invited: [email], removed: [] }, ...routes });
+  r.root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-12"] .day-add')!.click();
+  await r.flush();
+  const form = r.root.querySelector<HTMLDialogElement>('#event-form')!;
+  const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
+  type(form.querySelector<HTMLInputElement>('input[type=text]')!, 'Plan');
+  const press = async (label: string) => { [...form.querySelectorAll('button')].find((b) => b.textContent === label)!.click(); await r.settle(); };
+  expect(form.querySelector('.event-ask')).toBeNull();
+  await press(m.event_attendeeAdd());
+  type(form.querySelector<HTMLInputElement>('input[type=email]')!, email);
+  await r.settle();
+  return { ...r, form, press };
+}
+
+test('an event with guests asks whether to mail them; Enter and "Save only" mail nobody', async () => {
+  const r = await withGuest();
+  expect(r.form.querySelector('.event-ask')!.textContent).toContain(m.event_askGuests());
+  // (Enter in a field presses the first submit button)
+  expect(r.form.querySelector('button[type=submit]')!.textContent).toBe(m.event_saveOnly());
+  await r.press(m.event_saveOnly());
+  expect(saves(r.requests)).toEqual(['POST /api/event']);
+  expect(r.form.open).toBe(false);
+});
+
+test('"Save and send" mails the guests as the identity chosen, once the event is saved', async () => {
+  const r = await withGuest();
+  const from = r.form.querySelector<HTMLSelectElement>('.event-ask select')!;
+  expect(from.selectedOptions[0]!.textContent).toBe('me@work.example');
+  from.value = 'i2';
+  from.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  await r.press(m.event_saveAndSend());
+  expect(saves(r.requests)).toEqual(['POST /api/event', 'POST /api/event/invite']);
+  const body = r.requests.calls.find((c) => c.path === '/api/event/invite')!.body as Record<string, unknown>;
+  expect(body).toMatchObject({ account_id: 'acc', calendar_href: '/cal/work/', uid: 'new-1', identity_id: 'i2', lang: 'en' });
+  expect(r.form.open).toBe(false);
+});
+
+test('a mail that failed keeps the form, which then edits the saved event', async () => {
+  const r = await withGuest({ 'POST /api/event/invite': { status: 502, body: { error: 'not_told', detail: 'refused' } } });
+  await r.press(m.event_saveAndSend());
+  expect(r.form.open).toBe(true);
+  expect(r.form.querySelector('[role=alert]')!.textContent).toBe(`${m.event_notTold()} (refused)`);
+  await r.press(m.event_saveAndSend());
+  const posts = r.requests.calls.filter((c) => c.path === '/api/event' && c.method === 'POST').map((c) => new URLSearchParams(String(c.body)));
+  expect(posts.map((p) => p.get('uid'))).toEqual(['', 'new-1']);
+});
+
+test('without a mail account, or for somebody else’s event, nothing is asked and the form says why', async () => {
+  const r = await withGuest({ 'GET /api/email/identities': { identities: [] } });
+  expect(r.form.querySelector('.event-ask')).toBeNull();
+  expect(r.form.textContent).toContain(m.event_guestsNoIdentity());
+  const { asksGuests, guestsNote } = helpers;
+  const ids = IDENTITIES.identities as unknown as Parameters<typeof asksGuests>[1];
+  const theirs = { organizer: 'eve@acme.example', server_tells: false, attendees: [ANN] };
+  expect([asksGuests(theirs, ids), guestsNote(theirs, ids)]).toEqual([false, m.event_guestsNotYours({ who: 'eve@acme.example' })]);
+  const server = { organizer: 'me@work.example', server_tells: true, attendees: [ANN] };
+  expect([asksGuests(server, ids), guestsNote(server, ids)]).toEqual([false, m.event_guestsServer()]);
+  // the last guest taken out may still be told
+  expect(asksGuests({ organizer: 'ME@work.example', server_tells: false, attendees: [] }, ids)).toBe(true);
+});
+
+const invited = event('l1', 'Lunch', '2026-11-11', { organizer: 'me@work.example', attendees: [ANN] });
+
+test('deleting an event its guests know of asks whether to tell them', async () => {
+  const r = await show({ 'GET /api/email/identities': IDENTITIES, 'GET /api/events': weekOf(invited), 'DELETE /api/event': '' });
+  r.root.querySelector<HTMLButtonElement>('.day[data-date="2026-11-11"] .event-trigger')!.click();
+  await r.settle();
+  const choice = r.root.querySelector('#event-delete-choice')!;
+  const buttons = [...choice.querySelectorAll('button')];
+  const label = m.event_delete();
+  expect(buttons.map((b) => b.textContent)).toEqual([m.event_deleteTell({ label }), m.event_deleteQuietly({ label })]);
+  buttons[0]!.click();
+  await r.settle();
+  const url = new URL(r.requests.calls.find((c) => c.method === 'DELETE')!.url, 'http://x');
+  expect([url.searchParams.get('uid'), url.searchParams.get('tell'), url.searchParams.get('lang')]).toEqual(['l1', 'true', 'en']);
+});
+
+test('an event its guests know of, dragged to another day, opens the form there instead of moving at once', async () => {
+  const r = await show({ 'GET /api/email/identities': IDENTITIES, 'GET /api/events': weekOf(invited), 'POST /api/event': { uid: 'l1' } });
+  const drop = r.root.querySelector('.alloy-drop')!;
+  const key = r.root.querySelector('.event-trigger')!.getAttribute('data-al-drag')!;
+  drop.dispatchEvent(new CustomEvent('lift', { detail: key, bubbles: true }));
+  await r.settle();
+  drop.dispatchEvent(new CustomEvent('move', { detail: { key, target: '2026-11-13' }, bubbles: true }));
+  await r.settle();
+  const form = r.root.querySelector<HTMLDialogElement>('#event-form')!;
+  expect(form.open).toBe(true);
+  expect(form.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2026-11-13');
+  expect(form.querySelector('.event-ask')).not.toBeNull();
+  expect(form.querySelector('.event-ask select')).toBeNull();   // (they were invited as one identity)
+  expect(saves(r.requests)).toEqual([]);
 });
