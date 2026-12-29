@@ -234,7 +234,7 @@ pub(crate) struct StorageBody {
     responses(
         (status = 200, body = StorageJson),
         (status = 400, body = ApiError, description = "`password_required` (left empty for a new storage, or while the \
-            server or the username changed), `sign_in_refused`, `no_webdav`, `bad_folder`, `too_many`, or what went \
+            server or the username changed), `sign_in_refused`, `no_webdav`, `bad_folder`, `folder_refused`, `too_many`, or what went \
             wrong in words"),
         (status = 404, body = ApiError, description = "no such storage")
     )
@@ -242,8 +242,10 @@ pub(crate) struct StorageBody {
 async fn save_storage(
     State(state): State<AppState>,
     user: CurrentUser,
-    Json(body): Json<StorageBody>,
+    Json(mut body): Json<StorageBody>,
 ) -> Response {
+    // (a phone's keyboard adds a space after a suggested word)
+    body.username = body.username.trim().to_owned();
     let bad = |error: &str| refused(StatusCode::BAD_REQUEST, error);
     let existing = match body.storage_id.as_deref().filter(|id| !id.is_empty()) {
         Some(id) => match owned(&state, &user.user_id, id).await {
@@ -284,13 +286,23 @@ async fn save_storage(
                 &state.sync_manager.servers,
             )?;
             let url = dav.connect().await?;
-            if let Some(folder) = &link_folder {
-                dav.ensure_folder(folder).await?;
-            }
-            Ok::<_, DavError>(url)
+            Ok::<_, DavError>((dav, url))
         };
         match connected.await {
-            Ok(url) => base_url = url.to_string(),
+            Ok((dav, url)) => {
+                // the sign-in worked: a refusal from here on is about the folder (Seafile, say, has only
+                // libraries at its root)
+                if let Some(folder) = &link_folder {
+                    match dav.ensure_folder(folder).await {
+                        Ok(()) => {}
+                        Err(DavError::Status(status)) if status.is_client_error() => {
+                            return bad("folder_refused");
+                        }
+                        Err(e) => return bad(&e.to_string()),
+                    }
+                }
+                base_url = url.to_string();
+            }
             Err(DavError::Status(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
                 return bad("sign_in_refused");
             }

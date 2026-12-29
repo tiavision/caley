@@ -2,7 +2,7 @@ import '../test-messages.ts';
 import { expect, test } from 'vitest';
 import {
   filesForLinks, filesTooLarge, linkBody, linkDraft, linkMarkdown, linksWanted, noLinkWork, storageCrumbs, storageDraft, storagePasswordNeeded,
-  withLinkChanged, withoutLink, type SharedFile,
+  storageSaveError, withLinkChanged, withoutLink, type SharedFile,
 } from './storage.ts';
 
 const MB = 1024 * 1024;
@@ -59,4 +59,10 @@ test('the password is needed for a new storage and for another server or user', 
 
 test('the folders above', () => {
   expect(storageCrumbs('Cloud', 'A/B')).toEqual([{ name: 'Cloud', path: '' }, { name: 'A', path: 'A' }, { name: 'B', path: 'A/B' }]);
+});
+
+test('a refused folder is told apart from a refused sign-in', () => {
+  const said = (detail: string) => storageSaveError({ status: 400, detail } as Parameters<typeof storageSaveError>[0]);
+  expect(said('folder_refused')).toMatch(/^The sign-in worked, .*folder/);
+  expect(said('sign_in_refused')).toContain('password');
 });

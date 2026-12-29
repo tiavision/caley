@@ -88,6 +88,7 @@ export function storageSaveError(error: RequestError): string {
     case 'sign_in_refused': return m.storage_signInRefused();
     case 'no_webdav': return m.storage_noWebdav();
     case 'bad_folder': return m.storage_badFolder();
+    case 'folder_refused': return m.storage_folderRefused();
     case 'too_many': return m.storage_tooMany();
     default: return error.status === 400 && error.detail ? m.storage_failedWith({ why: error.detail }) : m.event_error();
   }

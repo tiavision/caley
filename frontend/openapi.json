@@ -4350,7 +4350,7 @@
             }
           },
           "400": {
-            "description": "`password_required` (left empty for a new storage, or while the server or the username changed), `sign_in_refused`, `no_webdav`, `bad_folder`, `too_many`, or what went wrong in words",
+            "description": "`password_required` (left empty for a new storage, or while the server or the username changed), `sign_in_refused`, `no_webdav`, `bad_folder`, `folder_refused`, `too_many`, or what went wrong in words",
             "content": {
               "application/json": {
                 "schema": {
