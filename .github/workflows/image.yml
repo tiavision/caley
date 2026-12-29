@@ -19,6 +19,12 @@ on:
 
 permissions: {}
 
+# One build per tag at a time: a push to main ends the build of the one before. Side by side, a slower build of an
+# older commit could finish last and put `main` back to it. A release's build is never ended.
+concurrency:
+  group: image-${{ inputs.tags || 'main' }}
+  cancel-in-progress: ${{ !inputs.tags }}
+
 jobs:
   image:
     runs-on: ubuntu-latest
