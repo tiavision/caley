@@ -83,6 +83,7 @@ impl Links {
     pub async fn to(
         &self,
         cms: &Cms,
+        db: &sqlx::SqlitePool,
         user: &str,
         kind: Linked,
         ids: Vec<String>,
@@ -92,7 +93,7 @@ impl Links {
             return Ok(found);
         }
         let wanted: HashSet<_> = ids.into_iter().map(|id| (kind, id)).collect();
-        for wiki in wikis_of(cms, user).await? {
+        for wiki in wikis_of(cms, db, user).await? {
             let pages = self.pages_of(cms, user, &wiki).await?;
             found.extend(
                 pages
@@ -245,7 +246,7 @@ pub async fn get_linked_pages(
     }
     let pages = state
         .wiki_links
-        .to(&state.wiki, &user.user_id, q.kind, q.id);
+        .to(&state.wiki, &state.db, &user.user_id, q.kind, q.id);
     match pages.await {
         Ok(pages) => Json(pages).into_response(),
         Err(e) => {

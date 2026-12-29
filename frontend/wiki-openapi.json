@@ -3,7 +3,7 @@
   "info": {
     "title": "hazel-cms admin API",
     "description": "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
-    "version": "e597bb7348e46f0a",
+    "version": "3736a5f0a449362c",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -4740,6 +4740,1277 @@
         }
       }
     },
+    "/admin/api/collections/sealed/entries": {
+      "get": {
+        "operationId": "listSealed",
+        "summary": "List Encrypted wiki",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "published_at",
+                "-published_at",
+                "slug",
+                "-slug",
+                "path",
+                "-path",
+                "position",
+                "-position",
+                "head",
+                "-head",
+                "body",
+                "-body"
+              ]
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated fields to include in `data`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(head|slug|body)(,(head|slug|body))*$"
+            }
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`broken`: entries linking to an entry that no longer exists. `orphans`: entries nothing links to (tree roots left out).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "broken",
+                "orphans"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "published"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only entries whose `head` contains this text, ignoring case.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[head]",
+            "in": "query",
+            "description": "Only entries whose `head` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[slug]",
+            "in": "query",
+            "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[body]",
+            "in": "query",
+            "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Encrypted wiki",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSealed",
+        "summary": "Create a draft in Encrypted wiki",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Location": {
+                "description": "URL of the new entry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "Get": {
+                "operationId": "getSealed",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              },
+              "Update": {
+                "operationId": "updateSealed",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              },
+              "Delete": {
+                "operationId": "deleteSealed",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              },
+              "Publish": {
+                "operationId": "publishSealed",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getSealed",
+        "summary": "Get one of Encrypted wiki",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateSealed",
+        "summary": "Save changes to a draft in Encrypted wiki",
+        "description": "Each field in `data` replaces the stored one; `null` removes it.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSealed",
+        "summary": "Delete one of Encrypted wiki",
+        "description": "Moves it to the trash, with its history: `trash` lists what is there, and `restore` brings it back. Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "`true` deletes even when other entries link here.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Moved to the trash"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Stale `If-Match` revision, or other entries link here (`entry_linked`, with `backlinks`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EntryLinkedBody"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/trash": {
+      "get": {
+        "operationId": "listSealedTrash",
+        "summary": "What was deleted of Encrypted wiki, the latest first",
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what was deleted before this item (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "next"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/trash/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSealedForGood",
+        "summary": "Delete something in the trash of Encrypted wiki for good",
+        "description": "With its history. This cannot be undone.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted for good"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreSealedFromTrash",
+        "summary": "Bring back something that was deleted of Encrypted wiki",
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`entry_exists`: the entry is there again, in this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/export": {
+      "get": {
+        "operationId": "exportSealed",
+        "summary": "What is published of Encrypted wiki as a zip archive of Markdown files",
+        "description": "One file per entry, its fields as YAML front matter, with the images and other files they use under `media/`. Links between them are relative links between the files. `import` reads it again.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The archive",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/import": {
+      "post": {
+        "operationId": "importSealed",
+        "summary": "Import Markdown files into Encrypted wiki",
+        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "`true` says what the import would do, and writes nothing.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` publishes what is imported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`not_an_archive`, `no_markdown`, or not a form with a `file`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "description": "The archive is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/publish": {
+      "post": {
+        "operationId": "publishSealed",
+        "summary": "Publish the draft of Encrypted wiki",
+        "description": "Shows the draft, as it is now, to the people in the space, and to everyone if the entry is public. Until then only those who may edit it find it.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/unpublish": {
+      "post": {
+        "operationId": "unpublishSealed",
+        "summary": "Unpublish Encrypted wiki",
+        "description": "Removes the published copy; the draft stays.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unpublished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/tree": {
+      "get": {
+        "operationId": "getSealedTree",
+        "summary": "Every page of Encrypted wiki as a tree, drafts included",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "description": "Only the pages below this one (an id or a path).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            }
+          },
+          {
+            "name": "published",
+            "in": "query",
+            "description": "`true` lists only the published pages, with the titles and paths they were published with: the navigation of a site for signed-in people.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTreeBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/move": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "moveSealed",
+        "summary": "Move one of Encrypted wiki under another parent or among its siblings",
+        "description": "A new parent saves a new revision; a reorder only changes the position.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/by-path": {
+      "get": {
+        "operationId": "getSealedByPath",
+        "summary": "Get one of the published Encrypted wiki by path, ready to show on a site",
+        "description": "For a site for signed-in people, with the person's session: the published copy, also for who may edit the page. Links lead to the published pages of the same space, and of every shared collection the person may read. `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/revisions": {
+      "get": {
+        "operationId": "listSealedRevisions",
+        "summary": "List the revisions of Encrypted wiki",
+        "description": "Newest first. Every save is a revision; old ones are pruned, except those that were published.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only revisions older than this one (the `next` of the previous page).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/revisions/{rev}": {
+      "get": {
+        "operationId": "getSealedRevision",
+        "summary": "Get one revision of Encrypted wiki",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/revisions/{rev}/restore": {
+      "post": {
+        "operationId": "restoreSealedRevision",
+        "summary": "Restore a revision of Encrypted wiki as the draft",
+        "description": "Saves the revision's data as a new draft revision. The published copy is unchanged until the next publish.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/collections/sealed/entries/{id}/live": {
+      "get": {
+        "operationId": "liveSealed",
+        "summary": "Edit Encrypted wiki live",
+        "description": "A WebSocket, for people who may save the entry (not for API keys). The server sends `hello` as JSON (`doc`, `connection`, `people`), then the shared text as a Yjs update. Binary messages are Yjs updates, in both directions; JSON messages are `people` and `got` (a change has arrived), from the server, and `cursor`. What is typed is kept, but becomes a revision only with `POST`. 404 when live editing is off, or the entry has content blocks.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "The connection is a WebSocket now"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "426": {
+            "description": "Not a WebSocket request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The person has too many of these connections (`too_many_connections`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveLiveSealed",
+        "summary": "Save the shared text of Encrypted wiki as a revision",
+        "description": "Saves what everyone typed. The revision names them all. Answers with the entry; without changes, no revision is made. 409 when the shared text is not the one the caller has a copy of.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The shared text was started again (`live_restarted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardLiveSealed",
+        "summary": "Discard what was typed into Encrypted wiki since the last save",
+        "description": "For everyone who edits it. What was saved stays.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/admin/api/spaces/{space}/collections/{collection}/entries/{id}/backlinks": {
       "get": {
         "tags": [
@@ -6428,6 +7699,1491 @@
         "description": "For everyone who edits it. What was saved stays.",
         "tags": [
           "Wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries": {
+      "get": {
+        "operationId": "listSealedInSpace",
+        "summary": "List Encrypted wiki, in a space",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key; prefix `-` for descending. Lists are paginated by this key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at",
+                "published_at",
+                "-published_at",
+                "slug",
+                "-slug",
+                "path",
+                "-path",
+                "position",
+                "-position",
+                "head",
+                "-head",
+                "body",
+                "-body"
+              ]
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated fields to include in `data`.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(head|slug|body)(,(head|slug|body))*$"
+            }
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "description": "`broken`: entries linking to an entry that no longer exists. `orphans`: entries nothing links to (tree roots left out).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "broken",
+                "orphans"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "published"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only entries whose `head` contains this text, ignoring case.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[head]",
+            "in": "query",
+            "description": "Only entries whose `head` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[slug]",
+            "in": "query",
+            "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[body]",
+            "in": "query",
+            "description": "Only entries whose `body` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Encrypted wiki",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSealedInSpace",
+        "summary": "Create a draft in Encrypted wiki, in a space",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Location": {
+                "description": "URL of the new entry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "Get": {
+                "operationId": "getSealedInSpace",
+                "parameters": {
+                  "id": "$response.body#/id",
+                  "space": "$request.path.space"
+                }
+              },
+              "Update": {
+                "operationId": "updateSealedInSpace",
+                "parameters": {
+                  "id": "$response.body#/id",
+                  "space": "$request.path.space"
+                }
+              },
+              "Delete": {
+                "operationId": "deleteSealedInSpace",
+                "parameters": {
+                  "id": "$response.body#/id",
+                  "space": "$request.path.space"
+                }
+              },
+              "Publish": {
+                "operationId": "publishSealedInSpace",
+                "parameters": {
+                  "id": "$response.body#/id",
+                  "space": "$request.path.space"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getSealedInSpace",
+        "summary": "Get one of Encrypted wiki, in a space",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateSealedInSpace",
+        "summary": "Save changes to a draft in Encrypted wiki, in a space",
+        "description": "Each field in `data` replaces the stored one; `null` removes it.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "428": {
+            "description": "In a shared space, `If-Match` is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSealedInSpace",
+        "summary": "Delete one of Encrypted wiki, in a space",
+        "description": "Moves it to the trash, with its history: `trash` lists what is there, and `restore` brings it back. Refused with 409 `entry_linked` while other entries link here, unless `force=true`.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "`true` deletes even when other entries link here.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Moved to the trash"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Stale `If-Match` revision, or other entries link here (`entry_linked`, with `backlinks`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EntryLinkedBody"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/sealed/trash": {
+      "get": {
+        "operationId": "listSealedTrashInSpace",
+        "summary": "What was deleted of Encrypted wiki, the latest first, in a space",
+        "description": "What the caller may delete, they also find here, restore and delete for good.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what was deleted before this item (the `next` of the previous page).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sent by the admin UI's pager; the list only goes back, by `before`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "first",
+                "next"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/trash/{id}": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSealedForGoodInSpace",
+        "summary": "Delete something in the trash of Encrypted wiki for good, in a space",
+        "description": "With its history. This cannot be undone.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted for good"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/sealed/trash/{id}/restore": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The `id` of the item in the trash, not the entry's.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreSealedFromTrashInSpace",
+        "summary": "Bring back something that was deleted of Encrypted wiki, in a space",
+        "description": "It comes back as a draft, under its own id and with its history, so links to it work again. When another entry has its slug by now, it gets one with a number.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`entry_exists`: the entry is there again, in this language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/sealed/export": {
+      "get": {
+        "operationId": "exportSealedInSpace",
+        "summary": "What is published of Encrypted wiki as a zip archive of Markdown files, in a space",
+        "description": "One file per entry, its fields as YAML front matter, with the images and other files they use under `media/`. Links between them are relative links between the files. `import` reads it again.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "responses": {
+          "200": {
+            "description": "The archive",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/import": {
+      "post": {
+        "operationId": "importSealedInSpace",
+        "summary": "Import Markdown files into Encrypted wiki, in a space",
+        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "`true` says what the import would do, and writes nothing.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "publish",
+            "in": "query",
+            "description": "`true` publishes what is imported.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`not_an_archive`, `no_markdown`, or not a form with a `file`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "description": "The archive is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/publish": {
+      "post": {
+        "operationId": "publishSealedInSpace",
+        "summary": "Publish the draft of Encrypted wiki, in a space",
+        "description": "Shows the draft, as it is now, to the people in the space, and to everyone if the entry is public. Until then only those who may edit it find it.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "428": {
+            "description": "In a shared space, `If-Match` is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/unpublish": {
+      "post": {
+        "operationId": "unpublishSealedInSpace",
+        "summary": "Unpublish Encrypted wiki, in a space",
+        "description": "Removes the published copy; the draft stays.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unpublished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/tree": {
+      "get": {
+        "operationId": "getSealedTreeInSpace",
+        "summary": "Every page of Encrypted wiki as a tree, drafts included, in a space",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "description": "Only the pages below this one (an id or a path).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            }
+          },
+          {
+            "name": "published",
+            "in": "query",
+            "description": "`true` lists only the published pages, with the titles and paths they were published with: the navigation of a site for signed-in people.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTreeBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/move": {
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "moveSealedInSpace",
+        "summary": "Move one of Encrypted wiki under another parent or among its siblings, in a space",
+        "description": "A new parent saves a new revision; a reorder only changes the position.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/admin/api/spaces/{space}/collections/sealed/by-path": {
+      "get": {
+        "operationId": "getSealedByPathInSpace",
+        "summary": "Get one of the published Encrypted wiki by path, ready to show on a site, in a space",
+        "description": "For a site for signed-in people, with the person's session: the published copy, also for who may edit the page. Links lead to the published pages of the same space, and of every shared collection the person may read. `entry:` links come as site URLs unless `links=raw`, so do not save what this returns: edit the entry by its id.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Slugs from the root joined by `/`, e.g. `guides/setup/linux`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/revisions": {
+      "get": {
+        "operationId": "listSealedRevisionsInSpace",
+        "summary": "List the revisions of Encrypted wiki, in a space",
+        "description": "Newest first. Every save is a revision; old ones are pruned, except those that were published.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only revisions older than this one (the `next` of the previous page).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revisions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/revisions/{rev}": {
+      "get": {
+        "operationId": "getSealedRevisionInSpace",
+        "summary": "Get one revision of Encrypted wiki, in a space",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/revisions/{rev}/restore": {
+      "post": {
+        "operationId": "restoreSealedRevisionInSpace",
+        "summary": "Restore a revision of Encrypted wiki as the draft, in a space",
+        "description": "Saves the revision's data as a new draft revision. The published copy is unchanged until the next publish.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "428": {
+            "description": "In a shared space, `If-Match` is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "space",
+          "in": "path",
+          "required": true,
+          "description": "The id of the space; `home` is the caller's personal space.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/admin/api/spaces/{space}/collections/sealed/entries/{id}/live": {
+      "get": {
+        "operationId": "liveSealedInSpace",
+        "summary": "Edit Encrypted wiki live, in a space",
+        "description": "A WebSocket, for people who may save the entry (not for API keys). The server sends `hello` as JSON (`doc`, `connection`, `people`), then the shared text as a Yjs update. Binary messages are Yjs updates, in both directions; JSON messages are `people` and `got` (a change has arrived), from the server, and `cursor`. What is typed is kept, but becomes a revision only with `POST`. 404 when live editing is off, or the entry has content blocks.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "The connection is a WebSocket now"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "426": {
+            "description": "Not a WebSocket request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The person has too many of these connections (`too_many_connections`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveLiveSealedInSpace",
+        "summary": "Save the shared text of Encrypted wiki as a revision, in a space",
+        "description": "Saves what everyone typed. The revision names them all. Answers with the entry; without changes, no revision is made. 409 when the shared text is not the one the caller has a copy of.",
+        "tags": [
+          "Encrypted wiki"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealed"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The shared text was started again (`live_restarted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardLiveSealedInSpace",
+        "summary": "Discard what was typed into Encrypted wiki since the last save, in a space",
+        "description": "For everyone who edits it. What was saved stays.",
+        "tags": [
+          "Encrypted wiki"
         ],
         "parameters": [
           {
@@ -9617,6 +12373,617 @@
           },
           "data": {
             "$ref": "#/components/schemas/PagesData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedData": {
+        "x-cms-name": "sealed",
+        "title": "Encrypted wiki",
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "string",
+            "x-cms-label": "Title",
+            "minLength": 40,
+            "maxLength": 4000,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Page",
+            "pattern": "^[0-9a-f]{32}$",
+            "x-cms-widget": "text"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-label": "Text",
+            "minLength": 40,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          }
+        },
+        "required": [
+          "head",
+          "slug",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "head",
+        "x-cms-slug-field": "slug",
+        "x-cms-spaces": true,
+        "x-cms-revisions": "all"
+      },
+      "Sealed": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "status",
+          "changed",
+          "rev",
+          "parent_id",
+          "position",
+          "path",
+          "data",
+          "created_by",
+          "updated_by",
+          "created_at",
+          "updated_at",
+          "published_at",
+          "publish_at",
+          "unpublish_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "sealed"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ]
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the draft differs from the published copy."
+          },
+          "rev": {
+            "type": "integer",
+            "description": "Revision of the draft. Send it as `If-Match` when saving."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sort key among siblings."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Slugs from the root, joined by `/`."
+          },
+          "data": {
+            "$ref": "#/components/schemas/SealedData"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "publish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled publish."
+          },
+          "unpublish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled unpublish."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedCreate": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SealedData"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "An edit summary, kept with the revision."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent page, or null for a top-level page."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedPatch": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "x-cms-name": "sealed",
+            "title": "Encrypted wiki",
+            "type": "object",
+            "properties": {
+              "head": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "x-cms-label": "Title",
+                    "minLength": 40,
+                    "maxLength": 4000,
+                    "pattern": "^1\\.[A-Za-z0-9_-]+$",
+                    "x-cms-widget": "text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "slug": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "x-cms-label": "Page",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "x-cms-widget": "text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "body": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "x-cms-label": "Text",
+                    "minLength": 40,
+                    "pattern": "^1\\.[A-Za-z0-9_-]+$",
+                    "x-cms-widget": "text"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "x-cms-revisions": "all",
+            "additionalProperties": false,
+            "x-cms-kind": "tree",
+            "x-cms-title-field": "head",
+            "x-cms-slug-field": "slug",
+            "x-cms-spaces": true
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "An edit summary, kept with the revision."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Moves the page below another one, or to the top level with null."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedFields": {
+        "x-cms-name": "sealed",
+        "title": "Encrypted wiki",
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "string",
+            "x-cms-label": "Title",
+            "minLength": 40,
+            "maxLength": 4000,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Page",
+            "pattern": "^[0-9a-f]{32}$",
+            "x-cms-widget": "text"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-label": "Text",
+            "minLength": 40,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          }
+        },
+        "x-cms-revisions": "all",
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "head",
+        "x-cms-slug-field": "slug",
+        "x-cms-spaces": true,
+        "description": "The entry data. With `fields`, only the named fields."
+      },
+      "SealedListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "status",
+          "changed",
+          "rev",
+          "parent_id",
+          "position",
+          "path",
+          "data",
+          "created_by",
+          "updated_by",
+          "created_at",
+          "updated_at",
+          "published_at",
+          "publish_at",
+          "unpublish_at",
+          "cursor"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "sealed"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ]
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the draft differs from the published copy."
+          },
+          "rev": {
+            "type": "integer",
+            "description": "Revision of the draft. Send it as `If-Match` when saving."
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sort key among siblings."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Slugs from the root, joined by `/`."
+          },
+          "data": {
+            "$ref": "#/components/schemas/SealedFields"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "publish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled publish."
+          },
+          "unpublish_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A scheduled unpublish."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "The `cursor` for the page after this item."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SealedListItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; null on the last page."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedPageData": {
+        "x-cms-name": "sealed",
+        "title": "Encrypted wiki",
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "string",
+            "x-cms-label": "Title",
+            "minLength": 40,
+            "maxLength": 4000,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          },
+          "slug": {
+            "type": "string",
+            "x-cms-label": "Page",
+            "pattern": "^[0-9a-f]{32}$",
+            "x-cms-widget": "text"
+          },
+          "body": {
+            "type": "string",
+            "x-cms-label": "Text",
+            "minLength": 40,
+            "pattern": "^1\\.[A-Za-z0-9_-]+$",
+            "x-cms-widget": "text"
+          }
+        },
+        "required": [
+          "head",
+          "slug",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-cms-kind": "tree",
+        "x-cms-title-field": "head",
+        "x-cms-slug-field": "slug",
+        "x-cms-spaces": true,
+        "x-cms-revisions": "all"
+      },
+      "SealedPage": {
+        "type": "object",
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "rev",
+          "published_at",
+          "parent_id",
+          "path",
+          "breadcrumbs",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "const": "sealed"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision that was published."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "breadcrumbs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Breadcrumb"
+            },
+            "description": "The published ancestors, root first."
+          },
+          "data": {
+            "$ref": "#/components/schemas/SealedPageData"
+          },
+          "moved_from": {
+            "type": "string",
+            "description": "Only when the entry was asked for by an address it was published at before: that address. A site redirects to the current one."
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether the draft has changes since. Only for people who may edit the page."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SealedRevision": {
+        "type": "object",
+        "required": [
+          "rev",
+          "created_by",
+          "by_name",
+          "also_by",
+          "created_at",
+          "published",
+          "current",
+          "live",
+          "message",
+          "slug",
+          "parent_id",
+          "data"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who saved it."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their display name when they saved it."
+          },
+          "also_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others who typed in it, when several people edited the entry live."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether this revision was ever published. Published revisions are never pruned."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the current draft."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether this is what the public API serves now."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The edit summary, if any."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent at this revision. Restoring does not move the page."
+          },
+          "data": {
+            "$ref": "#/components/schemas/SealedData"
           }
         },
         "additionalProperties": false

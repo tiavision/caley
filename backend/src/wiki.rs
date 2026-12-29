@@ -28,6 +28,7 @@ use tower_sessions::Session;
 use crate::search::SearchMode;
 
 pub mod links;
+pub mod sealed;
 mod visitors;
 
 /// Where the CMS is mounted.
@@ -52,6 +53,14 @@ fn pages_model() -> anyhow::Result<Model> {
     Ok(Model::from_yaml("pages", include_str!("wiki/pages.yaml"))?)
 }
 
+/// The pages of encrypted wikis (sealed.rs).
+fn sealed_model() -> anyhow::Result<Model> {
+    Ok(Model::from_yaml(
+        sealed::COLLECTION,
+        include_str!("wiki/sealed.yaml"),
+    )?)
+}
+
 fn config(search: &SearchMode) -> Config {
     let mut config = Config {
         base_path: BASE.to_owned(),
@@ -68,7 +77,7 @@ fn config(search: &SearchMode) -> Config {
 /// The OpenAPI spec of the wiki's API (`caley --wiki-openapi`, `frontend/wiki-openapi.json`): the pages are checked
 /// against it as they are against Caley's own.
 pub fn spec() -> anyhow::Result<serde_json::Value> {
-    let models = Models::new(vec![pages_model()?])?;
+    let models = Models::new(vec![pages_model()?, sealed_model()?])?;
     Ok(hazel_cms::openapi::admin(
         &models,
         &config(&SearchMode::Default),
@@ -85,7 +94,7 @@ pub async fn open(
 ) -> anyhow::Result<Cms> {
     Ok(Cms::builder()
         .config(&config(search))
-        .models(vec![pages_model()?])
+        .models(vec![pages_model()?, sealed_model()?])
         .database(Database::path(dir.join(format!("{name}.db"))))
         .media(Media::fs(dir.join(format!("{name}-media"))))
         .secret_key_file(dir.join(format!("{name}.key")))
@@ -97,7 +106,12 @@ pub async fn open(
 }
 
 /// The CMS's router, to nest at `BASE` behind the session layers and `RequireAuthLayer`.
-pub fn router(cms: &Cms) -> Router {
+/// `db` is Caley's own database: it knows which wikis are encrypted.
+pub fn router(cms: &Cms, db: &SqlitePool) -> Router {
+    routes(cms).layer(middleware::from_fn_with_state(db.clone(), sealed::guard))
+}
+
+fn routes(cms: &Cms) -> Router {
     cms.router()
         .layer(middleware::from_fn_with_state(cms.router(), publish_saves))
         .layer(middleware::from_fn(no_shared_uploads))
@@ -204,22 +218,26 @@ async fn publish_imports(mut request: Request, next: Next) -> Response {
 
 /// Whether a request changes what a page says or where it is: `{collections}/pages/entries` (POST: a new page),
 /// `…/{id}` (PATCH), `…/{id}/move`, `…/{id}/live` and `…/{id}/revisions/{rev}/restore` (POST), and
-/// `{collections}/pages/trash/{id}/restore` (POST), which brings a page back as a draft. It gives the address of
-/// the entries, those of the request's space.
+/// `{collections}/pages/trash/{id}/restore` (POST), which brings a page back as a draft; the same for encrypted pages
+/// (`{collections}/sealed/…`). It gives the address of the entries, those of the request's space.
 fn saves(method: &Method, path: &str) -> Option<String> {
-    const PAGES: &str = "/collections/pages/entries";
-    if let Some((before, rest)) = path.split_once("/collections/pages/trash/") {
-        let restores = method == Method::POST && rest.ends_with("/restore");
-        return restores.then(|| format!("{before}{PAGES}"));
+    let (before, rest) = path.split_once("/collections/")?;
+    let (collection, rest) = rest.split_once('/')?;
+    if !["pages", sealed::COLLECTION].contains(&collection) {
+        return None;
     }
-    let (before, rest) = path.split_once(PAGES)?;
+    let entries = format!("{before}/collections/{collection}/entries");
+    if let Some(rest) = rest.strip_prefix("trash/") {
+        return (method == Method::POST && rest.ends_with("/restore")).then_some(entries);
+    }
+    let rest = rest.strip_prefix("entries")?;
     let rest: Vec<&str> = rest.split('/').skip(1).collect();
     let saves = match (method, rest.as_slice()) {
         (&Method::POST, [] | [_, "move" | "live"] | [_, "revisions", _, "restore"]) => true,
         (&Method::PATCH, [_]) => true,
         _ => false,
     };
-    saves.then(|| format!("{before}{PAGES}"))
+    saves.then_some(entries)
 }
 
 /// Caley has no drafts: whatever is saved is published in the same request, public pages included. hazel-cms keeps
@@ -393,7 +411,7 @@ pub async fn ask_as(
             name: name.map(str::to_owned),
         })
         .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
-    let response = router(cms).oneshot(request).await?;
+    let response = routes(cms).oneshot(request).await?;
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), MAX_PAGE_BYTES).await?;
     Ok((status, serde_json::from_slice(&bytes).unwrap_or_default()))
@@ -423,23 +441,26 @@ pub struct Wiki {
     pub writable: bool,
 }
 
-/// The user's wikis, their own first.
-pub async fn wikis_of(cms: &Cms, user: &str) -> anyhow::Result<Vec<Wiki>> {
+/// The user's wikis that the server can read, their own first: all but the encrypted ones.
+pub async fn wikis_of(cms: &Cms, db: &SqlitePool, user: &str) -> anyhow::Result<Vec<Wiki>> {
     let own = Wiki {
         space: HOME.to_owned(),
         scope: user.to_owned(),
         name: String::new(),
         writable: true,
     };
-    let shared = cms.spaces_of(user).await?;
-    Ok(std::iter::once(own)
-        .chain(shared.into_iter().map(|(space, role)| Wiki {
-            space: space.id,
-            scope: space.scope,
-            name: space.name,
-            writable: !matches!(role, SpaceRole::Viewer),
-        }))
-        .collect())
+    let mut wikis = vec![own];
+    for (space, role) in cms.spaces_of(user).await? {
+        if !sealed::is_encrypted(db, &space.id).await? {
+            wikis.push(Wiki {
+                space: space.id,
+                scope: space.scope,
+                name: space.name,
+                writable: !matches!(role, SpaceRole::Viewer),
+            });
+        }
+    }
+    Ok(wikis)
 }
 
 /// The demo user's pages, while they have none.

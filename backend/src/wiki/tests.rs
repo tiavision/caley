@@ -135,7 +135,7 @@ fn wiki_openapi_spec_is_current() {
 async fn the_mount_is_right() {
     let state = app_state().await;
     assert_eq!(state.wiki.base_path(), BASE);
-    let app = Router::new().nest(BASE, router(&state.wiki));
+    let app = Router::new().nest(BASE, router(&state.wiki, &state.db));
     state.wiki.verify_mount(&app).await.unwrap();
 }
 
@@ -1471,4 +1471,173 @@ async fn a_page_has_a_status() {
     assert!(saved["data"]["stage"].is_null());
     let (_, pages) = ask(&app, ALICE, "GET", linked, None).await;
     assert_eq!(pages[0]["stage"], "");
+}
+
+/// An encrypted wiki takes encrypted pages alone, is in no list that leads to readable ones, and only its members get
+/// a key.
+#[tokio::test]
+async fn an_encrypted_wiki() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    shared_space(&state, &app, "editor").await;
+    let api = |user: &'static str, method: &str, path: &str, body: Value| {
+        let payload = if body.is_null() {
+            Payload::None
+        } else {
+            Payload::Json(body)
+        };
+        let (app, case) = (app.clone(), case(method, format!("/api{path}"), payload));
+        async move {
+            let (status, body) = api_call(&app, user, &case).await;
+            (
+                status,
+                serde_json::from_str::<Value>(&body).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (status, made) = api(
+        ALICE,
+        "POST",
+        "/wiki/encrypted",
+        json!({ "name": " Diary " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(
+        (&made["name"], &made["role"]),
+        (&json!("Diary"), &json!("owner"))
+    );
+    assert_eq!(made["key"], Value::Null);
+    let space = made["space"].as_str().unwrap().to_owned();
+    let (status, _) = api(ALICE, "POST", "/wiki/encrypted", json!({ "name": " " })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // the key: only by a member, only for an encrypted wiki, only an OpenPGP message
+    let message = "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----";
+    let key = |space: &str, key: &str| json!({ "keys": [{ "space": space, "key": key }] });
+    let keys = "/wiki/encrypted/keys";
+    let family = ask(&app, ALICE, "GET", SPACES, None).await.1["items"][1]["id"].clone();
+    for (user, space, text, expected) in [
+        (MALLORY, space.as_str(), message, StatusCode::NOT_FOUND),
+        (
+            ALICE,
+            family.as_str().unwrap(),
+            message,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            ALICE,
+            space.as_str(),
+            "the key itself",
+            StatusCode::BAD_REQUEST,
+        ),
+        (ALICE, space.as_str(), message, StatusCode::OK),
+    ] {
+        assert_eq!(api(user, "PUT", keys, key(space, text)).await.0, expected);
+    }
+    let (_, own) = api(ALICE, "GET", "/wiki/encrypted", Value::Null).await;
+    assert_eq!(own[0]["key"], message);
+    assert_eq!(own.as_array().unwrap().len(), 1);
+    for user in [BOB, MALLORY] {
+        assert_eq!(
+            api(user, "GET", "/wiki/encrypted", Value::Null).await.1,
+            json!([])
+        );
+    }
+
+    // no list of wikis that can be read names it
+    let (_, spaces) = ask(&app, ALICE, "GET", SPACES, None).await;
+    assert_eq!(spaces["items"].as_array().unwrap().len(), 2, "{spaces}");
+    assert!(!spaces.to_string().contains(&space));
+    let wikis = wikis_of(&state.wiki, &state.db, ALICE).await.unwrap();
+    assert!(wikis.len() == 2 && wikis.iter().all(|w| w.space != space));
+
+    // readable pages, files and people are refused, by the path or the query
+    let readable = || Some(json!({ "data": { "title": "Secret", "body": "readable" } }));
+    let by_path = format!("{SPACES}/{space}/collections/pages/entries");
+    for uri in [
+        format!("{ENTRIES}?space={space}"),
+        format!("{ENTRIES}?sp%61ce={space}"),
+        by_path,
+        format!("{SPACES}/{space}/members"),
+    ] {
+        let (status, answer) = ask(&app, ALICE, "POST", &uri, readable()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
+        assert_eq!(answer["code"], "encrypted_wiki");
+    }
+    let (status, _) = upload_to(&app, ALICE, &format!("?space={space}"), &[], PNG).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // an encrypted page is kept and published; a readable one does not pass for it, nor does it go elsewhere
+    let sealed = ENTRIES.replace("/pages/", "/sealed/");
+    let there = format!("{sealed}?space={space}");
+    let boxed = |fill: &str| format!("1.{}", fill.repeat(40));
+    let slug = "0123456789abcdef0123456789abcdef";
+    let page = |head: &str, slug: &str, body: &str| {
+        Some(json!({ "data": { "head": head, "slug": slug, "body": body } }))
+    };
+    for (head, slug, body) in [
+        (
+            "A readable title that is long enough to pass for one",
+            slug,
+            boxed("b").as_str(),
+        ),
+        (boxed("a").as_str(), "my-title", boxed("b").as_str()),
+        (
+            boxed("a").as_str(),
+            slug,
+            "A readable text that is long enough to pass for one",
+        ),
+    ] {
+        let (status, answer) = ask(&app, ALICE, "POST", &there, page(head, slug, body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    }
+    let (status, _) = ask(
+        &app,
+        ALICE,
+        "POST",
+        &sealed,
+        page(&boxed("a"), slug, &boxed("b")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, saved) = ask(
+        &app,
+        ALICE,
+        "POST",
+        &there,
+        page(&boxed("a"), slug, &boxed("b")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert!(saved["published_at"].is_string() && saved["changed"] == false);
+    let tree = format!("{}?space={space}", sealed.replace("entries", "tree"));
+    let (_, tree) = ask(&app, ALICE, "GET", &tree, None).await;
+    assert_eq!(tree["items"][0]["title"], boxed("a"));
+    let (status, _) = ask(&app, MALLORY, "GET", &there, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // deleted, its keys go too
+    let uri = format!("{SPACES}/{space}?force=true");
+    assert_eq!(
+        ask(&app, MALLORY, "DELETE", &uri, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let left = async || -> i64 {
+        let count = sqlx::query_scalar("SELECT count(*) FROM encrypted_wiki_keys");
+        count.fetch_one(&state.db).await.unwrap()
+    };
+    // (naming it beside a wiki of one's own does nothing to it)
+    let theirs = Some(json!({ "name": "Mine" }));
+    let mine = ask(&app, MALLORY, "POST", SPACES, theirs).await.1["id"].clone();
+    let beside = format!("{SPACES}/{}?space={space}", mine.as_str().unwrap());
+    assert!(
+        ask(&app, MALLORY, "DELETE", &beside, None)
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(left().await, 1);
+    assert!(ask(&app, ALICE, "DELETE", &uri, None).await.0.is_success());
+    assert_eq!(left().await, 0);
 }

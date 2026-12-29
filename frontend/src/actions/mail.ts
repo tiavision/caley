@@ -19,7 +19,8 @@ import * as mail from '@tiavision/sinter-mail';
 import type { FileRisk, LinkCheck, ImageType, Message as MimeMessage, MimeOptions, Ref } from '@tiavision/sinter-mail';
 // openpgp is a lazy package (sinter({ lazy }) in vite.config.ts): these modules import it as usual, sinter loads it
 // on the first call, and a failed load is a SinterError (stale when a deploy removed it).
-import { getKeys, isUnlocked, onLock, openVault } from '../lib/pgp/session.ts';
+import { getKeys, isUnlocked, onLock } from '../lib/pgp/session.ts';
+import { unlockVault } from '../lib/pgp/unlock.ts';
 import { autocryptKeys } from '../lib/pgp/autocrypt.ts';
 import {
   keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, savePublicKey, trustedKeys, type PublicKeyBody, type StoredPublicKey,
@@ -27,9 +28,8 @@ import {
 import { attachedKey, harvestsAutocrypt, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
 import { knownKeys, settle, type KnownKey, type Results } from '../lib/pgp/steps.ts';
 import {
-  decryptPrivateKeys, eraseBytes, localActiveDevice, readVault, rememberLocalDevice, unwrapVaultKey, validateVault, vouchedOwnFingerprints, type VaultData,
+  localActiveDevice, readVault, vouchedOwnFingerprints, type VaultData,
 } from '../lib/pgp/vault.ts';
-import { unlock as webauthnUnlock } from '../lib/pgp/webauthn.ts';
 import { buildProtectedMime, parseEnvelopeAddresses } from '../lib/pgp/compose.ts';
 import type * as openpgp from 'openpgp';
 import { SinterError } from '@tiaforge-ui/sinter';
@@ -484,26 +484,7 @@ export function openPart(ref: MessageRef, step: string, part = ''): void {
 
 /** Unlocks the synced OpenPGP vault with this device's passkey; the reader then reloads its body. */
 export async function unlock(): Promise<boolean> {
-  try {
-    const vault = await readVault();
-    if (!vault) throw new Error('no vault');
-    const device = localActiveDevice(vault);
-    if (!device) throw new Error('no local approved device');
-    const { prfOutput } = await webauthnUnlock(device.prf_salt, device.cred_id);
-    const { raw, key } = await unwrapVaultKey(device, prfOutput);
-    try {
-      await validateVault(vault, key, device.cred_id);
-      openVault(key, await decryptPrivateKeys(key, vault.keys));
-      rememberLocalDevice(device.cred_id);
-      return true;
-    } finally {
-      eraseBytes(raw);
-    }
-  } catch (e) {
-    if (e instanceof SinterError) throw e;   // openpgp could not be loaded: the markup says to reload
-    console.error('[pgp] unlock vault failed', e);
-    throw new Error(`${m.pgp_unlockError()} ${e instanceof Error ? e.message : String(e)}`);
-  }
+  return await unlockVault();
 }
 
 export function unlocked(): boolean {

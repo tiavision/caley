@@ -26,6 +26,86 @@ export interface WikiSpace {
   name: string;
   personal: boolean;
   role?: WikiRole | null;
+  /** an encrypted wiki */
+  sealed?: boolean;
+}
+
+// ── Encrypted wikis (src/lib/sealed-wiki.ts) ──────────────────────────────────────────────────────────────
+// Their `space` is marked as such, everywhere in the app and in its URLs: hazel-cms knows no space of that name, so a request
+// that forgets the difference finds nothing and stores nothing.
+
+const SEALED = 'e.';
+
+/** Whether `space` is an encrypted wiki. */
+export function wikiSealed(space: string | null | undefined): boolean {
+  return !!space?.startsWith(SEALED);
+}
+
+/** What hazel-cms calls the space; null for the user's own wiki. */
+export function wikiSpaceId(space: string | null | undefined): string | null {
+  return (wikiSealed(space) ? space!.slice(SEALED.length) : space) || null;
+}
+
+export const sealedSpace = (id: string): string => SEALED + id;
+
+/** All the wikis the user is in, the encrypted ones last. */
+export function wikiSpaces(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string }[]): WikiSpace[] {
+  return [...spaces, ...sealed.map((s) => ({ id: sealedSpace(s.space), name: s.name, role: s.role as WikiRole, personal: false, sealed: true }))];
+}
+
+/** An encrypted wiki as the page finds it: open, or why it is not. `locked`: this browser's passkey opens it; `device`:
+ *  this browser has none yet; `vault`: there is no vault (any more); `unfinished`: its making was broken off;
+ *  `broken`: the vault's keys do not open it. */
+export type WikiLock = 'open' | 'locked' | 'device' | 'vault' | 'unfinished' | 'broken';
+
+/** Why an encrypted wiki is not shown, in words. */
+export function wikiLockText(lock: WikiLock | null | undefined): string {
+  if (lock === 'device') return m.sealed_device();
+  if (lock === 'vault') return m.sealed_vault();
+  if (lock === 'unfinished') return m.sealed_unfinished();
+  return lock === 'broken' ? m.sealed_broken() : m.sealed_locked();
+}
+
+/** A page of an encrypted wiki, in the shape hazel-cms gives a readable one's (…/pages/by-path?md=tree). */
+export interface WikiShown {
+  id: string;
+  rev: number;
+  slug: string;
+  path: string;
+  parent_id: string | null;
+  published_at: string;
+  breadcrumbs: { id: string; title: string | null; path: string }[];
+  data: { title: string; body: string; stage?: WikiStage };
+  md: { body: Root };
+  public: boolean;
+  moved_from?: string;
+}
+
+/** A page changed last. */
+export interface WikiRecent {
+  id: string;
+  path: string;
+  updated_at: string;
+  data: { title: string };
+}
+
+/** What a search found in an encrypted wiki. */
+export interface WikiHit {
+  id: string;
+  title: string;
+  path: string;
+  snippet: { parts: { text: string; hit: boolean }[] };
+}
+
+/** An earlier version of a page. */
+export interface WikiRevision {
+  rev: number;
+  created_at: string;
+  by_name: string | null;
+  current: boolean;
+}
+export interface WikiRevisionShown extends WikiRevision {
+  data: { title: string; body: string; stage?: WikiStage };
 }
 
 export type WikiRole = 'owner' | 'editor' | 'viewer';
@@ -157,6 +237,26 @@ export function wikiHref(path: string | null | undefined, space: string, q?: str
 /** The wiki of the URL's `space` ('' the user's own); null when there is none, or the user is not in it. */
 export function wikiSpace(spaces: readonly WikiSpace[], space: string): WikiSpace | null {
   return spaces.find((s) => (space ? s.id === space : s.personal)) ?? null;
+}
+
+/** The one shown of all the user's wikis (`wikiSpaces`). */
+export function wikiSpaceIn(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string }[], space: string): WikiSpace | null {
+  return wikiSpace(wikiSpaces(spaces, sealed), space);
+}
+
+/** Whether the wiki shown is an encrypted one that is not open here (yet). */
+export function wikiShut(space: string | null | undefined, lock: { lock: WikiLock } | null | undefined): boolean {
+  return wikiSealed(space) && lock?.lock !== 'open';
+}
+
+/** Whether the user may change the pages shown (`here`, null while the wikis are loading: the own one is theirs). */
+export function wikiMayWrite(here: WikiSpace | null, space: string, shut: boolean): boolean {
+  return !shut && (!space || here?.role === 'owner' || here?.role === 'editor');
+}
+
+/** The path of the page shown: where it is now, when it was found at the one it had before. */
+export function wikiAt(page: { path: string; moved_from?: string | null } | null | undefined, path: string | null | undefined): string {
+  return page?.moved_from && page.moved_from === path ? page.path : path ?? '';
 }
 
 /** Whether the user may change the pages of `space`. */
@@ -301,9 +401,13 @@ export function wikiFlipped(closed: readonly string[], id: string): string[] {
   return closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id];
 }
 
-/** Whether page `n`'s children show: not folded, or the page shown is one of them. */
-export function wikiOpen(n: WikiNode, closed: readonly string[], path: string | null | undefined): boolean {
-  return !closed.includes(n.id) || !!path?.startsWith(`${n.path}/`);
+/** Whether page `n`'s children show: not folded, or the page shown is below it. */
+export function wikiOpen(items: readonly WikiNode[], n: WikiNode, closed: readonly string[], path: string | null | undefined): boolean {
+  if (!closed.includes(n.id)) return true;
+  // (by the pages themselves: an encrypted wiki's paths do not say what a page is below)
+  let above = items.find((x) => x.path === path)?.parent_id;
+  while (above && above !== n.id) above = wikiNode(items, above)?.parent_id;
+  return above === n.id;
 }
 
 const indent = (n: WikiNode, top: number) => '\u2003'.repeat(Math.max(0, n.depth - top));
@@ -628,8 +732,10 @@ export function wikiSteady(doc: Root | null | undefined): Root | null {
   return steady!.doc;
 }
 
-/** Whether a code block is a diagram (Mermaid or D2), drawn (<wiki-diagram>) and not shown as code. */
-export const wikiIsDiagram = (node: { lang?: string | null }): boolean => ['mermaid', 'd2'].includes(node.lang?.toLowerCase() ?? '');
+/** Whether a code block is a diagram (Mermaid or D2), drawn (<wiki-diagram>) and not shown as code. The server draws D2,
+ *  so in an encrypted wiki it is code. */
+export const wikiIsDiagram = (node: { lang?: string | null }, space = ''): boolean =>
+  (wikiSealed(space) ? ['mermaid'] : ['mermaid', 'd2']).includes(node.lang?.toLowerCase() ?? '');
 
 /** Whether a code block is a formula (```math), drawn (<wiki-formula>) and not shown as code. */
 export const wikiIsFormula = (node: { lang?: string | null }): boolean => node.lang?.toLowerCase() === 'math';

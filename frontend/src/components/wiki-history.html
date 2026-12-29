@@ -4,16 +4,18 @@
 <template data-sn-props="{ space: string; writable: boolean }" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
   <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, busy: false, historyError: '' }"
        data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.rev; openDialog('wiki-history')">
-    <sn-resource name="versions" when="of" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100&space={space || null}"></sn-resource>
-    <sn-resource name="version" when="of && shown" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}?space={space || null}"></sn-resource>
+    <sn-resource name="plainVersions" when="of && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100&space={space || null}"></sn-resource>
+    <sn-resource name="plainVersion" when="of && shown && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}?space={space || null}"></sn-resource>
+    <sn-resource name="sealedVersions" when="of && wikiSealed(space)" call="wiki.sealedVersions(of?.id ?? '', space)" key="rev"></sn-resource>
+    <sn-resource name="sealedVersion" when="of && shown && wikiSealed(space)" call="wiki.sealedVersion(of?.id ?? '', shown, space)"></sn-resource>
     <slot></slot>
-    <dialog id="wiki-history" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
+    <dialog id="wiki-history" data-sn-let="{ versions: wikiSealed(space) ? sealedVersions : plainVersions, version: wikiSealed(space) ? sealedVersion : plainVersion }" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
             data-sn-on-close="historyError = ''; busy = false; of = null">
       <header>
         <h2 id="wiki-history-title" data-sn-text="m.wiki_history()"></h2>
         <button type="button" commandfor="wiki-history" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
       </header>
-      <template data-sn-if="historyError || $meta.versions.error">
+      <template data-sn-if="historyError || (wikiSealed(space) ? $meta.sealedVersions.error ?? $meta.sealedVersion.error : $meta.plainVersions.error)">
         <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="historyError || m.wiki_loadError()"></div>
       </template>
       <div class="wiki-versions">
@@ -48,7 +50,7 @@
               <md-doc data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                 <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
                 <span slot="image"><wiki-image data-sn-with="{ node: $slot.node, doc: text }"></wiki-image></span>
-                <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang }"></wiki-diagram></template>
+                <template slot="code" data-sn-if="wikiIsDiagram($slot.node, space)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang }"></wiki-diagram></template>
                 <template data-sn-else>
                   <template data-sn-if="wikiIsFormula($slot.node)"><figure><wiki-formula data-sn-with="{ text: $slot.node.value, block: true }"></wiki-formula></figure></template>
                   <template data-sn-else><pre><slot></slot></pre></template>

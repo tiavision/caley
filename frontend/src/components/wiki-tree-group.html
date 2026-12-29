@@ -9,7 +9,7 @@
                                     label: parent ? m.wiki_pagesUnder({ title: wikiTitle(wikiNode(items, parent)) }) : m.wiki_pages() }"
                     data-sn-on-move="$event.preventDefault(); emit('wiki-reorder', wikiReorder(items, parent, $event.detail))">
       <div slot="item" class="wiki-tree-item" data-tm-grow
-           data-sn-let="{ n: /** @type {WikiNode} */ ($slot.item), open: wikiOpen($slot.item, closed, path) }">
+           data-sn-let="{ n: /** @type {WikiNode} */ ($slot.item), open: wikiOpen(items, $slot.item, closed, path) }">
         <div class="wiki-tree-row" data-sn-attr="{ 'data-al-drop': n.id, 'aria-disabled': dragged && wikiDropRefused(items, dragged, n.id) ? 'true' : null }">
           <template data-sn-if="n.children > 0">
             <button type="button" class="wiki-fold" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="chevron-down"

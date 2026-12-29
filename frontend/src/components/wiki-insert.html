@@ -4,14 +4,14 @@
      device, or one uploaded before; an image is shown, a PDF linked). The editor holds the cursor while a dialog is open, and the dialog's
      closing gives it back. -->
 <template data-sn-props="{ pages: WikiNode[]; space: string }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
-  <div class="wiki-root" data-sn-state="{ find: '', linking: false, picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
-       data-sn-on-wiki-pick-page="find = ''; linking = true; openDialog('wiki-link')"
+  <div class="wiki-root" data-sn-state="{ find: '', linking: false, elsewhere: false, picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
+       data-sn-on-wiki-pick-page="find = ''; linking = true; elsewhere = false; openDialog('wiki-link')"
        data-sn-on-wiki-pick-file="picking = true; openDialog('wiki-file')">
     <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60&space={space || null}"></sn-resource>
-    <sn-resource name="findMails" when="linking && wikiSearches(find)" src="/email/search?q={find}&limit=12"></sn-resource>
-    <sn-resource name="findEvents" when="linking && wikiSearches(find)" src="/search?q={find}"></sn-resource>
-    <sn-resource name="findContacts" when="linking && wikiSearches(find)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
-    <sn-resource name="findTasks" when="linking && wikiSearches(find)" src="/tasks?completed=true&tz={userTz()}"></sn-resource>
+    <sn-resource name="findMails" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/email/search?q={find}&limit=12"></sn-resource>
+    <sn-resource name="findEvents" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/search?q={find}"></sn-resource>
+    <sn-resource name="findContacts" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
+    <sn-resource name="findTasks" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/tasks?completed=true&tz={userTz()}"></sn-resource>
     <slot></slot>
     <span hidden id="wiki-put" data-sn-call="wiki.insert(put.text, put.block)"></span>
 
@@ -23,7 +23,7 @@
       <div data-tm-layout="stack" data-tm-gap="sm"
            data-sn-let="{ matches: wikiMatches(pages, find), found: wikiFinds(find, findMails, findEvents, findContacts, findTasks, $locale),
                           searching: wikiSearches(find) && ($meta.findMails.loading || $meta.findEvents.loading || $meta.findContacts.loading || $meta.findTasks.loading) }">
-        <input type="search" autofocus data-sn-model="find" data-sn-model-debounce="200" data-sn-attr="{ placeholder: m.wiki_findAny(), 'aria-label': m.wiki_findAny() }">
+        <input type="search" autofocus data-sn-model="find" data-sn-model-debounce="200" data-sn-attr="{ placeholder: elsewhere || !wikiSealed(space) ? m.wiki_findAny() : m.sealed_findPage(), 'aria-label': elsewhere || !wikiSealed(space) ? m.wiki_findAny() : m.sealed_findPage() }">
         <div class="wiki-pick" data-tm-layout="stack" data-tm-gap="sm">
           <template data-sn-if="matches.length">
             <section aria-labelledby="wiki-found-pages">
@@ -33,7 +33,7 @@
                   <li>
                     <button type="button" data-tm-variant="item" class="wiki-hit" data-sn-on-click="put = { text: wikiPageLink(n), block: false }; closeDialog(); run('wiki-put')">
                       <span data-sn-text="wikiTitle(n)"></span>
-                      <small data-tm-muted data-sn-text="n.path"></small>
+                      <small data-tm-muted data-sn-text="wikiSealed(space) ? wikiAbove(pages, n.id) : n.path"></small>
                     </button>
                   </li>
                 </template>
@@ -56,7 +56,14 @@
             </section>
           </template>
         </div>
-        <template data-sn-if="found.length && space"><small data-tm-muted data-sn-text="m.wiki_linkShared()"></small></template>
+        <!-- (the server searches mails and events: in an encrypted wiki it is told the words only when asked to) -->
+        <template data-sn-if="wikiSealed(space) && !elsewhere">
+          <div data-tm-layout="stack" data-tm-gap="xs" data-tm-align="start">
+            <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="search" data-sn-on-click="elsewhere = true" data-sn-text="m.sealed_findElsewhere()"></button>
+            <small data-tm-muted data-sn-text="m.sealed_findElsewhereHint()"></small>
+          </div>
+        </template>
+        <template data-sn-if="found.length && space && !wikiSealed(space)"><small data-tm-muted data-sn-text="m.wiki_linkShared()"></small></template>
         <div class="live-region" role="status">
           <template data-sn-if="searching"><span data-tm-muted data-sn-text="m.wiki_linkSearching()"></span></template>
           <template data-sn-else data-sn-if="!matches.length && !found.length"><span data-tm-muted data-sn-text="m.wiki_linkNone()"></span></template>

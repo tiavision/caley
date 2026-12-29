@@ -86,7 +86,7 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // The wiki page's reminders, for the same reason.
         embed = embed.skip(format!("{dir}wiki/index.html:pageTasks"));
         // A shared wiki the user is not in (`?space=`) is a 404: the page's note, not a failed page.
-        for resource in ["wikiPages", "recent", "hits"] {
+        for resource in ["plainTree", "plainRecent", "plainHits"] {
             let wiki_api = api.clone();
             embed = embed.resolve(format!("{dir}wiki/index.html:{resource}"), move |req| {
                 let api = wiki_api.clone();
@@ -104,7 +104,7 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
         // A public wiki page: its 404 (not public any more) is its note too.
         embed = embed.skip(format!("{dir}s/index.html:open"));
         // A wiki page by its path: its 404 (moved, deleted) is the page's note, not a failed page.
-        embed = embed.skip(format!("{dir}wiki/index.html:current"));
+        embed = embed.skip(format!("{dir}wiki/index.html:plainPage"));
     }
     Ok(Some(embed.build()?))
 }
