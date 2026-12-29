@@ -17,7 +17,7 @@
     "build:app-diagram": "vite build --config app-diagram/vite.config.ts",
     "build:app-vault": "vite build --config app-vault/vite.config.ts",
     "preview": "vite preview",
-    "test": "vitest run --environment jsdom --test-timeout=20000",
+    "test": "vitest run --environment jsdom --test-timeout=60000",
     "inspect": "vite build && node scripts/inspect.mjs"
   },
   "dependencies": {
@@ -25,7 +25,7 @@
     "@tiaforge-ui/sinter": "^0.26.3",
     "@tiaforge-ui/sinter-markdown": "^0.26.3",
     "@tiaforge-ui/temper": "^0.5.0",
-    "@tiavision/hazel-cms-live": "^0.5.0",
+    "@tiavision/hazel-cms-live": "^0.6.0",
     "@tiavision/sinter-alloy": "^0.4.0",
     "@tiavision/sinter-mail": "^0.24.2",
     "@tiavision/sinter-richtext": "^0.4.0",

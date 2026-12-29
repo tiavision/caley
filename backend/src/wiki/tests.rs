@@ -53,6 +53,8 @@ async fn ask_at(
         .uri(uri)
         .header("x-test-user", user)
         .header("x-cms-request", "1")
+        // (what an encrypted wiki is told; the first key's number)
+        .header("x-wiki-key", "1")
         .header("content-type", "application/json");
     if let Some(rev) = rev {
         request = request.header("if-match", format!("\"{rev}\""));
@@ -109,6 +111,8 @@ async fn post_file(
     let request = Request::post(uri)
         .header("x-test-user", user)
         .header("x-cms-request", "1")
+        // (what an encrypted wiki is told; the first key's number)
+        .header("x-wiki-key", "1")
         .header("content-type", "multipart/form-data; boundary=B")
         .body(Body::from(body))
         .unwrap();
@@ -206,6 +210,8 @@ async fn signed_out_is_a_401() {
             .method(method)
             .uri(path)
             .header("x-cms-request", "1")
+            // (what an encrypted wiki is told; the first key's number)
+            .header("x-wiki-key", "1")
             .body(Body::empty())
             .unwrap();
         let (status, _) = send(&app, request).await;
@@ -474,6 +480,8 @@ async fn a_browser_that_accepts_compression_saves_and_reads() {
             .uri(uri)
             .header("x-test-user", ALICE)
             .header("x-cms-request", "1")
+            // (what an encrypted wiki is told; the first key's number)
+            .header("x-wiki-key", "1")
             .header("content-type", "application/json")
             .header("accept-encoding", "gzip, deflate, br, zstd")
             .body(body)
@@ -1514,7 +1522,7 @@ async fn an_encrypted_wiki() {
 
     // the key: only by a member, only for an encrypted wiki, only an OpenPGP message
     let message = "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----";
-    let key = |space: &str, key: &str| json!({ "keys": [{ "space": space, "key": key }] });
+    let key = |space: &str, key: &str| json!({ "keys": [{ "space": space, "key": key, "generation": 1 }] });
     let keys = "/wiki/encrypted/keys";
     let family = ask(&app, ALICE, "GET", SPACES, None).await.1["items"][1]["id"].clone();
     for (user, space, text, expected) in [
@@ -1617,6 +1625,42 @@ async fn an_encrypted_wiki() {
     let (status, _) = ask(&app, MALLORY, "GET", &there, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // a file is stored as it comes, for the wiki's members and its pages alone; no other wiki takes one like that
+    let cipher = b"\x89PNG? whatever these bytes are";
+    let (status, _) = upload_to(&app, ALICE, "?opaque=true", &[], cipher).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let query = format!("?opaque=true&space={space}");
+    let (status, _) = upload_to(&app, MALLORY, &query, &[], cipher).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, file) = upload_to(&app, ALICE, &query, &[], cipher).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    assert_eq!(file["mime_type"], "application/octet-stream");
+    let url = file["url"].as_str().unwrap();
+    assert_eq!(ask(&app, ALICE, "GET", url, None).await.0, StatusCode::OK);
+    let (status, _) = ask(&app, MALLORY, "GET", url, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for (files, expected) in [
+        (json!([file["id"]]), StatusCode::CREATED),
+        (json!(["no such file"]), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let slug = slug.replace(
+            '0',
+            if expected == StatusCode::CREATED {
+                "a"
+            } else {
+                "b"
+            },
+        );
+        let mut data = page(&boxed("a"), &slug, &boxed("b")).unwrap();
+        data["data"]["files"] = files;
+        let (status, answer) = ask(&app, ALICE, "POST", &there, Some(data)).await;
+        assert_eq!(status, expected, "{answer}");
+        // (what the browser goes by to leave a file out: src/lib/sealed-wiki.ts)
+        if expected != StatusCode::CREATED {
+            assert_eq!(answer["errors"][0]["path"], "/data/files/0", "{answer}");
+        }
+    }
+
     // deleted, its keys go too
     let uri = format!("{SPACES}/{space}?force=true");
     assert_eq!(
@@ -1640,4 +1684,243 @@ async fn an_encrypted_wiki() {
     assert_eq!(left().await, 1);
     assert!(ask(&app, ALICE, "DELETE", &uri, None).await.0.is_success());
     assert_eq!(left().await, 0);
+}
+
+/// An encrypted wiki with several people: each gets its key from an owner, and one who is taken out leaves the others
+/// with a new one, without which nothing more is written.
+#[tokio::test]
+async fn an_encrypted_wiki_is_shared() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    shared_space(&state, &app, "editor").await;
+    let api = |user: &'static str, method: &str, path: &str, body: Value| {
+        let payload = if body.is_null() {
+            Payload::None
+        } else {
+            Payload::Json(body)
+        };
+        let path = format!("/api/wiki/encrypted{path}");
+        let (app, case) = (app.clone(), case(method, path, payload));
+        async move {
+            let (status, body) = api_call(&app, user, &case).await;
+            let body = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
+            (status, body)
+        }
+    };
+    let message = |text: &str| format!("-----BEGIN PGP MESSAGE-----\n{text}");
+    for (user, fingerprint, in_vault) in
+        [(ALICE, "aa", true), (BOB, "bb", true), (BOB, "b2", false)]
+    {
+        sqlx::query(
+            "INSERT INTO pgp_public_keys (user_id, fingerprint, email, armored, is_own, trust, created_at)
+             VALUES (?, ?, 'x', 'KEY ' || ?, 1, 'trusted', 0)",
+        )
+        .bind(user)
+        .bind(fingerprint)
+        .bind(fingerprint)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        if in_vault {
+            sqlx::query("INSERT INTO pgp_private_keys (user_id, fingerprint, iv, ciphertext) VALUES (?, ?, '', '')")
+                .bind(user)
+                .bind(fingerprint.to_uppercase())
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+    }
+    let (_, made) = api(ALICE, "POST", "", json!({ "name": "Us" })).await;
+    let space = made["space"].as_str().unwrap().to_owned();
+    let own = |text: &str, generation: i64| json!({ "keys": [{ "space": space, "key": message(text), "generation": generation }] });
+    assert_eq!(
+        api(ALICE, "PUT", "/keys", own("a1", 1)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        api(ALICE, "PUT", "/keys", own("a9", 2)).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // whom an owner adds: by the verified address, with the keys their vault has
+    let person = format!("/person?space={space}&email=bob%40idp.example");
+    let (status, bob) = api(ALICE, "GET", &person, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{bob}");
+    assert_eq!(
+        (&bob["id"], &bob["keys"]),
+        (&json!(BOB), &json!(["KEY bb"]))
+    );
+    let nobody = format!("/person?space={space}&email=no%40idp.example");
+    let (status, answer) = api(ALICE, "GET", &nobody, Value::Null).await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::NOT_FOUND, &json!("person_not_found"))
+    );
+    let myself = format!("/person?space={space}&email=alice%40idp.example");
+    let (status, _) = api(ALICE, "GET", &myself, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let add = |user: &str, email: &str, role: &str, generation: i64| json!({ "space": space, "user": user, "email": email, "role": role, "key": message("to them"), "generation": generation });
+    let bob_in = || add(BOB, "bob@idp.example", "editor", 1);
+    let members = format!("/members?space={space}");
+    let leave = format!("/member?space={space}");
+    let renew = |remove: Value, generation: i64, keys: &[&str]| {
+        let keys: Vec<_> = keys
+            .iter()
+            .map(|u| json!({ "user": u, "key": message(u) }))
+            .collect();
+        json!({ "space": space, "generation": generation, "remove": remove, "keys": keys })
+    };
+    let strangers = async |user: &'static str, expected: StatusCode| {
+        for (method, path, body) in [
+            ("GET", person.as_str(), Value::Null),
+            ("GET", members.as_str(), Value::Null),
+            (
+                "POST",
+                "/member",
+                add(ALICE, "alice@idp.example", "owner", 1),
+            ),
+            ("POST", "/renew", renew(json!(ALICE), 1, &[user])),
+        ] {
+            assert_eq!(
+                api(user, method, path, body).await.0,
+                expected,
+                "{user} {path}"
+            );
+        }
+    };
+    strangers(MALLORY, StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        api(MALLORY, "DELETE", &leave, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    for (body, expected) in [
+        (
+            add(BOB, "mallory@idp.example", "editor", 1),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            add(BOB, "bob@idp.example", "king", 1),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            add(BOB, "bob@idp.example", "editor", 2),
+            StatusCode::CONFLICT,
+        ),
+        (bob_in(), StatusCode::OK),
+        // (again: the key anew)
+        (bob_in(), StatusCode::OK),
+    ] {
+        let (status, answer) = api(ALICE, "POST", "/member", body).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    // he finds what she left him, and whose it is; then he keeps a copy of his own
+    let (_, his) = api(BOB, "GET", "", Value::Null).await;
+    assert_eq!(
+        (&his[0]["role"], &his[0]["key"]),
+        (&json!("editor"), &Value::Null)
+    );
+    assert_eq!(his[0]["offer"]["message"], message("to them"));
+    assert_eq!(his[0]["offer"]["from"]["keys"], json!(["KEY aa"]));
+    assert_eq!(
+        api(BOB, "PUT", "/keys", own("b1", 1)).await.0,
+        StatusCode::OK
+    );
+    let (_, his) = api(BOB, "GET", "", Value::Null).await;
+    assert_eq!(
+        (&his[0]["offer"], &his[0]["key_generation"]),
+        (&Value::Null, &json!(1))
+    );
+    strangers(BOB, StatusCode::FORBIDDEN).await;
+    // his role is changed as in any wiki; hazel-cms alone neither adds nor removes
+    let bob_at = format!("{SPACES}/{space}/members/{}", BOB.replace('|', "%7C"));
+    let viewer = Some(json!({ "role": "viewer" }));
+    assert_eq!(
+        ask(&app, ALICE, "PATCH", &bob_at, viewer).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        ask(&app, ALICE, "DELETE", &bob_at, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        ask(&app, BOB, "DELETE", &bob_at, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // taken out: only with a new key for whoever stays
+    let page = |fill: &str| {
+        let boxed = format!("1.{}", fill.repeat(40));
+        Some(json!({ "data": { "head": boxed, "slug": fill.repeat(32), "body": boxed } }))
+    };
+    let there = format!("/wiki-api/admin/api/collections/sealed/entries?space={space}");
+    assert_eq!(
+        ask(&app, ALICE, "POST", &there, page("a")).await.0,
+        StatusCode::CREATED
+    );
+    for (body, expected) in [
+        (renew(json!(BOB), 1, &[BOB]), StatusCode::BAD_REQUEST),
+        (renew(json!(ALICE), 1, &[ALICE]), StatusCode::BAD_REQUEST),
+        (
+            renew(json!(MALLORY), 1, &[ALICE, BOB]),
+            StatusCode::NOT_FOUND,
+        ),
+        (renew(json!(BOB), 1, &[ALICE, BOB]), StatusCode::CONFLICT),
+        (renew(Value::Null, 1, &[ALICE]), StatusCode::CONFLICT),
+        (renew(json!(BOB), 2, &[ALICE]), StatusCode::CONFLICT),
+        (renew(json!(BOB), 1, &[ALICE]), StatusCode::OK),
+    ] {
+        let (status, answer) = api(ALICE, "POST", "/renew", body.clone()).await;
+        assert_eq!(status, expected, "{body}: {answer}");
+    }
+    assert_eq!(api(BOB, "GET", "", Value::Null).await.1, json!([]));
+    assert_eq!(
+        ask(&app, BOB, "GET", &there, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, hers) = api(ALICE, "GET", "", Value::Null).await;
+    assert_eq!(
+        (&hers[0]["generation"], &hers[0]["key_generation"]),
+        (&json!(2), &json!(2))
+    );
+    // (the tests' requests name the first key)
+    let (status, answer) = ask(&app, ALICE, "POST", &there, page("b")).await;
+    assert_eq!(
+        (status, &answer["code"]),
+        (StatusCode::CONFLICT, &json!("wiki_key_changed"))
+    );
+    let query = format!("?opaque=true&space={space}");
+    assert_eq!(
+        upload_to(&app, ALICE, &query, &[], b"x").await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        api(ALICE, "PUT", "/keys", own("a1", 1)).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // who leaves alone, or with their account, leaves word that a new key is due
+    let renews = async || api(ALICE, "GET", "", Value::Null).await.1[0]["renew"].clone();
+    let again = add(BOB, "bob@idp.example", "editor", 2);
+    assert_eq!(api(ALICE, "POST", "/member", again).await.0, StatusCode::OK);
+    assert_eq!(
+        api(ALICE, "DELETE", &leave, Value::Null).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(renews().await, json!(false));
+    assert_eq!(
+        api(BOB, "DELETE", &leave, Value::Null).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(renews().await, json!(true));
+    let (status, _) = api(ALICE, "POST", "/renew", renew(Value::Null, 2, &[ALICE])).await;
+    assert_eq!((status, renews().await), (StatusCode::OK, json!(false)));
+    let (_, people) = api(ALICE, "GET", &members, Value::Null).await;
+    assert_eq!(
+        (
+            &people["generation"],
+            people["people"].as_array().unwrap().len()
+        ),
+        (&json!(3), 1)
+    );
 }

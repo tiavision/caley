@@ -3,12 +3,12 @@
   "info": {
     "title": "hazel-cms admin API",
     "description": "Entries with drafts, publishing and models. Writes take `If-Match: <rev>` for optimistic locking.",
-    "version": "3736a5f0a449362c",
+    "version": "1b80e49ce8754822",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-hazel-version": "0.5.0"
+    "x-hazel-version": "0.6.0"
   },
   "paths": {
     "/admin/api/api-keys": {
@@ -855,6 +855,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "opaque",
+            "in": "query",
+            "description": "`true` stores the file as it is, without looking into it: its type is `application/octet-stream`, it has no size in pixels, a photo keeps its location, and it is always served as a download. Only where the CMS's `allowed_types` name `application/octet-stream`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -887,7 +896,7 @@
             }
           },
           "400": {
-            "description": "Not a multipart form with a `file`",
+            "description": "Not a multipart form with a `file`, or a bad query",
             "content": {
               "application/json": {
                 "schema": {
@@ -4786,7 +4795,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(head|slug|body)(,(head|slug|body))*$"
+              "pattern": "^(head|slug|files|body)(,(head|slug|files|body))*$"
             }
           },
           {
@@ -4832,6 +4841,14 @@
             "name": "filter[slug]",
             "in": "query",
             "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[files]",
+            "in": "query",
+            "description": "Only entries whose `files` contains this value.",
             "schema": {
               "type": "string"
             }
@@ -7783,7 +7800,7 @@
             "description": "Comma-separated fields to include in `data`.",
             "schema": {
               "type": "string",
-              "pattern": "^(head|slug|body)(,(head|slug|body))*$"
+              "pattern": "^(head|slug|files|body)(,(head|slug|files|body))*$"
             }
           },
           {
@@ -7829,6 +7846,14 @@
             "name": "filter[slug]",
             "in": "query",
             "description": "Only entries whose `slug` equals this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[files]",
+            "in": "query",
+            "description": "Only entries whose `files` contains this value.",
             "schema": {
               "type": "string"
             }
@@ -9991,6 +10016,13 @@
           },
           "message": {
             "type": "string"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, for a program that says it in its own words: the schema's keyword (`maxLength`), or a word\nsuch as `taken`. Not every error has one."
           }
         }
       },
@@ -10226,7 +10258,7 @@
           },
           "mime_type": {
             "type": "string",
-            "description": "Read from the bytes when uploaded."
+            "description": "Read from the bytes when uploaded; `application/octet-stream` for a file stored without being looked into."
           },
           "size": {
             "type": "integer",
@@ -12396,6 +12428,16 @@
             "pattern": "^[0-9a-f]{32}$",
             "x-cms-widget": "text"
           },
+          "files": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "string",
+              "x-cms-media": "application/octet-stream"
+            },
+            "x-cms-label": "Files",
+            "x-cms-widget": "media"
+          },
           "body": {
             "type": "string",
             "x-cms-label": "Text",
@@ -12590,6 +12632,23 @@
                   }
                 ]
               },
+              "files": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "maxItems": 5000,
+                    "items": {
+                      "type": "string",
+                      "x-cms-media": "application/octet-stream"
+                    },
+                    "x-cms-label": "Files",
+                    "x-cms-widget": "media"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "body": {
                 "anyOf": [
                   {
@@ -12645,6 +12704,16 @@
             "x-cms-label": "Page",
             "pattern": "^[0-9a-f]{32}$",
             "x-cms-widget": "text"
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "string",
+              "x-cms-media": "application/octet-stream"
+            },
+            "x-cms-label": "Files",
+            "x-cms-widget": "media"
           },
           "body": {
             "type": "string",
@@ -12822,6 +12891,16 @@
             "x-cms-label": "Page",
             "pattern": "^[0-9a-f]{32}$",
             "x-cms-widget": "text"
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 5000,
+            "items": {
+              "type": "string",
+              "x-cms-media": "application/octet-stream"
+            },
+            "x-cms-label": "Files",
+            "x-cms-widget": "media"
           },
           "body": {
             "type": "string",

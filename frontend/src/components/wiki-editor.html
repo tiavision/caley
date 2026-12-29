@@ -7,7 +7,7 @@
      is put together with it (wiki.save), and only where both changed the same words the two stand in the text, for the
      user to look at. Leaving the page with unsaved changes is refused (not a dialog's history entry, nor a search beside
      the page).
-     An encrypted wiki has neither live editing nor files.
+     An encrypted wiki has no live editing.
      `rev` is the page's current revision, `open` whether it is public.
      Emits `wiki-saved`, `wiki-cancel` (`wiki-merged` is its own). -->
 <template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean }"
@@ -52,9 +52,7 @@
     <div data-tm-layout="stack" data-tm-gap="xs" id="wiki-editor" data-sn-state="{ mode: /** @type {'visual'|'markdown'} */ ('visual') }" data-sn-persist="wiki-editor">
       <div data-tm-layout="row" data-tm-gap="sm">
         <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link" data-sn-on-click="emit('wiki-pick-page', null)" data-sn-text="m.wiki_linkTo()"></button>
-        <template data-sn-if="!wikiSealed(space)">
-          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image" data-sn-on-click="emit('wiki-pick-file', null)" data-sn-text="m.wiki_insertFile()"></button>
-        </template>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="image" data-sn-on-click="emit('wiki-pick-file', null)" data-sn-text="m.wiki_insertFile()"></button>
       </div>
       <!-- (a `change` without a text is a native one from a field in the editor) -->
       <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText() }"

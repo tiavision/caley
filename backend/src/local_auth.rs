@@ -90,6 +90,13 @@ pub async fn delete_account(
             return failed();
         }
     }
+    // the others in those wikis are to have a new key
+    if let Err(e) = crate::wiki::sealed::members::left(&state.db, &user.user_id, None).await {
+        eprintln!(
+            "Error marking the encrypted wikis user {} was in: {e}",
+            user.user_id
+        );
+    }
     state.email_sync_manager.stop_all_for(&user.user_id).await;
 
     if let Err(e) = crate::db::delete_user(&state.db, &user.user_id).await {

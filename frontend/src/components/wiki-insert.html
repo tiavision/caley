@@ -1,13 +1,14 @@
 <!-- What <wiki-editor> puts in at its cursor: a link (#wiki-link, `wiki-pick-page`) to another page (the pages by title,
      kept by the page's id, so it goes on working when the page moves) or, once something is typed, to a mail, an event, a contact
      or a task that it finds (src/lib/wiki-links.ts: kept by its own id, so it opens for whoever has it too), or a file (#wiki-file, `wiki-pick-file`: one from the
-     device, or one uploaded before; an image is shown, a PDF linked). The editor holds the cursor while a dialog is open, and the dialog's
+     device, or one uploaded before; an image is shown, a PDF linked; an encrypted wiki does not list the earlier ones, whose names and pictures
+     only the files themselves hold). The editor holds the cursor while a dialog is open, and the dialog's
      closing gives it back. -->
 <template data-sn-props="{ pages: WikiNode[]; space: string }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
   <div class="wiki-root" data-sn-state="{ find: '', linking: false, elsewhere: false, picking: false, chosen: /** @type {File|null} */ (null), uploading: false, fileError: '', put: { text: '', block: false } }"
        data-sn-on-wiki-pick-page="find = ''; linking = true; elsewhere = false; openDialog('wiki-link')"
        data-sn-on-wiki-pick-file="picking = true; openDialog('wiki-file')">
-    <sn-resource name="files" when="picking" src="wiki:/admin/api/media?limit=60&space={space || null}"></sn-resource>
+    <sn-resource name="files" when="picking && !wikiSealed(space)" src="wiki:/admin/api/media?limit=60&space={space || null}"></sn-resource>
     <sn-resource name="findMails" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/email/search?q={find}&limit=12"></sn-resource>
     <sn-resource name="findEvents" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/search?q={find}"></sn-resource>
     <sn-resource name="findContacts" when="linking && (elsewhere || !wikiSealed(space)) && wikiSearches(find)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
@@ -91,7 +92,7 @@
         </template>
         <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space)"
               data-sn-then="uploading = false; put = wikiFileInsert($result); closeDialog('wiki-file'); run('wiki-put')"
-              data-sn-catch="uploading = false; fileError = wikiUploadError($error.status)"></span>
+              data-sn-catch="uploading = false; fileError = $error.status ? wikiUploadError($error.status) : loadErrorOr($error, $error.detail ?? m.wiki_uploadError())"></span>
         <div class="live-region" role="status">
           <template data-sn-if="uploading"><span data-sn-text="m.wiki_uploading()"></span></template>
         </div>

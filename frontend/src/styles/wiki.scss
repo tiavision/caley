@@ -211,6 +211,8 @@
 
 // an image in a text; one uploaded opens its original
 .wiki-picture { display: block; }
+// an encrypted image before it is decrypted (<wiki-files>)
+.wiki-page img[src$='.sealed']:not([data-failed]) { visibility: hidden; }
 .wiki-image { display: block; inline-size: fit-content; cursor: zoom-in; }
 
 .wiki-related {

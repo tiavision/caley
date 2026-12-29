@@ -8,7 +8,7 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import * as sealed from '../lib/sealed-wiki.ts';
 import { unlockVault } from '../lib/pgp/unlock.ts';
-import { wikiConflict, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type WikiCard, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import { wikiConflict, wikiLockText, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type KeyAsk, type WikiCard, type WikiChange, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
@@ -235,6 +235,7 @@ export async function copyLink(id: string, _ctx: CallContext): Promise<void> {
 
 /** Uploads a file into the wiki shown. */
 export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile> {
+  if (wikiSealed(space)) return (await import('../lib/sealed-files.ts')).upload(file, space, ctx);
   const form = new FormData();
   form.append('file', file);
   return (await ctx.request(at(`${API}/media`, space), { method: 'POST', headers: headers(), body: form })) as WikiFile;
@@ -262,10 +263,17 @@ export async function removeSpace(id: string, ctx: CallContext): Promise<null> {
   return null;
 }
 
-/** Adds the person whose sign-in has this address to a space. */
-export async function addMember(space: string, email: string, role: WikiRole, ctx: CallContext): Promise<null> {
-  await ctx.request(`${spaceUrl(space)}/members`, { method: 'POST', headers: headers(), body: { email: email.trim(), role } });
-  return null;
+/** Adds the person whose sign-in has this address to a space, takes a person out, or gives an encrypted one a new key.
+ *  Answers whose OpenPGP keys the user has to confirm before that is done (`confirmed`: the fingerprints of those they
+ *  have), none when it is; only an encrypted wiki asks. */
+export async function changePeople(space: string, change: WikiChange, confirmed: string[], ctx: CallContext): Promise<KeyAsk[]> {
+  if (wikiSealed(space)) return sealed.changePeople(space, change, confirmed, ctx);
+  if (change.do === 'add') {
+    await ctx.request(`${spaceUrl(space)}/members`, { method: 'POST', headers: headers(), body: { email: change.email.trim(), role: change.role } });
+  } else if (change.do === 'remove') {
+    await ctx.request(memberUrl(space, change.person), { method: 'DELETE', headers: headers() });
+  }
+  return [];
 }
 
 export async function setRole(space: string, person: string, role: WikiRole, ctx: CallContext): Promise<null> {
@@ -273,16 +281,21 @@ export async function setRole(space: string, person: string, role: WikiRole, ctx
   return null;
 }
 
-/** Takes a person out of a space; the user's own id: leaves it. */
-export async function removeMember(space: string, person: string, ctx: CallContext): Promise<null> {
-  await ctx.request(memberUrl(space, person), { method: 'DELETE', headers: headers() });
+/** Leaves a space; `me`: the user's own id. */
+export async function leaveSpace(space: string, me: string, ctx: CallContext): Promise<null> {
+  if (wikiSealed(space)) await sealed.leave(space, ctx);
+  else await ctx.request(memberUrl(space, me), { method: 'DELETE', headers: headers() });
   return null;
 }
 
 /** Puts Markdown in at the cursor of the editor in `#wiki-editor`, whose text is the editor's own, not the page's
  *  state. False when there is none. */
 export async function insert(markdown: string, block: boolean, _ctx: CallContext): Promise<boolean> {
-  return await insertMarkdown(document.getElementById('wiki-editor'), markdown, { block });
+  const editor = document.getElementById('wiki-editor');
+  // (the closed dialog left the focus on the button that opened it, where typing on would press that; before the text
+  // goes in, so that the cursor goes behind it)
+  editor?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
+  return await insertMarkdown(editor, markdown, { block });
 }
 
 /** Saves what the user's AI agents may do in a wiki (`levels` by the agent's id; the others stay as they are). */
@@ -304,8 +317,15 @@ export function leave(): boolean {
 // What the page asks hazel-cms for by URL in a readable one (wiki/index.html).
 
 /** Whether the encrypted wiki can be read here, or why not. */
-export async function lockOf(space: string, ctx: CallContext): Promise<{ lock: WikiLock }> {
-  return { lock: await sealed.lockOf(space, ctx) };
+export async function lockOf(space: string, ctx: CallContext): Promise<{ lock: WikiLock; asked?: KeyAsk }> {
+  return sealed.lockOf(space, ctx);
+}
+
+/** Takes the key an owner gave the user: they accept that the owner's OpenPGP key is the one of this fingerprint. */
+export async function acceptKey(space: string, fingerprint: string, ctx: CallContext): Promise<null> {
+  const { lock } = await sealed.lockOf(space, ctx, fingerprint);
+  if (lock !== 'open') throw new Error(wikiLockText(lock));
+  return null;
 }
 
 /** Unlocks the vault with this browser's passkey. */

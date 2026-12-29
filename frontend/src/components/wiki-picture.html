@@ -1,5 +1,6 @@
 <!-- The picture of <wiki-image>. The sizes are chosen by the screen's density alone, not with `srcset` widths: those would
      need the original's width, which the text does not have, to show a small image at its own size.
+     An encrypted one (sealedFileUrl()) is decrypted by <wiki-files> around the text.
      An address that is no picture of the wiki's is not asked for (wikiImageShown()): its description stands there. -->
 <template data-sn-props="{ url: string; alt: string; title: string | null }">
   <span class="wiki-picture" data-sn-state="{ failed: '' }">
@@ -10,6 +11,7 @@
         <img data-sn-attr="{ src: wikiImage(url, 960), alt, title }" data-sn-on-error="failed = url">
       </picture>
     </template>
+    <template data-sn-else data-sn-if="sealedFileUrl(url)"><img data-sn-attr="{ 'data-sealed': url, alt, title }"></template>
     <template data-sn-else data-sn-if="wikiImageShown(url)"><img data-sn-attr="{ src: url, alt, title, srcset: null }"></template>
     <template data-sn-else><span data-tm-muted data-sn-text="alt"></span></template>
   </span>

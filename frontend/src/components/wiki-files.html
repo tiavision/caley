@@ -1,0 +1,7 @@
+<!-- Around a wiki's pages, their editor and their history: in an encrypted wiki the images are shown and the PDFs saved
+     decrypted (src/lib/sealed-files.ts). Its script (wiki-files.ts) does that for every image and link inside with the
+     address of an encrypted file (sealedFileUrl()), the editor's own images among them; in other wikis it does nothing.
+     Emits `wiki-file-error` when a file does not open. -->
+<template data-sn-props="{ space: string }" data-sn-emits="{ 'wiki-file-error': null }">
+  <div class="wiki-root"><slot></slot></div>
+</template>

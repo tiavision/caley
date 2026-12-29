@@ -28,6 +28,8 @@ export interface WikiSpace {
   role?: WikiRole | null;
   /** an encrypted wiki */
   sealed?: boolean;
+  /** an encrypted wiki somebody has left since its key was made (src/lib/sealed-people.ts) */
+  renew?: boolean;
 }
 
 // ── Encrypted wikis (src/lib/sealed-wiki.ts) ──────────────────────────────────────────────────────────────
@@ -48,21 +50,53 @@ export function wikiSpaceId(space: string | null | undefined): string | null {
 
 export const sealedSpace = (id: string): string => SEALED + id;
 
+const SEALED_FILE = /\/wiki-api\/media\/([0-9A-Z]{26})\/([0-9a-f]{32})\.sealed/;
+
+/** What the address of an encrypted wiki's file (src/lib/sealed-files.ts) names: hazel-cms's id and the random name; null for any other address. */
+export function sealedFileUrl(url: string): { id: string; name: string } | null {
+  const [whole, id, name] = SEALED_FILE.exec(url) ?? [];
+  return whole && whole === url ? { id: id!, name: name! } : null;
+}
+
+/** The ids of the encrypted files a text names, each once. */
+export function sealedFileIds(text: string): string[] {
+  return [...new Set([...text.matchAll(new RegExp(SEALED_FILE, 'g'))].map((found) => found[1]!))];
+}
+
 /** All the wikis the user is in, the encrypted ones last. */
-export function wikiSpaces(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string }[]): WikiSpace[] {
-  return [...spaces, ...sealed.map((s) => ({ id: sealedSpace(s.space), name: s.name, role: s.role as WikiRole, personal: false, sealed: true }))];
+export function wikiSpaces(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string; renew?: boolean }[]): WikiSpace[] {
+  return [...spaces, ...sealed.map((s) => ({ id: sealedSpace(s.space), name: s.name, role: s.role as WikiRole, personal: false, sealed: true, renew: s.renew }))];
 }
 
 /** An encrypted wiki as the page finds it: open, or why it is not. `locked`: this browser's passkey opens it; `device`:
  *  this browser has none yet; `vault`: there is no vault (any more); `unfinished`: its making was broken off;
- *  `broken`: the vault's keys do not open it. */
-export type WikiLock = 'open' | 'locked' | 'device' | 'vault' | 'unfinished' | 'broken';
+ *  `offer`: an owner gave the user its key, signed with one the user does not trust yet; `waiting`: an owner has to give
+ *  the user the key (again); `broken`: the vault's keys do not open it. */
+export type WikiLock = 'open' | 'locked' | 'device' | 'vault' | 'unfinished' | 'offer' | 'waiting' | 'broken';
+
+/** A change to the people of a wiki under way: whose keys the user is asked to confirm for it, if any. */
+export interface WikiPeopleWork { change: WikiChange; asks: KeyAsk[]; busy: boolean }
+export const wikiPeopleWork = (change: WikiChange = { do: 'renew' }, busy = false): WikiPeopleWork => ({ change, asks: [], busy });
+
+/** The wiki after `change`: taking someone out gives it a new key too. */
+export function wikiAfterPeople(of: WikiSpace | null, change: WikiChange): WikiSpace | null {
+  return of && { ...of, renew: change.do === 'add' && of.renew };
+}
+
+/** Someone's OpenPGP key that the user has to confirm before an encrypted wiki is shared with it or taken from it;
+ *  `change`: the user trusts another key for the address. */
+export interface KeyAsk { id: string; name: string; email: string; fingerprint: string; userIds: string[]; change: boolean }
+
+/** What an owner does with the people of a wiki; `renew`: only a new key, in an encrypted one. */
+export type WikiChange = { do: 'add'; email: string; role: WikiRole } | { do: 'remove'; person: string } | { do: 'renew' };
 
 /** Why an encrypted wiki is not shown, in words. */
 export function wikiLockText(lock: WikiLock | null | undefined): string {
   if (lock === 'device') return m.sealed_device();
   if (lock === 'vault') return m.sealed_vault();
   if (lock === 'unfinished') return m.sealed_unfinished();
+  if (lock === 'offer') return m.sealed_offer();
+  if (lock === 'waiting') return m.sealed_waiting();
   return lock === 'broken' ? m.sealed_broken() : m.sealed_locked();
 }
 
@@ -240,7 +274,7 @@ export function wikiSpace(spaces: readonly WikiSpace[], space: string): WikiSpac
 }
 
 /** The one shown of all the user's wikis (`wikiSpaces`). */
-export function wikiSpaceIn(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string }[], space: string): WikiSpace | null {
+export function wikiSpaceIn(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string; renew?: boolean }[], space: string): WikiSpace | null {
   return wikiSpace(wikiSpaces(spaces, sealed), space);
 }
 
@@ -280,11 +314,15 @@ export function wikiRoles(): { value: WikiRole; label: string }[] {
 }
 
 /** Why someone could not be added, changed or removed, by the server's code. */
-export function wikiPeopleError(error: { status: number | null; body: unknown }): string {
-  const code = (error.body as { code?: string } | null)?.code;
+export function wikiPeopleError(error: { status: number | null; body: unknown; detail?: string | null }): string {
+  // (hazel-cms calls it `code`, Caley's own routes `error`)
+  const body = error.body as { code?: string; error?: string } | null, code = body?.code ?? body?.error;
+  if (code === 'wiki_key_changed') return m.sealed_peopleChanged();
   if (code === 'person_not_found') return m.wiki_personNotFound();
   if (code === 'already_member') return m.wiki_alreadyMember();
-  return code === 'last_owner' ? m.wiki_lastOwner() : m.wiki_peopleError();
+  if (code === 'last_owner') return m.wiki_lastOwner();
+  // (nothing the server refused: the browser says why itself, for example that somebody has no key)
+  return (!error.status && error.detail) || m.wiki_peopleError();
 }
 
 /** The names of those who write in the page too. */
@@ -560,9 +598,9 @@ export function wikiFileInsert(file: { url: string; filename: string; alt: strin
 }
 
 /** An uploaded image `width` pixels wide, or as wide as it is if that is less (hazel-cms's /img, which takes the widths of
- *  its own steps); null for an image from elsewhere, which is not resized. */
+ *  its own steps); null for one it cannot resize: from elsewhere, or encrypted. */
 export function wikiImage(url: string, width: 384 | 960 | 1440 | 1920): string | null {
-  return url.startsWith('/wiki-api/media/') ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
+  return url.startsWith('/wiki-api/media/') && !sealedFileUrl(url) ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
 }
 
 /** Whether a page's image is loaded at all: a file of the wiki's, or one written into the text. Any other address of

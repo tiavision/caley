@@ -809,7 +809,7 @@ test('an encrypted wiki asks for the passkey, then shows its pages; nothing of i
   expect(items('wiki-page-menu')).not.toContain(messages.en.wiki_shareItem);
   expect(items('wiki-page-menu')).not.toContain(messages.en.wiki_templateSave);
   expect(items('wiki-page-menu')).toContain(messages.en.sealed_rename);
-  for (const m of ['wiki_exportItem', 'wiki_importItem', 'wiki_peopleItem', 'agents_wikiItem'] as const) expect(items('wiki-space-menu')).not.toContain(messages.en[m]);
+  for (const m of ['wiki_exportItem', 'wiki_importItem', 'agents_wikiItem'] as const) expect(items('wiki-space-menu')).not.toContain(messages.en[m]);
   expect(items('wiki-space-menu')).toContain(messages.en.wiki_spaceDeleteItem);
   // the words searched for stay in the page
   type(r.root.querySelector('.wiki-side input[type=search]'), 'tram');
@@ -824,6 +824,50 @@ test('an encrypted wiki this browser cannot open leads to the settings', async (
   expect(words(r.root.querySelector('.wiki-content .wiki-lock'))).toContain(messages.en.sealed_device);
   expect(r.root.querySelector('.wiki-content .wiki-lock a')?.getAttribute('href')).toBe('/settings/?tab=encryption');
   expect(r.root.querySelector('.wiki-content .wiki-lock button')).toBeNull();
+});
+
+const alices = { id: 'a|b', name: 'Alice', email: 'alice@acme.example', fingerprint: 'ABCD1234', userIds: ['Alice <alice@acme.example>'], change: false };
+
+test('the people of an encrypted wiki: a key is confirmed before it is used, and one who left is made up for', async () => {
+  let left = true;
+  const people = [{ id: 'u', name: 'Demo User', role: 'owner', added_at: '' }];
+  const change = vi.fn(async (_space: string, what: { do: string }, confirmed: string[]) => {
+    if (what.do === 'renew') return void (left = false), [];
+    if (!confirmed.length) return [alices];
+    people.push({ id: 'a|b', name: 'Alice', role: 'editor', added_at: '' });
+    return [];
+  });
+  const r = await show('/wiki/?space=e.S9', {
+    'GET /api/wiki/encrypted': () => [{ ...locked, renew: left }],
+    [`GET ${API}/spaces/S9/members`]: () => ({ items: [...people] }),
+  }, memoryStorage(), { lockOf: async () => ({ lock: 'open' }), sealedTree: async () => [], sealedRecent: async () => [], changePeople: change });
+  const dialog = () => words(r.root.querySelector('#wiki-people'));
+  await click(r, '.wiki-side [role=note] button');
+  await click(r, '#wiki-people [role=note] button');
+  expect(change.mock.lastCall!.slice(0, 3)).toEqual(['e.S9', { do: 'renew' }, []]);
+  expect(r.root.querySelector('#wiki-people [role=note]')).toBeNull();
+  expect(r.root.querySelector('.wiki-side [role=note]')).toBeNull();
+  // added only once their key is confirmed
+  type(r.root.querySelector('#wiki-people input[type=email]'), alices.email);
+  await r.settle();
+  await click(r, '#wiki-people button[type=submit]');
+  expect(dialog()).toContain('ABCD 1234');
+  expect(r.root.querySelector('.wiki-people')).toBeNull();
+  await click(r, '#wiki-people footer button', messages.en.sealed_trustAndAdd);
+  expect(change.mock.lastCall!.slice(0, 3)).toEqual(['e.S9', { do: 'add', email: alices.email, role: 'editor' }, ['ABCD1234']]);
+  expect(r.root.querySelectorAll('.wiki-people li').length).toBe(2);
+});
+
+test('a wiki someone gave the user opens once they trust whose key it was', async () => {
+  let open = false;
+  const accept = vi.fn(async (_space: string, _fingerprint: string) => (open = true, null));
+  const r = await show('/wiki/?space=e.S9', { 'GET /api/wiki/encrypted': [{ ...locked, role: 'viewer' }] }, memoryStorage(), {
+    lockOf: async () => (open ? { lock: 'open' } : { lock: 'offer', asked: alices }), acceptKey: accept, sealedTree: async () => [], sealedRecent: async () => [],
+  });
+  expect(words(r.root.querySelector('.wiki-content .wiki-lock'))).toContain('ABCD 1234');
+  await click(r, '.wiki-content .wiki-lock button');
+  expect(accept.mock.lastCall!.slice(0, 2)).toEqual(['e.S9', 'ABCD1234']);
+  expect(r.root.querySelector('.wiki-lock')).toBeNull();
 });
 
 test('a new wiki can be an encrypted one only with a key in the vault', async () => {
