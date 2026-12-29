@@ -371,6 +371,7 @@
     <string name="live_away">Die Verbindung ist weg. Schreib ruhig weiter: Dein Text wird gesendet, sobald sie wieder da ist.</string>
     <string name="live_discard_all">Für alle verwerfen</string>
     <string name="live_discard_failed">Die Änderungen konnten nicht verworfen werden</string>
+    <string name="live_discard_mine">Meine verwerfen</string>
     <string name="live_forbidden">Du kannst diese Seite nicht mehr bearbeiten. Kopiere deinen Text, falls du ihn noch brauchst.</string>
     <string name="live_found">Früher getippte, nie gespeicherte Änderungen stehen wieder im Text.</string>
     <string name="live_gone">Diese Seite wurde gelöscht. Kopiere deinen Text, falls du ihn noch brauchst.</string>
@@ -378,6 +379,8 @@
     <string name="live_leave_text">Andere schreiben noch. Wenn du die Seite verlässt, bleibt für sie im Text, was du getippt hast.</string>
     <string name="live_many">%1$s schreiben hier auch</string>
     <string name="live_one">%1$s schreibt hier auch</string>
+    <string name="live_rest_text">Im Text stehen ungespeicherte Änderungen, die früher oder auf einem anderen Gerät getippt wurden.</string>
+    <string name="live_rest_title">Weitere ungespeicherte Änderungen</string>
     <string name="live_somebody">Jemand</string>
     <string name="only_words">„%1$s“ im Titel lassen</string>
     <string name="photo">Foto</string>

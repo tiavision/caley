@@ -46,6 +46,7 @@ class Together(private val caley: Caley, private val space: String, base: Page, 
     @Serializable @SerialName("kept") private data class Kept(val title: String, val body: String) : Event
     @Serializable @SerialName("change") private data class Change(val n: Int, val no: Int, val from: Text, val title: String, val changes: List<TextChange>) : Event
     @Serializable @SerialName("state") private data class State(val status: String, val reason: String = "", val no: Int = 0, val people: List<Person> = emptyList(), val cursors: List<Cursor> = emptyList()) : Event
+    @Serializable private data class Discarded(val again: Boolean = false, val left: Boolean = false)
     @Serializable private data class Saved(val again: Boolean = false, val alone: Boolean = false)
 
     var title by mutableStateOf(title); private set
@@ -205,8 +206,16 @@ class Together(private val caley: Caley, private val space: String, base: Page, 
         throw java.io.IOException("others do not stop typing")
     }
 
-    /** Drops what was typed since the last version, for everyone. */
-    suspend fun discard() { if (joined) caley.sealed.ask("wikiLiveDiscard", space) }
+    /** Takes back what was typed on this phone since the last version, or [all] that anybody typed; whether unsaved text of others is left. */
+    suspend fun discard(all: Boolean): Boolean {
+        for (i in 1..100) {
+            if (!joined) return false
+            val said = json.decodeFromString<Discarded>(caley.sealed.ask("wikiLiveDiscard", space) { edit(); put("all", all) }.first)
+            if (!said.again) { typed = false; return said.left }
+            delay(50)
+        }
+        throw java.io.IOException("others do not stop typing")
+    }
 
     private companion object { val count = AtomicInteger() }
 }
