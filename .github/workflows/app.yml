@@ -85,8 +85,12 @@ jobs:
   # pictures, a film of the way back, and how long opening takes
   phone:
     runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { code: [new, old] } } # TEMPORARY
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # TEMPORARY
+      - if: matrix.code == 'old' # TEMPORARY
+        run: rm -r android/app/src/main android/core/src/main && git checkout feb0eaa -- android/app/src/main android/core/src/main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -114,6 +118,7 @@ jobs:
             adb reverse tcp:3000 tcp:3000
             adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural
             adb shell settings put global animator_duration_scale 1
+            adb shell settings put global hide_error_dialogs 1
             adb logcat -c
             ./gradlew :app:connectedDebugAndroidTest || touch ../failed
             adb logcat -d -s CaleyTest
@@ -133,6 +138,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: caley-app-pictures
+          name: caley-app-pictures-${{ matrix.code }}
           path: android/app/build/outputs/connected_android_test_additional_output/**
           if-no-files-found: ignore

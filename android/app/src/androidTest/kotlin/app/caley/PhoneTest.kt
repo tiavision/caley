@@ -2,16 +2,11 @@ package app.caley
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
-import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caley.core.MailRef
 import app.caley.core.Target
@@ -28,12 +23,11 @@ import java.net.URL
 
 /**
  * The whole app on a phone against a demo server at its port 3000 (`adb reverse tcp:3000 tcp:3000`): what only a real web
- * view, a real system bar and a real clock show. Left out without a server; the App workflow has one. The times are in the
+ * view, a real system bar and a real clock show: the app is used from outside, since Compose's test rule holds its clock. Left out without a server; the App workflow has one. The times are in the
  * log (`adb logcat -s CaleyTest`), the pictures and films in the test's additional output.
  */
-@OptIn(ExperimentalTestApi::class)
 class PhoneTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rule = ActivityScenarioRule(MainActivity::class.java)
     private val instrument = InstrumentationRegistry.getInstrumentation()
     // asked for after the sign-in, over what the pictures are to show
     init { instrument.uiAutomation.grantRuntimePermission(instrument.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS) }
@@ -47,14 +41,32 @@ class PhoneTest {
     private fun signInOnce() {
         assumeTrue(runCatching { (URL("$SERVER/api/auth/config").openConnection() as HttpURLConnection).responseCode == 200 }.getOrDefault(false))
         if (app.keys.tokens != null) return
-        rule.onNode(hasSetTextAction()).performTextInput(SERVER)
+        val server = wait("the server's field") { node { it.isEditable } }
+        server.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, SERVER) })
         tap(text(R.string.signin_go))
         await("Bob Chen")
     }
 
-    private fun text(id: Int) = rule.activity.getString(id)
-    private fun tap(text: String) = rule.onAllNodesWithText(text).onFirst().performClick()
-    private fun await(text: String) = try { rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 30_000) } catch (e: Throwable) { picture("failed"); throw e }
+    private fun text(id: Int) = instrument.targetContext.getString(id)
+    private fun node(test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? = n?.let { if (test(it)) it else (0 until it.childCount).firstNotNullOfOrNull { i -> find(it.getChild(i)) } }
+        return find(instrument.uiAutomation.rootInActiveWindow)
+    }
+    private fun has(text: String) = node { text in it.text?.toString().orEmpty() } != null
+    private fun <T : Any> wait(what: String, get: () -> T?): T {
+        val end = SystemClock.uptimeMillis() + 30_000
+        while (true) {
+            get()?.let { return it }
+            if (SystemClock.uptimeMillis() > end) throw AssertionError("$what: not there")
+            Thread.sleep(100)
+        }
+    }
+    private fun await(text: String) = try { wait(text) { true.takeIf { has(text) } } } catch (e: AssertionError) { picture("failed"); throw e }
+    private fun tap(text: String) {
+        var n: AccessibilityNodeInfo? = wait(text) { node { it.text?.toString() == text } }
+        while (n != null && !n.isClickable) n = n.parent
+        n!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
     private fun shell(command: String) = instrument.uiAutomation.executeShellCommand(command).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() } }
 
     private fun screen(): Bitmap = instrument.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
@@ -73,7 +85,7 @@ class PhoneTest {
     }
 
     private fun openMail(ref: MailRef) = app.openings.trySend(Opening.To(Target.of("/mail/?account_id=${ref.account}&mailbox=${ref.mailbox}&uid=${ref.uid}", SERVER)!!))
-    private fun back() { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; Thread.sleep(1500) }
+    private fun back() { shell("input keyevent 4"); Thread.sleep(1500) }
 
     @Test fun mails_open_quickly() {
         val statement = runBlocking { app.repo.searchMail("statement") }.first { "statement" in it.subject.orEmpty() }
@@ -104,13 +116,13 @@ class PhoneTest {
     @Test fun the_way_back() {
         tap(text(R.string.wiki)); await("Work notes")
         tap("Home"); await("Pages below"); Thread.sleep(1000)
-        val (w, h) = rule.activity.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        val (w, h) = screen().let { it.width to it.height }
         val film = "/data/local/tmp/back.mp4"
         val filming = Thread { shell("screenrecord --time-limit 7 --size 360x800 $film") }.apply { start() }
         Thread.sleep(1500)
         shell("input swipe 2 ${h / 2} ${w * 2 / 3} ${h / 2} 700")
         Thread.sleep(1500)
-        assertTrue(rule.onAllNodesWithText("Work notes").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(has("Work notes"))
         tap("Home"); Thread.sleep(1500)
         shell("input keyevent 4")
         filming.join()
