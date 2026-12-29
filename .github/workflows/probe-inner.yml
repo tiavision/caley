@@ -1,0 +1,16 @@
+name: Probe inner
+on:
+  workflow_call:
+    inputs:
+      version: { type: string, default: '' }
+permissions: {}
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo built
+  phone:
+    if: ${{ inputs.version == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo phone

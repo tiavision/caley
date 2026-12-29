@@ -1,4 +1,0 @@
-dist/
-node_modules/
-.sinter/
-src/sinter.namespaces.d.ts

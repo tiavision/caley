@@ -1,9 +1,0 @@
-<!-- A file on its way to the storage that takes files for links: being on the page uploads it (its script, file-upload.ts), leaving
-     it ends the upload, and the server deletes what it had. Emits `upload-done` with the link, or `upload-failed` with the
-     server's code (storageError). -->
-<template data-sn-props="{ file: File }" data-sn-emits="{ 'upload-done': SharedFile; 'upload-failed': string }">
-  <span class="file-upload" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-sn-state="{ share: 0 }">
-    <span class="mail-attachment-name" data-tm-truncate data-sn-attr="{ title: file.name }" data-sn-text="file.name"></span>
-    <progress max="1" data-sn-attr="{ value: share < 1 ? share : null, 'aria-label': m.mail_linkUploading({ name: file.name }) }"></progress>
-  </span>
-</template>

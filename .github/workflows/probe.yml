@@ -1,0 +1,20 @@
+name: Probe release order
+# throwaway: does a job after a called workflow run when one job inside that workflow is skipped?
+on: push
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps: [{ run: echo prepare }]
+  app:
+    needs: prepare
+    uses: ./.github/workflows/probe-inner.yml
+    with: { version: 3.0.0 }
+  tag:
+    needs: [prepare, app]
+    runs-on: ubuntu-latest
+    steps: [{ run: echo tag }]
+  release:
+    needs: [prepare, tag]
+    runs-on: ubuntu-latest
+    steps: [{ run: echo release }]

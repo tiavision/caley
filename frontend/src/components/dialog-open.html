@@ -1,7 +1,0 @@
-<!-- Opens the <dialog> right before it as soon as both are rendered (dialog-open.ts). For a dialog that is in the page
-     only while it is open, `<template data-sn-if="…">` around the two: `openDialog()` in the handler that sets the
-     condition comes before the render. A dialog that showed a secret needs this: what a closed dialog shows is not
-     updated, so the secret would stay in it. The dialog's `close` handler ends the condition. -->
-<template>
-  <span hidden></span>
-</template>
