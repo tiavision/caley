@@ -22,6 +22,8 @@ struct Held {
     seen: Vec<(String, String, String)>,
     /// answers to a PUT instead of storing it whole
     full: bool,
+    /// nothing can be made directly in `/dav`, as in Seafile, which has only libraries there
+    closed_root: bool,
     /// the redirect given to everything
     redirect: Option<String>,
 }
@@ -95,6 +97,7 @@ async fn serve(held: Shared, request: Request<Body>) -> Response {
         "MKCOL" | "PUT" if !matches!(held.files.get(&above), Some(None)) => {
             StatusCode::CONFLICT.into_response()
         }
+        "MKCOL" if held.closed_root && above == "/dav" => StatusCode::FORBIDDEN.into_response(),
         "MKCOL" => {
             held.files.insert(path, None);
             StatusCode::CREATED.into_response()
@@ -364,6 +367,32 @@ async fn a_storage_that_does_not_work_is_not_saved() {
         assert_eq!(answer["error"], error);
     }
     assert_eq!(t.call("GET", "/api/storages", None).await.1, json!([]));
+}
+
+#[tokio::test]
+async fn a_folder_the_storage_refuses_is_no_wrong_password() {
+    let (url, held) = webdav().await;
+    held.lock().unwrap().closed_root = true;
+    let t = test().await;
+    let save = |folder: &str| t.call("POST", "/api/storage", Some(form(&url, "pw", folder)));
+    for folder in ["Mail attachments", "No such library/Mail attachments"] {
+        let (status, answer) = save(folder).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["error"], "folder_refused");
+    }
+    let (status, _) = save("Bücher & Co/Mail attachments").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_username_loses_the_spaces_around_it() {
+    let (url, _) = webdav().await;
+    let t = test().await;
+    let mut body = form(&url, "pw", "");
+    body["username"] = json!(" tia ");
+    let (status, answer) = t.call("POST", "/api/storage", Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["username"], "tia");
 }
 
 #[tokio::test]
