@@ -66,6 +66,8 @@ export type { SenderFacts } from './lib/MailTypes.ts';
 export type { RiskyFile } from './lib/mail-checks.ts';
 export type { ThreadNode as MailThreadNode } from './lib/mail.ts';
 
+export type { MailInvitation, InvitationFile } from './lib/invitations.ts';
+
 // Calendar page and thread dialog.
 export type { DayEventsJson, MonthGridJson } from './types/calendar.ts';
 export type { ThreadNode } from './lib/MailTypes.ts';

@@ -4,6 +4,7 @@
 // ordinary message shows none of it; an attachment that runs code asks before it is downloaded.
 import * as mailTemplates from '../actions/mail-templates.ts';
 import * as fileActions from '../actions/files.ts';
+import * as invitations from '../actions/invitations.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
@@ -77,6 +78,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   const actions = {
     files: fileActions,
     wikiNote,
+    invite: invitations,
     mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },

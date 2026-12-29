@@ -3,7 +3,7 @@
      `defaultCal`: the calendar a calendar attachment is imported into;
      `taskList`: the list a task made from a mail goes to (the last one used; else the first).
      It reads the resources message, body, thread, threadEvents, mailboxes, identities, allowedOrigins, ignoredOrigins,
-     caldavAccounts. Changes to the message itself reach the page's lists through the server's events
+     caldavAccounts, invitation. Changes to the message itself reach the page's lists through the server's events
      (email_updated, email_removed). Events for the page and the dialogs around it:
        `compose` (ComposeDraft): reply, reply all, forward (<email-compose>);
        `origins-open` (string[]): this message's image origins (<email-origins>);
@@ -13,6 +13,7 @@
        `decrypt`: decrypt again a message whose content was dropped;
        `task-new` (TaskDraft): "Make a task", a task linked to this mail (<task-form>; src/lib/mail-tasks.ts);
        `wiki-note` (WikiNote): "Add to the wiki", a link to this mail, its text and attachments (<wiki-note>; src/lib/wiki-links.ts);
+       `invitation-calendar` (a calendarKey): the calendar an accepted invitation went to, to be remembered;
        `mail-link` (LinkInfo): a link of a text body that asks before it opens (ReaderBody.linkChecks; <email-link-check>
        around the reader takes it; an HTML body's links are reported by sinter-mail's <mail-body> itself).
      What it warns of (src/lib/mail-checks.ts), for received messages only: the sender (the server's Message.sender and
@@ -25,7 +26,7 @@
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
      Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does), Ctrl+S / Cmd+S download as .eml. -->
 <template data-sn-props="{ open: MessageRef | null; defaultCal: string; taskList?: string }"
-          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft; 'wiki-note': WikiNote }">
+          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft; 'wiki-note': WikiNote; 'invitation-calendar': string }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
        risky: the attachment #email-file-check asks about; rawHeaders: what #email-headers shows (null: could not be
        read), headersCopied / headersCopyError: its Copy button's outcome -->
@@ -65,6 +66,8 @@
                linked: tasksOfMail(mailTasks, msg),
                /* (the reader may still show the mail before the one they were asked for) */
                pages: message && isRef(msg, message) && !$meta.mailPages.loading ? mailPages ?? [] : [],
+               invited: invitationOf(invitation, msg, identities),
+               invitedBy: invitationFile(msg, body),
                asContact: senderContact(msg, sent),
              }">
           <div class="detail-header" data-tm-pad="sm">
@@ -392,6 +395,11 @@
                 </div>
               </template>
             </div>
+          </template>
+
+          <template data-sn-if="invited && invitedBy">
+            <email-invitation data-sn-with="{ inv: invited, file: invitedBy, warnings: invitationWarnings(invited, msg, encrypted), calendars: taskCalendars ?? [], defaultCal }"
+                              data-sn-on-invitation-answered="refresh(threadEvents); $event.detail && emit('invitation-calendar', $event.detail)"></email-invitation>
           </template>
 
           <div class="detail-body" data-tm-layout="stack" data-tm-gap="sm">
