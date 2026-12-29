@@ -25,6 +25,7 @@ Caley is a self-hosted groupware web app: calendars, tasks, contacts, encrypted 
 - **All connected:** make a task or a wiki page from a mail, write meeting notes from an event, and link pages to any of them.
 - **File storages:** attach files from Seafile, Nextcloud or any WebDAV storage, and [send large files as links](docs/file-storage.md).
 - **AI agents:** assistants such as Claude can [connect over MCP](docs/ai-agents.md) and read or add only what you allow. They never change, send or delete anything.
+- **Android app:** new, and native: mail, calendar, tasks, wikis and contacts, also without a connection. [Get the app](docs/phone-app.md)
 - **Notifications** for new mail, events and tasks while a page is open.
 - **English and German**, light and dark.
 
@@ -70,6 +71,7 @@ There is also a desktop app: it opens your server in a window of its own. Each [
 - [Security and data](docs/security.md): what is encrypted, and what the server can see
 - [AI agents](docs/ai-agents.md): connecting one, and what it can reach
 - [File storages](docs/file-storage.md): WebDAV, and files sent as links
+- [Android app](docs/phone-app.md): installing it, and its sign-in
 - [Development](docs/development.md): architecture, building and running from source
 
 ## License
