@@ -60,7 +60,10 @@ class PhoneTest {
         val end = SystemClock.uptimeMillis() + 30_000
         while (true) {
             get()?.let { return it }
-            if (SystemClock.uptimeMillis() > end) throw AssertionError("$what: not there")
+            if (SystemClock.uptimeMillis() > end) {
+                node { n -> (n.text ?: n.contentDescription)?.let { Log.i("CaleyTest", "instead of $what: $it") }; false }
+                throw AssertionError("$what: not there")
+            }
             Thread.sleep(100)
         }
     }
@@ -207,11 +210,7 @@ class PhoneTest {
         tap(text(R.string.edit))
         // (Compose gives a field that holds a text no description)
         val field = { node { it.isEditable && "by the web" in it.text?.toString().orEmpty() } }
-        try { wait("what the browser writes") { field()?.takeIf { it.text.endsWith("and by the web") } } } catch (e: AssertionError) {
-            picture("$name-failed")
-            node { n -> (n.text ?: n.contentDescription)?.let { Log.i("CaleyTest", "on the screen: $it") }; false }
-            throw e
-        }
+        wait("what the browser writes") { field()?.takeIf { it.text.endsWith("and by the web") } }
         picture("$name-theirs")
         assertTrue(node { it.contentDescription?.toString().orEmpty().endsWith("is writing here too") } != null)
         // (typed as a keyboard does, at the beginning, while the other's cursor is at the end)
@@ -222,6 +221,8 @@ class PhoneTest {
         picture("$name-both")
         tap(text(R.string.save))
         wait("the page again") { (has("By the phone. ") && node { it.isEditable } == null).takeIf { it } }
+        // (the keyboard goes with the editor; while it is there, Back is for it)
+        Thread.sleep(1500); picture("$name-saved")
     }
 
     @Test fun a_page_is_written_together() {
