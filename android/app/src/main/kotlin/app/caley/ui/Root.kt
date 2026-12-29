@@ -136,6 +136,7 @@ private val tabs = listOf(
                 composable<WriteRoute> { e -> Ground { WriteScreen(e.toRoute<WriteRoute>().id) } }
                 composable<PageRoute> { val r = it.toRoute<PageRoute>(); Ground { PageScreen(r.space, r.id) } }
                 composable<EditRoute> { val r = it.toRoute<EditRoute>(); Ground { EditScreen(r.space, r.id) } }
+                composable<EventRoute> { Ground { EventScreen() } }
                 composable<PeopleRoute> { Ground { PeopleScreen() } }
                 composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
                 composable<SearchRoute> { Ground { SearchScreen() } }

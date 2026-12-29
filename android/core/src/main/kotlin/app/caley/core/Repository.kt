@@ -21,7 +21,6 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** What a list of mail shows: a mailbox, or a virtual folder. */
@@ -214,13 +213,14 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun findEvent(uid: String, on: String?): Event = client.read(client.url("/api/event/locate", "uid" to uid, "on" to on, "tz" to tz))
     suspend fun searchEvents(q: String): List<Event> = client.read(client.url("/api/search", "q" to q))
 
-    suspend fun addEvent(e: NewEvent) {
-        val form = FormBody.Builder().add("summary", e.title).add("calendar_href", e.calendar.href).add("account_id", e.calendar.account)
-            .add("date", e.start.toLocalDate().toString()).add("end_date", e.end.toLocalDate().toString())
-            .add("is_all_day", "${e.allDay}").add("location", e.location).add("description", e.notes).add("tz", tz)
-        if (!e.allDay) form.add("start_time", hm(e.start)).add("end_time", hm(e.end))
-        client.send("POST", client.url("/api/event"), form.build())
+    /** Saves an event, a new one too. It is not put in line: the user is told when it did not work, and has what they wrote. */
+    suspend fun saveEvent(e: EventDraft) {
+        val form = FormBody.Builder().apply { for ((name, value) in e.fields(zone())) add(name, value) }.build()
+        client.send("POST", client.url("/api/event"), form)
     }
+
+    /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
+    suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
 
     /** Deletes an event, of a series only this occurrence unless `series`. */
     suspend fun deleteEvent(e: Event, series: Boolean): Long = offline.change(Change(
@@ -232,8 +232,6 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         ),
         hides = setOf(e.key), touches = listOf("events:"), after = now() + UNDO_MS,
     ))
-
-    private fun hm(t: LocalDateTime) = "%02d:%02d".format(java.util.Locale.ROOT, t.hour, t.minute)
 
     // ── Tasks ────────────────────────────────────────────────────────────────
 
@@ -307,6 +305,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── People ───────────────────────────────────────────────────────────────
 
     val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    val lastTouch get() = Query("lastTouch", ListSerializer(LastTouch.serializer()), "/api/contacts/last-touch", listOf("tz" to tz))
     fun contactEvents(c: List<String>) = Query("contactEvents:${c.sorted().joinToString(",")}", ContactEvents.serializer(), "/api/contact/events", c.map { "email" to it } + ("tz" to tz))
     fun contactMail(c: List<String>) = Query("contactMail:${c.sorted().joinToString(",")}", MailFound.serializer(), "/api/email/search", listOf("addrs" to c.joinToString(","), "limit" to "20"))
     fun photoUrl(c: Contact) = client.url("/api/contact/photo", "account_id" to c.account, "uid" to c.uid, "addressbook_href" to c.book, "v" to c.photoRev)
@@ -430,8 +429,3 @@ private fun UnreadCounts.plus(account: String, mailbox: String, by: Int): Unread
     val n = boxes[mailbox] ?: return this
     return copy(mailboxes = mailboxes + (account to boxes + (mailbox to maxOf(0, n + by))))
 }
-
-data class NewEvent(
-    val calendar: Calendar, val title: String, val start: LocalDateTime, val end: LocalDateTime,
-    val allDay: Boolean = false, val location: String = "", val notes: String = "",
-)

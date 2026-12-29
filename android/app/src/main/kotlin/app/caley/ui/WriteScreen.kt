@@ -78,6 +78,7 @@ import app.caley.Sealing
 import app.caley.SizedBody
 import app.caley.Writing
 import app.caley.core.ComposeMode
+import app.caley.core.Contact
 import app.caley.core.HttpError
 import app.caley.core.Identity
 import app.caley.core.Links
@@ -391,6 +392,22 @@ private class Upload(val name: String, val size: Long, val file: Attached? = nul
     }
 }
 
+/** Whom what is typed may mean: the contacts at once, then the addresses the server knows from mail; not who is in `list`. */
+@Composable fun addressesFor(typed: String, contacts: List<Contact>, list: List<String>): List<String> {
+    val caley = LocalCaley.current
+    val known by produceState(emptyList<String>(), typed) {
+        value = emptyList()
+        if (typed.trim().length < 2) return@produceState
+        delay(200)
+        value = try { caley.repo.knownAddresses(typed.trim()) } catch (_: IOException) { emptyList() } catch (_: HttpError) { emptyList() } catch (_: SignedOut) { emptyList() }
+    }
+    return remember(typed, contacts, known, list) {
+        val q = typed.trim()
+        if (q.isEmpty()) emptyList() else (contacts.flatMap { c -> c.emails.map { if (c.name.isBlank()) it.value else "${c.name} <${it.value}>" } }.filter { it.contains(q, ignoreCase = true) } + known)
+            .distinctBy { MailAddress.bare(it)?.lowercase() }.filter { s -> list.none { MailAddress.bare(it).equals(MailAddress.bare(s), ignoreCase = true) } }.take(5)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Recipients(label: String, list: List<String>, typed: String, type: (String) -> Unit, focus: Boolean = false, more: (() -> Unit)? = null, change: (List<String>) -> Unit) {
     val caley = LocalCaley.current
@@ -398,18 +415,7 @@ private class Upload(val name: String, val size: Long, val file: Attached? = nul
     val requester = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (focus) runCatching { requester.requestFocus() } }
     fun add(value: String) { change((list + MailAddress.split(value)).distinctBy { MailAddress.bare(it)?.lowercase() ?: it }); type("") }
-    // the contacts at once, then the addresses the server knows from mail
-    val known by produceState(emptyList<String>(), typed) {
-        value = emptyList()
-        if (typed.trim().length < 2) return@produceState
-        delay(200)
-        value = try { caley.repo.knownAddresses(typed.trim()) } catch (_: IOException) { emptyList() } catch (_: HttpError) { emptyList() } catch (_: SignedOut) { emptyList() }
-    }
-    val found = remember(typed, contacts, known) {
-        val q = typed.trim()
-        if (q.isEmpty()) emptyList() else (contacts.flatMap { c -> c.emails.map { if (c.name.isBlank()) it.value else "${c.name} <${it.value}>" } }.filter { it.contains(q, ignoreCase = true) } + known)
-            .distinctBy { MailAddress.bare(it)?.lowercase() }.filter { s -> list.none { MailAddress.bare(it).equals(MailAddress.bare(s), ignoreCase = true) } }.take(5)
-    }
+    val found = addressesFor(typed, contacts, list)
     Column {
         Line(label) {
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
