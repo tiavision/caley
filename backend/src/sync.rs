@@ -204,135 +204,139 @@ impl SyncManager {
             return Ok(()); // no CalDAV credentials configured yet
         }
 
+        // each account by itself: one that fails (removed while its server answers, say) must not keep the
+        // others from syncing
         for account in accounts {
             let account_id = account.account_id.clone();
-            let client = CalDavClient::new(
-                account.caldav_base_url,
-                account.caldav_username,
-                account.caldav_password,
-                &self.servers,
-            )?;
+            if let Err(e) = self.sync_account(user_id, account).await {
+                eprintln!("[sync] account {account_id} of {user_id} failed: {e}");
+            }
+        }
+        Ok(())
+    }
 
-            // Rediscover the calendar list from CalDAV on every sync — a single PROPFIND,
-            // so the cost is low. This ensures new calendars added on the server are picked
-            // up within one sync interval and get push subscriptions registered.
-            let calendars: Vec<db::CachedCalendar> = match client.calendars().await {
-                Ok(fresh) if !fresh.is_empty() => {
-                    let fresh_hrefs: HashSet<String> =
-                        fresh.iter().map(|c| c.href.clone()).collect();
-                    let old_cached = db::get_cached_calendars(&self.db, user_id)
-                        .await?
-                        .into_iter()
-                        .filter(|c| c.account_id == account_id)
-                        .collect::<Vec<_>>();
-                    let old_hrefs: HashSet<String> =
-                        old_cached.iter().map(|c| c.href.clone()).collect();
-                    let mut privileges_changed = false;
-                    for cal in &fresh {
-                        db::upsert_cached_calendar(
-                            &self.db,
-                            &account_id,
-                            &cal.href,
-                            &cal.name,
-                            cal.color.as_deref(),
-                            crate::caldav::Components {
-                                events: cal.has_events,
-                                tasks: cal.has_tasks,
-                            },
-                        )
-                        .await?;
-                        privileges_changed |= db::set_server_read_only(
-                            &self.db,
-                            &account_id,
-                            &cal.href,
-                            cal.read_only,
-                        )
-                        .await?;
-                        privileges_changed |=
-                            db::set_calendar_shared(&self.db, &account_id, &cal.href, cal.shared)
-                                .await?;
-                    }
-                    db::remove_stale_calendars(
+    /// Everything of one account: its calendars, then its address books.
+    async fn sync_account(&self, user_id: &str, account: db::CalDavAccount) -> anyhow::Result<()> {
+        let account_id = account.account_id.clone();
+        let client = CalDavClient::new(
+            account.caldav_base_url,
+            account.caldav_username,
+            account.caldav_password,
+            &self.servers,
+        )?;
+
+        // Rediscover the calendar list from CalDAV on every sync — a single PROPFIND,
+        // so the cost is low. This ensures new calendars added on the server are picked
+        // up within one sync interval and get push subscriptions registered.
+        let calendars: Vec<db::CachedCalendar> = match client.calendars().await {
+            Ok(fresh) if !fresh.is_empty() => {
+                let fresh_hrefs: HashSet<String> = fresh.iter().map(|c| c.href.clone()).collect();
+                let old_cached = db::get_cached_calendars(&self.db, user_id)
+                    .await?
+                    .into_iter()
+                    .filter(|c| c.account_id == account_id)
+                    .collect::<Vec<_>>();
+                let old_hrefs: HashSet<String> =
+                    old_cached.iter().map(|c| c.href.clone()).collect();
+                let mut privileges_changed = false;
+                for cal in &fresh {
+                    db::upsert_cached_calendar(
                         &self.db,
                         &account_id,
-                        &fresh_hrefs,
-                        &self.encryption_key,
+                        &cal.href,
+                        &cal.name,
+                        cal.color.as_deref(),
+                        crate::caldav::Components {
+                            events: cal.has_events,
+                            tasks: cal.has_tasks,
+                        },
                     )
                     .await?;
-                    if fresh_hrefs != old_hrefs || privileges_changed {
-                        self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
-                    }
-                    fresh
-                        .into_iter()
-                        .map(|c| db::CachedCalendar {
-                            href: c.href,
-                            name: c.name,
-                            color: c.color,
-                            has_events: c.has_events,
-                            has_tasks: c.has_tasks,
-                            server_read_only: c.read_only,
-                            shared: c.shared,
-                            // (only the hrefs are read below)
-                            user_read_only: false,
-                            account_id: account_id.clone(),
-                        })
-                        .collect()
+                    privileges_changed |=
+                        db::set_server_read_only(&self.db, &account_id, &cal.href, cal.read_only)
+                            .await?;
+                    privileges_changed |=
+                        db::set_calendar_shared(&self.db, &account_id, &cal.href, cal.shared)
+                            .await?;
                 }
-                Ok(_) => {
-                    eprintln!(
-                        "[sync] calendars() returned empty for {user_id}, falling back to cache"
-                    );
-                    db::get_cached_calendars(&self.db, user_id)
-                        .await?
-                        .into_iter()
-                        .filter(|c| c.account_id == account_id)
-                        .collect()
+                db::remove_stale_calendars(
+                    &self.db,
+                    &account_id,
+                    &fresh_hrefs,
+                    &self.encryption_key,
+                )
+                .await?;
+                if fresh_hrefs != old_hrefs || privileges_changed {
+                    self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
                 }
-                Err(e) => {
-                    eprintln!("[sync] calendars() failed for {user_id}: {e}");
-                    db::get_cached_calendars(&self.db, user_id)
-                        .await?
-                        .into_iter()
-                        .filter(|c| c.account_id == account_id)
-                        .collect()
-                }
-            };
+                fresh
+                    .into_iter()
+                    .map(|c| db::CachedCalendar {
+                        href: c.href,
+                        name: c.name,
+                        color: c.color,
+                        has_events: c.has_events,
+                        has_tasks: c.has_tasks,
+                        server_read_only: c.read_only,
+                        shared: c.shared,
+                        // (only the hrefs are read below)
+                        user_read_only: false,
+                        account_id: account_id.clone(),
+                    })
+                    .collect()
+            }
+            Ok(_) => {
+                eprintln!("[sync] calendars() returned empty for {user_id}, falling back to cache");
+                db::get_cached_calendars(&self.db, user_id)
+                    .await?
+                    .into_iter()
+                    .filter(|c| c.account_id == account_id)
+                    .collect()
+            }
+            Err(e) => {
+                eprintln!("[sync] calendars() failed for {user_id}: {e}");
+                db::get_cached_calendars(&self.db, user_id)
+                    .await?
+                    .into_iter()
+                    .filter(|c| c.account_id == account_id)
+                    .collect()
+            }
+        };
 
-            for cal in &calendars {
-                if let Err(e) = self
-                    .sync_calendar(&client, user_id, &account_id, &cal.href)
+        for cal in &calendars {
+            if let Err(e) = self
+                .sync_calendar(&client, user_id, &account_id, &cal.href)
+                .await
+            {
+                let err_str = e.to_string();
+                if err_str.contains("404") {
+                    eprintln!(
+                        "[sync] calendar {} returned 404, removing from cache",
+                        cal.href
+                    );
+                    if let Err(remove_err) = db::delete_calendar_cache(
+                        &self.db,
+                        &account_id,
+                        &cal.href,
+                        &self.encryption_key,
+                    )
                     .await
-                {
-                    let err_str = e.to_string();
-                    if err_str.contains("404") {
+                    {
                         eprintln!(
-                            "[sync] calendar {} returned 404, removing from cache",
+                            "[sync] failed to remove stale calendar {}: {remove_err}",
                             cal.href
                         );
-                        if let Err(remove_err) = db::delete_calendar_cache(
-                            &self.db,
-                            &account_id,
-                            &cal.href,
-                            &self.encryption_key,
-                        )
-                        .await
-                        {
-                            eprintln!(
-                                "[sync] failed to remove stale calendar {}: {remove_err}",
-                                cal.href
-                            );
-                        }
-                        self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
-                    } else {
-                        eprintln!("[sync] calendar {} failed: {e}", cal.href);
                     }
+                    self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
+                } else {
+                    eprintln!("[sync] calendar {} failed: {e}", cal.href);
                 }
             }
+        }
 
-            // Sync contacts alongside calendars
-            if let Err(e) = self.sync_contacts(&client, user_id, &account_id).await {
-                eprintln!("[sync] contact sync failed for {user_id}: {e}");
-            }
+        // Sync contacts alongside calendars
+        if let Err(e) = self.sync_contacts(&client, user_id, &account_id).await {
+            eprintln!("[sync] contact sync failed for {user_id}: {e}");
         }
 
         Ok(())
@@ -832,5 +836,70 @@ mod tests {
         });
         assert_eq!(tasks.lock().unwrap().len(), 1);
         drop(old);
+    }
+
+    /// An account that fails with an error of its own (here: removed while its server is asked, so its calendar
+    /// cannot be stored) does not keep the accounts after it from syncing.
+    #[tokio::test]
+    async fn an_account_that_fails_leaves_the_others_syncing() {
+        use crate::jmap::api_tests::{USER, app_state};
+        let state = app_state().await;
+        let db = state.db.clone();
+        // the server of both accounts, each under its own path; asking for the first one's removes that account
+        let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+            let db = db.clone();
+            async move {
+                if req.uri().path().starts_with("/first") {
+                    sqlx::query("DELETE FROM caldav_accounts WHERE account_id = 'first'")
+                        .execute(&db)
+                        .await
+                        .unwrap();
+                }
+                let home = format!("/{}/", req.uri().path().split('/').nth(1).unwrap());
+                let found = match req.method().as_str() {
+                    "PROPFIND" => format!(
+                        r#"<d:response><d:href>{home}</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set></d:prop></d:propstat></d:response>
+<d:response><d:href>{home}cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Cal</d:displayname></d:prop></d:propstat></d:response>"#
+                    ),
+                    _ => String::new(),
+                };
+                (
+                    axum::http::StatusCode::MULTI_STATUS,
+                    format!(
+                        r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{found}</d:multistatus>"#
+                    ),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        for id in ["first", "second"] {
+            let settings = db::UserSettings {
+                caldav_base_url: format!("{base}/{id}/"),
+                caldav_username: "alice".into(),
+                caldav_password: "secret".into(),
+            };
+            db::upsert_caldav_account(
+                &state.db,
+                USER,
+                Some(id),
+                None,
+                &settings,
+                &state.encryption_key,
+            )
+            .await
+            .unwrap();
+        }
+        let accounts = db::list_caldav_accounts(&state.db, USER, &state.encryption_key)
+            .await
+            .unwrap();
+        assert_eq!(accounts[0].account_id, "first");
+
+        state.sync_manager.sync_user(USER, true).await.unwrap();
+        let cached = db::get_cached_calendars(&state.db, USER).await.unwrap();
+        let cached: Vec<_> = cached.iter().map(|c| c.account_id.as_str()).collect();
+        assert_eq!(cached, ["second"]);
     }
 }
