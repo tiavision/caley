@@ -353,7 +353,11 @@
               <template data-sn-if="editing && editing.id === current.id">
                 <wiki-editor data-sn-with="{ page: editing, space: inSpace, rev: current.rev, open: current.public, pages: wikiPages }"
                              data-sn-on-wiki-saved="editing = null; refresh(plainPage, sealedPage, plainTree, sealedTree); $event.detail.path && $event.detail.path !== $url.path && navigate(wikiHref($event.detail.path, inSpace, $url.q), { replace: true })"
-                             data-sn-on-wiki-cancel="editing = null"></wiki-editor>
+                             data-sn-on-wiki-cancel="editing = null">
+                  <!-- (phones: the way back is in the row of the editor's buttons, in place of the toolbar) -->
+                  <a slot="back" class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_back() }"
+                     data-sn-call="wiki.leave()" data-sn-then="!$result && navigate(wikiHref('', inSpace))"></a>
+                </wiki-editor>
               </template>
               <template data-sn-else>
                 <template data-sn-if="current.data.body?.trim()">
