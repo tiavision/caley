@@ -241,7 +241,7 @@ class PhoneTest {
 
     /** Formulas as the phone's web view lays them out and the app draws them; the last one's text only a browser has letters for. */
     @Test fun formulas_are_drawn() {
-        val page = runBlocking { app.repo.addPage("", null, "Formula test", "Before it: \$`integral_0^oo e^(-x^2) dif x = sqrt(pi)/2`$, in a line\n\n```math\n#box(fill: rgb(\"#ff00ff\"), inset: 1em)[$ sum_(i=1)^n i = (n(n+1))/2 $]\n```\n\n```math\n\"скорость\" = v/t\n```\n\nAfter formulas") }
+        val page = runBlocking { app.repo.addPage("", null, "Formula test", "Before it: \$`integral_0^oo e^(-x^2) dif x = sqrt(pi)/2`$, in a line\n\n```math\n#box(fill: rgb(\"#ff00ff\"), inset: 1em)[\$sum_(i=1)^n i = (n(n+1))/2\$]\n```\n\n```math\n\"скорость\" = v/t\n```\n\nAfter formulas") }
         app.openings.trySend(Opening.To(Target.WikiPage("", page.id, null)))
         await("After formulas")
         time("formulas") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }

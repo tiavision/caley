@@ -27,3 +27,7 @@ It costs $5 and $10. A mistake: $`x + foo`$, and one on its own:
 ```math
 sqrt(
 ```
+
+```math
+#box(fill: aqua, inset: 0.5em)[$ x/2 $] = "д"
+```

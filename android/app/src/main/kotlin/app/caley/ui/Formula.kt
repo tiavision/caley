@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -111,7 +112,9 @@ internal class Pen(private val assets: AssetManager) {
         part.piece?.let { draw(canvas, it, em, color.toArgb()) }
         part.picture?.let { p ->
             pictures.getOrPut(p.png) { Base64.decode(p.png, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: return@let }.let {
-                image.colorFilter = PorterDuffColorFilter(color.toArgb(), PorterDuff.Mode.SRC_IN)
+                image.colorFilter = if (p.colored) null else PorterDuffColorFilter(color.toArgb(), PorterDuff.Mode.SRC_IN)
+                // (its text is black: on something light in the dark, as a mail with colours of its own)
+                if (p.colored && color.luminance() > 0.5f) { shape.look("#ffffff", 0); canvas.drawRoundRect(RectF(-MARGIN * em, -(p.up + MARGIN) * em, (p.w + MARGIN) * em, (p.down + MARGIN) * em), MARGIN * em, MARGIN * em, shape) }
                 canvas.drawBitmap(it, null, RectF(-MARGIN * em, -(p.up + MARGIN) * em, (p.w + MARGIN) * em, (p.down + MARGIN) * em), image)
             }
         }

@@ -2,8 +2,8 @@
 // the browser makes of it, for the app to draw in the colour of the text around.
 import { styles } from 'app:fonts';
 
-/** `w`, `up` and `down` in em, as a piece's (marks.ts); `png` only counts where it is drawn, not in which colour. */
-export interface Picture { w: number; up: number; down: number; png: string }
+/** `w`, `up` and `down` in em, as a piece's (marks.ts). Of a `png` that is not `colored` only the shape counts. */
+export interface Picture { w: number; up: number; down: number; png: string; colored?: true }
 
 const PX = 100; // an em in the page (index.html)
 const FAMILY = 'Typlet NewCM Math';
@@ -34,17 +34,19 @@ export async function picture(formula: DocumentFragment, scale: number): Promise
     const foot = document.createElement('span');
     foot.style.cssText = 'display: inline-block; width: 0; height: 0';
     place.append(formula, foot);
-    const math = place.querySelector('math')!;
-    math.querySelector('annotation')?.remove();
+    // (the HTML parser takes a box of a formula out of its <math>, so there may be more than that)
+    const typlet = place.querySelector<HTMLElement>('.typlet')!;
+    for (const a of typlet.querySelectorAll('annotation')) a.remove();
     // (in the line, for its baseline: the app centers it)
-    math.style.display = 'inline math';
-    const typlet = math.closest('.typlet')!;
+    for (const math of typlet.querySelectorAll('math')) math.style.display = 'inline math';
+    typlet.style.display = 'inline-block';
     place.replaceChildren(typlet, foot);
-    const at = math.getBoundingClientRect();
+    const at = typlet.getBoundingClientRect();
     const base = foot.getBoundingClientRect().bottom;
     const [w, up, down] = [at.width / PX + 2 * MARGIN, (base - at.top) / PX + MARGIN, (at.bottom - base) / PX + MARGIN];
-    if (!(w > 0 && w < 200 && up + down < 200)) throw new RangeError('too large');
+    if (!(at.width > 0 && at.height > 0 && w < 200 && up + down < 200)) throw new RangeError('too large');
 
+    const colored = !!typlet.querySelector('[style*="color"], [style*="border"], [style*="background"]') || undefined;
     // `scale`: the pixels of an em on the phone; a picture no larger than a canvas may be
     const size = Math.min(scale, 4000 / w, 4000 / (up + down));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * size}" height="${(up + down) * size}"><foreignObject width="100%" height="100%">` +
@@ -56,7 +58,7 @@ export async function picture(formula: DocumentFragment, scale: number): Promise
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [Math.ceil(w * size), Math.ceil((up + down) * size)];
     canvas.getContext('2d')!.drawImage(image, 0, 0);
-    return { w: w - 2 * MARGIN, up: up - MARGIN, down: down - MARGIN, png: canvas.toDataURL('image/png').slice('data:image/png;base64,'.length) };
+    return { w: w - 2 * MARGIN, up: up - MARGIN, down: down - MARGIN, colored, png: canvas.toDataURL('image/png').slice('data:image/png;base64,'.length) };
   } finally {
     place.remove();
   }

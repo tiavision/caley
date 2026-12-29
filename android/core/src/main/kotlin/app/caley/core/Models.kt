@@ -291,8 +291,8 @@ val json = Json {
     /** `radii`: from the top left round; `fill`: a colour, or "text" for the text's */
     @Serializable data class Box(val x: Float, val y: Float, val w: Float, val h: Float, val radii: List<Float>? = null, val stroke: Float = 0f, val dashed: Boolean = false, val color: String? = null, val fill: String? = null)
 
-    /** `png`: base64, of which only the shape counts */
-    @Serializable data class Picture(val w: Float, val up: Float, val down: Float, val png: String)
+    /** `png`: base64, black on nothing, of which only the shape counts unless it is `colored` */
+    @Serializable data class Picture(val w: Float, val up: Float, val down: Float, val png: String, val colored: Boolean = false)
 }
 
 /** A diagram as the server drew it, or what is wrong with its text (in D2's words) and in which line (0: in no one line). */
