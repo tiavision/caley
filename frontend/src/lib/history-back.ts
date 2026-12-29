@@ -1,5 +1,5 @@
 // Closing what a URL parameter opens (the mail page's message, `uid`) the way Back would: the in-app back button and
-// the system's Back (a phone's, the Android app's) must agree. Opening a message pushes an entry; closing it by
+// the system's Back (a phone's) must agree. Opening a message pushes an entry; closing it by
 // writing the URL again would push another, so the next Back opened the message again.
 //
 // `backTo(param)`: when the entries before this one are this page showing it (`param` set: the messages opened one

@@ -1469,17 +1469,15 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
         .execute(pool)
         .await?;
 
-    let msg_rows =
-        sqlx::query("SELECT rowid, subject, from_addr, to_addrs, body_idx FROM cached_messages")
-            .fetch_all(pool)
-            .await?;
+    let msg_rows = sqlx::query("SELECT rowid, subject, from_addr, to_addrs FROM cached_messages")
+        .fetch_all(pool)
+        .await?;
 
     for row in &msg_rows {
         let rowid: i64 = row.get(0);
         let subject: String = row.get::<Option<String>, _>(1).unwrap_or_default();
         let from_addr: String = row.get::<Option<String>, _>(2).unwrap_or_default();
         let to_addrs_json: Option<String> = row.get(3);
-        let body_idx: String = row.get::<Option<String>, _>(4).unwrap_or_default();
 
         let to_plain = to_addrs_json
             .as_deref()
@@ -1487,15 +1485,15 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
             .map(|v| v.join(" "))
             .unwrap_or_default();
 
+        // body_idx stays: none says that the message's source is still to be fetched
         sqlx::query(
             "UPDATE cached_messages
-             SET subject_idx = ?, from_idx = ?, to_idx = ?, body_idx = ?
+             SET subject_idx = ?, from_idx = ?, to_idx = ?
              WHERE rowid = ?",
         )
         .bind(mode.normalize_text(&subject))
         .bind(mode.normalize_text(&from_addr))
         .bind(mode.normalize_text(&to_plain))
-        .bind(body_idx)
         .bind(rowid)
         .execute(pool)
         .await?;
@@ -1525,6 +1523,33 @@ mod object_tests {
         format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:S\r\n{body}END:VEVENT\r\nEND:VCALENDAR\r\n"
         )
+    }
+
+    /// Another SEARCH_MODE leaves a mail whose source was not fetched yet to be fetched.
+    #[tokio::test]
+    async fn a_new_search_mode_keeps_what_is_still_to_be_fetched() {
+        let (db, _) = calendar().await;
+        let mut conn = db.acquire().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO cached_messages (account_id, mailbox, uid, body_idx) VALUES ('a', 'INBOX', 1, NULL), ('a', 'INBOX', 2, 'text')")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+
+        ensure_fts_schema(&db, &"German".parse().unwrap())
+            .await
+            .unwrap();
+
+        let bodies: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT body_idx FROM cached_messages ORDER BY uid")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(bodies, [None, Some("text".to_owned())]);
     }
 
     /// A database with a user's account (its id) and its calendar `/cal/`.

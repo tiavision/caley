@@ -286,6 +286,26 @@ test('edited live, the shared text is what is saved', async () => {
   expect(r.root.querySelector('.wiki-editor')).toBeNull();
 });
 
+test('Cancel drops what was typed here, and what others typed only when that is said', async () => {
+  const cancel = async (left: boolean) => {
+    const r = await show('/wiki/?path=travel/lisbon');
+    await edit(r, 'Mine');
+    const asked: boolean[] = [];
+    setLiveEditor({ joined: true, save: async () => { throw new Error('no'); }, discard: async (_, all) => (asked.push(all), left && !all) });
+    await click(r, '.wiki-editor-actions button', messages.en.tasks_cancel);
+    await click(r, '.wiki-editor-actions button', messages.en.wiki_discardButton);
+    return { r, asked };
+  };
+  try {
+    const { r, asked } = await cancel(false);
+    expect(asked).toEqual([false]);
+    expect(r.root.querySelector('.wiki-editor')).toBeNull();
+    const other = await cancel(true);
+    expect(other.asked).toEqual([false]);
+    expect(other.r.root.querySelector('.wiki-editor')).not.toBeNull();
+  } finally { setLiveEditor(null); }
+});
+
 const inSpace = (r: Shown) => r.requests.calls.filter((c) => c.url.includes('/collections/pages')).map((c) => new URL(c.url, 'http://x').searchParams.get('space'));
 
 test('a shared wiki: every request and link names it', async () => {

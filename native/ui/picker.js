@@ -1,7 +1,7 @@
 // The server picker: the Caley servers this app knows (localStorage, this page's origin only), adding one
 // after the shell has checked it answers as Caley (`probe_server`, src-tauri/src/lib.rs), and opening one:
-// the webview goes to the server's own pages, which work there as in a browser. Back from the server's
-// first page (Android, MainActivity.kt) and the desktop menu's "Switch server" come back here as `/?pick`.
+// the webview goes to the server's own pages, which work there as in a browser. The
+// menu's "Switch server" comes back here as `/?pick`.
 
 const text = {
   en: {
@@ -50,8 +50,7 @@ function save(list) {
 
 function open(origin) {
   save([{ origin }, ...servers().filter((s) => s.origin !== origin)]);
-  // the server sends the visitor on to their language and to the sign-in or the page they used last; the
-  // app's bridge goes with it (start.js)
+  // the server sends the visitor on to their language and to the sign-in or the page they used last
   openServer(origin);
 }
 

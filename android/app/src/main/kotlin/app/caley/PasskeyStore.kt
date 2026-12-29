@@ -30,7 +30,7 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * The phone's passkeys, for the vault only: two keys each in the Android Keystore (StrongBox where the phone has one), which
- * never leave it and work for [SECONDS] after the screen lock was passed in [confirm]'s prompt. As native/'s Authenticator.kt.
+ * never leave it and work for [SECONDS] after the screen lock was passed in [confirm]'s prompt.
  * Android 11 and later: a prompt that takes the phone's PIN, keys that last for a time.
  */
 @RequiresApi(Build.VERSION_CODES.R)

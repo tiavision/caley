@@ -193,7 +193,7 @@
       <span hidden id="wipe" data-sn-call="mail.wipe()"></span>
       <!-- Closing the message (the reader's back button, Escape, moved or deleted here or elsewhere) as Back would: back to the list it
            was opened from, else (a link or a notification opened it) the URL without it in place, so the system's Back
-           (a phone's, the Android app's) and the back button agree (src/lib/history-back.ts). -->
+           (a phone's) and the back button agree (src/lib/history-back.ts). -->
       <span hidden id="reader-leave" data-sn-call="mail.closeMessage(true)" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <span hidden id="reader-close" data-sn-call="mail.closeMessage()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>

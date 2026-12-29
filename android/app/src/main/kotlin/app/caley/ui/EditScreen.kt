@@ -133,6 +133,8 @@ import java.io.IOException
     val t = remember { Together(caley, space, start.page, start.title, start.body, start.shared, again) }
     var other by remember { mutableStateOf<Page?>(null) }
     var leaving by remember { mutableStateOf(false) }
+    // what was typed here is taken back, and unsaved text typed elsewhere is left, with nobody there who writes it
+    var rest by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     // the cursor stands where the user put it (else what is added goes to the end)
@@ -271,12 +273,21 @@ import java.io.IOException
             confirmButton = { if (!t.shut && uploading == 0) TextButton({ leaving = false; save(t.base) }) { Text(stringResource(R.string.save)) } },
             dismissButton = {
                 if (stays) TextButton({ leaving = false; if (t.isAway) nav.back() else done() }) { Text(stringResource(R.string.live_leave)) }
-                TextButton({ leaving = false; scope.launch { if (attempt(R.string.live_discard_failed) { t.discard() }) done() } }) {
-                    Text(stringResource(if (t.people.isNotEmpty()) R.string.live_discard_all else R.string.discard), color = MaterialTheme.colorScheme.error)
+                TextButton({ leaving = false; scope.launch { var left = false; if (attempt(R.string.live_discard_failed) { left = t.discard(all = false) }) { if (left && t.people.isEmpty()) rest = true else done() } } }) {
+                    Text(stringResource(if (t.people.isNotEmpty()) R.string.live_discard_mine else R.string.discard), color = MaterialTheme.colorScheme.error)
                 }
             },
         )
     }
+    if (rest) AlertDialog(
+        { rest = false }, title = { Text(stringResource(R.string.live_rest_title)) }, text = { Text(stringResource(R.string.live_rest_text)) },
+        confirmButton = { TextButton({ rest = false; done() }) { Text(stringResource(R.string.live_leave)) } },
+        dismissButton = {
+            TextButton({ rest = false; scope.launch { if (attempt(R.string.live_discard_failed) { t.discard(all = true) }) done() } }) {
+                Text(stringResource(R.string.live_discard_all), color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
     other?.let { theirs ->
         AlertDialog(
             { other = null }, title = { Text(stringResource(R.string.conflict_title)) }, text = { Text(stringResource(R.string.conflict_text)) },

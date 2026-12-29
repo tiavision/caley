@@ -5,9 +5,7 @@ description = "Caley's app shell: picks a Caley server and opens it"
 edition = "2024"
 
 [lib]
-# the mobile targets link the library (staticlib for iOS, cdylib for Android)
 name = "caley_native_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

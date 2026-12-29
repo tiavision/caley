@@ -795,7 +795,7 @@ export async function editDraft(msg: Message, b: { text: string; html?: string; 
 
 /**
  * A message another page asked to compose (share as e-mail: subject and one attachment), once; or the `mailto:` link
- * the page was opened with (`?compose=`, the URL of a mailto handler: the Android app, `registerProtocolHandler`),
+ * the page was opened with (`?compose=`, the URL of a mailto handler, `registerProtocolHandler`),
  * taken out of the URL so a reload does not open it again.
  */
 export function pendingCompose(): PendingCompose | null {

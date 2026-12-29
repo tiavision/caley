@@ -165,7 +165,7 @@ const calls = {
   /** somebody may have saved the page: it comes as an event */
   async wikiLivePage() { await live.look(ctx()); },
   async wikiLiveSave(edit: live.Edit) { return live.save(edit, ctx()); },
-  async wikiLiveDiscard() { return live.discard(ctx()); },
+  async wikiLiveDiscard(edit: live.Edit & { all: boolean }) { return live.discard(edit, ctx()); },
   async wikiLiveClose({ live: id }: { live: string }) { live.close(id); },
 };
 

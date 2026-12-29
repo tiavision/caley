@@ -5,8 +5,8 @@ name: Release
 #
 # 1. writes the version everywhere (.github/scripts/set-version.sh), commits "Release <version>" and pushes it to
 #    a branch of its own, release/v<version>;
-# 2. runs CI on it and builds the Android app (.github/workflows/app.yml) and the app shell for Android (the APK,
-#    .github/workflows/android.yml) and Windows (the .exe and an installer);
+# 2. runs CI on it and builds the Android app (.github/workflows/app.yml) and the desktop app for Windows (the .exe and
+#    an installer);
 # 3. only then tags it v<version>, pushes the image ghcr.io/<owner>/caley:v<version> (and :latest unless it is a
 #    pre-release), makes the GitHub release with the app files and generated notes, moves main to the release
 #    commit and deletes the branch.
@@ -14,9 +14,7 @@ name: Release
 # A run that fails before the tag leaves nothing behind: run it again with the same version. After the tag,
 # "Re-run failed jobs" picks up where it stopped.
 #
-# Android signing: the secrets .github/workflows/android.yml names. Without them the shell's APK is signed with a
-# stand-in key (a phone cannot update from one key to the other without uninstalling the app), and the Android app is
-# built but not attached.
+# Android signing: the secrets .github/workflows/app.yml names. Without them the Android app is built but not attached.
 
 on:
   workflow_dispatch:
@@ -89,18 +87,6 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.ref }}
 
-  # the APK (.github/workflows/android.yml): signed with the release key when the secrets are set, else with
-  # its stand-in key
-  android:
-    needs: prepare
-    permissions:
-      contents: read
-    uses: ./.github/workflows/android.yml
-    secrets: inherit
-    with:
-      ref: ${{ needs.prepare.outputs.ref }}
-      version: ${{ needs.prepare.outputs.version }}
-
   # the Android app (.github/workflows/app.yml)
   app:
     needs: prepare
@@ -150,7 +136,7 @@ jobs:
 
   # the release commit is tagged once CI passed and the apps built, before anything is published
   tag:
-    needs: [prepare, ci, android, app, windows]
+    needs: [prepare, ci, app, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
