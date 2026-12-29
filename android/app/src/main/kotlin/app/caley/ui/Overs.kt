@@ -94,6 +94,8 @@ import java.time.ZoneOffset
         is Over.AnotherDay -> AnotherDay(over.task, close)
         is Over.OneTask -> TaskSheet(over.task, close)
         is Over.OneEvent -> EventSheet(over.event, close)
+        is Over.AddEvents -> AddEvents(over, close)
+        is Over.AddPeople -> AddPeople(over, close)
         is Over.Place -> PlaceSheet(over, close)
     }
 }

@@ -219,6 +219,20 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         client.send("POST", client.url("/api/event"), form)
     }
 
+    /** The events of a calendar file, and which of them the calendar has already; a 400 when there are none, or too many. */
+    suspend fun fileEvents(file: ByteArray, into: Calendar): List<FileEvent> = json.decodeFromString(client.send("POST", client.url("/api/import/preview"), calendarFile(file, into).build()))
+
+    /** Puts a calendar file's events into a calendar; `mail` is the one it came with, which then shows them. Nobody is invited or answered by it. */
+    suspend fun addEvents(file: ByteArray, into: Calendar, mail: MailRef? = null): Imported {
+        val form = calendarFile(file, into)
+        if (mail != null) form.addFormDataPart("email_account_id", mail.account).addFormDataPart("email_mailbox", mail.mailbox).addFormDataPart("email_uid", "${mail.uid}")
+        return json.decodeFromString(client.upload(client.url("/api/import"), form.build()))
+    }
+
+    private fun calendarFile(file: ByteArray, into: Calendar) = MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("account_id", into.account).addFormDataPart("calendar_href", into.href)
+        .addFormDataPart("file", "events.ics", readText(file).toRequestBody("text/calendar; charset=utf-8".toMediaType()))
+
     /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
     suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
 
@@ -305,6 +319,12 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── People ───────────────────────────────────────────────────────────────
 
     val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    /** Makes a contact of what a vCard says ([VCard]). */
+    suspend fun addContact(c: Contact, book: AddressBook): Contact = json.decodeFromString(client.send("POST", client.url("/api/contact"), buildJsonObject {
+        put("account_id", book.account); put("addressbook_href", book.href); put("fn_name", c.name); put("org", c.org); put("company", c.company)
+        for ((name, list) in listOf("emails" to c.emails, "phones" to c.phones)) putJsonArray(name) { for (e in list) addJsonObject { put("value", e.value); put("type_label", e.type); if (e.name.isNotEmpty()) put("name", e.name) } }
+        putJsonArray("addresses") { for (a in c.addresses) addJsonObject { put("street", a.street); put("city", a.city); put("region", a.region); put("postal", a.postal); put("country", a.country); put("type_label", a.type) } }
+    }))
     val lastTouch get() = Query("lastTouch", ListSerializer(LastTouch.serializer()), "/api/contacts/last-touch", listOf("tz" to tz))
     fun contactEvents(c: List<String>) = Query("contactEvents:${c.sorted().joinToString(",")}", ContactEvents.serializer(), "/api/contact/events", c.map { "email" to it } + ("tz" to tz))
     fun contactMail(c: List<String>) = Query("contactMail:${c.sorted().joinToString(",")}", MailFound.serializer(), "/api/email/search", listOf("addrs" to c.joinToString(","), "limit" to "20"))

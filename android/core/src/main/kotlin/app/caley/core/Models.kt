@@ -175,6 +175,19 @@ val json = Json {
 ) {
     val key get() = "$account|$calendar|$uid|$recurrenceId"
 }
+/** An event of a calendar file before it is added; [event] shows it. */
+@Serializable data class FileEvent(
+    val uid: String = "", val summary: String = "", val dtstart: String = "", val dtend: String = "", @SerialName("is_all_day") val isAllDay: Boolean = false, val location: String = "",
+    /** the calendar has it already: it takes that one's place */
+    val replaces: Boolean = false,
+) {
+    // (an all-day event's end is the day after its last)
+    val event get() = Event(
+        account = "", uid = uid, summary = summary, dtstart = dtstart, dtend = dtend.ifEmpty { dtstart }, isAllDay = isAllDay, location = location,
+        endDate = if (isAllDay) runCatching { "${java.time.LocalDate.parse(dtend).minusDays(1)}" }.getOrDefault(dtstart) else "",
+    )
+}
+@Serializable data class Imported(val imported: Int = 0, val errors: Int = 0)
 /** The day of the last mail or event with an address of the contacts. */
 @Serializable data class LastTouch(val email: String, val day: String)
 /** How an event repeats, as far as the server reads it: an RRULE's parts. */
@@ -226,7 +239,8 @@ val json = Json {
 
 // ── People ───────────────────────────────────────────────────────────────────
 
-@Serializable data class Contacts(val contacts: List<Contact> = emptyList())
+@Serializable data class Contacts(val contacts: List<Contact> = emptyList(), val addressbooks: List<AddressBook> = emptyList())
+@Serializable data class AddressBook(@SerialName("account_id") val account: String, val href: String, val name: String = "") { val key get() = "$account|$href" }
 @Serializable data class Contact(
     @SerialName("account_id") val account: String,
     val uid: String,
@@ -245,6 +259,7 @@ val json = Json {
 @Serializable data class Typed(val value: String, @SerialName("type_label") val type: String = "", val name: String = "")
 @Serializable data class PostalAddress(
     val street: String = "", val city: String = "", val region: String = "", val postal: String = "", val country: String = "",
+    @SerialName("type_label") val type: String = "",
 ) {
     val oneLine get() = listOf(street, "$postal $city".trim(), region, country).filter { it.isNotBlank() }.joinToString(", ")
 }
