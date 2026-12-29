@@ -370,4 +370,15 @@
     <string name="sealed_renew">Someone has left this wiki. Give it a new key in the browser so that they cannot read what is written from now on.</string>
     <string name="search_in">Search in %s</string>
     <string name="task_unencrypted">This page is encrypted. The task, with its title, is stored unencrypted in your calendar.</string>
+    <string name="live_away">The connection is lost. Keep writing: your text is sent once it is back.</string>
+    <string name="live_discard_all">Discard for everyone</string>
+    <string name="live_discard_failed">The changes could not be discarded</string>
+    <string name="live_forbidden">You can no longer edit this page. Copy your text if you still need it.</string>
+    <string name="live_found">Changes that were typed here before and never saved are in the text again.</string>
+    <string name="live_gone">This page was deleted. Copy your text if you still need it.</string>
+    <string name="live_leave">Leave</string>
+    <string name="live_leave_text">Others are still writing. If you leave, what you typed stays in the text for them.</string>
+    <string name="live_many">%1$s are writing here too</string>
+    <string name="live_one">%1$s is writing here too</string>
+    <string name="live_somebody">Somebody</string>
 </resources>

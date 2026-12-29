@@ -98,8 +98,37 @@ console.log('wiki', new URL(page.url()).searchParams.get('space'));
 await page.goto(`${BASE}/en/settings/?tab=encryption`);
 console.log('ready');
 
+// ── Writes with the phone in the page that a page "Write with me: <address>" of the user's own wiki names: what the phone's test waits for ──
+const written = new Set();
+const writeAlong = async () => {
+  const { items } = await api('GET', '/wiki-api/admin/api/collections/pages/tree');
+  const ask = items.find((n) => n.title.startsWith('Write with me: ') && !written.has(n.id));
+  if (!ask) return;
+  written.add(ask.id);
+  await page.goto(BASE + ask.title.slice('Write with me: '.length));
+  const edit = page.getByRole('button', { name: 'Edit', exact: true }), unlock = page.locator('main button', { hasText: /unlock/i }).filter({ visible: true }).first();
+  // (the page has a hidden one too, in a dialog)
+  await edit.or(unlock).filter({ visible: true }).first().waitFor();
+  if (await unlock.isVisible()) await unlock.click();
+  await edit.click();
+  const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]');
+  await field.or(markdown).filter({ visible: true }).first().waitFor();
+  if (await markdown.isVisible()) await markdown.click();
+  await page.locator('.wiki-others').waitFor();
+  await field.press('Control+End');
+  await field.pressSequentially(' and by the web', { delay: 60 });
+  await page.waitForFunction(() => document.querySelector('#wiki-editor textarea').value.includes('By the phone'));
+  await field.press('Control+End');
+  await field.pressSequentially(', which saw it', { delay: 60 });
+  console.log('wrote along in', ask.title);
+  // (until the phone has saved)
+  await page.waitForTimeout(6000);
+  await page.goto(`${BASE}/en/settings/?tab=encryption`);
+};
+
 // ── The settings page stays open and unlocked, and lets in who asks ──
 for (;;) {
+  await writeAlong().catch(async (e) => { console.log('writing along:', e.message); await page.screenshot({ path: 'failed.png' }).catch(() => {}); await page.goto(`${BASE}/en/settings/?tab=encryption`).catch(() => {}); });
   const unlock = page.getByRole('button', { name: 'Unlock vault with passkey' });
   if (await unlock.isVisible()) await unlock.click();
   const approve = page.getByText('Compare emoji and approve').first();
