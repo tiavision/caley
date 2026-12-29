@@ -589,6 +589,23 @@ pub struct VaultWrap {
     pub ciphertext: String,
 }
 
+/// The vault's recovery key: a key pair like a device's, whose private half is encrypted with a key derived from the
+/// secret the user printed, and the vault key wrapped for it. Opaque to the server, which never sees the secret.
+#[derive(Deserialize, Serialize, ToSchema)]
+pub struct VaultRecovery {
+    /// the public ECDH key, a JWK
+    #[schema(value_type = Object)]
+    pub public_jwk: serde_json::Value,
+    /// the private JWK, encrypted with the key derived from the printed secret
+    pub encrypted_private_jwk: String,
+    pub private_iv: String,
+    pub hkdf_salt: String,
+    /// when it was made (Unix seconds)
+    pub created_at: i64,
+    /// the vault key wrapped for it (its `cred_id` is `recovery`)
+    pub wrap: VaultWrap,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct InitializeVaultBody {
     pub manifest: EncryptedBlob,
@@ -627,6 +644,11 @@ pub struct UpdateVaultBody {
     pub remove_device: Option<String>,
     /// when given, replaces all wraps
     pub replace_wraps: Option<Vec<VaultWrap>>,
+    /// the recovery key, new or with the vault key wrapped anew
+    pub recovery: Option<VaultRecovery>,
+    /// deletes the recovery key (default false)
+    #[serde(default)]
+    pub remove_recovery: bool,
 }
 
 /// A device of the vault, as stored: its bundle, status and wrap.
@@ -660,6 +682,9 @@ pub struct VaultData {
     pub keys: Vec<PrivateKeyBlob>,
     /// in the order they were added
     pub devices: Vec<DeviceRecord>,
+    /// null when none was made
+    #[schema(required = true)]
+    pub recovery: Option<VaultRecovery>,
 }
 
 /// The vault's revision after an update.
@@ -771,6 +796,20 @@ pub async fn get_vault(State(state): State<AppState>, user: CurrentUser) -> impl
         }
     };
 
+    let recovery = match sqlx::query_scalar::<_, String>(
+        "SELECT record FROM pgp_vault_recovery WHERE user_id = ?",
+    )
+    .bind(&user.user_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(record) => record.and_then(|r| serde_json::from_str(&r).ok()),
+        Err(e) => {
+            eprintln!("[pgp] get vault recovery key: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
+        }
+    };
+
     Json(VaultData {
         revision: vault.get::<i64, _>(0),
         manifest: EncryptedBlob {
@@ -779,6 +818,7 @@ pub async fn get_vault(State(state): State<AppState>, user: CurrentUser) -> impl
         },
         keys,
         devices,
+        recovery,
     })
     .into_response()
 }
@@ -1000,6 +1040,26 @@ pub async fn update_vault(
                 .bind(&user.user_id).execute(&mut *tx).await?;
             for wrap in wraps {
                 insert_wrap(&mut tx, &user.user_id, wrap).await?;
+            }
+        }
+        if let Some(recovery) = &body.recovery {
+            let record = serde_json::to_string(recovery)
+                .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+            sqlx::query(
+                "INSERT INTO pgp_vault_recovery(user_id, record) VALUES(?, ?)
+                 ON CONFLICT(user_id) DO UPDATE SET record = excluded.record",
+            )
+            .bind(&user.user_id).bind(record).execute(&mut *tx).await?;
+        } else if body.remove_recovery {
+            sqlx::query("DELETE FROM pgp_vault_recovery WHERE user_id = ?")
+                .bind(&user.user_id).execute(&mut *tx).await?;
+        } else if body.replace_wraps.is_some() {
+            // The vault key changes and the recovery key was forgotten (a page from before there was one): it would
+            // open nothing any more, which nobody would notice until it is needed.
+            let left_behind: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pgp_vault_recovery WHERE user_id = ?")
+                .bind(&user.user_id).fetch_one(&mut *tx).await?;
+            if left_behind > 0 {
+                return Err(sqlx::Error::Protocol("the recovery key was left out".into()));
             }
         }
         tx.commit().await
@@ -1397,6 +1457,107 @@ mod raw_email_tests {
         assert_eq!(h["x-content-type-options"], "nosniff");
         assert_eq!(h["content-security-policy"], "sandbox; default-src 'none'");
         assert_eq!(h["content-disposition"], "attachment");
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::jmap::api_tests::{USER, app_state};
+    use serde_json::{Value, json};
+
+    fn user() -> CurrentUser {
+        CurrentUser {
+            user_id: USER.to_string(),
+            display_name: None,
+        }
+    }
+
+    fn wrap(cred_id: &str, ciphertext: &str) -> Value {
+        json!({ "cred_id": cred_id, "ephemeral_public_jwk": {}, "hkdf_salt": "s", "iv": "i", "ciphertext": ciphertext })
+    }
+
+    fn recovery(ciphertext: &str) -> Value {
+        json!({ "public_jwk": { "x": "1" }, "encrypted_private_jwk": "e", "private_iv": "i", "hkdf_salt": "s",
+                "created_at": 5, "wrap": wrap("recovery", ciphertext) })
+    }
+
+    async fn update(state: &AppState, expected_revision: i64, mut change: Value) -> StatusCode {
+        change["expected_revision"] = expected_revision.into();
+        change["manifest"] = json!({ "iv": "i", "ciphertext": "m" });
+        let body = serde_json::from_value(change).unwrap();
+        update_vault(State(state.clone()), user(), Json(body))
+            .await
+            .into_response()
+            .status()
+    }
+
+    async fn kept(state: &AppState) -> Value {
+        let response = get_vault(State(state.clone()), user())
+            .await
+            .into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()["recovery"].clone()
+    }
+
+    #[tokio::test]
+    async fn the_recovery_key_follows_the_vault_key_and_goes_with_the_vault() {
+        let state = app_state().await;
+        for sql in [
+            "INSERT INTO pgp_vaults(user_id, revision, manifest_iv, encrypted_manifest, created_at, updated_at) VALUES(?, 1, 'i', 'm', 0, 0)",
+            "INSERT INTO webauthn_credentials(cred_id, user_id, passkey, created_at, last_seen) VALUES('c', ?, '{}', 0, 0)",
+            "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt, hkdf_salt, pairing_nonce, created_at) VALUES('c', ?, 'active', '{}', '', '', '', '', '', 0)",
+        ] {
+            sqlx::query(sql)
+                .bind(USER)
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        assert_eq!(kept(&state).await, Value::Null);
+        let rekey = |rest: Value| {
+            let mut change = json!({ "replace_wraps": [wrap("c", "w")] });
+            change
+                .as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            change
+        };
+        // without a recovery key, a new vault key needs none
+        assert_eq!(update(&state, 1, rekey(json!({}))).await, StatusCode::OK);
+        assert_eq!(
+            update(&state, 2, rekey(json!({ "recovery": recovery("a") }))).await,
+            StatusCode::OK
+        );
+        assert_eq!(kept(&state).await, recovery("a"));
+        // another change leaves it alone
+        assert_eq!(update(&state, 3, json!({})).await, StatusCode::OK);
+        assert_eq!(kept(&state).await, recovery("a"));
+        // a new vault key that forgets it is refused, and nothing changes
+        assert_eq!(
+            update(&state, 4, rekey(json!({}))).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            update(&state, 4, rekey(json!({ "recovery": recovery("b") }))).await,
+            StatusCode::OK
+        );
+        assert_eq!(kept(&state).await, recovery("b"));
+        assert_eq!(
+            update(&state, 5, rekey(json!({ "remove_recovery": true }))).await,
+            StatusCode::OK
+        );
+        assert_eq!(kept(&state).await, Value::Null);
+
+        update(&state, 6, json!({ "recovery": recovery("c") })).await;
+        reset_vault(State(state.clone()), user()).await;
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pgp_vault_recovery")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
     }
 }
 

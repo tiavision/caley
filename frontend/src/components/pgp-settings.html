@@ -11,7 +11,9 @@
 <template data-sn-props="">
   <!-- pk: the private key dialog (mode 'import': armored key, passphrase; mode 'create': name, email; device label;
        fingerprint once read or generated);
-       ident: the identity dialog; ownPub: the own public key dialog; recovery: unlock dialog lists every approved device. -->
+       ident: the identity dialog; ownPub: the own public key dialog; recovery: unlock dialog lists every approved device;
+       rec: the new recovery key while its dialog shows it (the one secret in this state, dropped when it closes);
+       restoring: the recovery key typed to open the vault, dropped likewise. -->
   <div data-sn-state="{
          seen: false,
          unlockError: '',
@@ -22,6 +24,9 @@
          pkError: '',
          label: '',
          recovery: false,
+         rec: { text: '', address: '', kept: false },
+         restoring: { open: false, text: '', label: '' },
+         recError: '',
          ident: { fingerprint: '', name: '', email: '', comment: '' },
          ownPub: { fingerprint: '', armored: '' },
          keyError: '',
@@ -223,6 +228,35 @@
                     <div data-tm-callout data-sn-text="m.pgp_pairingWaiting({sas: vault.pairingSas})"></div>
                   </template>
                 </div>
+                <!-- The recovery key: made only while unlocked, used only while locked. -->
+                <h4 data-sn-text="m.pgp_recoveryHeading()"></h4>
+                <template data-sn-if="vault.recovery">
+                  <p data-tm-muted data-sn-text="m.pgp_recoveryExists({ date: recoveryDate(vault.recovery, $locale) })"></p>
+                </template>
+                <template data-sn-else>
+                  <div data-tm-callout data-tm-tone="warning" data-sn-text="vault.unlocked ? m.pgp_recoveryNone() : m.pgp_recoveryNone() + ' ' + m.pgp_recoveryUnlockFirst()"></div>
+                </template>
+                <template data-sn-if="vault.unlocked || vault.recovery">
+                  <div data-tm-layout="row" data-tm-gap="sm">
+                    <template data-sn-if="vault.unlocked">
+                      <button type="button" data-tm-variant="secondary" data-tm-icon="file-key" data-sn-concurrency="block"
+                              data-sn-call="pgpVault.newRecovery()" data-sn-on-click="recError = ''"
+                              data-sn-then="rec = { ...$result, kept: false }"
+                              data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                              data-sn-text="vault.recovery ? m.pgp_recoveryReplace() : m.pgp_recoveryCreate()"></button>
+                      <template data-sn-if="vault.recovery">
+                        <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-concurrency="block"
+                                data-sn-call="pgpVault.removeRecovery()" data-sn-confirm="m.pgp_recoveryConfirmRemove()"
+                                data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                data-sn-text="m.pgp_recoveryRemove()"></button>
+                      </template>
+                    </template>
+                    <template data-sn-else>
+                      <button type="button" data-tm-variant="secondary" data-tm-icon="file-key"
+                              data-sn-on-click="restoring = { open: true, text: '', label: '' }; recError = ''" data-sn-text="m.pgp_recoveryUse()"></button>
+                    </template>
+                  </div>
+                </template>
                 <template data-sn-if="!vault.unlocked && localActive.length === 0 && localPending.length === 0">
                   <div data-tm-layout="row" data-tm-gap="sm">
                     <button type="button" data-tm-variant="secondary" commandfor="pgp-access-dialog" command="show-modal"
@@ -493,6 +527,69 @@
         </template>
       </ul>
     </dialog>
+
+    <!-- A new recovery key, shown once. The vault takes it only when the user says they have it: closed before, nothing
+         has changed. Printing prints this dialog alone (settings.scss). It is in the page only while it is open: what a closed
+         dialog shows is not updated, so the key would stay in it. The next dialog likewise. -->
+    <template data-sn-if="rec.text">
+      <dialog id="pgp-recovery-dialog" closedby="closerequest" aria-labelledby="pgp-recovery-title" data-sn-on-close="rec = { text: '', address: '', kept: false }">
+        <header>
+          <h2 id="pgp-recovery-title" data-sn-text="m.pgp_recoveryPrintTitle()"></h2>
+          <button type="button" commandfor="pgp-recovery-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+        </header>
+        <p class="recovery-screen" data-sn-text="vault?.recovery ? m.pgp_recoveryHint() + ' ' + m.pgp_recoveryReplaces() : m.pgp_recoveryHint()"></p>
+        <template data-sn-if="recError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="recError"></div></template>
+        <code class="recovery-key" data-sn-text="rec.text"></code>
+        <p class="recovery-print" data-sn-text="m.pgp_recoveryPrintHint({ address: rec.address })"></p>
+        <div class="recovery-screen" data-tm-layout="row" data-tm-gap="sm">
+          <button type="button" data-tm-variant="secondary" data-tm-icon="printer" data-sn-call="pgpVault.printRecovery()" data-sn-text="m.pgp_recoveryPrint()"></button>
+          <button type="button" data-tm-variant="secondary" data-tm-icon="download" data-sn-call="pgpVault.saveRecoveryFile(rec.text)" data-sn-text="m.pgp_recoverySave()"></button>
+        </div>
+        <form class="recovery-screen" data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="pgpVault.storeRecovery(rec.text)" data-sn-on-submit="recError = ''"
+              data-sn-then="upsert(vault, $result); closeDialog()"
+              data-sn-catch="recError = loadErrorOr($error, m.pgp_recoveryStoreError() + ': ' + ($error.detail ?? $error.message))">
+          <label>
+            <input type="checkbox" required data-sn-model="rec.kept">
+            <span data-sn-text="m.pgp_recoveryKept()"></span>
+          </label>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="pgp-recovery-dialog" command="close" data-sn-text="m.event_cancel()"></button>
+            <button type="submit" data-sn-attr="{disabled: !rec.kept}" data-sn-text="m.pgp_recoveryTurnOn()"></button>
+          </footer>
+        </form>
+      </dialog>
+      <dialog-open></dialog-open>
+    </template>
+
+    <template data-sn-if="restoring.open">
+      <dialog id="pgp-restore-dialog" closedby="any" aria-labelledby="pgp-restore-title" data-sn-on-close="restoring = { open: false, text: '', label: '' }">
+        <header>
+          <h2 id="pgp-restore-title" data-sn-text="m.pgp_recoveryUse()"></h2>
+          <button type="button" commandfor="pgp-restore-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+        </header>
+        <p data-tm-muted data-sn-text="m.pgp_recoveryUseHint()"></p>
+        <template data-sn-if="recError"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="recError"></div></template>
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="pgpVault.restore(restoring.text, restoring.label)" data-sn-on-submit="recError = ''"
+              data-sn-then="upsert(vault, $result); closeDialog()"
+              data-sn-catch="recError = $error.detail === 'prf_not_supported' ? enrollErrorText($error) : loadErrorOr($error, $error.detail ?? $error.message)">
+          <label>
+            <span data-sn-text="m.pgp_recoveryHeading()"></span>
+            <textarea class="recovery-input" rows="2" required autocomplete="off" autocapitalize="characters" spellcheck="false" data-sn-model="restoring.text"></textarea>
+          </label>
+          <label>
+            <span data-sn-text="m.pgp_deviceLabel()"></span>
+            <input type="text" data-sn-attr="{placeholder: m.pgp_deviceLabelPlaceholder()}" data-sn-model="restoring.label">
+          </label>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="pgp-restore-dialog" command="close" data-sn-text="m.event_cancel()"></button>
+            <button type="submit" data-sn-text="m.pgp_recoveryOpen()"></button>
+          </footer>
+        </form>
+      </dialog>
+      <dialog-open></dialog-open>
+    </template>
 
     <dialog id="pgp-public-key-dialog" closedby="any" aria-labelledby="pgp-public-key-title">
       <header>

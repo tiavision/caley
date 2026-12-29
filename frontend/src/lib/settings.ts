@@ -1,5 +1,6 @@
 // Settings page helpers (settings/index.html, src/components/pgp-settings.html): pure, exported to templates through
 // src/sinter.helpers.ts.
+import { dateFormat } from './date-format.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CalDavAccountJson } from '../types/calendar.ts';
 import { loadErrorOr } from './errors.ts';
@@ -77,4 +78,9 @@ export function keyImportError(error: ActionError): string {
 /** The passkey enrollment's error: a hint when the authenticator has no PRF, else the message. */
 export function enrollErrorText(error: ActionError): string {
   return loadErrorOr(error, error.detail === 'prf_not_supported' ? m.pgp_enrollNoPrf() : `${m.pgp_enrollError()}: ${error.detail ?? error.message}`);
+}
+
+/** The day the vault's recovery key was made. */
+export function recoveryDate(made: string, locale: string): string {
+  return dateFormat(locale, { dateStyle: 'long' }).format(new Date(made));
 }

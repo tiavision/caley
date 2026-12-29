@@ -30,6 +30,7 @@ import {
   rememberVaultCheckpoint,
   validateVault,
   eraseBytes,
+  recoveryCommitment,
   clearLocalVaultState,
   type VaultData,
   type DeviceRecord,
@@ -37,7 +38,9 @@ import {
   type VaultKeyRecord,
   type VaultWrap,
   type EncryptedBlob,
+  type RecoveryBundle,
 } from './vault.ts';
+import { createRecovery, newRecoveryText, openWithRecovery, RecoveryError, wrapForRecovery } from './recovery.ts';
 import { enroll, unlock as webauthnUnlock, listCredentials } from './webauthn.ts';
 import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, extractPublicKey } from './keyring.ts';
 import { parsePublicKey, listPublicKeys, type StoredPublicKey } from './public-keys.ts';
@@ -77,6 +80,8 @@ export interface VaultView {
   pending: VaultDeviceView[];
   /** pairing code of this browser's pending device, while it waits for approval */
   pairingSas: string;
+  /** when the recovery key was made (RFC 3339); null without one */
+  recovery: string | null;
 }
 
 let vault: VaultData | null = null;
@@ -115,7 +120,7 @@ function unlockedKey(fingerprint: string): openpgp.PrivateKey | undefined {
 
 async function view(): Promise<VaultView> {
   const unlocked = isUnlocked();
-  if (!vault) return { exists: false, unlocked, hasCredentials, keys: [], active: [], pending: [], pairingSas: '' };
+  if (!vault) return { exists: false, unlocked, hasCredentials, keys: [], active: [], pending: [], pairingSas: '', recovery: null };
   const localActive = new Set(localActiveDevices(vault).map((d) => d.cred_id));
   const localPending = new Set(localPendingDevices(vault).map((d) => d.cred_id));
   const device = async (d: DeviceRecord): Promise<VaultDeviceView> => ({
@@ -141,6 +146,7 @@ async function view(): Promise<VaultView> {
     active: devices.filter((d) => d.status === 'active'),
     pending: devices.filter((d) => d.status === 'pending'),
     pairingSas: localPending.size ? pairing : '',
+    recovery: vault.recovery ? new Date(vault.recovery.created_at * 1000).toISOString() : null,
   };
 }
 
@@ -156,7 +162,7 @@ function device(credId: string): DeviceRecord {
   return d;
 }
 
-async function nextManifest(changes: Partial<Pick<VaultManifest, 'keys' | 'devices'>>): Promise<VaultManifest> {
+async function nextManifest(changes: Partial<Pick<VaultManifest, 'keys' | 'devices' | 'recovery'>>): Promise<VaultManifest> {
   const { vault: v, manifest: current } = requireUnlocked();
   return { ...current, ...changes, epoch: current.epoch + 1, previous_commitment: await manifestCommitment(v.manifest) };
 }
@@ -303,7 +309,7 @@ async function create(label: string): Promise<VaultView> {
     openVault(vaultKey, new Map([[fingerprint, key]]));
     openedBy = bundle.cred_id;
     manifest = next;
-    vault = { revision: 1, manifest: encrypted, keys: [record], devices: [{ ...bundle, device_label: name, status: 'active', wrap }] };
+    vault = { revision: 1, manifest: encrypted, keys: [record], devices: [{ ...bundle, device_label: name, status: 'active', wrap }], recovery: null };
     imported = null;
     await reloadPublicKeys();
     return view();
@@ -406,18 +412,22 @@ export async function approve(credId: string): Promise<VaultView> {
 
 /**
  * Re-encrypts the vault under a new vault key for the remaining devices: rotation, removing a key
- * (so its old ciphertext cannot be decrypted with a key a removed device might still hold) or removing a device.
+ * (so its old ciphertext cannot be decrypted with a key a removed device might still hold), removing a device, or
+ * another recovery key (`recovery`: a new one, null none; left out, the vault's own stays).
  */
-async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, deleteKey: string | null): Promise<void> {
+async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, deleteKey: string | null, recovery?: RecoveryBundle | null): Promise<void> {
   const { vault: v, manifest: current } = requireUnlocked();
   const devices = current.devices.filter((d) => d.cred_id !== removeDevice);
   const { raw, key: vaultKey } = await generateVaultKey();
   try {
     const records: VaultKeyRecord[] = await Promise.all(keys.map((k) => encryptPrivateKey(vaultKey, getFingerprint(k), k)));
+    const bundle = recovery === undefined ? v.recovery : recovery;
+    const nextRecovery = bundle && await wrapForRecovery(raw, bundle);
     const wraps: VaultWrap[] = await Promise.all(devices.map((d) => wrapVaultKey(raw, d)));
     const next = await nextManifest({
       keys: await Promise.all(records.map(async (r) => ({ fingerprint: r.fingerprint, commitment: await keyCommitment(r) }))),
       devices: await Promise.all(devices.map((d, i) => updatedManifestDevice(d, wraps[i]!))),
+      recovery: nextRecovery && await recoveryCommitment(nextRecovery),
     });
     const encrypted = await encryptManifest(vaultKey, next);
     const revision = await updateVault({
@@ -427,6 +437,7 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
       replace_wraps: wraps,
       ...(deleteKey ? { delete_keys: [deleteKey] } : {}),
       ...(removeDevice ? { remove_device: removeDevice } : {}),
+      ...(nextRecovery ? { recovery: nextRecovery } : { remove_recovery: true }),
     });
     await checkpoint(next, encrypted);
     manifest = next;
@@ -436,6 +447,7 @@ async function rekey(keys: openpgp.PrivateKey[], removeDevice: string | null, de
       revision,
       manifest: encrypted,
       keys: records,
+      recovery: nextRecovery,
       devices: v.devices
         .filter((d) => d.cred_id !== removeDevice)
         .map((d) => (wrapsById.has(d.cred_id) ? { ...d, wrap: wrapsById.get(d.cred_id)! } : d)),
@@ -466,4 +478,80 @@ export async function removeDevice(credId: string): Promise<VaultView> {
   if (d.status === 'active' && current.devices.every((x) => x.cred_id === credId)) throw new Error('cannot remove the last active device');
   await rekey(getKeys(), credId, null);
   return view();
+}
+
+/** A new recovery key to print, and the address to use it at. The vault knows nothing of it until storeRecovery(). */
+export async function newRecovery(): Promise<{ text: string; address: string }> {
+  return { text: await newRecoveryText(), address: location.origin };
+}
+
+/** Makes `text` (from newRecovery()) the vault's recovery key, in place of an earlier one, which opens nothing from
+ *  then on: the vault key is a new one. */
+export async function storeRecovery(text: string): Promise<VaultView> {
+  await rekey(getKeys(), null, null, await createRecovery(text));
+  return view();
+}
+
+/** Ends the recovery key: the vault gets a new key that is not wrapped for it. */
+export async function removeRecovery(): Promise<VaultView> {
+  await rekey(getKeys(), null, null, null);
+  return view();
+}
+
+function recoveryErrorText(err: unknown): unknown {
+  if (!(err instanceof RecoveryError)) return err;
+  return new Error({ incomplete: m.pgp_recoveryIncomplete, typo: m.pgp_recoveryTypo, wrong: m.pgp_recoveryWrong }[err.problem]());
+}
+
+/** Opens the vault with the printed recovery key and makes a new passkey of this browser one of its devices. */
+export async function restore(text: string, label: string): Promise<VaultView> {
+  const v = vault;
+  if (!v?.recovery) throw new Error('no recovery key');
+  const { raw, key } = await openWithRecovery(v.recovery, text).catch((err: unknown) => { throw recoveryErrorText(err); });
+  try {
+    const current = await validateVault(v, key, null);
+    const keys = await decryptPrivateKeys(key, v.keys);
+    const name = label || 'My device';
+    const result = await enroll(name).catch((err: unknown) => {
+      // the browser knows a passkey of this vault here: there is nothing to recover
+      throw (err as { name?: string }).name === 'InvalidStateError' ? new Error(m.pgp_recoveryHasPasskey()) : err;
+    });
+    const bundle = await createDeviceBundle(result.credentialId, result.prfSalt, result.prfOutput);
+    await storePendingDevice(bundle);
+    const wrap = await wrapVaultKey(raw, bundle);
+    const next: VaultManifest = {
+      ...current,
+      devices: [...current.devices, await manifestDevice(bundle, name, wrap)],
+      epoch: current.epoch + 1,
+      previous_commitment: await manifestCommitment(v.manifest),
+    };
+    const encrypted = await encryptManifest(key, next);
+    const revision = await updateVault({ expected_revision: v.revision, manifest: encrypted, approve_device: { cred_id: bundle.cred_id, wrap } });
+    rememberLocalDevice(bundle.cred_id);
+    await rememberVaultCheckpoint(next, encrypted, bundle.cred_id);
+    manifest = next;
+    openedBy = bundle.cred_id;
+    vault = {
+      ...v,
+      revision,
+      manifest: encrypted,
+      devices: [...v.devices, { ...bundle, device_label: name, status: 'active', wrap }],
+    };
+    openVault(key, keys);
+    await reloadPublicKeys();
+    return view();
+  } finally {
+    eraseBytes(raw);
+  }
+}
+
+/** Saves what the printed page says as a text file. */
+export function saveRecoveryFile(text: string): void {
+  const lines = [m.pgp_recoveryPrintTitle(), '', text, '', m.pgp_recoveryPrintHint({ address: location.origin }), ''];
+  downloadFile('caley-recovery-key.txt', lines.join('\n'), 'text/plain');
+}
+
+/** Prints the page: with the recovery key's dialog open, that alone (settings.scss). */
+export function printRecovery(): void {
+  window.print();
 }

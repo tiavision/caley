@@ -853,6 +853,7 @@ fn cases() -> Vec<Case> {
                 "delete_keys": ["ALICEFPR"],
                 "approve_device": { "cred_id": A_CRED, "wrap": wrap },
                 "remove_device": A_CRED,
+                "remove_recovery": true,
             })),
         ),
         case("DELETE", "/api/pgp/vault", Payload::None),
@@ -1181,6 +1182,7 @@ async fn seed(state: &AppState) {
         "INSERT INTO pgp_devices(cred_id, user_id, status, public_jwk, encrypted_private_jwk, private_iv, prf_salt,
          hkdf_salt, pairing_nonce, created_at)
          VALUES ('alice-cred', ?1, 'pending', '{}', 'ALICESECRET', 'x', 'x', 'x', 'x', 0)",
+        "INSERT INTO pgp_vault_recovery(user_id, record) VALUES (?1, 'ALICESECRET')",
     ] {
         sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
     }

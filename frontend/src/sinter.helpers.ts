@@ -114,7 +114,7 @@ export { threadRows } from './lib/thread.ts';
 export { calendarValue, importEventDate, importDraft, importSummary } from './lib/import.ts';
 
 // Settings page: the CalDAV account dialog, calendar toggles, encryption tab errors.
-export { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText } from './lib/settings.ts';
+export { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate } from './lib/settings.ts';
 // File storages (WebDAV) and files sent as links: the settings, compose, <storage-files>, <file-link>.
 export {
   storageDraft, storagePasswordNeeded, storageBody, storageSaveError, storageError, storagePick, storageCrumbs, entriesMatching, toggledEntry, entryNote,

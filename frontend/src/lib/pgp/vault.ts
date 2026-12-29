@@ -44,11 +44,26 @@ export interface DeviceBundle {
   pairing_nonce: string;
 }
 
+/** The key pair of the vault's recovery key (recovery.ts): its private half opens with the printed secret. */
+export interface RecoveryBundle {
+  public_jwk: JsonWebKey;
+  encrypted_private_jwk: string;
+  private_iv: string;
+  hkdf_salt: string;
+  /** Unix seconds */
+  created_at: number;
+}
+
+export interface VaultRecovery extends RecoveryBundle {
+  wrap: VaultWrap;
+}
+
 export interface VaultData {
   revision: number;
   manifest: EncryptedBlob;
   keys: VaultKeyRecord[];
   devices: DeviceRecord[];
+  recovery: VaultRecovery | null;
 }
 
 export interface ManifestKey {
@@ -71,6 +86,8 @@ export interface VaultManifest {
   previous_commitment: string | null;
   keys: ManifestKey[];
   devices: ManifestDevice[];
+  /** the commitment of the vault's recovery key; absent or null without one */
+  recovery?: string | null;
 }
 
 interface VaultCheckpoint {
@@ -259,6 +276,19 @@ async function wrapCommitment(wrap: VaultWrap): Promise<string> {
   return digestCommitment('caley-vault-wrap-v2', canonicalWrap(wrap));
 }
 
+/** What the manifest vouches for of the recovery key: without it the server could put one of its own in its place, and
+ *  the next vault key would be wrapped for that. */
+export async function recoveryCommitment(recovery: VaultRecovery): Promise<string> {
+  return digestCommitment('caley-vault-recovery-v1', JSON.stringify({
+    public_jwk: canonicalPublicJwk(recovery.public_jwk),
+    encrypted_private_jwk: recovery.encrypted_private_jwk,
+    private_iv: recovery.private_iv,
+    hkdf_salt: recovery.hkdf_salt,
+    created_at: recovery.created_at,
+    wrap: canonicalWrap(recovery.wrap),
+  }));
+}
+
 export async function manifestDevice(
   device: DeviceBundle | DeviceRecord,
   label: string,
@@ -340,10 +370,12 @@ export function vouchedOwnFingerprints(vault: VaultData | null): string[] | null
   return null;
 }
 
+/** Checks the server's copy against the manifest, which only holders of the vault key can write. `credentialId`: the
+ *  device that opened it, whose checkpoint in this browser it must extend; null when the recovery key did. */
 export async function validateVault(
   vault: VaultData,
   vaultKey: CryptoKey,
-  credentialId: string,
+  credentialId: string | null,
 ): Promise<VaultManifest> {
   const manifest = await decryptManifest(vaultKey, vault.manifest);
   const manifestKeys = new Map(manifest.keys.map(record => [record.fingerprint, record.commitment]));
@@ -369,6 +401,10 @@ export async function validateVault(
       throw new Error('vault device commitment mismatch');
     }
   }
+  if ((manifest.recovery ?? null) !== (vault.recovery ? await recoveryCommitment(vault.recovery) : null)) {
+    throw new Error('vault recovery key mismatch');
+  }
+  if (credentialId === null) return manifest;
   if (!manifestDevices.has(credentialId)) throw new Error('local device is not authenticated');
 
   const stateCommitment = await manifestCommitment(vault.manifest);
@@ -433,17 +469,21 @@ export async function wrapVaultKey(rawVaultKey: Uint8Array, device: Pick<DeviceR
 
 export async function unwrapVaultKey(device: DeviceRecord, prfOutput: ArrayBuffer): Promise<{ raw: Uint8Array; key: CryptoKey }> {
   if (!device.wrap) throw new Error('device is not approved');
-  const privateKey = await decryptDevicePrivateKey(device, prfOutput);
+  return unwrapWith(await decryptDevicePrivateKey(device, prfOutput), device.wrap);
+}
+
+/** The vault key out of a wrap, with the private key it was wrapped for. */
+export async function unwrapWith(privateKey: CryptoKey, wrap: VaultWrap): Promise<{ raw: Uint8Array; key: CryptoKey }> {
   const ephemeral = await crypto.subtle.importKey(
     'jwk',
-    device.wrap.ephemeral_public_jwk,
+    wrap.ephemeral_public_jwk,
     { name: 'ECDH', namedCurve: 'P-256' },
     false,
     [],
   );
   const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: ephemeral }, privateKey, 256);
-  const wrappingKey = await deriveSharedKek(shared, b64uDecode(device.wrap.hkdf_salt));
-  const raw = new Uint8Array(await aesDecrypt(wrappingKey, b64uDecode(device.wrap.iv), b64uDecode(device.wrap.ciphertext)));
+  const wrappingKey = await deriveSharedKek(shared, b64uDecode(wrap.hkdf_salt));
+  const raw = new Uint8Array(await aesDecrypt(wrappingKey, b64uDecode(wrap.iv), b64uDecode(wrap.ciphertext)));
   return { raw, key: await importAesKey(raw) };
 }
 
@@ -496,6 +536,9 @@ export interface VaultUpdate {
   approve_device?: { cred_id: string; wrap: VaultWrap };
   remove_device?: string;
   replace_wraps?: VaultWrap[];
+  /** the recovery key, new or wrapped anew: a new vault key (`replace_wraps`) needs it, or its removal */
+  recovery?: VaultRecovery;
+  remove_recovery?: boolean;
 }
 
 export async function updateVault(update: VaultUpdate): Promise<number> {
