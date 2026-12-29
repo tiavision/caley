@@ -1,5 +1,6 @@
 package app.caley
 
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -388,6 +389,66 @@ class LiveScreensTest {
     /** A full month: titles over several lines, days over several columns, what has no room counted. */
     private fun month(name: String) { prefix = "$name-"; tap(rule.activity.getString(R.string.calendar)); tap(rule.activity.getString(R.string.month)); shot("month") }
     /** From a day tapped in the month Back leads to the month, which is what the calendar opens with from then on. */
+    @Test fun files_and_sharing() { prefix = "files-"; filesAndSharing() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun files_and_sharing_on_a_small_phone() { prefix = "files-de-"; filesAndSharing() }
+
+    /** What other apps open Caley with: a calendar file, contacts, a mail link, files to send. */
+    private fun filesAndSharing() {
+        fun text(id: Int, vararg a: Any) = rule.activity.getString(id, *a)
+        fun plural(id: Int, n: Int) = rule.activity.resources.getQuantityString(id, n, n)
+        val id = System.nanoTime()
+        val day = java.time.LocalDate.now().plusDays(3)
+        fun days(n: Long) = "${day.plusDays(n)}".replace("-", "")
+        fun event(n: Int, title: String, times: String) = "BEGIN:VEVENT\nUID:$id-$n\n$times\nSUMMARY:$title\nEND:VEVENT\n"
+        val calendar = "BEGIN:VCALENDAR\nVERSION:2.0\n" + event(1, "Concert at the harbour", "DTSTART;TZID=Europe/Berlin:${days(0)}T190000\nDTEND;TZID=Europe/Berlin:${days(0)}T213000\nLOCATION:Pier 9") + event(2, "Trip to Hamburg", "DTSTART;VALUE=DATE:${days(1)}\nDTEND;VALUE=DATE:${days(4)}") + "END:VCALENDAR"
+        fun card(name: String, more: String) = "BEGIN:VCARD\nVERSION:3.0\nFN:$name\n$more\nEND:VCARD\n"
+        val nora = "Nora $id"
+        SharedFiles.all = mapOf(
+            "party.ics" to calendar, "none.ics" to "nothing", "nora.vcf" to card(nora, "ORG:Harbour GmbH\nEMAIL;TYPE=WORK:nora$id@x.example\nTEL;TYPE=CELL:+49 151 1234567\nADR;TYPE=WORK:;;Pier 9;Kiel;;24103;Germany"),
+            "all.vcf" to card("Alice Brennan", "EMAIL:alice@acme.example") + card("Otto $id", "TEL:0431 1") + card("Paula $id", "TEL:0431 2"), "photo.jpg" to "not one", "notes.txt" to "Hello",
+        )
+        org.robolectric.Robolectric.buildContentProvider(SharedFiles::class.java).create("other.app")
+        fun uri(name: String) = android.net.Uri.parse("content://other.app/$name")
+        fun arrive(i: Intent) { rule.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, i) }; rule.waitForIdle() }
+        fun view(name: String, type: String) = arrive(Intent(Intent.ACTION_VIEW).setDataAndType(uri(name), type))
+
+        view("party.ics", "text/calendar"); await("Concert at the harbour"); await(plural(R.plurals.add_events, 2)); shot("events")
+        tap(plural(R.plurals.add_events, 2)); await(text(R.string.month)); await("Concert at the harbour"); shot("events-added")
+        // (again: it is there already; a type that says nothing, a name that does)
+        view("party.ics", "application/octet-stream"); await(text(R.string.file_replaces)); shot("events-again"); back()
+        view("none.ics", "text/calendar"); await(text(R.string.file_no_events)); shot("events-none"); back()
+
+        view("nora.vcf", "text/x-vcard"); await(nora); await(plural(R.plurals.add_people, 1)); shot("person")
+        tap(plural(R.plurals.add_people, 1)); await(text(R.string.notes)); shot("person-added"); back()
+        // several, shared: who is known is not chosen
+        arrive(Intent(Intent.ACTION_SEND).setType("text/x-vcard").putExtra(Intent.EXTRA_STREAM, uri("all.vcf")))
+        await(text(R.string.file_person_known)); await(plural(R.plurals.add_people, 2)); shot("people")
+        tap(text(R.string.file_attach)); await("all.vcf"); shot("people-attached"); tapLabel(text(R.string.discard))
+
+        // a mail link with its text beside it, as many apps send it, and files
+        arrive(Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:")).putExtra(Intent.EXTRA_EMAIL, arrayOf("bob@acme.example")).putExtra(Intent.EXTRA_SUBJECT, "Minutes").putExtra(Intent.EXTRA_TEXT, "Hello Bob"))
+        await("Minutes"); await("bob@acme.example"); await("Hello Bob"); tapLabel(text(R.string.discard))
+        arrive(Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putExtra(Intent.EXTRA_SUBJECT, "Two files").putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri("photo.jpg"), uri("notes.txt"))))
+        await("Two files"); await("photo.jpg"); await("notes.txt"); shot("shared"); tapLabel(text(R.string.discard))
+        // the same files on a mail: they open here, not in another app
+        val caley = (rule.activity.application as CaleyApp).caley
+        val ref = runBlocking {
+            suspend fun identities() = caley.repo.identities.let { caley.offline.refresh(it); caley.offline.kept(it)!!.identities }
+            if (identities().isEmpty()) caley.client.send("POST", caley.client.url("/api/email/identity"), buildJsonObject { put("account_id", "demo-work"); put("name", "Demo"); put("email", "demo@work.example"); put("is_default", true) })
+            val files = listOf("invite.ics" to "text/calendar", "party.vcf" to "text/vcard").map { (name, type) -> val b = SharedFiles.all.getValue(if (type == "text/calendar") "party.ics" else "nora.vcf").toByteArray(); app.caley.core.OutgoingFile(name, type, b.size.toLong()) { b } }
+            val draft = app.caley.core.OutgoingMail(to = listOf("a@b.example"), subject = "With files $id", body = "Hello", files = files).named()
+            caley.repo.saveDraft(draft, identities().first())
+            caley.repo.locate(draft.draftId!!)
+        }
+        arrive(Intent(Intent.ACTION_VIEW).putExtra(MainActivity.LINK, "/mail/?account_id=${ref.account}&mailbox=${ref.mailbox}&uid=${ref.uid}"))
+        await("invite.ics"); tap("invite.ics"); await(text(R.string.file_replaces)); shot("attached-events"); tap(plural(R.plurals.add_events, 2))
+        rule.waitUntilDoesNotExist(hasText(text(R.string.file_events)), 15_000)
+        tap("party.vcf"); await(text(R.string.file_person_known)); shot("attached-person"); back(); back()
+        // not the app's own storage, whoever says so
+        arrive(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_SUBJECT, "Own file").putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse("content://${rule.activity.packageName}.files/attachments/x")))
+        await(text(R.string.file_unreadable)); shot("refused")
+    }
+
     @Test fun the_month_and_back() {
         val settings = rule.activity.caley.settings
         val aDay = { rule.onAllNodesWithContentDescription("New event").fetchSemanticsNodes().isNotEmpty() }

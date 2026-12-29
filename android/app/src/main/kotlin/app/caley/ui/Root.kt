@@ -55,7 +55,6 @@ import app.caley.Opening
 import app.caley.R
 import app.caley.SignedIn
 import app.caley.Topic
-import app.caley.Writing
 import app.caley.core.MailRef
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -99,7 +98,8 @@ private val tabs = listOf(
     LaunchedEffect(nav) {
         for (o in caley.openings) when (o) {
             is Opening.To -> nav.open(o.target)
-            is Opening.Write -> nav.write(Writing(o.mail))
+            is Opening.Write -> nav.write(o)
+            is Opening.File -> nav.file(o.kind, o.bytes, shared = o.mail)
             is Opening.Go -> nav.go(o.to)
         }
     }

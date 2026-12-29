@@ -122,6 +122,17 @@ test('a key the server puts in place of the real one is asked about', async () =
   expect((await wiki.lockOf(S, w.ctx)).lock).toBe('waiting');
 });
 
+test('another person than the one asked for is not added, however trusted', async () => {
+  const w = await shared();
+  await w.as('ann');
+  w.members.delete('bob');
+  const other = { ...w.ctx, request: (address: string, init?: Parameters<CallContext['request']>[1]) => w.ctx.request(address.replace('carol%40', 'bob%40'), init) } as CallContext;
+  await expect(wiki.changePeople(S, { ...add, email: 'carol@idp.example' }, [], other)).rejects.toThrow('another person');
+  expect(w.members.has('bob')).toBe(false);
+  // (the address as anybody types it)
+  expect(await wiki.changePeople(S, { ...add, email: ' Bob@IDP.example ' }, [], { ...w.ctx, request: (address: string, init?: Parameters<CallContext['request']>[1]) => w.ctx.request(address.replace('Bob%40', 'bob%40'), init) } as CallContext)).toEqual([]);
+});
+
 test('one taken out has no key to what is written afterwards; what was there stays readable', async () => {
   const w = await shared();
   await wiki.lockOf(S, w.ctx, print(w.vaults.ann));

@@ -70,7 +70,10 @@ export async function change(wiki: EncryptedWiki, raws: Uint8Array[], what: Wiki
   let people: WikiPerson[], generation = wiki.generation, me = '';
   if (what.do === 'add') {
     at.set('email', what.email.trim());
-    people = [(await ctx.request(`${WIKIS}/person?${at.toString()}`)) as WikiPerson];
+    const person = (await ctx.request(`${WIKIS}/person?${at.toString()}`)) as WikiPerson;
+    // (another person, whose key the user trusts already, would be let in without a question)
+    if (address(person) !== what.email.trim().toLowerCase()) throw new Error('the server named another person');
+    people = [person];
   } else {
     const members = (await ctx.request(`${WIKIS}/members?${at.toString()}`)) as { generation: number; people: WikiPerson[] };
     ({ generation } = members);

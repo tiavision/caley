@@ -6,8 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// The release signing key: keystore.properties beside settings.gradle.kts (storeFile, password, keyAlias; never in git),
-// as native/ has it. Without it a release build is unsigned.
+// The release signing key: keystore.properties beside settings.gradle.kts (storeFile, password, keyAlias; never in git).
+// Without it a release build is unsigned.
 val keystore = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
 android {

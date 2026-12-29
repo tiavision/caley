@@ -109,6 +109,17 @@ class Writings(private val context: Context, private val caley: Caley) {
         })
     }
 
+    /** A small file another app opened with this one; an [IOException] when it cannot be read or is no small one. */
+    suspend fun read(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+        check(uri)
+        open(uri).use { from ->
+            val out = java.io.ByteArrayOutputStream()
+            val piece = ByteArray(64 * 1024)
+            while (true) { ensureActive(); val n = from.read(piece); if (n < 0) break; out.write(piece, 0, n); if (out.size() > MOST_READ) throw IOException("too large") }
+            out.toByteArray()
+        }
+    }
+
     /** What was picked, sent on as it is read; nothing of it is kept on the phone. */
     fun body(uri: Uri, size: Long, sent: (Long) -> Unit): RequestBody { check(uri); return SizedBody(size, sent) { open(uri) } }
 
@@ -159,7 +170,11 @@ class Writings(private val context: Context, private val caley: Caley) {
         store(id, cid, type, bytes, cid)
     }
 
-    private companion object { const val KEY = "writings" }
+    companion object {
+        private const val KEY = "writings"
+        /** of a calendar file, or one of contacts */
+        const val MOST_READ = 5 * 1024 * 1024
+    }
 }
 
 /** `size` bytes of a stream that can be opened again; `sent` hears how much has gone. */

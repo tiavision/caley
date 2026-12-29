@@ -36,10 +36,8 @@
                then="$result && contactOfEmail(contacts, $result.email) && navigate('?contact=' + encodeURIComponent(contactParam(contactOfEmail(contacts, $result.email) ?? contacts[0])), { replace: true });
                      $result && !contactOfEmail(contacts, $result.email) && (draft = wantedDraft($result, addressbooks));
                      $result && !contactOfEmail(contacts, $result.email) && openDialog('contact-form')"></sn-resource>
-  <!-- a .vcf the app was opened with (`launch-file`, src/islands/launch.ts): the form, as a new contact -->
-  <main class="contacts-main" data-launch-files
-        data-sn-on-contact-saved="contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.uid = null); contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.contact = contactParam($event.detail))"
-        data-sn-on-launch-file="launchedVcard($event, addressbooks) && (draft = launchedVcard($event, addressbooks) ?? draft); launchedVcard($event, addressbooks) && (formError = ''); launchedVcard($event, addressbooks) && openDialog('contact-form')">
+  <main class="contacts-main"
+        data-sn-on-contact-saved="contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.uid = null); contactParam($event.detail) !== contactParam(contactShown(contacts, $url.contact, $url.uid, contactParam) ?? noContact()) && ($url.contact = contactParam($event.detail))">
     <!-- the list a follow-up goes to: the one used last here -->
     <div class="contacts-around" data-sn-state="{ taskList: '' }" data-sn-persist="contact-task-list">
     <sn-resource name="calendars" src="/calendars"></sn-resource>

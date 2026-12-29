@@ -551,4 +551,20 @@
         <item>fifth</item>
         <item>last</item>
     </string-array>
+    <string name="no_events_or_people">Caley opens calendar files (.ics) and contacts (.vcf)</string>
+    <string name="file_events">Add to the calendar</string>
+    <string name="file_no_events">There is no event in this file that can be added.</string>
+    <string name="file_no_calendar">There is no calendar that events can be added to.</string>
+    <string name="file_and_more">and %1$d more</string>
+    <string name="file_replaces">Already in this calendar: adding it replaces the one there</string>
+    <string name="file_added_some">%1$d added, %2$d could not be added</string>
+    <string name="file_people">Add to contacts</string>
+    <string name="file_no_people">There is no contact in this file.</string>
+    <string name="file_no_book">There is no address book that contacts can be added to.</string>
+    <string name="file_person_known">Already in your contacts</string>
+    <string name="address_book">Address book</string>
+    <string name="file_attach">Attach to a message</string>
+    <string name="file_secret">This came in an encrypted message. What you add is stored unencrypted.</string>
+    <plurals name="add_events"><item quantity="one">Add event</item><item quantity="other">Add %1$d events</item></plurals>
+    <plurals name="add_people"><item quantity="one">Add contact</item><item quantity="other">Add %1$d contacts</item></plurals>
 </resources>

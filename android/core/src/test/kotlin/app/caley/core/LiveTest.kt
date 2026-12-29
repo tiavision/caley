@@ -82,6 +82,26 @@ class LiveTest {
         assertTrue(gif.contentEquals(client.get(client.url(file.url))!!.first))
     }
 
+    @Test fun `a calendar file and a contact are added`() = runBlocking {
+        val calendar = now(repo.calendars).first { it.hasEvents && !it.readOnly }
+        val day = java.time.LocalDate.now().plusDays(40)
+        val uid = "file-${System.nanoTime()}"
+        val stamp = "$day".replace("-", "")
+        val file = listOf("BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:$uid", "DTSTART;VALUE=DATE:$stamp", "DTEND;VALUE=DATE:${"${day.plusDays(2)}".replace("-", "")}", "SUMMARY:Zoë's trip", "END:VEVENT", "END:VCALENDAR").joinToString("\r\n").toByteArray(Charsets.ISO_8859_1)
+        val seen = repo.fileEvents(file, calendar).single()
+        assertEquals(Triple("Zoë's trip", false, "${day.plusDays(1)}"), Triple(seen.summary, seen.replaces, seen.event.endDate))
+        assertEquals(Imported(1, 0), repo.addEvents(file, calendar))
+        assertTrue(repo.fileEvents(file, calendar).single().replaces)
+        assertEquals(400, kotlin.runCatching { repo.fileEvents("no calendar".toByteArray(), calendar) }.exceptionOrNull().let { (it as HttpError).status })
+
+        val book = now(repo.contacts).addressbooks.first()
+        val card = VCard.read("BEGIN:VCARD\nVERSION:3.0\nFN:Nora $uid\nitem1.EMAIL:nora@x.example\nitem1.X-ABLabel:Boat\nTEL;TYPE=CELL:0151\nADR;TYPE=WORK:;;Pier 9;Kiel;;24103;\nEND:VCARD".toByteArray()).single()
+        assertEquals(card.name, repo.addContact(card, book).name)
+        val made = now(repo.contacts).contacts.first { it.name == card.name }
+        assertEquals(listOf("nora@x.example" to "Boat"), made.emails.map { it.value to it.name })
+        assertEquals("Pier 9, 24103 Kiel", made.addresses.single().oneLine)
+    }
+
     @Test fun `files come from a storage and go there as links`() = runBlocking {
         val storage = now(repo.storages).first { it.linkFolder != null }
         val top = repo.storageFiles(storage.id, "")

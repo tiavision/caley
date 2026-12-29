@@ -16,6 +16,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.toRoute
 import app.caley.Caley
+import app.caley.Opening
 import app.caley.R
 import app.caley.Shortcut
 import app.caley.Writing
@@ -23,6 +24,7 @@ import app.caley.core.Attachment
 import app.caley.core.Attendee
 import app.caley.core.Contact
 import app.caley.core.Event
+import app.caley.core.FileKind
 import app.caley.core.HttpError
 import app.caley.core.Mail
 import app.caley.core.MailContent
@@ -30,12 +32,15 @@ import app.caley.core.MailRef
 import app.caley.core.SignedOut
 import app.caley.core.Target
 import app.caley.core.Task
+import app.caley.core.VCard
 import app.caley.core.byAddress
 import app.caley.core.isSealed
 import app.caley.core.json
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -75,6 +80,10 @@ sealed interface Over {
     data class AnotherDay(val task: Task) : Over
     data class OneTask(val task: Task) : Over
     data class OneEvent(val event: Event) : Over
+    /** what a calendar file holds. `mail`: the one it came with; `secret`: that is encrypted; `shared`: the mail it may be meant for instead */
+    data class AddEvents(val file: ByteArray, val mail: MailRef? = null, val secret: Boolean = false, val shared: Opening.Write? = null) : Over
+    /** the people of a file of contacts */
+    data class AddPeople(val people: List<Contact>, val secret: Boolean = false, val shared: Opening.Write? = null) : Over
     data class Place(val space: String, val id: String) : Over
 }
 
@@ -164,6 +173,21 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     fun write(writing: Writing) = scope.launch {
         caley.writings.put(writing)
         controller.navigate(WriteRoute(writing.id))
+    }
+
+    /** a mail another app asked for, with the files it gave */
+    fun write(o: Opening.Write) {
+        val writing = Writing(o.mail)
+        if (o.files.isNotEmpty()) caley.arriving[writing.id] = o.files
+        write(writing)
+    }
+
+    /** a calendar file or contacts, from another app or a mail */
+    fun file(kind: FileKind, bytes: ByteArray, mail: MailRef? = null, secret: Boolean = false, shared: Opening.Write? = null) = scope.launch {
+        over = when (kind) {
+            FileKind.EVENTS -> Over.AddEvents(bytes, mail, secret, shared)
+            FileKind.PEOPLE -> Over.AddPeople(withContext(Dispatchers.Default) { VCard.read(bytes) }, secret, shared)
+        }
     }
 
     private fun opened(kind: String, title: String, link: String) {

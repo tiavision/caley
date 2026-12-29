@@ -22,7 +22,7 @@
 // Layers that are no dialog are handled as the first kind: an element that has `data-layer-open` while it is open (the
 // mail page's folder drawer on a phone, its selection mode) gets an entry when it opens; Back to the entry before sends
 // it a `layer-close` event (not bubbling), whose handler closes it; closing it otherwise goes Back. The system's Back
-// (a phone's, the Android app's) cannot be counted on to be cancellable by an `sn-navigate` handler, so a layer that
+// (a phone's) cannot be counted on to be cancellable by an `sn-navigate` handler, so a layer that
 // Back should close needs an entry of its own.
 // Needs the Navigation API (its entry keys); without it the dialogs are left alone, and a URL dialog closed by the user
 // clears its parameter in place.

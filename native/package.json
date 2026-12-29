@@ -7,9 +7,6 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "android:init": "tauri android init",
-    "android:dev": "tauri android dev",
-    "android:build": "tauri android build --apk",
     "build:windows": "tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle"
   },
   "devDependencies": {
