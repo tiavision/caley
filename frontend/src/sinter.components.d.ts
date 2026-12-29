@@ -22,7 +22,7 @@ declare module '*/dialog-open.html' {
 declare module '*/dialog-shown.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `src/components/dialog-shown.ts`: props, events, refs and state as `dialog-shown.html` declares them */
-  export class DialogShownComponent extends Base<{ dialog: string; open: boolean }, { 'dialog-dismiss': void }, {  }, {}> {}
+  export class DialogShownComponent extends Base<{ dialog: string; param: string; shown: string | null; waiting?: boolean }, { 'dialog-dismiss': void }, {  }, {}> {}
 }
 declare module '*/email-header-fit.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
