@@ -19,6 +19,7 @@ import app.caley.Writing
 import app.caley.core.Attachment
 import app.caley.core.Attendee
 import app.caley.core.Contact
+import app.caley.core.ContactDraft
 import app.caley.core.Event
 import app.caley.core.FileKind
 import app.caley.core.HttpError
@@ -51,6 +52,10 @@ import java.time.LocalTime
 @Serializable data class WriteRoute(val id: String)
 @Serializable data class PageRoute(val space: String, val id: String)
 @Serializable data class EditRoute(val space: String, val id: String)
+/** the task form; what it begins with is [Nav.task] */
+@Serializable object TaskRoute
+/** the contact form; what it begins with is [Nav.contact] */
+@Serializable object ContactRoute
 /** the event form; what it begins with is [Nav.event] */
 @Serializable object EventRoute
 @Serializable object PeopleRoute
@@ -65,7 +70,7 @@ import java.time.LocalTime
 /** What comes up over a screen. */
 sealed interface Over {
     data object NewAny : Over
-    data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "", /** what it is made from is encrypted */ val secret: Boolean = false) : Over
+    data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "", /** what it is made from is encrypted */ val secret: Boolean = false, /** the task it is a part of */ val parent: Task? = null) : Over
     data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "", /** who may be meant to come */ val people: List<Attendee> = emptyList()) : Over
     /** `start` is what the page begins with, then a template or, without one, `own`, then `rest` and the `files` of a mail */
     data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "", val own: String = "", val rest: String = "", val files: List<Attachment> = emptyList(), val mail: MailRef? = null) : Over
@@ -93,6 +98,11 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     var day by mutableStateOf<LocalDate?>(null)
 
     var event: EventForm? = null
+        private set
+
+    var task: TaskForm? = null
+        private set
+    var contact: ContactForm? = null
         private set
 
     fun back() { controller.popBackStack() }
@@ -126,6 +136,17 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     fun event(form: EventForm) {
         event = form
         controller.navigate(EventRoute)
+    }
+
+    fun task(form: TaskForm) {
+        task = form
+        controller.navigate(TaskRoute)
+    }
+
+    /** The contact form: of a contact, or for a new one, whose page then takes the form's place. */
+    fun editContact(draft: ContactDraft, saved: (Contact) -> Unit = { back() }) {
+        contact = ContactForm(draft, saved)
+        controller.navigate(ContactRoute)
     }
 
     fun person(contact: Contact) {

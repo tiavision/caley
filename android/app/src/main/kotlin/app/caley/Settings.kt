@@ -33,6 +33,10 @@ class Settings(context: Context) {
     var month: Boolean
         get() = prefs.getBoolean("month", false)
         set(value) = prefs.edit { putBoolean("month", value) }
+    /** how the people are sorted: by name, "recent" or "quiet" */
+    var people: String
+        get() = prefs.getString("people", null).orEmpty()
+        set(value) = prefs.edit { putString("people", value) }
     var space: String
         get() = prefs.getString("space", null).orEmpty()
         set(value) = prefs.edit { putString("space", value) }

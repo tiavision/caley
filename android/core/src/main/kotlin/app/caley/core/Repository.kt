@@ -276,29 +276,11 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         ))
     }
 
-    suspend fun editTask(t: Task, title: String, notes: String) {
-        editTasks { if (it.key == t.key) it.copy(summary = title, description = notes) else it }
-        offline.change(Change(
-            method = "POST", path = "/api/task", params = listOf("tz" to tz),
-            body = buildJsonObject {
-                put("account_id", t.account); put("href", t.href)
-                if (title != t.summary) put("summary", title)
-                if (notes != t.description) put("description", notes)
-            }, touches = listOf("tasks:"),
-        ))
-    }
-
-    suspend fun addTask(list: Calendar, title: String, day: LocalDate? = null, notes: String = "", url: String? = null, important: Boolean = false) {
-        offline.change(Change(
-            method = "POST", path = "/api/task", params = listOf("tz" to tz),
-            body = buildJsonObject {
-                put("account_id", list.account); put("calendar_href", list.href); put("summary", title)
-                if (notes.isNotBlank()) put("description", notes)
-                if (url != null) put("url", url)
-                if (important) put("priority", 1)
-                if (day != null) due(TaskTime("$day"))
-            }, touches = listOf("tasks:"),
-        ))
+    /** Saves a new task, or what was changed of one. */
+    suspend fun saveTask(d: TaskDraft) {
+        val body = d.body(zone()) ?: return
+        if (d.task != null) d.applied(zone(), LocalDate.now(zone())).let { new -> editTasks { if (it.key == new.key) new else it } }
+        offline.change(Change(method = "POST", path = "/api/task", params = listOf("tz" to tz), body = body, touches = listOf("tasks:")))
     }
 
     suspend fun deleteTask(t: Task): Long = offline.change(Change(
@@ -319,6 +301,12 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── People ───────────────────────────────────────────────────────────────
 
     val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    /** Saves a contact, a new one too, and answers it as it is now. It is not put in line: the user is told when it did not work. */
+    suspend fun saveContact(d: ContactDraft): Contact = json.decodeFromString(client.send("POST", client.url("/api/contact"), d.body()))
+    suspend fun deleteContact(c: Contact): Long = offline.change(Change(
+        method = "DELETE", path = "/api/contact", body = buildJsonObject { put("account_id", c.account); put("uid", c.uid); put("addressbook_href", c.book) },
+        hides = setOf(c.key), touches = listOf("contacts"), after = now() + UNDO_MS,
+    ))
     /** Makes a contact of what a vCard says ([VCard]). */
     suspend fun addContact(c: Contact, book: AddressBook): Contact = json.decodeFromString(client.send("POST", client.url("/api/contact"), buildJsonObject {
         put("account_id", book.account); put("addressbook_href", book.href); put("fn_name", c.name); put("org", c.org); put("company", c.company)

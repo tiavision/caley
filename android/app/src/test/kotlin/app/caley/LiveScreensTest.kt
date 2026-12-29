@@ -14,15 +14,19 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.MailAddress
 import app.caley.core.MailView
 import app.caley.core.EventDraft
 import app.caley.core.Page
@@ -407,6 +411,75 @@ class LiveScreensTest {
     }
 
     @Test fun more() { prefix = "more-"; sheets() }
+    private fun contacts() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = rule.activity.caley
+        val stamp = "${System.currentTimeMillis()}"
+        val name = "Nora $stamp"
+        fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
+        // (a notice lies over what is below it for a while)
+        fun page() = rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription(s(R.string.delete)).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText(s(R.string.contact_added)).fetchSemanticsNodes().isEmpty() }
+        fun now() = runBlocking { app.offline.refresh(app.repo.contacts); app.offline.kept(app.repo.contacts)!!.contacts }
+        app.openings.trySend(Opening.To(Target.Person(now().first { it.name == "Alice Brennan" }.uid))); await(s(R.string.contact_details)); shot("person"); back()
+        tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); shot("people")
+        tap(s(R.string.sort_recent)); await(s(R.string.touch_week)); shot("recent"); tap(s(R.string.sort_quiet)); shot("quiet"); tap(s(R.string.sort_name))
+        // a new one leads to their page
+        tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        field(R.string.name).performTextInput(name); field(R.string.organization).performTextInput("Acm"); await("Acme Corp"); tap("Acme Corp")
+        field(R.string.email).performTextInput("nora$stamp@example.org"); field(R.string.phone).performTextInput("+49 30 1")
+        shot("form"); tap(s(R.string.save)); await(s(R.string.contact_added)); shot("added"); page()
+        val made = now().single { it.name == name }
+        assertEquals("Acme Corp" to listOf("nora$stamp@example.org"), made.org to made.emails.map { it.value })
+        // changed, with a name of its own for the number, and an address
+        tapLabel(s(R.string.edit)); await(s(R.string.edit_contact))
+        rule.onAllNodesWithText(s(R.string.type_mobile)).onFirst().performScrollTo().performClick(); await(s(R.string.type_own)); shot("types"); tap(s(R.string.type_own)); rule.onAllNodes(hasText(s(R.string.own_name)) and hasSetTextAction()).onLast().performTextInput("Desk")
+        rule.onNodeWithText(s(R.string.add_address)).performScrollTo().performClick(); field(R.string.city).performScrollTo().performTextInput("Berlin"); shot("edited")
+        back(); await(s(R.string.leave_title)); shot("leaving"); tap(s(R.string.discard)); page()
+        assertEquals(made, now().single { it.key == made.key })
+        tapLabel(s(R.string.edit)); await(s(R.string.edit_contact))
+        rule.onNodeWithText(s(R.string.add_address)).performScrollTo().performClick(); field(R.string.city).performScrollTo().performTextInput("Berlin")
+        tap(s(R.string.save)); page()
+        assertEquals("Berlin", now().single { it.key == made.key }.addresses.single().city)
+        tapLabel(s(R.string.delete)); await(s(R.string.contact_deleted)); rule.waitUntil(20_000) { now().none { it.key == made.key } }
+        // somebody who wrote and is no contact (not the one the app warns about, who is not offered)
+        val known = now()
+        val mail = runBlocking { val q = app.repo.mails(MailView("demo-work", "INBOX")); app.offline.refresh(q); app.offline.kept(q)!!.messages }.first { m -> "acrne" !in m.from!! && known.none { c -> c.emails.any { it.value.equals(MailAddress.bare(m.from!!), true) } } }
+        app.openings.trySend(Opening.To(Target.OpenMail(mail.ref))); await(s(R.string.reply)); rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.add_contact)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(s(R.string.add_contact)).performScrollTo(); rule.onAllNodes(isRoot()).onFirst().performTouchInput { swipeUp(durationMillis = 400) } // out from under the buttons
+        rule.waitForIdle(); shot("sender"); tap(s(R.string.add_contact)); await(s(R.string.is_company)); await(MailAddress.bare(mail.from!!)!!); shot("sender-form")
+    }
+
+    @Test fun contacts_are_kept() { prefix = "contacts-"; contacts() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun contacts_on_a_small_phone() { prefix = "contacts-de-"; contacts() }
+
+    private fun wholeTasks() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = rule.activity.caley
+        fun now() = runBlocking { app.offline.refresh(app.repo.tasks()); app.offline.kept(app.repo.tasks())!! }
+        val title = "Paint ${System.currentTimeMillis()}"
+        fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
+        tap(s(R.string.tasks)); await(s(R.string.overdue)); tapLabel(s(R.string.new_task)); await(s(R.string.add_task))
+        field(R.string.task).performTextInput(title); tap(s(R.string.pick_time)); shot("time"); tap(s(R.string.choose)); shot("sheet")
+        tap(s(R.string.more_options)); await(s(R.string.priority)); shot("form")
+        tap(s(R.string.repeat_weekly)); rule.onAllNodesWithText(s(R.string.priority_high)).onLast().performScrollTo().performClick()
+        field(R.string.tags).performScrollTo().performTextInput("house, paint"); shot("form2")
+        rule.onNodeWithText(s(R.string.pick_task)).performScrollTo().performClick(); shot("parents"); back()
+        rule.onNodeWithText(s(R.string.progress, 0)).performScrollTo(); shot("form3")
+        tap(s(R.string.save)); await(s(R.string.task_added)); rule.waitUntil(15_000) { now().any { it.summary == title } }
+        val made = now().single { it.summary == title }
+        assertEquals(listOf("FREQ=WEEKLY", 1, listOf("house", "paint")), listOf(made.rrule, made.priority, made.categories))
+        assertTrue(made.due!!.time != null)
+        app.openings.trySend(Opening.To(Target.OneTask(made.uid))); await(s(R.string.add_subtask)); shot("task")
+        tap(s(R.string.add_subtask)); await(s(R.string.new_subtask)); field(R.string.task).performTextInput("Buy brushes"); shot("subtask"); tap(s(R.string.add_task))
+        rule.waitUntil(15_000) { now().any { it.parent == made.uid } }
+        app.openings.trySend(Opening.To(Target.OneTask(made.uid))); await("Buy brushes"); shot("task2")
+        tap(s(R.string.edit)); await(s(R.string.edit_task)); tap(s(R.string.no_time)); tap(s(R.string.save)); rule.waitUntil(15_000) { now().single { it.key == made.key }.due?.time == null }
+        assertEquals(made.copy(due = null, dtstart = null), now().single { it.key == made.key }.copy(due = null, dtstart = null))
+    }
+
+    @Test fun whole_tasks() { prefix = "tasks-"; wholeTasks() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun whole_tasks_on_a_small_phone() { prefix = "tasks-de-"; wholeTasks() }
+
     /** A full month: titles over several lines, days over several columns, what has no room counted. */
     private fun month(name: String) { prefix = "$name-"; tap(rule.activity.getString(R.string.calendar)); tap(rule.activity.getString(R.string.month)); shot("month") }
     /** From a day tapped in the month Back leads to the month, which is what the calendar opens with from then on. */
