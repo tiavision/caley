@@ -131,7 +131,7 @@ fun ask(caley: Caley, scope: CoroutineScope, done: () -> Unit = {}, block: suspe
 /** what a page gets of a mail: where it is, who wrote it and when, and its text */
 private fun asMarkdown(m: Mail, head: String, content: MailContent?): String {
     val link = m.messageId?.let { "[${plainInMarkdown(m.subject.orEmpty().ifBlank { "…" })}](${Target.mailLink(it)})" }
-    return listOfNotNull(link, Markdown.ofText(head), content?.takeIf { !it.encrypted }?.text?.let { Markdown.ofText(it) }).filter { it.isNotBlank() }.joinToString("\n\n")
+    return listOfNotNull(link, Markdown.ofText(head), content?.takeIf { !it.closed }?.text?.let { Markdown.ofText(it) }).filter { it.isNotBlank() }.joinToString("\n\n")
 }
 
 @Composable private fun ToWiki(mail: Mail, content: MailContent?, close: () -> Unit) {

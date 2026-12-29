@@ -43,21 +43,21 @@ class Keys(context: Context) : Vault {
         }.generateKey()
     }
 
-    private fun write(name: String, value: String?) = prefs.edit(commit = true) {
-        if (value == null) remove(name) else {
-            val cipher = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, key()) }
-            putString(name, Base64.encodeToString(cipher.iv + cipher.doFinal(value.encodeToByteArray()), Base64.NO_WRAP))
-        }
+    override fun seal(text: String): String {
+        val cipher = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(text.encodeToByteArray()), Base64.NO_WRAP)
     }
 
-    // a key the phone no longer has (a restored backup, a cleared Keystore) is a sign-in to make again
-    private fun read(name: String): String? = prefs.getString(name, null)?.let {
-        runCatching {
-            val bytes = Base64.decode(it, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(AES).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12)) }
-            cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
-        }.getOrNull()
-    }
+    // a key the phone no longer has (a restored backup, a cleared Keystore) opens nothing: a sign-in to make again
+    override fun open(sealed: String): String? = runCatching {
+        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(AES).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12)) }
+        cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
+    }.getOrNull()
+
+    private fun write(name: String, value: String?) = prefs.edit(commit = true) { if (value == null) remove(name) else putString(name, seal(value)) }
+
+    private fun read(name: String): String? = prefs.getString(name, null)?.let(::open)
 
     private companion object {
         const val ALIAS = "caley"

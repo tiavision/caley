@@ -19,6 +19,9 @@ class MainActivity : ComponentActivity() {
         setContent { Root(caley) }
     }
 
+    override fun onResume() { super.onResume(); caley.encryption.activity = this }
+    override fun onDestroy() { if (caley.encryption.activity === this) caley.encryption.activity = null; super.onDestroy() }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         take(intent)

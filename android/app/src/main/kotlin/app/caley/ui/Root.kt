@@ -140,6 +140,7 @@ private val tabs = listOf(
                 composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
                 composable<SearchRoute> { Ground { SearchScreen() } }
                 composable<SettingsRoute> { Ground { SettingsScreen() } }
+                composable<EncryptionRoute> { Ground { EncryptionScreen() } }
             }
         }
         nav.over?.let { Overs(it) { nav.over = null } }

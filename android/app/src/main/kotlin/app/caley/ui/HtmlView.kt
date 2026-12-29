@@ -61,7 +61,7 @@ private const val LINK_HOST = "link.invalid"
  * or the phone has (the mail's own ones, remote ones from the origins allowed). [open] gets a link tapped and, when it is
  * to be asked about first, what it claims to be. [stands]: it is there, as high as it is. [lost]: the mail cannot be shown so.
  */
-@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, open: (url: String, says: String?) -> Unit, stands: () -> Unit = {}, lost: () -> Unit) {
+@Composable internal fun HtmlView(ref: MailRef, html: String, allowed: Set<String>, cids: Map<String, String>, open: (url: String, says: String?) -> Unit, stands: () -> Unit = {}, lost: () -> Unit) {
     val caley = LocalCaley.current
     val dark = LocalDark.current
     val go by rememberUpdatedState(open)
@@ -80,7 +80,7 @@ private const val LINK_HOST = "link.invalid"
         AndroidView(
             { context ->
                 val page = caley.mailPages.take(context, dark, html, allowed)
-                page.show(MailShown(html, allowed, height > 0, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { told = true }, { end() }))
+                page.show(MailShown(html, allowed, height > 0, { image(caley, ref, it, allowed, cids) }, { url, says -> go(url, says) }, { told = true }, { end() }))
                 page.view
             },
             Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (told) { height = it.height; drawn = true; there() } },
@@ -211,12 +211,14 @@ class MailPages(private val app: Context) {
 
 private const val POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'"
 
-private fun image(caley: Caley, ref: MailRef, asked: Uri, allowed: Set<String>): WebResourceResponse {
+private fun image(caley: Caley, ref: MailRef, asked: Uri, allowed: Set<String>, cids: Map<String, String> = emptyMap()): WebResourceResponse {
     val bytes = runCatching {
         runBlocking {
             val cid = asked.getQueryParameter("cid")
             val url = asked.getQueryParameter("url")
             when {
+                // (a decrypted mail's came out of it; the server knows none of them)
+                cid != null && cid in cids -> android.util.Base64.decode(cids.getValue(cid).substringAfter(','), android.util.Base64.DEFAULT)
                 cid != null -> caley.repo.mailImage(ref, cid)
                 url != null && Html.origin(url) in allowed -> caley.repo.remoteImage(url)
                 else -> null

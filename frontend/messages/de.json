@@ -599,6 +599,7 @@
   "pgp_decrypting": "Wird entschlüsselt…",
   "pgp_vaultHeading": "Privater Schlüsseltresor",
   "pgp_vaultUnlocked": "Tresor entsperrt",
+  "pgp_vaultLoadError": "Dein Schlüsseltresor konnte nicht geladen werden. Prüfe die Verbindung und lade die Seite neu.",
   "pgp_vaultLocked": "Tresor gesperrt",
   "pgp_enrolledKeys": "Private Schlüssel",
   "pgp_privateKeysHeading": "Private Schlüssel",

@@ -21,18 +21,24 @@ object Files {
     /** a file that can run code, or opens as a web page */
     fun isRisky(name: String) = name.trimEnd('.', ' ').substringAfterLast('.', "").lowercase() in risky
 
-    suspend fun open(context: Context, caley: Caley, ref: MailRef, a: Attachment) {
-        val name = a.filename.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').takeLast(120).ifEmpty { "file" }
+    suspend fun open(context: Context, caley: Caley, ref: MailRef, a: Attachment) = open(context, caley, a.filename, a.contentType) { f ->
+        caley.client.execute(okhttp3.Request.Builder().url(caley.repo.attachmentUrl(ref, a.filename)).build()).use { answer -> f.outputStream().use { answer.body.byteStream().copyTo(it) } }
+    }
+
+    /** the decrypted ones, which go when the vault is locked */
+    private fun secret(context: Context) = File(context.cacheDir, "attachments/opened")
+    fun forgetOpened(context: Context) { secret(context).deleteRecursively() }
+
+    suspend fun open(context: Context, caley: Caley, filename: String, contentType: String, secret: Boolean = false, write: suspend (File) -> Unit) {
+        val name = filename.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').takeLast(120).ifEmpty { "file" }
         val file = withContext(Dispatchers.IO) {
             val folder = File(context.cacheDir, "attachments")
             // the ones opened before are not needed any more
             folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 24 * 3600_000 }?.forEach { it.deleteRecursively() }
-            File(File(folder, UUID.randomUUID().toString()).apply { mkdirs() }, name).also { f ->
-                caley.client.execute(okhttp3.Request.Builder().url(caley.repo.attachmentUrl(ref, a.filename)).build()).use { answer -> f.outputStream().use { answer.body.byteStream().copyTo(it) } }
-            }
+            File(File(if (secret) secret(context) else folder, UUID.randomUUID().toString()).apply { mkdirs() }, name).also { write(it) }
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: a.contentType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: contentType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             context.startActivity(view)

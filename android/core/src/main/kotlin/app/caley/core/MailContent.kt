@@ -14,13 +14,25 @@ import java.io.ByteArrayInputStream
 import java.nio.charset.Charset
 
 /** A mail as it reads: its parts in reading order, each as HTML or as text. */
-data class MailContent(val parts: List<Part>, val encrypted: Boolean = false) {
-    data class Part(val html: String? = null, val text: String? = null)
+data class MailContent(val parts: List<Part>, val pgp: Pgp = Pgp.NONE) {
+    /**
+     * What of OpenPGP is in it, and so for the web's code to read (app/…/Encryption.kt): a signature beside the text, text
+     * inside a signature (which needs no key of one's own), something encrypted. FOREIGN: encrypted, but not so.
+     */
+    enum class Pgp { NONE, FOREIGN, SIGNED, INLINE, ENCRYPTED }
+
+    val encrypted get() = pgp == Pgp.ENCRYPTED
+
+    /** its text is known only once it has been opened */
+    val closed get() = pgp == Pgp.ENCRYPTED || pgp == Pgp.INLINE || pgp == Pgp.FOREIGN
+
+    /** `cids`: its inline images as `data:` URLs, of a decrypted part; `label`: a line above it; `step`: a part to open first */
+    data class Part(val html: String? = null, val text: String? = null, val cids: Map<String, String> = emptyMap(), val label: String? = null, val step: String? = null)
 
     val html get() = parts.singleOrNull()?.html
 
     /** the whole mail as text: for a quote, a preview, a task's notes */
-    val text: String by lazy { parts.joinToString("\n\n") { it.text ?: Html.toText(it.html!!) }.trim() }
+    val text: String by lazy { parts.joinToString("\n\n") { it.text ?: Html.toText(it.html.orEmpty()) }.trim() }
 
     /** where its remote images are, and which of its own its text shows */
     private val images by lazy { parts.mapNotNull { p -> p.html?.let { Html.images(it) } } }
@@ -31,43 +43,49 @@ data class MailContent(val parts: List<Part>, val encrypted: Boolean = false) {
         fun read(source: ByteArray): MailContent {
             val builder = DefaultMessageBuilder().apply { setMimeEntityConfig(MimeConfig.copy(MimeConfig.PERMISSIVE).setMaxHeaderLen(-1).setMaxLineLen(-1).setMaxHeaderCount(-1).build()) }
             val parts = mutableListOf<Part>()
-            val encrypted = walk(builder.parseMessage(ByteArrayInputStream(source)), parts, 0)
-            return MailContent(parts, encrypted)
+            return MailContent(parts, walk(builder.parseMessage(ByteArrayInputStream(source)), parts, 0))
         }
 
-        /** Collects what is shown; whether anything is encrypted. */
-        private fun walk(entity: Entity, out: MutableList<Part>, depth: Int): Boolean {
-            if (depth > 30) return false
+        /** Collects what is shown; the most that anything in it needs. */
+        private fun walk(entity: Entity, out: MutableList<Part>, depth: Int): Pgp {
+            if (depth > 30) return Pgp.NONE
             val type = entity.mimeType.orEmpty().lowercase()
-            val body: Body = entity.body ?: return false
-            if (type == "multipart/encrypted" || type == "application/pkcs7-mime") return true
+            val body: Body = entity.body ?: return Pgp.NONE
+            if (type == "multipart/encrypted") return Pgp.ENCRYPTED
+            if (type == "application/pkcs7-mime") return Pgp.FOREIGN
             if (body is Multipart) {
                 val parts = body.bodyParts
                 if (type != "multipart/alternative") {
                     // (of a multipart/related only the root is shown; its images are loaded by their content ids)
                     val shown = if (type == "multipart/related") parts.take(1) else parts
-                    return shown.fold(false) { any, p -> walk(p, out, depth + 1) || any }
+                    val own = if (type == "multipart/signed" && parts.any { it.mimeType.equals("application/pgp-signature", ignoreCase = true) }) Pgp.SIGNED else Pgp.NONE
+                    return shown.fold(own) { most, p -> maxOf(most, walk(p, out, depth + 1)) }
                 }
                 // the richest version the app shows, which is the last one
-                var encrypted = false
+                var most = Pgp.NONE
                 for (p in parts.reversed()) {
                     val found = mutableListOf<Part>()
-                    encrypted = walk(p, found, depth + 1) || encrypted
+                    most = maxOf(most, walk(p, found, depth + 1))
                     if (found.isNotEmpty()) {
                         // the plain version beside the HTML is what a quote uses
                         out += found
                         break
                     }
                 }
-                return encrypted
+                return most
             }
             if (body is Message) return walk(body, out, depth + 1)
-            if (body !is TextBody || entity.dispositionType.equals("attachment", ignoreCase = true)) return false
-            if (type != "text/html" && type != "text/plain") return false
+            if (body !is TextBody || entity.dispositionType.equals("attachment", ignoreCase = true)) return Pgp.NONE
+            if (type != "text/html" && type != "text/plain") return Pgp.NONE
             val text = decode(body).replace("\r\n", "\n")
-            if (text.isBlank()) return false
+            if (text.isBlank()) return Pgp.NONE
             out += if (type == "text/html") Part(html = text) else Part(text = text.trimEnd())
-            return type == "text/plain" && text.trimStart().startsWith("-----BEGIN PGP MESSAGE-----")
+            return when {
+                type != "text/plain" -> Pgp.NONE
+                text.trimStart().startsWith("-----BEGIN PGP MESSAGE-----") -> Pgp.ENCRYPTED
+                "-----BEGIN PGP SIGNED MESSAGE-----" in text -> Pgp.INLINE
+                else -> Pgp.NONE
+            }
         }
 
         private fun decode(body: TextBody): String {

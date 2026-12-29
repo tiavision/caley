@@ -50,7 +50,8 @@ class LiveScreensTest {
         rule.onNode(hasSetTextAction()).performTextInput(server!!)
         shot("signin")
         tap(rule.activity.getString(R.string.signin_go))
-        await("Bob Chen")
+        // (a low screen shows fewer mails)
+        if (rule.activity.resources.configuration.screenHeightDp > 700) await("Bob Chen") else await(rule.activity.getString(R.string.calendar))
     }
 
     private fun shot(name: String) {
@@ -159,6 +160,12 @@ class LiveScreensTest {
     }
 
     @Test fun more() { prefix = "more-"; sheets() }
+    /** A full month: titles over several lines, days over several columns, what has no room counted. */
+    private fun month(name: String) { prefix = "$name-"; tap(rule.activity.getString(R.string.calendar)); tap(rule.activity.getString(R.string.month)); shot("month") }
+    @Test fun a_month() = month("full")
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun a_month_held_sideways() = month("wide")
+
     @Test @Config(qualifiers = "+de-night") fun german() { prefix = "de-"; shot("mail"); tap("Kalender"); tap("Monat"); shot("month"); tap("Heute"); shot("today") }
     @Test fun light() { prefix = "light-"; tour() }
     @Test @Config(qualifiers = "+night") fun dark() { prefix = "dark-"; tour() }

@@ -96,6 +96,7 @@ class Caley(private val context: Context, val keys: Vault) {
     val settings = Settings(context)
     val writings = Writings(context, this)
     val mermaid = Mermaid(context)
+    val encryption = Encryption(context, this)
     val mailPages = app.caley.ui.MailPages(context)
 
     val signedIn = MutableStateFlow(if (keys.tokens == null) SignedIn.NO else SignedIn.YES)
@@ -131,11 +132,17 @@ class Caley(private val context: Context, val keys: Vault) {
         try {
             coroutineScope {
                 launch { if (offline.kept(query) == null) offline.refresh(query); offline.kept(query)?.let { if (lately.get(query.key) == null) lately.put(query.key, it) } }
-                launch { content(ref) }
+                launch {
+                    val c = content(ref)
+                    // (opened too, while the vault is)
+                    if (c.encrypted && encryption.state.value?.unlocked == true) encryption.read(ref)
+                }
             }
         } catch (_: java.io.IOException) {
         } catch (_: app.caley.core.HttpError) {
         } catch (_: app.caley.core.SignedOut) {
+        } catch (_: EncryptionError) {
+        } catch (_: NotUnlocked) {
         }
     }
 
@@ -147,8 +154,8 @@ class Caley(private val context: Context, val keys: Vault) {
         }
         scope.launch(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) = start()
-                override fun onStop(owner: LifecycleOwner) { live?.cancel(); SyncWorker.soon(context) }
+                override fun onStart(owner: LifecycleOwner) { encryption.back(); start() }
+                override fun onStop(owner: LifecycleOwner) { encryption.left(); live?.cancel(); SyncWorker.soon(context) }
             })
         }
         // what waits goes out as soon as there is a connection
@@ -237,6 +244,7 @@ class Caley(private val context: Context, val keys: Vault) {
         }
         // another server, or another person: nothing of the one before stays, and nothing of theirs is sent
         if (old?.server != tokens.server || old.demo != tokens.demo || offline.kept(repo.user)?.displayName != user.displayName) forget()
+        encryption.belongTo("${tokens.server} ${user.displayName}")
         offline.refresh(repo.user)
         signedIn.value = SignedIn.YES
         SyncWorker.every(context)
@@ -249,6 +257,7 @@ class Caley(private val context: Context, val keys: Vault) {
         live?.cancel()
         Push.off(context)
         SyncWorker.stop(context)
+        encryption.signedOut()
         keys.session = null
         keys.tokens = null
         forget()
@@ -292,7 +301,11 @@ class Caley(private val context: Context, val keys: Vault) {
                 val source = answer.body.source()
                 while (true) {
                     val line = runInterruptible(Dispatchers.IO) { source.readUtf8Line() } ?: break
-                    if (line.startsWith("event:")) topicOf(line.removePrefix("event:").trim())?.let { topics.emit(it) }
+                    if (line.startsWith("event:")) line.removePrefix("event:").trim().let { e ->
+                        topicOf(e)?.let { topics.emit(it) }
+                        // (let in by a browser, a key added)
+                        if (e == "vault_changed" && encryption.state.value != null) scope.launch { encryption.look() }
+                    }
                 }
             }
         } finally {

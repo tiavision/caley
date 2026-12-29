@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caley.core.MailRef
+import app.caley.core.MailView
 import app.caley.core.Target
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -129,6 +130,40 @@ class PhoneTest {
         shell("input tap ${bin.centerX()} ${bin.centerY()}")
         await(text(R.string.undo))
         wait("the mail to be gone from the server") { runBlocking { app.repo.searchMail("digest") }.none { it.ref == mail.ref }.takeIf { it } }
+    }
+
+    /** This phone let into the web's vault by the browser beside it (scripts/vault-browser), then an encrypted mail opened with the PIN. */
+    @Test fun encrypted_mail_is_read_with_the_web_s_vault() {
+        val mails = runBlocking { app.offline.refresh(app.repo.mails(MailView("demo-work", "Drafts"))); app.offline.kept(app.repo.mails(MailView("demo-work", "Drafts"))) }!!.messages
+        val secret = mails.firstOrNull { it.isEncrypted }
+        assumeTrue("no browser with a vault", secret != null)
+        openMail(secret!!.ref)
+        tap(text(R.string.set_up)); await(text(R.string.vault_join)); picture("vault-join")
+        tap(text(R.string.vault_join))
+        withPin("the emojis or the vault") { has("Approve this phone") || has(text(R.string.vault_locked).take(12)) || has(text(R.string.vault_open).take(12)) }
+        picture("vault-waiting")
+        withPin("the browser to let it in") { !has("Approve this phone") && (has(text(R.string.vault_unlock_button)) || has(text(R.string.vault_lock))) }
+        picture("vault-in")
+        back()
+        // (opened: it asks for the PIN by itself)
+        withPin("the mail's text") { !has(text(R.string.set_up)) && app.encryption.state.value?.unlocked == true }
+        time("encrypted") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(500); picture("encrypted")
+        runBlocking { app.encryption.lock() }
+        Thread.sleep(1500); picture("encrypted-locked")
+        assertTrue(!screen().has { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 })
+    }
+
+    /** Waits, and gives the phone's PIN whenever its lock asks for it. */
+    private fun withPin(what: String, there: () -> Boolean) = try {
+        wait(what) {
+            if (instrument.uiAutomation.rootInActiveWindow?.packageName == "com.android.systemui" && node { it.isEditable || it.isPassword } != null) { Log.i("CaleyTest", "PIN for $what"); shell("input text 1234"); shell("input keyevent 66"); Thread.sleep(2500) }
+            true.takeIf { there() }
+        }
+    } catch (e: AssertionError) {
+        picture("failed-vault")
+        node { n -> n.text?.let { Log.i("CaleyTest", "on the screen: $it") }; false }
+        throw e
     }
 
     /** From the list, as a person does it, filmed: whether it comes in one piece. */
