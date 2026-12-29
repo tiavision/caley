@@ -22,6 +22,12 @@
        data-sn-on-account-edit="acct = $event.detail.acct; acctUi = $event.detail.ui; openDialog('email-account')"
        data-sn-on-identities-open="idAccount = $event.detail; idForm = null; idError = ''; openDialog('email-identities')">
     <slot></slot>
+    <!-- a notice's link to an account (?edit=, src/components/app-notices.html): its dialog, once -->
+    <sn-resource name="toEdit" call="notify.toEdit($url.edit)" when="$url.edit && !!$meta.accounts.loadedAt && !!$meta.identities.loadedAt"
+                 then="$url.edit = null;
+                       accounts.some((a) => a.account_id === $result) && (acct = editAccount(accounts.find((a) => a.account_id === $result) ?? accounts[0], identities));
+                       acctUi = accountUi('details');
+                       accounts.some((a) => a.account_id === $result) && openDialog('email-account')"></sn-resource>
     <sn-resource name="authservIds" src="/email/account/authserv?account_id={acct.account_id}"
                  when="acct.account_id && acctUi.step === 'details' && acctUi.advanced"></sn-resource>
     <dialog id="email-identities" closedby="any">

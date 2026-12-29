@@ -29,6 +29,10 @@ class Settings(context: Context) {
     var calendar: String?
         get() = prefs.getString("calendar", null)
         set(value) = prefs.edit { putString("calendar", value) }
+    /** the calendar shows the month, not a day */
+    var month: Boolean
+        get() = prefs.getBoolean("month", false)
+        set(value) = prefs.edit { putBoolean("month", value) }
     var space: String
         get() = prefs.getString("space", null).orEmpty()
         set(value) = prefs.edit { putString("space", value) }

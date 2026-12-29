@@ -28,6 +28,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::api::{ApiError, Binary, StatusOk};
 use crate::db::Db;
+use crate::notices::{In, Kind, Notices};
 use crate::oidc::{AppState, CurrentUser};
 use crate::public_net::ServerPolicy;
 
@@ -37,7 +38,8 @@ pub(crate) mod public;
 #[cfg(test)]
 mod tests;
 
-use dav::{Dav, DavError, Entry, parse_path};
+pub(crate) use dav::DavError;
+use dav::{Dav, Entry, parse_path};
 
 pub(crate) use demo::seed as seed_demo;
 
@@ -944,7 +946,7 @@ async fn withdraw_link(
         Err(e) => return database_error(e.into()),
     }
     let cleaner = Cleaner::of(&state);
-    tokio::spawn(async move { cleaner.run(Some(&q.id)).await });
+    tokio::spawn(async move { cleaner.run(Clean::File(&q.id)).await });
     Json(StatusOk::OK).into_response()
 }
 
@@ -956,6 +958,17 @@ pub(crate) struct Cleaner {
     key: [u8; 32],
     servers: ServerPolicy,
     demo: bool,
+    broadcaster: Arc<crate::sse::SseBroadcaster>,
+}
+
+/// Which of the files whose links have ended.
+#[derive(Clone, Copy)]
+pub(crate) enum Clean<'a> {
+    All,
+    /// one file
+    File(&'a str),
+    /// one storage's, tried again by the user (notices.rs)
+    Storage(&'a str),
 }
 
 impl Cleaner {
@@ -965,18 +978,26 @@ impl Cleaner {
             key: state.encryption_key,
             servers: state.sync_manager.servers.clone(),
             demo: state.demo_mode,
+            broadcaster: Arc::clone(&state.sse_broadcaster),
         }
     }
 
-    /// All of them, or the one named.
-    async fn run(&self, id: Option<&str>) {
+    /// Deletes them; per storage a notice says what could not be deleted, until nothing is left to delete there.
+    async fn run(&self, which: Clean<'_>) {
+        let (id, of_storage) = match which {
+            Clean::All => (None, None),
+            Clean::File(id) => (Some(id), None),
+            Clean::Storage(id) => (None, Some(id)),
+        };
         let rows = sqlx::query(
-            "SELECT f.id, f.folder, f.expires_at, s.*
+            "SELECT f.id, f.folder, f.name, f.expires_at, s.*
              FROM shared_files f JOIN storages s ON s.storage_id = f.storage_id
-             WHERE f.expires_at <= ?1 AND (?2 IS NULL OR f.id = ?2) ORDER BY f.expires_at",
+             WHERE f.expires_at <= ?1 AND (?2 IS NULL OR f.id = ?2) AND (?3 IS NULL OR f.storage_id = ?3)
+             ORDER BY f.expires_at",
         )
         .bind(now())
         .bind(id)
+        .bind(of_storage)
         .fetch_all(&self.db)
         .await;
         let rows = match rows {
@@ -985,8 +1006,13 @@ impl Cleaner {
         };
         // a storage that did not answer is not asked again for each of its files
         let mut silent = std::collections::HashSet::new();
+        let mut tried: std::collections::BTreeMap<String, Option<anyhow::Error>> = of_storage
+            .map(|id| (id.to_owned(), None))
+            .into_iter()
+            .collect();
         for row in rows {
             let storage_id: String = row.get("storage_id");
+            let failure = tried.entry(storage_id.clone()).or_default();
             let too_old = row.get::<i64, _>("expires_at") < now() - GIVE_UP_AFTER_SECS;
             let deleted = !silent.contains(&storage_id) && {
                 let result = async {
@@ -1003,6 +1029,9 @@ impl Cleaner {
                         if matches!(e, DavError::Failed(_)) {
                             silent.insert(storage_id);
                         }
+                        failure.get_or_insert_with(|| {
+                            anyhow::Error::from(e).context(In(row.get("name")))
+                        });
                         false
                     }
                 }
@@ -1017,7 +1046,34 @@ impl Cleaner {
                 }
             }
         }
+        let notices = Notices {
+            db: &self.db,
+            broadcaster: &self.broadcaster,
+        };
+        for (storage_id, failure) in tried {
+            if let Some(e) = failure {
+                notices.failed(Kind::SharedFiles, &storage_id, &e).await;
+                continue;
+            }
+            // one file deleted says nothing about others of the storage that could not be
+            let left = sqlx::query(
+                "SELECT 1 FROM shared_files WHERE storage_id = ? AND expires_at <= ? LIMIT 1",
+            )
+            .bind(&storage_id)
+            .bind(now())
+            .fetch_optional(&self.db)
+            .await;
+            if let Ok(None) = left {
+                notices.worked(Kind::SharedFiles, &storage_id).await;
+            }
+        }
     }
+}
+
+/// Tries again to delete one storage's files whose links have ended, in the background.
+pub(crate) fn clean_storage(state: &AppState, storage_id: String) {
+    let cleaner = Cleaner::of(state);
+    tokio::spawn(async move { cleaner.run(Clean::Storage(&storage_id)).await });
 }
 
 /// Deletes the files whose links have ended, once an hour.
@@ -1028,7 +1084,7 @@ pub(crate) fn spawn_cleanup(state: &AppState) {
         hourly.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             hourly.tick().await;
-            cleaner.run(None).await;
+            cleaner.run(Clean::All).await;
         }
     });
 }

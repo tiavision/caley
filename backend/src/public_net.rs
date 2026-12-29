@@ -387,7 +387,31 @@ pub(crate) fn refusal(e: &(dyn std::error::Error + 'static)) -> Option<NotAllowe
 pub(crate) fn request_error(what: &str, e: reqwest::Error) -> anyhow::Error {
     match refusal(&e) {
         Some(n) => n.into(),
-        None => anyhow::anyhow!("{what}: {e}"),
+        None => RequestFailed {
+            what: what.to_owned(),
+            source: e,
+        }
+        .into(),
+    }
+}
+
+/// A request that got no answer: `what` and the error in one line, the error itself as its source (notices.rs reads
+/// from it whether the server was reached).
+#[derive(Debug)]
+struct RequestFailed {
+    what: String,
+    source: reqwest::Error,
+}
+
+impl fmt::Display for RequestFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.what, self.source)
+    }
+}
+
+impl std::error::Error for RequestFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
     }
 }
 

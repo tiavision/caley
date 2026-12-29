@@ -42,7 +42,7 @@ const family = { id: 'S1', name: 'Family', personal: false, role: 'owner', creat
 
 async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, storage = memoryStorage(), own: Record<string, unknown> = {}) {
   const requests = mockRequests({
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     [`GET ${API}/spaces`]: { items: [home, family], can_create: true },
     'GET /api/wiki/encrypted': [], 'GET /api/pgp/vault': { status: 204, body: null },
     'GET /api/calendars': [], 'GET /api/tasks': [],

@@ -42,13 +42,13 @@
         }">
     <sn-resource name="accounts" src="/email/accounts" cache order="sort_order"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: true, folders: !!$meta.folders.loadedAt });
-                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && !$url.edit && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <sn-resource name="mailboxes" for="a in accounts" src="/email/mailboxes?account_id={a.account_id}"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: !!$meta.accounts.loadedAt, folders: !!$meta.folders.loadedAt });
-                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && !$url.edit && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <sn-resource name="folders" src="/email/folders" cache order="sort_order"
                  then="view = currentView(cur, accounts, mailboxes, folders, { accounts: !!$meta.accounts.loadedAt, folders: true });
-                       !$url.mid && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
+                       !$url.mid && !$url.edit && urlLags(view, urlView($url.folder, $url.account_id, $url.mailbox)) && navigate(viewHref(view), { replace: true })"></sn-resource>
     <!-- A link to a mail by its Message-ID (?mid=, a task's URL: src/lib/mail-tasks.ts): where the user's copy is, then
          the page shows it there in place of the link (replace: no history entry); the lists' `then`s leave the URL
          alone meanwhile. Not found: a note, over the view remembered. -->

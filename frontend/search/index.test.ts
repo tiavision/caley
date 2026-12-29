@@ -28,7 +28,7 @@ afterEach(() => configure({ confirm: null as never, urlSchemes: [] }));
 
 async function show(routes: Record<string, RouteResponse> = {}, url?: string) {
   const requests = mockRequests({
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/calendars': calendars,
     'GET /api/linked-pages': [],
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },

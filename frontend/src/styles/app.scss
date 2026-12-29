@@ -104,6 +104,32 @@ body[data-tm-shell] > main {
   }
 }
 
+// The notices (src/components/app-notices.html) sit over <main>, in its column: while there are any, the shell is a grid
+// (the rail beside both rows) and the page gets what is left of the height. Without them it stays temper's.
+body[data-tm-shell]:has(> .live-region > .app-notices) {
+  display: grid;
+  grid-template: 'notices' auto 'page' minmax(0, 1fr) / minmax(0, 1fr);
+
+  > .live-region > .app-notices {
+    grid-area: notices;
+    // several long ones on a small screen leave the page its place
+    max-block-size: 50dvh;
+    overflow-y: auto;
+    margin: var(--tm-space-sm);
+    margin-block-end: 0;
+  }
+
+  > main { grid-area: page; }
+
+  @media (width >= 48rem) {
+    grid-template: 'rail notices' auto 'rail page' minmax(0, 1fr) / auto minmax(0, 1fr);
+
+    > nav[data-tm-rail] { grid-area: rail; }
+    // (on mail the rail keeps its border: the bar stands off it)
+    &:not(:has(.mail-layout)) > .live-region > .app-notices { margin-inline-start: 0; }
+  }
+}
+
 ::view-transition-group(*) {
   animation-duration: 200ms;
   animation-timing-function: var(--tm-ease, ease);

@@ -101,15 +101,20 @@ pub async fn discover_addressbooks(client: &CalDavClient) -> anyhow::Result<Vec<
         .with_context(|| "addressbook-home-set not found")?;
 
     let mut all = Vec::new();
+    let mut failure = None;
     for home_url in home_hrefs
         .iter()
         .filter_map(|h| resolve_href(&principal_url, h))
     {
-        if let Ok(books) = find_addressbooks_in_home(client, &home_url).await {
-            all.extend(books);
+        match find_addressbooks_in_home(client, &home_url).await {
+            Ok(books) => all.extend(books),
+            Err(e) => failure = Some(e),
         }
     }
-    Ok(all)
+    match failure {
+        Some(e) if all.is_empty() => Err(e),
+        _ => Ok(all),
+    }
 }
 
 async fn find_addressbooks_in_home(

@@ -90,6 +90,21 @@ fn xml_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The answer of a DAV server that refused a request.
+#[derive(Debug)]
+pub(crate) struct Answered {
+    pub what: &'static str,
+    pub status: reqwest::StatusCode,
+}
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} returned {}", self.what, self.status)
+    }
+}
+
+impl std::error::Error for Answered {}
+
 /// The components a new calendar collection takes (its `supported-calendar-component-set`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Components {
@@ -530,7 +545,11 @@ impl CalDavClient {
             .await?;
         let status = resp.status();
         if !status.is_success() && status.as_u16() != 207 {
-            bail!("PROPFIND returned {status}");
+            return Err(Answered {
+                what: "PROPFIND",
+                status,
+            }
+            .into());
         }
         read_text_limited(resp, self.max_response)
             .await
@@ -555,7 +574,11 @@ impl CalDavClient {
             .await?;
         let status = resp.status();
         if !status.is_success() && status.as_u16() != 207 {
-            bail!("REPORT returned {status}");
+            return Err(Answered {
+                what: "REPORT",
+                status,
+            }
+            .into());
         }
         read_text_limited(resp, self.max_response)
             .await

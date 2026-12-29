@@ -132,6 +132,16 @@ impl Env {
             .unwrap();
     }
 
+    /// A sync some message of which cannot be downloaded: the rest is done, and the failure told (notices.rs).
+    async fn sync_without_a_download(&self) {
+        let e = self
+            .mgr
+            .jmap_sync(&self.account().await, USER, None)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("download"), "{e}");
+    }
+
     async fn client(&self) -> Client {
         self.mgr
             .jmap_client(&self.account().await, USER)
@@ -806,7 +816,7 @@ async fn a_failed_download_is_tried_again_with_the_next_sync() {
         .deliver(&[&inbox], &mail("Later", "a@example.org"), &[]);
     let blob = env.fake.email(&id).unwrap().blob_id;
     let raw = env.fake.inner.lock().unwrap().blobs.remove(&blob).unwrap();
-    env.sync().await;
+    env.sync_without_a_download().await;
     let uid = env.cached("INBOX").await[0].0;
     assert!(env.eml("INBOX", uid).is_none());
     env.fake
@@ -1483,7 +1493,7 @@ async fn a_message_too_large_is_skipped_and_not_downloaded_again() {
 
     // the first sync caches the header, not the source (the download fails)
     let saved = env.fake.inner.lock().unwrap().blobs.remove(&blob).unwrap();
-    env.sync().await;
+    env.sync_without_a_download().await;
     env.fake.inner.lock().unwrap().blobs.insert(blob, saved);
     let uid = env.cached("INBOX").await[0].0;
     let size = || async {
