@@ -771,6 +771,8 @@ a[role='menuitem'] {
   min-block-size: 280px;
   resize: both;
   overflow: hidden;
+  // a phone's formatting buttons, above its keyboard while one writes
+  padding-block-end: var(--rt-dock, 0px);
 }
 
 .compose-inner,
@@ -870,7 +872,7 @@ a[role='menuitem'] {
   }
 }
 
-// one row of formatting buttons on a phone, swiped sideways, and all the height for the text
+// all the height for the text
 @media (max-width: $phone) {
   .compose-dialog {
     block-size: 92dvh;
@@ -880,17 +882,12 @@ a[role='menuitem'] {
     padding-inline: var(--tm-space-sm);
   }
 
-  .compose-text .tools {
-    min-inline-size: 0;
-  }
+}
 
+// a finger: one row above the keyboard (sinter-richtext)
+@media (pointer: coarse) {
   .compose-tools {
     flex-wrap: nowrap;
-    overflow-x: auto;
-
-    > * {
-      flex-shrink: 0;
-    }
   }
 }
 

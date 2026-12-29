@@ -23,7 +23,7 @@ export { noticeWhat, noticeWhy, noticeTried, noticeFix } from './lib/notices.ts'
 export { contactShare, eventShare } from './lib/share.ts';
 
 // files dragged onto the page from the desktop (compose, the calendar)
-export { hasFiles, droppedFiles, droppedIcs } from './lib/dropped-files.ts';
+export { hasFiles, droppedFiles, pastedFiles, droppedIcs } from './lib/dropped-files.ts';
 export { launchedIcs, launchedVcard } from './lib/launch.ts';
 
 // the words of sinter-alloy's components (their `text` prop)
@@ -191,6 +191,8 @@ export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfM
 // Notes of tasks and descriptions of events (<note-text>, <note-editor>, the search results).
 export { noteFormats, noteLine } from './lib/note-plain.ts';
 
+export { pageMark } from './lib/page-icons.ts';
+export { pageTitle } from './lib/page-title.ts';
 // Wiki page (wiki/, src/components/wiki-*.html); sinter-markdown's md.parse for the editor's preview and old versions.
 export {
   wikiHref,
@@ -232,7 +234,7 @@ export {
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,
-  wikiFileInsert,
+  wikiFileInsert, wikiFileTypes,
   wikiUploadError,
   wikiMatches,
   wikiSpace, wikiSpaces, wikiSpaceIn, wikiSpaceId, wikiShut, wikiMayWrite, wikiAt, wikiSealed, sealedFileUrl, wikiLockText, wikiPeopleWork, wikiAfterPeople,
@@ -245,12 +247,13 @@ export {
   wikiImportCounts, wikiImportOf,
   wikiImportError,
   wikiPublicLink,
+  rtKey, wikiCodeLanguages,
   wikiEditorText,
 } from './lib/wiki.ts';
 // The wiki and the rest of Caley: links to mails, events, contacts and tasks, pages made from a mail or an event.
 export {
   taskPageHref, tasksOfPage, pageTaskDraft,
-  wikiLinkKind, wikiSearches, wikiFinds, contactShown, mailNote, eventNote, contactNote, noteHeading, noteBody, noteFiles, noteForm, noteFlipped, notePages, noteSpaces, noteSpace, noteParent, noteTemplate, wikiEditHref,
+  wikiLinkKind, wikiLead, wikiSearches, wikiFinds, contactShown, mailNote, eventNote, contactNote, noteHeading, noteBody, noteFiles, noteForm, noteFlipped, notePages, noteSpaces, noteSpace, noteParent, noteTemplate, wikiEditHref,
 } from './lib/wiki-links.ts';
 // code's colours, loaded with refractor when a text has code (a let that calls it is undefined until then)
 export * as code from './lib/code-colors.ts';

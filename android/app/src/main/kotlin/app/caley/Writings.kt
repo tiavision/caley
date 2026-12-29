@@ -5,15 +5,21 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import app.caley.core.ComposeMode
+import app.caley.core.Drafts
 import app.caley.core.Html
 import app.caley.core.Identity
 import app.caley.core.Mail
 import app.caley.core.MailContent
 import app.caley.core.OutgoingFile
 import app.caley.core.OutgoingMail
-import app.caley.core.Drafts
+import app.caley.core.SharedFile
 import app.caley.core.json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.source
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -23,6 +29,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
@@ -45,6 +52,8 @@ import javax.crypto.spec.SecretKeySpec
 @Serializable data class Writing(val mail: OutgoingMail, val files: List<Attached> = emptyList(), val id: String = UUID.randomUUID().toString(),
     /** `decrypted`: it holds what was decrypted; `sign`: null as the vault allows, else as chosen */
     val encrypt: Boolean = false, val decrypted: Boolean = false, val sign: Boolean? = null,
+    /** the files sent as links from it: withdrawn when it is discarded */
+    val links: List<SharedFile> = emptyList(),
 ) {
     /** not for the server's drafts, where it would be kept as it reads */
     val secret get() = encrypt || decrypted
@@ -79,10 +88,33 @@ class Writings(private val context: Context, private val caley: Caley) {
         caley.offline.note(KEY, caley.keys.seal(json.encodeToString(new)))
     }
 
+    // another app names the file and may point at this app's own storage
+    private fun check(uri: Uri) { if (uri.scheme != "content" || uri.authority?.startsWith(context.packageName) == true) throw IOException("not a shared file") }
+    private fun open(uri: Uri) = try { context.contentResolver.openInputStream(uri) } catch (e: SecurityException) { throw IOException(e) } ?: throw IOException("no content")
+
+    /** Name and size of what was picked. Not every app says the size: then it is read once to its end. */
+    suspend fun look(uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
+        check(uri)
+        var name: String? = null
+        var size: Long? = null
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) }
+            size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.takeIf { it >= 0 }
+        } catch (_: SecurityException) { } catch (_: IOException) { }
+        (name?.ifBlank { null } ?: "file") to (size ?: open(uri).use { from ->
+            val piece = ByteArray(64 * 1024)
+            var n = 0L
+            while (true) { ensureActive(); val read = from.read(piece); if (read < 0) break; n += read }
+            n
+        })
+    }
+
+    /** What was picked, sent on as it is read; nothing of it is kept on the phone. */
+    fun body(uri: Uri, size: Long, sent: (Long) -> Unit): RequestBody { check(uri); return SizedBody(size, sent) { open(uri) } }
+
     /** Copies what was picked; an [IOException] when it cannot be read. */
     suspend fun attach(id: String, uri: Uri): Attached = withContext(Dispatchers.IO) {
-        // another app names the file and may point at this app's own storage
-        if (uri.scheme != "content" || uri.authority?.startsWith(context.packageName) == true) throw IOException("not a shared file")
+        check(uri)
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
         val file = new(id)
         val key = Attached.newKey()
@@ -128,6 +160,17 @@ class Writings(private val context: Context, private val caley: Caley) {
     }
 
     private companion object { const val KEY = "writings" }
+}
+
+/** `size` bytes of a stream that can be opened again; `sent` hears how much has gone. */
+class SizedBody(private val size: Long, private val sent: (Long) -> Unit = {}, private val open: () -> InputStream) : RequestBody() {
+    override fun contentType() = "application/octet-stream".toMediaType()
+    override fun contentLength() = size
+    override fun writeTo(sink: BufferedSink) = open().source().use { from ->
+        var n = 0L
+        while (true) { val read = from.read(sink.buffer, 64L * 1024); if (read < 0) break; sink.emitCompleteSegments(); n += read; sent(n) }
+        if (n != size) throw IOException("the file changed")
+    }
 }
 
 /** What an image is by its first bytes; null when it is none the app shows. */

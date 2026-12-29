@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -21,17 +22,20 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -70,12 +75,16 @@ import app.caley.R
 import app.caley.SignedIn
 import app.caley.Together
 import app.caley.Topic
+import app.caley.WikiPick
 import app.caley.core.HttpError
 import app.caley.core.Page
 import app.caley.core.SignedOut
+import app.caley.core.WikiFile
+import app.caley.core.WikiFiles
 import app.caley.core.initials
 import app.caley.core.isSealed
 import app.caley.core.json
+import app.caley.core.withBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,6 +127,7 @@ import java.io.IOException
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val q = caley.repo.page(space, id)
     val t = remember { Together(caley, space, start.page, start.title, start.body, start.shared, again) }
@@ -125,6 +135,11 @@ import java.io.IOException
     var leaving by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    // the cursor stands where the user put it (else what is added goes to the end)
+    var placed by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var linking by rememberSaveable { mutableStateOf(false) }
+    var uploading by remember { mutableIntStateOf(0) }
     LaunchedEffect(t) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { t.share() } }
     LaunchedEffect(t) { caley.topics.collect { if (it == Topic.WIKI) t.look() } }
     LaunchedEffect(focused, t.body.selection) { t.point(focused) }
@@ -164,11 +179,40 @@ import java.io.IOException
         }
         Unit
     }
-    BackHandler(asks) { leaving = true }
+    /** Uploads what was picked and puts it into the text, each in a paragraph of its own where the cursor is then. */
+    val upload = { picked: List<Uri> ->
+        scope.launch {
+            uploading += picked.size
+            var left = picked.size
+            try {
+                for (uri in picked) {
+                    val file = try { WikiPick.read(context, uri) } catch (_: WikiPick.NotTaken) { null } catch (_: OutOfMemoryError) { null }
+                    if (file == null) caley.say(R.string.file_not_taken)
+                    else {
+                        var stored: WikiFile? = null
+                        if (attempt(R.string.file_not_added) { stored = caley.repo.upload(space, file.name, file.type, file.bytes) }) {
+                            val (text, at) = withBlock(t.body.text, if (placed) t.body.selection.max else t.body.text.length, WikiFiles.markdown(file.name, stored!!))
+                            t.type(t.title, TextFieldValue(text, TextRange(at)))
+                            placed = true
+                        }
+                    }
+                    left--; uploading--
+                }
+            } catch (_: IOException) {
+                caley.say(R.string.file_unreadable)
+            } finally {
+                uploading -= left
+                if (uploading == 0) WikiPick.forget(context)
+            }
+        }
+        Unit
+    }
+    val stops = asks || uploading > 0
+    BackHandler(stops) { leaving = true }
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(stringResource(R.string.edit), back = { if (asks) leaving = true else done() }, closes = true) {
+        TopBar(stringResource(R.string.edit), back = { if (stops) leaving = true else done() }, closes = true) {
             Others(t.people)
-            TextButton({ save(t.base) }, enabled = t.edited && !saving && !t.shut) { Text(stringResource(R.string.save)) }
+            TextButton({ save(t.base) }, enabled = t.edited && !saving && !t.shut && uploading == 0) { Text(stringResource(R.string.save)) }
         }
         if (t.shut) Note(Icons.Warn, stringResource(if (t.reason == "gone") R.string.live_gone else R.string.live_forbidden), warn = true)
         else if (t.isAway) Note(Icons.Warn, stringResource(R.string.live_away))
@@ -186,7 +230,7 @@ import java.io.IOException
             var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
             BasicTextField(
                 t.body, { t.type(t.title, continued(t.body, it)) },
-                Modifier.fillMaxWidth().heightIn(min = 300.dp).padding(vertical = 8.dp).onPlaced { still.top = it.positionInParent().y }.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint },
+                Modifier.fillMaxWidth().heightIn(min = 300.dp).padding(vertical = 8.dp).onPlaced { still.top = it.positionInParent().y }.onFocusChanged { focused = it.isFocused; if (it.isFocused) placed = true }.semantics { contentDescription = hint },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                 onTextLayout = { layout = it; still.laid(it) },
                 decorationBox = { inner ->
@@ -198,7 +242,25 @@ import java.io.IOException
                 },
             )
         }
-        FormatBar(t.body, { t.type(t.title, it) }, page = true)
+        if (uploading > 0) {
+            Text(stringResource(R.string.uploading), Modifier.padding(horizontal = 20.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        FormatBar(t.body, { t.type(t.title, it) }, page = true, file = { if (!t.shut) adding = true }, link = { if (!t.shut) linking = true })
+    }
+    if (adding) AddFileSheet({ adding = false }, upload)
+    if (linking) {
+        val chosen = t.body.text.substring(t.body.selection.min, t.body.selection.max)
+        LinkToSheet(space, chosen, { linking = false }, web = { linking = false; t.type(t.title, Format.link(t.body)) }) { title, url ->
+            linking = false
+            // (others may have written meanwhile: the selection is where it is now)
+            val now = t.body
+            val at = if (placed) now.selection else TextRange(now.text.length)
+            val label = now.text.substring(at.min, at.max).ifBlank { title }
+            val new = (if (at.collapsed && at.min > 0 && !now.text[at.min - 1].isWhitespace() && now.text[at.min - 1] !in "([") " " else "") + linkText(label, url)
+            t.type(t.title, TextFieldValue(now.text.replaceRange(at.min, at.max, new), TextRange(at.min + new.length)))
+            placed = true
+        }
     }
     if (leaving) {
         // others go on with the text; and one that cannot be reached now has it, but for what waits here
@@ -206,7 +268,7 @@ import java.io.IOException
         AlertDialog(
             { leaving = false }, title = { Text(stringResource(R.string.leave_title)) },
             text = { Text(stringResource(if (t.people.isNotEmpty()) R.string.live_leave_text else R.string.leave_text)) },
-            confirmButton = { if (!t.shut) TextButton({ leaving = false; save(t.base) }) { Text(stringResource(R.string.save)) } },
+            confirmButton = { if (!t.shut && uploading == 0) TextButton({ leaving = false; save(t.base) }) { Text(stringResource(R.string.save)) } },
             dismissButton = {
                 if (stays) TextButton({ leaving = false; if (t.isAway) nav.back() else done() }) { Text(stringResource(R.string.live_leave)) }
                 TextButton({ leaving = false; scope.launch { if (attempt(R.string.live_discard_failed) { t.discard() }) done() } }) {

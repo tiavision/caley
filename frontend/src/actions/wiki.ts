@@ -2,13 +2,13 @@
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
 // action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts). An encrypted wiki's
 // pages go through src/lib/sealed-wiki.ts, which encrypts and decrypts them here.
-import { insertMarkdown, mergeText } from '@tiavision/sinter-richtext';
+import { insertMarkdown, mergeText, placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import * as sealed from '../lib/sealed-wiki.ts';
 import { unlockVault } from '../lib/pgp/unlock.ts';
-import { wikiConflict, wikiLockText, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type KeyAsk, type WikiCard, type WikiChange, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import { wikiConflict, wikiFileInsert, wikiLockText, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type KeyAsk, type WikiCard, type WikiChange, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
@@ -296,6 +296,23 @@ export async function insert(markdown: string, block: boolean, _ctx: CallContext
   // goes in, so that the cursor goes behind it)
   editor?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
   return await insertMarkdown(editor, markdown, { block });
+}
+
+/** Uploads the files pasted or dropped into the editor in `#wiki-editor`, and puts each where it was dropped. One that fails
+ *  leaves nothing in the text; the others go in, and then the first error is thrown. */
+export async function place({ files }: RtFiles, space: string, ctx: CallContext): Promise<void> {
+  const editor = document.getElementById('wiki-editor');
+  const errors: unknown[] = [];
+  for (const { id, file } of files) {
+    try {
+      const { text, block } = wikiFileInsert(await upload(file, space, ctx));
+      await placeFile(editor, id, text, { block });
+    } catch (e) {
+      errors.push(e);
+      await placeFile(editor, id, null);
+    }
+  }
+  if (errors.length) throw errors[0];
 }
 
 /** Saves what the user's AI agents may do in a wiki (`levels` by the agent's id; the others stay as they are). */

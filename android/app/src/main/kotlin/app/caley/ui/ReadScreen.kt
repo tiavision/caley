@@ -470,5 +470,5 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
 
 @Composable fun LinkedPages(pages: List<app.caley.core.LinkedPage>) {
     val nav = LocalNav.current
-    for (p in pages) LinkRow(Icons.Wiki, p.title, p.wiki.ifBlank { stringResource(R.string.wiki_page) }) { nav.page(p.space, p.id, p.title) }
+    for (p in pages) PageRow(p.title, p.wiki.ifBlank { stringResource(R.string.wiki_page) }) { nav.page(p.space, p.id, p.title) }
 }

@@ -95,6 +95,8 @@ pub enum SseMessage {
     VaultChanged,
     /// What the bar at the top of the pages shows changed — client should re-fetch /api/notices
     NoticesChanged,
+    /// The phone's sign-in with this ID was ended: its streams end (never sent to a client)
+    AppSignInEnded(String),
 }
 
 /// A task in an SSE message (`task_updated`, `task_removed`): its object and UID.
@@ -207,7 +209,9 @@ devices, e.g. a pending device approved), `notices_changed` (/api/notices). With
 pub async fn events_stream(
     axum::extract::State(state): axum::extract::State<AppState>,
     user: CurrentUser,
+    session: tower_sessions::Session,
 ) -> impl IntoResponse {
+    let app_sign_in = crate::app_auth::own::of_session(&session).await;
     // Subscribe before triggering sync so we never miss the completion event.
     let rx = state.sse_broadcaster.subscribe(&user.user_id);
 
@@ -219,7 +223,11 @@ pub async fn events_stream(
             .ensure_tasks_for_user(&user.user_id)
             .await;
     }
-    let stream = until_lagged(rx).filter_map(|msg| {
+    let of_a_live_sign_in = move |msg: &Result<SseMessage, _>| match msg {
+        Ok(SseMessage::AppSignInEnded(id)) => app_sign_in.as_ref() != Some(id),
+        _ => true,
+    };
+    let stream = until_lagged(rx).take_while(of_a_live_sign_in).filter_map(|msg| {
         let event: Option<Event> = match msg {
             Ok(SseMessage::EventsRefetch) => {
                 Some(Event::default().event("events_refetch").data("1"))
@@ -330,6 +338,7 @@ pub async fn events_stream(
             Ok(SseMessage::NoticesChanged) => {
                 Some(Event::default().event("notices_changed").data("1"))
             }
+            Ok(SseMessage::AppSignInEnded(_)) => None,
             // (until_lagged ends the stream at the first error)
             Err(_) => None,
         };

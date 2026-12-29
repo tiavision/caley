@@ -4,6 +4,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonNull
@@ -17,9 +18,9 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** What a list of mail shows: a mailbox, or a virtual folder. */
@@ -56,6 +57,31 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun content(ref: MailRef): MailContent = MailContent.read(
         offline.bytes("raw:${ref.key}", client.url("/api/email/message/raw", *refParams(ref).toTypedArray(), "omit" to 65536)),
     )
+
+    // ── What the server could not do ─────────────────────────────────────────
+
+    val problems = Query("problems", ListSerializer(Problem.serializer()), "/api/notices")
+    private fun of(p: Problem) = arrayOf("kind" to p.kind, "subject" to p.subject)
+    /** Tries it again in the background; what comes of it is said by the event stream. */
+    suspend fun retry(p: Problem) { client.send("POST", client.url("/api/notice/retry", *of(p)), null as JsonElement?) }
+    /** Closed on all devices until the reason changes or it fails anew. */
+    suspend fun dismiss(p: Problem) {
+        offline.edit(problems) { all -> all.filter { it.key != p.key } }
+        try { client.send("DELETE", client.url("/api/notice", *of(p)), null as JsonElement?) } catch (e: HttpError) { if (e.status != 404) throw e } finally { offline.refresh(problems) }
+    }
+
+    // ── File storages, files sent as links ───────────────────────────────────
+
+    val storages = Query("storages", ListSerializer(Storage.serializer()), "/api/storages")
+    val links = Query("links", ListSerializer(SharedFile.serializer()), "/api/storage/links")
+    suspend fun storageFiles(storage: String, path: String): List<StorageEntry> = client.read(client.url("/api/storage/files", "storage_id" to storage, "path" to path))
+    suspend fun storageFile(storage: String, path: String): ByteArray = client.get(client.url("/api/storage/file", "storage_id" to storage, "path" to path))!!.first
+    /** Puts a file on the storage that takes them and makes its link; one broken off leaves nothing there. */
+    suspend fun share(name: String, body: RequestBody): SharedFile = json.decodeFromString(client.upload(client.url("/api/storage/link", "name" to name), body))
+    /** `days` from now, null as it is; an empty password is none. */
+    suspend fun setLink(id: String, days: Int?, password: String): SharedFile = json.decodeFromString(client.send("PATCH", client.url("/api/storage/link"), buildJsonObject { put("id", id); put("days", days); put("password", password) }))
+    /** The link ends at once, and the file is deleted from the storage. */
+    suspend fun withdraw(id: String) { client.send("DELETE", client.url("/api/storage/link", "id" to id), null as JsonElement?) }
 
     suspend fun hasContent(ref: MailRef) = offline.has("raw:${ref.key}")
 
@@ -187,13 +213,14 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun findEvent(uid: String, on: String?): Event = client.read(client.url("/api/event/locate", "uid" to uid, "on" to on, "tz" to tz))
     suspend fun searchEvents(q: String): List<Event> = client.read(client.url("/api/search", "q" to q))
 
-    suspend fun addEvent(e: NewEvent) {
-        val form = FormBody.Builder().add("summary", e.title).add("calendar_href", e.calendar.href).add("account_id", e.calendar.account)
-            .add("date", e.start.toLocalDate().toString()).add("end_date", e.end.toLocalDate().toString())
-            .add("is_all_day", "${e.allDay}").add("location", e.location).add("description", e.notes).add("tz", tz)
-        if (!e.allDay) form.add("start_time", hm(e.start)).add("end_time", hm(e.end))
-        client.send("POST", client.url("/api/event"), form.build())
+    /** Saves an event, a new one too. It is not put in line: the user is told when it did not work, and has what they wrote. */
+    suspend fun saveEvent(e: EventDraft) {
+        val form = FormBody.Builder().apply { for ((name, value) in e.fields(zone())) add(name, value) }.build()
+        client.send("POST", client.url("/api/event"), form)
     }
+
+    /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
+    suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
 
     /** Deletes an event, of a series only this occurrence unless `series`. */
     suspend fun deleteEvent(e: Event, series: Boolean): Long = offline.change(Change(
@@ -205,8 +232,6 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         ),
         hides = setOf(e.key), touches = listOf("events:"), after = now() + UNDO_MS,
     ))
-
-    private fun hm(t: LocalDateTime) = "%02d:%02d".format(java.util.Locale.ROOT, t.hour, t.minute)
 
     // ── Tasks ────────────────────────────────────────────────────────────────
 
@@ -280,6 +305,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     // ── People ───────────────────────────────────────────────────────────────
 
     val contacts = Query("contacts", Contacts.serializer(), "/api/contacts")
+    val lastTouch get() = Query("lastTouch", ListSerializer(LastTouch.serializer()), "/api/contacts/last-touch", listOf("tz" to tz))
     fun contactEvents(c: List<String>) = Query("contactEvents:${c.sorted().joinToString(",")}", ContactEvents.serializer(), "/api/contact/events", c.map { "email" to it } + ("tz" to tz))
     fun contactMail(c: List<String>) = Query("contactMail:${c.sorted().joinToString(",")}", MailFound.serializer(), "/api/email/search", listOf("addrs" to c.joinToString(","), "limit" to "20"))
     fun photoUrl(c: Contact) = client.url("/api/contact/photo", "account_id" to c.account, "uid" to c.uid, "addressbook_href" to c.book, "v" to c.photoRev)
@@ -323,6 +349,30 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         }, CMS + ("If-Match" to "\"${page.rev}\""),
     ))
 
+    /** Gives a page a status, or takes it away: a version like any other, of the page as it is now. */
+    suspend fun setStage(space: String, id: String, stage: Stage?): Page {
+        val q = page(space, id)
+        var tries = 0
+        while (true) {
+            if (tries > 0 || offline.kept(q) == null) when (val got = offline.refresh(q)) { Fetched.Offline -> throw java.io.IOException("offline"); Fetched.SignedOut -> throw SignedOut(); is Fetched.Failed -> throw got.error; Fetched.Fresh -> {} }
+            val rev = offline.kept(q)?.rev ?: throw HttpError(404, "gone")
+            try {
+                return if (isSealed(space)) sealed.setStage(space, id, rev, stage) else json.decodeFromString(client.send(
+                    "PATCH", client.url("$WIKI/collections/pages/entries/$id", *space(space).toTypedArray()),
+                    buildJsonObject { putJsonObject("data") { put("stage", stage?.let { JsonPrimitive(it.id) } ?: JsonNull) } }, CMS + ("If-Match" to "\"$rev\""),
+                ))
+            } catch (e: HttpError) {
+                if (e.status != 409 || ++tries == 5) throw e
+            }
+        }
+    }
+
+    /** Puts an image or a PDF into a wiki, for its pages to show. */
+    suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = if (isSealed(space)) sealed.upload(space, name, type, bytes) else json.decodeFromString(client.send(
+        "POST", client.url("$WIKI/media", *space(space).toTypedArray()),
+        MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, bytes.toRequestBody(type.toMediaType())).build(), CMS,
+    ))
+
     fun wikiImageUrl(path: String, width: Int) = client.url("/wiki-api/img", "url" to path, "w" to width)
 
     // ── Keeping it all on the phone ──────────────────────────────────────────
@@ -333,7 +383,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         if (first != Fetched.Fresh) return first
         coroutineScope {
             val today = LocalDate.now(zone())
-            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, sealedSpaces, origins, ignoredOrigins, events(today, today.plusDays(1))) +
+            (listOf(user, unread, folders, identities, calendars, contacts, tasks(), spaces, sealedSpaces, origins, ignoredOrigins, problems, storages, events(today, today.plusDays(1))) +
                 Months.around(today).map { events(it.first, it.last) })
                 .map { async { offline.refresh(it) } }.awaitAll()
         }
@@ -379,8 +429,3 @@ private fun UnreadCounts.plus(account: String, mailbox: String, by: Int): Unread
     val n = boxes[mailbox] ?: return this
     return copy(mailboxes = mailboxes + (account to boxes + (mailbox to maxOf(0, n + by))))
 }
-
-data class NewEvent(
-    val calendar: Calendar, val title: String, val start: LocalDateTime, val end: LocalDateTime,
-    val allDay: Boolean = false, val location: String = "", val notes: String = "",
-)

@@ -45,6 +45,7 @@ const A_CRED: &str = "alice-cred";
 const A_TASK: &str = "/cal/t1.ics";
 const A_ENDPOINT: &str = "https://push.example/alice";
 const A_AGENT: &str = "alice-agent";
+const A_PHONE: &str = "alice-phone";
 const A_STORAGE: &str = "alice-storage";
 const A_LINK: &str = "alicelink";
 const M_MAIL: &str = "mallory-mail";
@@ -250,6 +251,13 @@ fn cases() -> Vec<Case> {
             "POST",
             "/api/agents/connect",
             Payload::Json(json!({ "ask": {}, "access": { "all_wikis": true } })),
+        ),
+        // ── phones signed in ──
+        case("GET", "/api/app-sign-ins", Payload::None),
+        case(
+            "DELETE",
+            format!("/api/app-sign-in?id={A_PHONE}"),
+            Payload::None,
         ),
         // ── mail accounts ──
         case("GET", "/api/email/accounts", Payload::None),
@@ -1254,6 +1262,8 @@ async fn seed(state: &AppState) {
          SELECT id, 9999999999, 'mail_read', '/mail/?mid=ALICESECRET' FROM agent_connections WHERE user_id = ?1",
         "INSERT INTO agent_tokens(hash, connection_id, kind, expires_at)
          SELECT x'01', id, 'refresh', 9999999999 FROM agent_connections WHERE user_id = ?1",
+        "INSERT INTO app_sign_ins(id, user_id, device, created_at, last_used_at)
+         VALUES ('alice-phone', ?1, 'ALICESECRET', 0, 9999999999)",
     ] {
         sqlx::query(sql).bind(ALICE).execute(pool).await.unwrap();
     }

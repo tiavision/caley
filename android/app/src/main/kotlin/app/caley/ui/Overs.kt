@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.text.format.Formatter
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,17 +8,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -26,7 +30,9 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,37 +41,45 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.caley.Caley
 import app.caley.R
 import app.caley.SignedIn
 import app.caley.Topic
+import app.caley.core.Attachment
+import app.caley.core.Attendee
 import app.caley.core.Calendar
-import app.caley.core.Event
+import app.caley.core.Fetched
 import app.caley.core.HttpError
 import app.caley.core.Mail
+import app.caley.core.MailAddress
 import app.caley.core.MailContent
+import app.caley.core.MailRef
 import app.caley.core.Markdown
-import app.caley.core.NewEvent
 import app.caley.core.OutgoingMail
 import app.caley.core.Page
 import app.caley.core.SignedOut
 import app.caley.core.Target
 import app.caley.core.Task
+import app.caley.core.WikiFiles
 import app.caley.core.above
 import app.caley.core.below
-import app.caley.core.end
 import app.caley.core.isSealed
+import app.caley.core.isTemplate
 import app.caley.core.plainInMarkdown
-import app.caley.core.start
+import app.caley.core.templates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneOffset
 
@@ -121,7 +135,7 @@ fun ask(caley: Caley, scope: CoroutineScope, done: () -> Unit = {}, block: suspe
             nav.over = Over.NewTask(subject, LocalDate.now().plusDays(1), mail.messageId?.let { Target.mailUrl(server, it) }, head, subject)
         }
         SheetOption(Icons.Calendar, stringResource(R.string.event), stringResource(R.string.turn_event_text)) {
-            nav.over = Over.NewEvent(subject, LocalDate.now().plusDays(1), LocalTime.of(10, 0), listOfNotNull(head, mail.messageId?.let { Target.mailUrl(server, it) }).joinToString("\n"), subject)
+            nav.over = Over.NewEvent(subject, LocalDate.now().plusDays(1), LocalTime.of(10, 0), listOfNotNull(head, mail.messageId?.let { Target.mailUrl(server, it) }).joinToString("\n"), subject, listOfNotNull(mail.from?.let { f -> MailAddress.bare(f)?.let { Attendee(MailAddress.name(f), it) } }))
         }
         SheetOption(Icons.Wiki, stringResource(R.string.wiki_page), stringResource(R.string.turn_page_text)) { nav.over = Over.ToWiki(mail, content) }
     }
@@ -129,14 +143,40 @@ fun ask(caley: Caley, scope: CoroutineScope, done: () -> Unit = {}, block: suspe
 
 @Composable private fun mailHead(m: Mail) = listOfNotNull(m.from?.let { stringResource(R.string.from) + ": " + it }, m.sentAt?.let { stringResource(R.string.date) + ": " + fullTime(it) }).joinToString("\n")
 
-/** what a page gets of a mail: where it is, who wrote it and when, and its text */
-private fun asMarkdown(m: Mail, head: String, content: MailContent?): String {
-    val link = m.messageId?.let { "[${plainInMarkdown(m.subject.orEmpty().ifBlank { "…" })}](${Target.mailLink(it)})" }
-    return listOfNotNull(link, Markdown.ofText(head), content?.takeIf { !it.closed }?.text?.let { Markdown.ofText(it) }).filter { it.isNotBlank() }.joinToString("\n\n")
+private fun blocks(vararg parts: String) = parts.filter { it.isNotBlank() }.joinToString("\n\n") { it.trimEnd('\n') }
+
+/** what a page gets of a mail: where it is, who wrote it and when; and its text */
+private fun aboutMail(m: Mail, head: String) = blocks(m.messageId?.let { "[${plainInMarkdown(m.subject.orEmpty().ifBlank { "…" })}](${Target.mailLink(it)})" }.orEmpty(), Markdown.ofText(head))
+private fun textOf(content: MailContent?) = content?.takeIf { !it.closed }?.text?.let { Markdown.ofText(it) }.orEmpty()
+
+/** Puts a mail's attachments into a wiki: their Markdown, and the names of those that could not be added. */
+private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: List<Attachment>): Pair<String, List<String>> {
+    val failed = mutableListOf<String>()
+    val added = files.mapNotNull { a ->
+        try {
+            val bytes = caley.client.get(caley.repo.attachmentUrl(mail, a.filename))!!.first
+            WikiFiles.typeOf(bytes)?.let { WikiFiles.markdown(a.filename, caley.repo.upload(space, a.filename, it, bytes)) }
+        } catch (_: IOException) { null } catch (_: HttpError) { null } ?: null.also { failed += a.filename }
+    }
+    return blocks(*added.toTypedArray()) to failed
 }
 
-@Composable private fun ToWiki(mail: Mail, content: MailContent?, close: () -> Unit) {
+@Composable private fun ToWiki(listed: Mail, read: MailContent?, close: () -> Unit) {
     val caley = LocalCaley.current
+    // (from a list neither the attachments nor the text are known yet)
+    val loaded = load(caley.repo.mail(listed.ref))
+    val mail = loaded.value ?: listed
+    var looked by remember { mutableStateOf(read != null) }
+    val content by produceState(read) {
+        if (value == null) value = try { caley.repo.content(listed.ref) } catch (_: IOException) { null } catch (_: HttpError) { null } catch (_: SignedOut) { null }
+        looked = true
+    }
+    val ready = looked && (loaded.value != null || loaded.looked)
+    // an encrypted mail's text and files stay out of what the server can read
+    val files = if (content?.closed != false) emptyList() else mail.attachments.filter { WikiFiles.takes(it.filename, it.contentType, it.size) }
+    val chosen = remember { mutableStateMapOf<String, Boolean>() }
+    // (a signature's logo is not chosen)
+    fun isChosen(a: Attachment) = chosen[a.filename] ?: (a.contentId?.trim('<', '>') !in content?.contentIds.orEmpty())
     val nav = LocalNav.current
     val head = mailHead(mail)
     val subject = mail.subject.orEmpty()
@@ -144,20 +184,34 @@ private fun asMarkdown(m: Mail, head: String, content: MailContent?): String {
     val spaces = load(caley.repo.spaces).value?.items.orEmpty().filter { it.writable }
     val trees = load(spaces.map { caley.repo.tree(it.param) })
     Sheet(stringResource(R.string.add_to_wiki), subject, close) {
-        SheetOption(Icons.Plus, stringResource(R.string.new_page), stringResource(R.string.with_mail_text)) { nav.over = Over.NewPage(subject, start = asMarkdown(mail, head, content), from = subject) }
+        if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)); return@Sheet }
+        if (content == null) Note(Icons.Offline, stringResource(R.string.without_mail_text))
+        else if (content?.closed == true) Note(Icons.Lock, stringResource(R.string.without_secret_text))
+        if (files.isNotEmpty()) Head(stringResource(R.string.attachments))
+        for (a in files) Row(
+            Modifier.fillMaxWidth().toggleable(isChosen(a), role = Role.Checkbox) { chosen[a.filename] = it }.heightIn(min = 48.dp).padding(horizontal = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            Checkbox(isChosen(a), null)
+            Text(a.filename, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(Formatter.formatShortFileSize(LocalContext.current, a.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SheetOption(Icons.Plus, stringResource(R.string.new_page), if (textOf(content).isEmpty()) "" else stringResource(R.string.with_mail_text)) {
+            nav.over = Over.NewPage(subject, start = aboutMail(mail, head), from = subject, rest = textOf(content), files = files.filter(::isChosen), mail = mail.ref)
+        }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp), label = { Text(stringResource(R.string.or_to_page)) }, singleLine = true)
-        val found = spaces.flatMap { s -> trees[caley.repo.tree(s.param)]?.items.orEmpty().map { s to it } }.filter { q.isNotBlank() && it.second.title.contains(q.trim(), ignoreCase = true) }.take(8)
-        for ((space, node) in found) SheetOption(Icons.Wiki, node.title, space.name.ifBlank { stringResource(R.string.my_wiki) }) {
+        val found = spaces.flatMap { s -> trees[caley.repo.tree(s.param)]?.let { t -> t.items.filter { !t.isTemplate(it.id) } }.orEmpty().map { s to it } }.filter { q.isNotBlank() && it.second.title.contains(q.trim(), ignoreCase = true) }.take(8)
+        for ((space, node) in found) PageOption(node.title, space.name.ifBlank { stringResource(R.string.my_wiki) }) {
             close()
             ask(caley, caley.scope) {
+                val (links, failed) = addFiles(caley, space.param, mail.ref, files.filter(::isChosen))
                 // over the page as it is now
                 val query = caley.repo.page(space.param, node.id)
                 val fetched = caley.offline.refresh(query)
                 if (fetched == app.caley.core.Fetched.Offline) throw IOException()
                 val page = caley.offline.kept(query) ?: throw IOException()
-                caley.repo.savePage(space.param, page, page.data.title, page.data.body.trimEnd() + "\n\n## ${plainInMarkdown(subject)}\n\n" + asMarkdown(mail, head, content) + "\n")
+                caley.repo.savePage(space.param, page, page.data.title, page.data.body.trimEnd() + "\n\n## ${plainInMarkdown(subject)}\n\n" + blocks(aboutMail(mail, head), textOf(content), links) + "\n")
                 caley.offline.refresh(query)
-                caley.say(R.string.added_to, node.title)
+                if (failed.isEmpty()) caley.say(R.string.added_to, node.title) else caley.say(R.string.added_without, node.title, failed.joinToString())
             }
         }
     }
@@ -169,7 +223,7 @@ fun Calendar.takesTasks() = isActive && hasTasks && !readOnly
 fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun Days(day: LocalDate?, none: Boolean, pick: (LocalDate?) -> Unit) {
+@Composable fun Days(day: LocalDate?, none: Boolean, pick: (LocalDate?) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     val today = LocalDate.now()
     val offered = listOf(0L, 1L, 2L, 7L).map { today.plusDays(it) }
@@ -188,16 +242,16 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun PickTime(time: LocalTime, close: () -> Unit, pick: (LocalTime) -> Unit) {
+@Composable fun PickTime(time: LocalTime, close: () -> Unit, pick: (LocalTime) -> Unit) {
     val state = rememberTimePickerState(time.hour, time.minute, android.text.format.DateFormat.is24HourFormat(LocalContext.current))
     AlertDialog(close, { TextButton({ pick(LocalTime.of(state.hour, state.minute)) }) { Text(stringResource(R.string.choose)) } }, dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } }, text = { TimePicker(state) })
 }
 
-@Composable private fun <T> Choices(all: List<T>, now: T?, name: (T) -> String, pick: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+@Composable fun <T> Choices(all: List<T>, now: T?, name: (T) -> String, pick: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
     for (x in all) FilterChip(x == now, { pick(x) }, { Text(name(x)) })
 }
 
-@Composable private fun Title(value: String, label: Int, lines: Int = 1, change: (String) -> Unit) = OutlinedTextField(
+@Composable fun Title(value: String, label: Int, lines: Int = 1, change: (String) -> Unit) = OutlinedTextField(
     value, change, Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 8.dp), label = { Text(stringResource(label)) }, minLines = lines, maxLines = if (lines == 1) 3 else 8,
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
 )
@@ -263,7 +317,7 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
             val label = when (target) { is Target.MailMessage, is Target.OpenMail -> stringResource(R.string.open_mail); is Target.WikiPage -> stringResource(R.string.open_page); is Target.Person -> stringResource(R.string.open_contact); else -> url }
             if (target != null) SheetOption(icon, label) { close(); nav.open(target) }
         }
-        for (p in pages) SheetOption(Icons.Wiki, p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
+        for (p in pages) PageOption(p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
         if (!t.readOnly) {
             if (!t.isDone) SheetOption(Icons.Clock, stringResource(R.string.another_day)) { nav.over = Over.AnotherDay(t) }
             SheetOption(Icons.Compose, stringResource(R.string.edit)) { editing = true }
@@ -271,95 +325,6 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
             SheetButton(stringResource(if (t.isDone) R.string.open_again else R.string.done)) { close(); caley.scope.launch { caley.repo.tick(t, !t.isDone) } }
         }
     }
-}
-
-// ── Events ───────────────────────────────────────────────────────────────────
-
-@Composable private fun NewEventSheet(o: Over.NewEvent, close: () -> Unit) {
-    val caley = LocalCaley.current
-    val scope = rememberCoroutineScope()
-    val calendars = load(caley.repo.calendars, Topic.EVENTS).value.orEmpty().filter { it.takesEvents() }
-    var title by rememberSaveable { mutableStateOf(o.title) }
-    var place by rememberSaveable { mutableStateOf("") }
-    var allDay by rememberSaveable { mutableStateOf(false) }
-    var chosen by rememberSaveable { mutableStateOf(caley.settings.calendar) }
-    val calendar = calendars.firstOrNull { it.key == chosen } ?: calendars.firstOrNull { !it.shared } ?: calendars.firstOrNull()
-    var start by remember { mutableStateOf(LocalDateTime.of(o.day, o.time ?: LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0))) }
-    var end by remember { mutableStateOf(start.plusHours(1)) }
-    var picking by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    // the end goes with the start
-    fun move(to: LocalDateTime) { val long = java.time.Duration.between(start, end); start = to; end = to.plus(long) }
-    Sheet(stringResource(R.string.new_event), if (o.from.isEmpty()) "" else stringResource(R.string.from_thing, o.from), close) {
-        Title(title, R.string.event) { title = it }
-        Group(stringResource(R.string.day_label)) { Days(start.toLocalDate(), false) { d -> d?.let { move(LocalDateTime.of(it, start.toLocalTime())) } } }
-        Row(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Text(stringResource(R.string.all_day), Modifier.weight(1f)); Switch(allDay, { allDay = it })
-        }
-        if (allDay) Row(Modifier.padding(horizontal = 22.dp), Arrangement.spacedBy(8.dp)) { FilterChip(false, { picking = "last" }, { Text(stringResource(R.string.until, dayName(end.toLocalDate()))) }) }
-        else Row(Modifier.padding(horizontal = 22.dp), Arrangement.spacedBy(8.dp)) {
-            FilterChip(true, { picking = "start" }, { Text(clock(start.toLocalTime())) })
-            FilterChip(true, { picking = "end" }, { Text(stringResource(R.string.until, clock(end.toLocalTime()) + if (end.toLocalDate() != start.toLocalDate()) ", " + dayName(end.toLocalDate()) else "")) })
-        }
-        Title(place, R.string.place) { place = it }
-        if (calendars.size > 1) Group(stringResource(R.string.calendar)) { Choices(calendars, calendar, { it.name }) { chosen = it.key; caley.settings.calendar = it.key } }
-        SheetButton(stringResource(R.string.add_event), title.isNotBlank() && calendar != null && !busy) {
-            busy = true
-            ask(caley, scope, { busy = false }) {
-                caley.repo.addEvent(NewEvent(calendar!!, title.trim(), start, if (allDay && end.toLocalDate() < start.toLocalDate()) start else end, allDay, place.trim(), o.notes))
-                caley.topics.emit(Topic.EVENTS)
-                caley.say(R.string.event_added)
-                close()
-            }
-        }
-    }
-    when (picking) {
-        "start" -> PickTime(start.toLocalTime(), { picking = null }) { move(LocalDateTime.of(start.toLocalDate(), it)); picking = null }
-        "end" -> PickTime(end.toLocalTime(), { picking = null }) { t -> end = LocalDateTime.of(start.toLocalDate(), t).let { if (it <= start) it.plusDays(1) else it }; picking = null }
-        "last" -> PickDay(end.toLocalDate(), { picking = null }) { d -> end = LocalDateTime.of(maxOf(d, start.toLocalDate()), end.toLocalTime()); picking = null }
-    }
-}
-
-@Composable fun eventTime(e: Event): String {
-    val from = e.start.toLocalDate()
-    // (an all-day event's last day, which the server names itself)
-    val to = runCatching { LocalDate.parse(e.endDate) }.getOrDefault(from)
-    return when {
-        e.isAllDay -> if (to > from) "${dayName(from)} – ${dayName(to)}" else "${dayName(from)}, ${stringResource(R.string.all_day)}"
-        to > from -> "${dayName(from)}, ${clock(e.start.toLocalTime())} – ${dayName(to)}, ${clock(e.end.toLocalTime())}"
-        else -> "${dayName(from)}, ${clock(e.start.toLocalTime())} – ${clock(e.end.toLocalTime())}"
-    }
-}
-
-@Composable private fun EventSheet(e: Event, close: () -> Unit) {
-    val caley = LocalCaley.current
-    val nav = LocalNav.current
-    val pages = load(caley.repo.linkedPages("event", e.uid)).value.orEmpty()
-    val calendar = load(caley.repo.calendars).value?.firstOrNull { it.account == e.account && it.href == e.calendar }
-    val mapUrl = load(caley.repo.user).value?.mapUrl.orEmpty()
-    var deleting by remember { mutableStateOf(false) }
-    val title = e.summary.ifBlank { stringResource(R.string.untitled) }
-    val notesTitle = stringResource(R.string.notes_on, title)
-    Sheet(title, listOf(eventTime(e), calendar?.name.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"), close) {
-        if (e.location.isNotBlank()) SheetOption(Icons.Pin, e.location, stringResource(R.string.show_on_map)) {
-            if (e.location.startsWith("http")) nav.browse(e.location) else Maps.show(nav, caley, e.location, mapUrl)
-        }
-        for (a in e.attendees) SheetOption(Icons.Person, a.cn.ifBlank { a.email }, stringResource(when (a.partstat.uppercase()) { "ACCEPTED" -> R.string.accepted; "DECLINED" -> R.string.declined; "TENTATIVE" -> R.string.tentative; else -> R.string.no_answer })) { close(); nav.person(a.email, a.cn.ifBlank { a.email }) }
-        if (e.description.isNotBlank()) MarkdownView(e.description, Modifier.padding(horizontal = 22.dp, vertical = 10.dp), { close(); nav.link(it) })
-        for (p in pages) SheetOption(Icons.Wiki, p.title, p.wiki) { close(); nav.page(p.space, p.id, p.title) }
-        SheetOption(Icons.Plus, stringResource(R.string.take_notes), stringResource(R.string.take_notes_text)) {
-            nav.over = Over.NewPage(notesTitle, start = "[${plainInMarkdown(title)}](${Target.eventLink(e)})\n\n- ", from = title)
-        }
-        if (!e.readOnly) {
-            SheetOption(Icons.Compose, stringResource(R.string.edit), stringResource(R.string.in_browser)) { nav.browse(caley.client.url("/calendar/", "uid" to e.uid, "on" to e.startDate).toString()) }
-            SheetOption(Icons.Trash, stringResource(R.string.delete)) { if (e.isRecurring) deleting = true else { close(); caley.undoable(R.string.event_deleted) { caley.repo.deleteEvent(e, false) } } }
-        }
-    }
-    if (deleting) AlertDialog(
-        { deleting = false }, title = { Text(stringResource(R.string.delete_series_title)) }, text = { Text(stringResource(R.string.delete_series_text)) },
-        confirmButton = { TextButton({ close(); caley.undoable(R.string.event_deleted) { caley.repo.deleteEvent(e, false) } }) { Text(stringResource(R.string.only_this)) } },
-        dismissButton = { TextButton({ close(); caley.undoable(R.string.event_deleted) { caley.repo.deleteEvent(e, true) } }) { Text(stringResource(R.string.whole_series), color = MaterialTheme.colorScheme.error) } },
-    )
 }
 
 object Maps {
@@ -385,19 +350,40 @@ object Maps {
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(spaces) { if (spaces.isNotEmpty() && spaces.none { it.param == space }) { space = spaces.first().param; parent = null } }
     val tree = load(caley.repo.tree(space)).value
+    // pages beside each other have addresses of their own, made from their titles
+    var taken by remember { mutableStateOf(false) }
+    var template by rememberSaveable(space) { mutableStateOf<String?>(null) }
+    val templates = tree?.templates().orEmpty()
     val mine = stringResource(R.string.my_wiki)
     Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close) {
-        Title(title, R.string.title) { title = it }
-        if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null } }
+        Title(title, R.string.title) { title = it; taken = false }
+        if (taken) Text(stringResource(R.string.title_taken), Modifier.padding(horizontal = 22.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null; taken = false } }
         Group(stringResource(R.string.below)) {
             // the chosen one, what is above it, then the top pages and those with pages below
             val top = tree?.items.orEmpty().filter { n -> n.parent == null || n.id == parent || tree!!.below(n.id).isNotEmpty() }
-            Choices(listOf(null) + top.sortedByDescending { it.id == parent }, top.firstOrNull { it.id == parent }, { it?.title ?: mine.takeIf { space.isEmpty() } ?: spaces.firstOrNull { s -> s.param == space }?.name.orEmpty() }) { parent = it?.id }
+            Choices(listOf(null) + top.sortedByDescending { it.id == parent }, top.firstOrNull { it.id == parent }, { it?.title ?: mine.takeIf { space.isEmpty() } ?: spaces.firstOrNull { s -> s.param == space }?.name.orEmpty() }) { parent = it?.id; taken = false }
         }
+        if (templates.isNotEmpty()) Group(stringResource(R.string.template)) { val none = stringResource(R.string.template_none); Choices(listOf(null) + templates, templates.firstOrNull { it.id == template }, { it?.title ?: none }) { template = it?.id } }
+        if (o.files.isNotEmpty()) Group(stringResource(R.string.attachments)) { Text(o.files.joinToString { it.filename }) }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 16.dp))
         SheetButton(stringResource(R.string.add_page), title.isNotBlank() && !busy && spaces.isNotEmpty()) {
+            if (tree?.below(parent).orEmpty().any { it.title.trim().equals(title.trim(), ignoreCase = true) } && within == null) { taken = true; return@SheetButton }
             busy = true
             ask(caley, scope, { busy = false }) {
-                val page: Page = caley.repo.addPage(space, parent, title.trim(), o.start)
+                val pattern = templates.firstOrNull { it.id == template }?.let { t ->
+                    val q = caley.repo.page(space, t.id)
+                    if (caley.offline.refresh(q) == Fetched.Offline) throw IOException()
+                    (caley.offline.kept(q) ?: throw IOException()).data.body
+                }.orEmpty()
+                val (links, failed) = if (o.mail == null) "" to emptyList() else addFiles(caley, space, o.mail, o.files)
+                val before = blocks(o.start, pattern, o.rest, links)
+                val page: Page = try { caley.repo.addPage(space, parent, title.trim(), if (pattern.isBlank() && o.own.isNotEmpty()) blocks(o.start) + "\n\n" + o.own else if (before.isEmpty()) "" else before + "\n\n") } catch (e: HttpError) {
+                    if (e.status != 422 || "taken" !in e.detail) throw e
+                    taken = true
+                    return@ask
+                }
+                if (failed.isNotEmpty()) caley.say(R.string.files_failed, failed.joinToString())
                 caley.offline.refresh(caley.repo.tree(space))
                 close()
                 nav.page(space, page.id, page.data.title)
@@ -416,7 +402,7 @@ object Maps {
     val node = tree.items.firstOrNull { it.id == o.id }
     Sheet(stringResource(R.string.where_is), close = close) {
         SheetOption(Icons.Wiki, stringResource(R.string.all_pages)) { close(); caley.settings.space = o.space; nav.tab(WikiRoute) }
-        up.forEachIndexed { i, n -> SheetOption(Icons.Wiki, n.title, indent = i + 1) { close(); nav.page(o.space, n.id, n.title) } }
-        for (n in tree.below(node?.parent)) SheetOption(Icons.Wiki, n.title, if (n.id == o.id) stringResource(R.string.you_are_here) else "", indent = up.size + 1, on = n.id == o.id) { close(); if (n.id != o.id) nav.page(o.space, n.id, n.title) }
+        up.forEachIndexed { i, n -> PageOption(n.title, indent = i + 1) { close(); nav.page(o.space, n.id, n.title) } }
+        for (n in tree.below(node?.parent)) PageOption(n.title, if (n.id == o.id) stringResource(R.string.you_are_here) else "", indent = up.size + 1, on = n.id == o.id) { close(); if (n.id != o.id) nav.page(o.space, n.id, n.title) }
     }
 }

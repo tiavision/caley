@@ -144,7 +144,14 @@ const calls = {
   async wikiSearch({ space, q }: { space: string; q: string }) { return { items: await wiki.search(q, space, ctx()) }; },
   async wikiAdd({ space, parent, title, body }: { space: string; parent: string; title: string; body: string }) { return wiki.add(parent, { title, body }, space, ctx()); },
   /** only what changed is given; a 409 when the page is not at `rev` any more */
-  async wikiSave({ space, id, rev, title, body }: { space: string; id: string; rev: number; title?: string; body?: string }) { return wiki.change(id, rev, { title, body }, space, ctx()); },
+  async wikiSave({ space, id, rev, title, body, stage }: { space: string; id: string; rev: number; title?: string; body?: string; /** '' takes it away */ stage?: string }) {
+    return wiki.change(id, rev, { title, body, stage: stage === undefined ? undefined : stage || null }, space, ctx());
+  },
+  /** encrypts and uploads an image or a PDF, which the app lends at `from` (`/file/<n>`) */
+  async wikiUpload({ space, name, type, from }: { space: string; name: string; type: string; from: string }) {
+    const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx());
+    return { url, mime_type };
+  },
   /** an image or a PDF: its bytes as chunk()s under the call's id */
   async wikiFile({ space, url }: { space: string; url: string }, id: string) {
     const { name, type, bytes } = await files.open(url, space);

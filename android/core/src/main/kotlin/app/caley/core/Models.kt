@@ -149,23 +149,46 @@ val json = Json {
     val uid: String,
     val summary: String = "",
     val color: String = "",
-    /** local date and time in the zone the app asked for; a date alone for an all-day event */
+    /** date and time in the event's own zone, with its offset (without one: the same clock everywhere); a date alone for an all-day event. [start] and [end] are the phone's time. */
     val dtstart: String = "",
     val dtend: String = "",
     @SerialName("start_date") val startDate: String = "",
     @SerialName("end_date") val endDate: String = "",
     @SerialName("is_all_day") val isAllDay: Boolean = false,
+    /** the zone it is kept in; empty for none */
+    val tz: String = "",
     val location: String = "",
     val description: String = "",
     @SerialName("is_recurring") val isRecurring: Boolean = false,
+    val recurrence: Rule? = null,
+    /** the start of the series' first one */
+    @SerialName("master_dtstart") val seriesStart: String = "",
     @SerialName("calendar_href") val calendar: String = "",
+    /** when this one of a series was to be, wherever it has been moved, and the series' zone */
     @SerialName("recurrence_id") val recurrenceId: String = "",
+    @SerialName("recurrence_tz") val seriesTz: String = "",
     val attendees: List<Attendee> = emptyList(),
+    /** who invited the guests; empty for nobody, null from a server that does not say */
+    val organizer: String? = null,
     val alarms: List<Alarm> = emptyList(),
     @SerialName("read_only") val readOnly: Boolean = false,
 ) {
     val key get() = "$account|$calendar|$uid|$recurrenceId"
 }
+/** The day of the last mail or event with an address of the contacts. */
+@Serializable data class LastTouch(val email: String, val day: String)
+/** How an event repeats, as far as the server reads it: an RRULE's parts. */
+@Serializable data class Rule(
+    val freq: String = "",
+    val interval: Int = 1,
+    /** the last day, `YYYY-MM-DD`, or the last moment in UTC, `YYYY-MM-DD HH:MM:SS` */
+    val until: String? = null,
+    val count: Int? = null,
+    @SerialName("by_day") val byDay: List<String> = emptyList(),
+    @SerialName("by_month_day") val byMonthDay: List<Int> = emptyList(),
+    @SerialName("by_month") val byMonth: List<Int> = emptyList(),
+    @SerialName("by_set_pos") val bySetPos: List<Int> = emptyList(),
+)
 @Serializable data class Attendee(val cn: String = "", val email: String = "", val partstat: String = "NEEDS-ACTION")
 @Serializable data class Alarm(val direction: String = "", val value: String = "", val unit: String = "", val datetime: String = "")
 @Serializable data class ContactEvents(val upcoming: List<Event> = emptyList(), val past: List<Event> = emptyList())
@@ -260,6 +283,8 @@ val json = Json {
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+/** An uploaded file as the wiki has it. */
+@Serializable data class WikiFile(val url: String, @SerialName("mime_type") val type: String = "")
 @Serializable data class Pages(val items: List<Page> = emptyList())
 @Serializable data class WikiFound(val items: List<WikiHit> = emptyList())
 @Serializable data class WikiHit(val id: String, val title: String = "", val path: String = "", val snippet: Snippet? = null)
@@ -311,3 +336,19 @@ val json = Json {
         fun key(text: String, dark: Boolean, kind: String = "d2") = "$kind:$dark:" + java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
+
+/** Background work of the server whose latest attempt failed (backend/src/notices.rs). */
+@Serializable data class Problem(
+    val kind: String, val subject: String, val name: String = "", val reason: String = "", val item: String? = null, val detail: String = "",
+    @SerialName("last_at") val lastAt: Long = 0,
+) {
+    val key get() = "$kind|$subject"
+    /** the page that opens the account's or the storage's dialog; null when changing it would not help */
+    val fix: String? get() = if (reason == "signed_out" || reason == "failed" && kind != "shared_files") null else if (kind == "mail") "/mail/" else "/settings/"
+}
+
+// ── File storages, and files sent as links ───────────────────────────────────
+
+@Serializable data class Storage(@SerialName("storage_id") val id: String, @SerialName("display_name") val name: String = "", @SerialName("link_folder") val linkFolder: String? = null)
+@Serializable data class StorageEntry(val name: String, val path: String, val folder: Boolean = false, val size: Long? = null, val modified: Long? = null)
+@Serializable data class SharedFile(val id: String, val url: String, val name: String, val size: Long = 0, @SerialName("expires_at") val expiresAt: Long = 0, val password: String? = null)

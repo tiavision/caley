@@ -548,6 +548,7 @@ pub async fn vapid(State(state): State<AppState>, _user: CurrentUser) -> impl In
 pub async fn subscribe(
     State(state): State<AppState>,
     user: CurrentUser,
+    session: tower_sessions::Session,
     Json(body): Json<Subscription>,
 ) -> impl IntoResponse {
     let url = url::Url::parse(&body.endpoint)
@@ -578,7 +579,9 @@ pub async fn subscribe(
         )
             .into_response();
     }
-    match store_subscription(&state.db, &user.user_id, &body).await {
+    // a phone signed in through Caley: its notifications end with its sign-in
+    let app_sign_in = crate::app_auth::own::of_session(&session).await;
+    match store_subscription(&state.db, &user.user_id, &body, app_sign_in.as_deref()).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => (
             StatusCode::CONFLICT,
@@ -604,14 +607,15 @@ async fn store_subscription(
     db: &sqlx::SqlitePool,
     user_id: &str,
     body: &Subscription,
+    app_sign_in: Option<&str>,
 ) -> sqlx::Result<bool> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     // An endpoint of another user's moves to this one only with the same keys (the same device's subscription,
     // signed in to another account): knowing the endpoint alone takes nothing over.
     let stored = sqlx::query(
-        "INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, timezone, created_at) VALUES(?, ?, ?, ?, ?, ?)
+        "INSERT INTO notification_subscriptions(endpoint, user_id, p256dh, auth, timezone, created_at, app_sign_in) VALUES(?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
-           timezone = excluded.timezone, created_at = excluded.created_at
+           timezone = excluded.timezone, created_at = excluded.created_at, app_sign_in = excluded.app_sign_in
          WHERE notification_subscriptions.user_id = excluded.user_id
             OR (notification_subscriptions.p256dh = excluded.p256dh AND notification_subscriptions.auth = excluded.auth)",
     )
@@ -621,6 +625,7 @@ async fn store_subscription(
     .bind(&body.auth)
     .bind(&body.timezone)
     .bind(chrono::Utc::now().timestamp())
+    .bind(app_sign_in)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -1005,7 +1010,7 @@ mod tests {
             |list: &[String], i: i64| list.contains(&format!("https://push.example/u@example/{i}"));
 
         assert!(
-            store_subscription(&db, "u@example", &sub(21))
+            store_subscription(&db, "u@example", &sub(21), None)
                 .await
                 .unwrap()
         );
@@ -1014,9 +1019,13 @@ mod tests {
         assert!(!has(&list, 1) && has(&list, 21));
 
         // the device of 2 registers again: now 3 is the oldest
-        assert!(store_subscription(&db, "u@example", &sub(2)).await.unwrap());
         assert!(
-            store_subscription(&db, "u@example", &sub(22))
+            store_subscription(&db, "u@example", &sub(2), None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store_subscription(&db, "u@example", &sub(22), None)
                 .await
                 .unwrap()
         );

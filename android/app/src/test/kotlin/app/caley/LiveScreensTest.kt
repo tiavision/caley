@@ -2,6 +2,7 @@ package app.caley
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -9,28 +10,41 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.MailView
+import app.caley.core.EventDraft
 import app.caley.core.Page
 import app.caley.core.PageData
+import app.caley.core.Problem
 import app.caley.core.Sealed
 import app.caley.core.SealedSpace
 import app.caley.core.Snippet
 import app.caley.core.SnippetPart
+import app.caley.core.Stage
 import app.caley.core.Target
+import app.caley.core.start
 import app.caley.core.Tree
 import app.caley.core.TreeNode
+import app.caley.core.WikiFile
 import app.caley.core.WikiHit
+import app.caley.core.templates
 import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
@@ -188,6 +203,8 @@ class LiveScreensTest {
             override suspend fun search(space: String, q: String) = listOf(WikiHit("s", "Samen", snippet = Snippet(listOf(SnippetPart("Mohn, in der blauen Dose.")))))
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
+            override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
+            override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
         }
         tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
         await("Tresor"); shot("closed")
@@ -207,6 +224,163 @@ class LiveScreensTest {
         back(); app.settings.space = ""
         // the words of a search for everything are not taken into them by themselves
         tap("Heute"); tapLabel("Suchen"); rule.onNode(hasSetTextAction()).performTextInput("board"); await("In ${space.name} suchen"); shot("everything")
+    }
+
+    private fun wikiTools() {
+        fun s(id: Int) = rule.activity.getString(id)
+        val app = (rule.activity.application as CaleyApp).caley
+        val name = "Plan ${System.nanoTime()}"
+        val page = runBlocking {
+            val tree = app.repo.tree("")
+            app.offline.refresh(tree)
+            if (app.offline.kept(tree)!!.templates().isEmpty()) app.repo.addPage("", app.repo.addPage("", null, "Templates", "").id, "Meeting", "## Who\n\n## What\n")
+            app.repo.addPage("", null, name, "First line")
+        }
+        tap(s(R.string.wiki)); await(name); tap(name); await("First line")
+        tapLabel(s(R.string.status)); await(s(R.string.stage_waiting)); shot("status"); tap(s(R.string.stage_waiting))
+        rule.waitUntil(15_000) { runBlocking { app.client.read<Page>(app.client.url("/wiki-api/admin/api/collections/pages/entries/${page.id}")).data.stage == "waiting" } }
+        await(s(R.string.stage_waiting)); shot("with-status")
+        tap(s(R.string.edit)); await(s(R.string.save)); shot("edit")
+        tapLabel(s(R.string.link_to)); await(s(R.string.link_find)); shot("link")
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("board"); await("Prepare the board slides"); shot("linked"); tap("Prepare the board slides")
+        await("](/tasks/?uid=")
+        tapLabel(s(R.string.add_file)); await(s(R.string.take_photo)); shot("file"); tap(s(R.string.files))
+        val shadow = shadowOf(rule.activity)
+        val uri = android.net.Uri.parse("content://files.example/1")
+        shadowOf(rule.activity.contentResolver).registerInputStream(uri, java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").inputStream())
+        rule.runOnUiThread { shadow.receiveResult(shadow.nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri)) }
+        await("![file](/wiki-api/media/"); shot("added")
+        tap(s(R.string.save)); await(s(R.string.changed).substringBefore(" %")); shot("saved"); back()
+        // an attachment and a mail's text go into a page that is made from a template
+        tap(s(R.string.mail)); await("Bob Chen")
+        val mail = runBlocking {
+            val view = app.repo.mails(MailView(account = "demo-work", mailbox = "INBOX"), 50)
+            app.offline.refresh(view); app.offline.kept(view)!!.messages.first { it.hasAttachments && it.uid != 15L }
+        }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(mail.subject!!, substring = true)); tap(mail.subject!!, true)
+        await(s(R.string.reply)); tap(s(R.string.turn_into)); tap(s(R.string.wiki_page)); await(s(R.string.attachments)); shot("mail")
+        tap(s(R.string.new_page)); await(s(R.string.template)); shot("new"); tap("Meeting")
+        // the title of a page that is there already is refused, another one taken
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement(name); tap(s(R.string.add_page)); await(s(R.string.title_taken)); shot("taken")
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("$name mail"); tap(s(R.string.add_page)); await("## Who")
+        rule.onAllNodesWithText(mail.attachmentName(app), substring = true).onFirst().assertExists(); shot("made")
+    }
+    private fun app.caley.core.Mail.attachmentName(caley: Caley) = runBlocking { val q = caley.repo.mail(ref); caley.offline.refresh(q); caley.offline.kept(q)!!.attachments.first().filename }
+
+    @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
+
+    private fun problemsAndLinks() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = (rule.activity.application as CaleyApp).caley
+        rule.waitUntil(15_000) { runBlocking { app.offline.kept(app.repo.problems) != null && app.offline.kept(app.repo.storages) != null } }
+        val one = Problem("mail", "demo-work", "demo@work.example", "sign_in", null, "LOGIN failed: [AUTHENTICATIONFAILED] Invalid credentials", System.currentTimeMillis())
+        runBlocking { app.offline.edit(app.repo.problems) { listOf(one) } }
+        await(s(R.string.problem_mail, "demo@work.example")); shot("problem")
+        runBlocking { app.offline.edit(app.repo.problems) { listOf(one, one.copy(kind = "calendars", subject = "1", name = "Nextcloud", reason = "unreachable", item = "Family")) } }
+        await(s(R.string.problems_n, "2")); tap(s(R.string.problems_n, "2")); await(s(R.string.why_unreachable)); tap(s(R.string.details)); shot("problems")
+        // (the server knows of none: what it says replaces them)
+        tap(s(R.string.try_again)); rule.waitUntil(15_000) { runBlocking { app.offline.kept(app.repo.problems)!!.isEmpty() } }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.problems_n, "2")).fetchSemanticsNodes().isEmpty() }
+
+        tapLabel(s(R.string.new_message)); await(s(R.string.your_message))
+        tapLabel(s(R.string.attach)); await(s(R.string.attach_phone)); shot("attach"); tap(s(R.string.attach_from, "Cloud"))
+        await("Documents"); shot("storage"); tap("Documents"); await("Offer Acme Corp.txt"); tap("Offer Acme Corp.txt"); shot("ticked"); tap(s(R.string.storage_attach, "1"))
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.storage_attach, "1")).fetchSemanticsNodes().isEmpty() }; await("Offer Acme Corp.txt")
+        fun pick(uri: String, bytes: Int) {
+            tapLabel(s(R.string.attach)); await(s(R.string.attach_phone)); tap(s(R.string.attach_phone))
+            val shadow = shadowOf(rule.activity)
+            shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(android.net.Uri.parse(uri)) { ByteArray(bytes).inputStream() }
+            rule.runOnUiThread { shadow.receiveResult(shadow.nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(android.net.Uri.parse(uri))) }
+        }
+        // one that a mail holds, though not everywhere; its place takes a link
+        pick("content://files.example/6", 6 * 1024 * 1024); await(s(R.string.link_instead)); shot("large"); tap(s(R.string.link_instead)); await("/f/"); shot("linked")
+        rule.onAllNodesWithText(s(R.string.link_instead)).assertCountEquals(0)
+        // one that no mail holds is not copied at all
+        pick("content://files.example/30", 30 * 1024 * 1024); await(s(R.string.link_as)); shot("ask"); tap(s(R.string.link_as))
+        rule.waitUntil(30_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.any { it.size == 30L * 1024 * 1024 } } }
+        val link = runBlocking { app.offline.kept(app.repo.links)!!.first { it.size == 30L * 1024 * 1024 } }
+        await(link.url); shot("links")
+        rule.onAllNodes(hasText("${link.name}, ${android.text.format.Formatter.formatShortFileSize(rule.activity, link.size)}")).onFirst().performClick()
+        await(s(R.string.link_password)); shot("link"); tap(s(R.string.link_remove))
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(link.url, substring = true).fetchSemanticsNodes().isEmpty() }
+        // discarded, the other link ends too
+        tapLabel(s(R.string.discard)); rule.waitUntil(15_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.isEmpty() } }
+    }
+
+    @Test fun problems_and_links() { prefix = "links-"; problemsAndLinks() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun problems_and_links_on_a_small_phone() { prefix = "links-de-"; problemsAndLinks() }
+
+    /** An event that repeats and has invited guests, from a file, as others send them; on the page as a link would open it. */
+    private fun invited(uid: String): app.caley.core.Event {
+        val app = rule.activity.caley
+        val day = java.time.LocalDate.now().plusDays(2).toString().replace("-", "")
+        val ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=America/New_York:${day}T090000\r\nDTEND;TZID=America/New_York:${day}T100000\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=9\r\n" +
+            "SUMMARY:Project review with a rather long name\r\nLOCATION:Room 4\r\nORGANIZER;CN=Alice Brennan:mailto:alice@acme.example\r\nATTENDEE;CN=Alice Brennan;PARTSTAT=ACCEPTED:mailto:alice@acme.example\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:somebody.with.a.long.address@acme.example\r\n" +
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT25M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        return runBlocking {
+            app.offline.refresh(app.repo.calendars)
+            val c = app.offline.kept(app.repo.calendars)!!.first { it.hasEvents && !it.readOnly && !it.shared && it.isActive }
+            val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM).addFormDataPart("account_id", c.account).addFormDataPart("calendar_href", c.href)
+                .addFormDataPart("file", "e.ics", ics.toByteArray().toRequestBody("text/calendar".toMediaType())).build()
+            app.client.send("POST", app.client.url("/api/import"), form)
+            app.repo.findEvent(uid, null)
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h1400dp-xhdpi") fun events() {
+        prefix = "event-"
+        val name = "Lunch with Alice ${System.currentTimeMillis() % 100000}x"
+        tap("Calendar"); tapLabel("New event"); await("Add event")
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("$name tomorrow 12:30-14:00")
+        // the time is taken over at once; touched, its words are words again and the time is the one before
+        val before = java.time.LocalTime.of(12, 30).format(java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), if (android.text.format.DateFormat.is24HourFormat(rule.activity)) "Hmm" else "hmma"), java.util.Locale.getDefault()))
+        rule.waitUntilAtLeastOneExists(hasText(before), 15_000); await("Alice Brennan"); shot("title")
+        val title = rule.onNode(hasText("$name tomorrow 12:30-14:00") and hasSetTextAction())
+        fun touch(words: String) = title.performTouchInput {
+            val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            title.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(lines)
+            val box = lines.first().run { getBoundingBox(layoutInput.text.text.indexOf(words) + 2) }
+            // (the text stands in the middle of the field, 16 dp from its edge)
+            click(androidx.compose.ui.geometry.Offset(box.center.x + 16.dp.toPx(), height - 16.dp.toPx() - lines.first().size.height + box.center.y))
+        }
+        touch("12:30"); rule.waitForIdle(); rule.onAllNodesWithText(before).assertCountEquals(0); shot("words")
+        title.performTextReplacement(name); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(" tomorrow 12:30-14:00"); rule.waitUntilAtLeastOneExists(hasText(before), 15_000)
+        tap("Alice Brennan", true); shot("taken")
+        tap("More options"); await("Reminders"); shot("form")
+        tap("Every 2 weeks"); tap("1 hour before"); rule.onNode(hasText("Add a guest") and hasSetTextAction()).performTextInput("ben@demo.example "); await("ben@demo.example"); shot("filled")
+        tap("Save"); await("Event added")
+        val app = rule.activity.caley
+        val made = runBlocking { app.repo.searchEvents(name).minBy { it.dtstart } }
+        assertEquals(listOf("alice@acme.example", "ben@demo.example"), made.attendees.map { it.email })
+        assertEquals("WEEKLY 2", made.recurrence!!.run { "$freq $interval" })
+        assertEquals("12:30", made.start.toLocalTime().toString())
+        assertEquals(name, made.summary)
+        // one of them, at another place
+        val second = runBlocking { app.repo.findEvent(made.uid, made.start.toLocalDate().plusDays(14).toString()) }
+        app.openings.trySend(Opening.To(Target.CalendarEvent(made.uid, second.startDate))); await("Edit"); shot("sheet")
+        tap("Edit"); await("Only this one"); shot("which"); tap("Only this one"); await("Changes apply to this one only"); shot("one")
+        rule.onNode(hasText("Place") and hasSetTextAction()).performTextInput("Harbour"); rule.waitForIdle(); back(); await("Save your changes?"); shot("leave")
+        rule.onAllNodesWithText("Save").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Event saved")
+        assertEquals(listOf("", "Harbour"), listOf(made, second).map { e -> runBlocking { app.repo.findEvent(e.uid, e.startDate) }.location })
+        // where the ones of that name were is offered for the next
+        runBlocking { app.repo.saveEvent(EventDraft.of(made, false, app.offline.kept(app.repo.calendars)!!.first { it.href == made.calendar && it.account == made.account }, java.time.ZoneId.systemDefault()).copy(place = "Harbour")) }
+        tapLabel("New event"); await("Add event"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name); await("Harbour"); shot("place"); back()
+        runBlocking { app.repo.deleteEvent(second, true) }
+    }
+
+    @Test @Config(qualifiers = "+de-w360dp-h2400dp-night", fontScale = 1.3f) fun an_invitation() {
+        prefix = "invited-"
+        val app = rule.activity.caley
+        val e = invited("invited-${System.currentTimeMillis()}@test")
+        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Bearbeiten"); shot("sheet")
+        tap("Bearbeiten"); await("Die ganze Serie"); tap("Die ganze Serie"); await("ganze Serie"); shot("form")
+        rule.onNode(hasText("Ort") and hasSetTextAction()).performTextInput("Neu "); tap("Speichern"); await("Kalenderserver"); shot("asks")
+        rule.onAllNodesWithText("Speichern").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Termin gespeichert")
+        val now = runBlocking { app.repo.findEvent(e.uid, e.startDate) }
+        assertTrue(now.location.contains("Neu"))
+        assertEquals(e.copy(location = now.location), now)
+        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Löschen"); tap("Löschen"); await("eingeladenen"); shot("deletes"); tap("Die ganze Serie"); await("Termin gelöscht")
     }
 
     @Test fun more() { prefix = "more-"; sheets() }

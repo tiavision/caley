@@ -88,9 +88,11 @@ pub struct Event {
     pub recurrence_tz: String,
     pub alarms: Vec<Alarm>,
     pub attendees: Vec<Attendee>,
+    /// the address of its ORGANIZER, or empty
+    pub organizer: String,
 }
 
-#[derive(Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RecurrenceInfo {
     pub freq: String,
     pub interval: u32,

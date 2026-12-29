@@ -37,6 +37,7 @@ struct RawIcalEvent {
     recurrence_id_tz: ResolvedTz,
     alarms: Vec<Alarm>,
     attendees: Vec<Attendee>,
+    organizer: String,
 }
 
 /// A resolved iCalendar TZID, produced by `resolve_tzid` and reused by every
@@ -1132,6 +1133,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
         let mut recurrence_id_value: Option<String> = None;
         let mut recurrence_id_tzid: Option<String> = None;
         let mut attendees: Vec<Attendee> = Vec::new();
+        let mut organizer = String::new();
 
         for property in event.properties {
             match property.name.as_str() {
@@ -1255,6 +1257,15 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                             }
                         }
                     }
+                }
+                "ORGANIZER" => {
+                    let raw = property.value.as_deref().unwrap_or("");
+                    // (`MAILTO:` too, as Outlook writes it)
+                    let email = match raw.get(..7) {
+                        Some(scheme) if scheme.eq_ignore_ascii_case("mailto:") => &raw[7..],
+                        _ => raw,
+                    };
+                    organizer = bounded(email.to_string(), MAX_ATTENDEE_TEXT_BYTES);
                 }
                 "ATTENDEE" if attendees.len() < MAX_ATTENDEES => {
                     let raw = property.value.as_deref().unwrap_or("");
@@ -1414,6 +1425,7 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
             recurrence_id_tz,
             alarms,
             attendees,
+            organizer,
         });
     }
 
@@ -1677,10 +1689,15 @@ fn expand_events(
                 };
                 occurrence.recurrence_id = recurrence_id;
                 occurrence.recurrence_tz = recurrence_tz;
+                occurrence.organizer = matched_override
+                    .map(|o| &o.organizer)
+                    .filter(|o| !o.is_empty())
+                    .unwrap_or(&master.organizer)
+                    .clone();
                 events.push(occurrence);
             }
         } else {
-            events.push(create_event(
+            let mut event = create_event(
                 &master.uid,
                 &master.summary,
                 &master.description,
@@ -1695,7 +1712,9 @@ fn expand_events(
                 String::new(),
                 master.alarms.clone(),
                 master.attendees.clone(),
-            ));
+            );
+            event.organizer = master.organizer.clone();
+            events.push(event);
         }
     }
 
@@ -1953,10 +1972,11 @@ fn create_event(
         recurrence_tz: String::new(),
         alarms,
         attendees,
+        organizer: String::new(),
     }
 }
 
-fn parse_rrule_info(rrule_str: &str) -> RecurrenceInfo {
+pub(super) fn parse_rrule_info(rrule_str: &str) -> RecurrenceInfo {
     let mut info = RecurrenceInfo {
         freq: String::new(),
         interval: 1,
@@ -2443,6 +2463,25 @@ END:VCALENDAR\r\n";
         let event = preview_one(ical);
         assert_eq!(event.tz, "America/New_York");
         assert!(event.dtstart.starts_with("2026-01-15T09:00:00-05:00"));
+    }
+
+    /// Who invited is read of every occurrence; an event nobody invites to names no one.
+    #[test]
+    fn the_organizer_is_read() {
+        let of = |line: &str| {
+            let ical = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:o\r\nDTSTART:20260115T090000Z\r\n\
+                 DTEND:20260115T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\n{line}SUMMARY:S\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            let day = |d| NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
+            let events = parse_and_expand_events(&ical, day(15), day(17));
+            events.into_iter().map(|e| e.organizer).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of("ORGANIZER;CN=\"A: B\":MAILTO:ann@x.org\r\n"),
+            ["ann@x.org", "ann@x.org"]
+        );
+        assert_eq!(of(""), ["", ""]);
     }
 
     #[test]

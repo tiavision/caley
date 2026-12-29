@@ -173,7 +173,7 @@
               <template data-sn-for="h in hits" data-sn-key="h.id">
                 <li>
                   <a class="wiki-hit" data-sn-attr="{ href: wikiHref(h.path, inSpace, $url.q), 'aria-current': h.path === at ? 'page' : null }">
-                    <strong data-sn-text="h.title"></strong>
+                    <strong class="wiki-marked"><span class="page-mark-slot"><page-mark data-sn-early="off" data-sn-with="{ title: h.title }"></page-mark></span><span data-sn-text="pageTitle(h.title)"></span></strong>
                     <small data-tm-muted><template data-sn-for="p in h.snippet.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></small>
                   </a>
                 </li>
@@ -228,7 +228,7 @@
               <template data-sn-for="p in recent" data-sn-key="p.id">
                 <li>
                   <a class="wiki-hit" data-sn-attr="{ href: wikiHref(p.path, inSpace) }">
-                    <strong data-sn-text="wikiTitle(p.data)"></strong>
+                    <strong class="wiki-marked"><span class="page-mark-slot"><page-mark data-sn-early="off" data-sn-with="{ title: p.data.title ?? '' }"></page-mark></span><span data-sn-text="pageTitle(p.data.title) || wikiTitle(p.data)"></span></strong>
                     <small data-tm-muted data-sn-text="date(p.updated_at, 'medium', 'short')"></small>
                   </a>
                 </li>
@@ -351,7 +351,7 @@
               </div>
 
               <template data-sn-if="editing && editing.id === current.id">
-                <wiki-editor data-sn-with="{ page: editing, space: inSpace, rev: current.rev, open: current.public }"
+                <wiki-editor data-sn-with="{ page: editing, space: inSpace, rev: current.rev, open: current.public, pages: wikiPages }"
                              data-sn-on-wiki-saved="editing = null; refresh(plainPage, sealedPage, plainTree, sealedTree); $event.detail.path && $event.detail.path !== $url.path && navigate(wikiHref($event.detail.path, inSpace, $url.q), { replace: true })"
                              data-sn-on-wiki-cancel="editing = null"></wiki-editor>
               </template>

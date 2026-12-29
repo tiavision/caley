@@ -73,5 +73,5 @@ jobs:
       # the Android app holds the built page (android/ builds without Node)
       - name: the app's pages are current
         run: |
-          npm run build:app-mail && npm run build:app-diagram && npm run build:app-formula && npm run build:app-vault
-          test -z "$(git status --porcelain -- ../android/app/src/main/assets)" || { echo "::error::Run npm run build:app-mail, build:app-diagram, build:app-formula and build:app-vault in frontend/ and commit android/app/src/main/assets"; git status --short; exit 1; }
+          npm run build:app-mail && npm run build:app-diagram && npm run build:app-formula && npm run build:app-icons && npm run build:app-vault
+          test -z "$(git status --porcelain -- ../android/app/src/main/assets ../android/core/src)" || { echo "::error::Run npm run build:app-mail, build:app-diagram, build:app-formula, build:app-icons and build:app-vault in frontend/ and commit android/"; git status --short; exit 1; }

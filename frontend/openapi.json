@@ -350,6 +350,74 @@
         }
       }
     },
+    "/app-sign-in": {
+      "delete": {
+        "summary": "Signs a phone out: it reaches nothing any more, from its next request on.",
+        "operationId": "sign_out",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "ended"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/app-sign-ins": {
+      "get": {
+        "summary": "The phones the user is signed in on with the app, the last used first (those that Caley signed in itself: a sign-in at\nthe identity provider, `APP_CLIENT_ID`, ends there).",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppSignIn"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/app": {
       "get": {
         "summary": "Public: what the phone app needs to know before anyone is signed in.",
@@ -6776,7 +6844,7 @@
       },
       "AppConfig": {
         "type": "object",
-        "description": "How the phone app signs in here: at `issuer`, as the public client `client_id`, asking for a token for `resource`.",
+        "description": "How the phone app signs in here: at `issuer`, as the public client `client_id`, asking for a token for `resource`.\nThe issuer is the identity provider (`APP_CLIENT_ID`), or Caley itself, whose own sign-in the browser then shows.",
         "required": [
           "enabled",
           "demo_mode",
@@ -6788,7 +6856,7 @@
         "properties": {
           "enabled": {
             "type": "boolean",
-            "description": "whether the app can sign in (`APP_CLIENT_ID` and `APP_RESOURCE` are set); the fields below are null otherwise"
+            "description": "whether the app can sign in (always, but in the demo); the fields below are null otherwise"
           },
           "demo_mode": {
             "type": "boolean",
@@ -6818,6 +6886,35 @@
               "type": "string"
             },
             "description": "scopes to ask for besides `openid profile email offline_access` (`APP_SCOPES`)"
+          }
+        }
+      },
+      "AppSignIn": {
+        "type": "object",
+        "description": "A phone signed in with the app.",
+        "required": [
+          "id",
+          "device",
+          "created_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string",
+            "description": "what the phone calls itself; may be empty"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time"
+          },
+          "last_used_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time, to the hour"
           }
         }
       },
@@ -8072,6 +8169,7 @@
           "recurrence_tz",
           "alarms",
           "attendees",
+          "organizer",
           "read_only"
         ],
         "properties": {
@@ -8155,6 +8253,10 @@
             "items": {
               "$ref": "#/components/schemas/AttendeeFields"
             }
+          },
+          "organizer": {
+            "type": "string",
+            "description": "who invited, by address (ORGANIZER); empty for none. Only of an event that has one may the calendar server\ntell the guests or the organizer of a change by itself (RFC 6638)."
           },
           "read_only": {
             "type": "boolean",

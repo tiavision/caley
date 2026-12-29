@@ -136,6 +136,7 @@ private val tabs = listOf(
                 composable<WriteRoute> { e -> Ground { WriteScreen(e.toRoute<WriteRoute>().id) } }
                 composable<PageRoute> { val r = it.toRoute<PageRoute>(); Ground { PageScreen(r.space, r.id) } }
                 composable<EditRoute> { val r = it.toRoute<EditRoute>(); Ground { EditScreen(r.space, r.id) } }
+                composable<EventRoute> { Ground { EventScreen() } }
                 composable<PeopleRoute> { Ground { PeopleScreen() } }
                 composable<PersonRoute> { e -> Ground { PersonScreen(e.toRoute()) } }
                 composable<SearchRoute> { Ground { SearchScreen() } }
@@ -154,7 +155,7 @@ private val tabs = listOf(
 
 // (the bar belongs to the tabs' screens, not to the frame around all: it does not come or go under a moving screen)
 @Composable private fun WithTabs(route: Any, nav: Nav, content: @Composable () -> Unit) = Ground {
-    Column { Box(Modifier.weight(1f)) { content() }; Tabs(tabs.first { it.route == route }, nav) }
+    Column { Box(Modifier.weight(1f)) { content() }; Problems(); Tabs(tabs.first { it.route == route }, nav) }
 }
 
 private fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }

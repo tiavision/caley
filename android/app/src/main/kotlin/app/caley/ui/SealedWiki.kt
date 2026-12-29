@@ -141,4 +141,4 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable internal fun PageHit(p: WikiHit, open: () -> Unit) = LinkRow(Icons.Wiki, p.title, p.snippet?.parts.orEmpty().joinToString("") { it.text }.replace(Regex("\\s+"), " ").trim(), onClick = open)
+@Composable internal fun PageHit(p: WikiHit, open: () -> Unit) = PageRow(p.title, p.snippet?.parts.orEmpty().joinToString("") { it.text }.replace(Regex("\\s+"), " ").trim(), onClick = open)

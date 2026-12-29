@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +68,9 @@ import app.caley.core.Fetched
 import app.caley.core.HttpError
 import app.caley.core.Markdown
 import app.caley.core.Page
+import app.caley.core.PageMark
 import app.caley.core.SignedOut
+import app.caley.core.Stage
 import app.caley.core.Target
 import app.caley.core.Tree
 import app.caley.core.above
@@ -126,8 +129,9 @@ import java.time.ZoneId
                                 Modifier.weight(1f).clickable { nav.page(space, r.node.id, r.node.title) }.heightIn(min = 56.dp).padding(start = 18.dp + 26.dp * r.depth.coerceAtMost(7), end = 8.dp, top = 6.dp, bottom = 6.dp),
                                 Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
                             ) {
-                                if (r.depth == 0) IconTile(Icons.Wiki)
-                                Text(r.node.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, fontWeight = if (r.depth == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val mark = if (r.depth == 0) remember(r.node.title) { PageMark.of(r.node.title) } else null
+                                if (mark != null) PageTile(mark)
+                                Text((mark?.title ?: r.node.title).ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, fontWeight = if (r.depth == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (r.hasBelow) {
                                 val label = stringResource(if (r.open) R.string.fold else R.string.unfold, r.node.title)
@@ -178,11 +182,14 @@ import java.time.ZoneId
     val writable = space.isEmpty() || spaces.firstOrNull { it.param == space }?.writable == true
     val mine = stringResource(R.string.my_wiki)
     val wiki = if (space.isEmpty()) mine else spaces.firstOrNull { it.param == space }?.name.orEmpty()
-    val server = caley.client.server
+    var staging by remember { mutableStateOf(false) }
+    if (staging && page != null) StageSheet(space, now, Stage.of(page.data.stage), page.data.title) { staging = false }
     Column(Modifier.fillMaxSize()) {
-        TopBar((listOf(wiki) + tree?.above(now).orEmpty().map { it.title }).joinToString(" / "), back = nav::back, titleTap = { nav.over = Over.Place(space, now) })
+        TopBar((listOf(wiki) + tree?.above(now).orEmpty().map { it.title }).joinToString(" / "), back = nav::back, titleTap = { nav.over = Over.Place(space, now) }) {
+            if (writable && page != null) Act(Icons.Tag, stringResource(R.string.status)) { staging = true }
+        }
         Box(Modifier.weight(1f)) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { beside[it] }, verticalAlignment = Alignment.Top) { OnePage(space, beside[it], tree, writable) }
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = { beside[it] }, verticalAlignment = Alignment.Top) { OnePage(space, beside[it], tree, writable) { staging = true } }
             if (page != null) ActionBar(Modifier.align(Alignment.BottomCenter)) {
                 if (writable) BarButton(Icons.Compose, stringResource(R.string.edit), main = true, text = true) { nav.controller.navigate(EditRoute(space, now)) }
                 BarButton(Icons.Clock, stringResource(R.string.remind_me), text = true) {
@@ -194,7 +201,7 @@ import java.time.ZoneId
     }
 }
 
-@Composable private fun OnePage(space: String, id: String, tree: Tree?, writable: Boolean) {
+@Composable private fun OnePage(space: String, id: String, tree: Tree?, writable: Boolean, stage: () -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val context = LocalContext.current
@@ -214,6 +221,7 @@ import java.time.ZoneId
         Text(page.data.title, Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         page.updatedAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate() }.getOrNull() }
             ?.let { Text(stringResource(R.string.changed, dayName(it)), Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Stage.of(page.data.stage)?.let { AssistChip(stage, { Text(stageName(it)) }, Modifier.padding(horizontal = 20.dp), enabled = writable, leadingIcon = { Icon(Icons.Tag, stringResource(R.string.status), Modifier.size(18.dp)) }) }
         SelectionContainer {
             MarkdownView(
                 page.data.body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { if (sealed && isSealedFile(it)) ask(caley, caley.scope) { Files.open(context, caley, space, it) } else nav.link(it, space) },
@@ -225,7 +233,7 @@ import java.time.ZoneId
         }
         val below = tree?.below(id).orEmpty()
         if (below.isNotEmpty()) Head(stringResource(R.string.pages_below), "${below.size}")
-        for (n in below) { val more = tree!!.below(n.id).size; LinkRow(Icons.Wiki, n.title, if (more > 0) pluralStringResource(R.plurals.pages_below, more, more) else "") { nav.page(space, n.id, n.title) } }
+        for (n in below) { val more = tree!!.below(n.id).size; PageRow(n.title, if (more > 0) pluralStringResource(R.plurals.pages_below, more, more) else "") { nav.page(space, n.id, n.title) } }
         if (writable) LinkRow(Icons.Plus, stringResource(R.string.new_page_below)) { nav.over = Over.NewPage(space = space, parent = id) }
         if (tasks.isNotEmpty()) { Head(stringResource(R.string.connected)); for (t in tasks) LinkRow(Icons.Tasks, t.summary, taskLine(t)) { nav.over = Over.OneTask(t) } }
         Spacer(Modifier.height(120.dp))

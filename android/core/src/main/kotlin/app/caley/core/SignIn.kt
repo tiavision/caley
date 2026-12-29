@@ -56,10 +56,12 @@ class SignInError(val why: Why, detail: String? = null, cause: Throwable? = null
 }
 
 /**
- * The one sign-in: at the identity provider, in the phone's browser, with the app's own public client (PKCE). The token
- * it gives is made for Caley (`resource`, RFC 8707); the proxy in front of Caley (authward) takes the same one.
+ * The one sign-in: in the phone's browser, at who the server names as the issuer (PKCE). That is the identity provider,
+ * where it has a public client for the app: the token it gives is made for Caley (`resource`, RFC 8707), and the proxy in
+ * front of Caley (authward) takes the same one. Otherwise it is Caley itself (backend/src/app_auth/own.rs), whose usual
+ * sign-in the browser then shows; `device` is what its settings call this phone.
  */
-class SignIn(http: OkHttpClient = OkHttpClient()) {
+class SignIn(http: OkHttpClient = OkHttpClient(), private val device: String = "") {
     private val http = http.newBuilder().followRedirects(false).build()
 
     /** Asks the server at `typed` (what the user wrote) how to sign in. */
@@ -110,6 +112,8 @@ class SignIn(http: OkHttpClient = OkHttpClient()) {
             .addQueryParameter("state", state)
             .addQueryParameter("code_challenge", challenge(verifier))
             .addQueryParameter("code_challenge_method", "S256")
+            // (a provider has no use for the phone's name)
+            .apply { if (issuer == ownIssuer(server)) addQueryParameter("device", device) }
             .build()
         Pending(server, config, provider, state, verifier, url.toString())
     }
@@ -144,6 +148,15 @@ class SignIn(http: OkHttpClient = OkHttpClient()) {
         }
     }
 
+    /** Ends a sign-in that Caley itself gave; one at the provider ends there. Best effort: without a connection it stays in Caley's settings. */
+    suspend fun end(tokens: Tokens) = io {
+        val refresh = tokens.refresh
+        if (refresh != null && tokens.tokenUrl == "${ownIssuer(tokens.server)}/token") runCatching {
+            http.newCall(Request.Builder().url("${ownIssuer(tokens.server)}/revoke").post(FormBody.Builder().add("token", refresh).build()).build()).execute().close()
+        }
+        Unit
+    }
+
     private fun tokens(server: String, clientId: String, url: String, form: FormBody, refresh: String?): Tokens =
         http.newCall(Request.Builder().url(url).header("Accept", "application/json").post(form).build()).execute().use {
             val body = it.body.string()
@@ -173,6 +186,9 @@ class SignIn(http: OkHttpClient = OkHttpClient()) {
 
         /** https, or this device itself (a server under development) */
         fun isSafe(url: HttpUrl?) = url != null && (url.isHttps || url.host == "localhost" || url.host == "127.0.0.1")
+
+        /** Caley as the issuer of the app's sign-in. */
+        private fun ownIssuer(server: String) = "$server/auth/app"
 
         private fun random() = ByteArray(32).also { SecureRandom().nextBytes(it) }.let { url64(it) }
         internal fun challenge(verifier: String) = url64(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))

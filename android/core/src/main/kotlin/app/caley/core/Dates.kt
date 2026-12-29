@@ -3,7 +3,9 @@ package app.caley.core
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 /** The days a month's view shows: whole weeks from Monday, as Caley's web calendar does; as many rows as it takes. */
@@ -18,12 +20,19 @@ object Months {
     fun around(day: LocalDate) = (-1L..1L).map { MonthGrid(YearMonth.from(day).plusMonths(it)) }
 }
 
-val Event.start: LocalDateTime get() = at(dtstart, startDate)
-val Event.end: LocalDateTime get() = at(dtend, endDate)
+val Event.start: LocalDateTime get() = startIn(ZoneId.systemDefault())
+val Event.end: LocalDateTime get() = endIn(ZoneId.systemDefault())
+fun Event.startIn(zone: ZoneId): LocalDateTime = at(dtstart.ifEmpty { startDate }, zone)
+fun Event.endIn(zone: ZoneId): LocalDateTime = at(dtend.ifEmpty { endDate }, zone)
 
-private fun at(text: String, day: String): LocalDateTime =
-    runCatching { if ('T' in text) LocalDateTime.parse(text.take(19)) else LocalDate.parse(text.ifEmpty { day }.take(10)).atStartOfDay() }
-        .getOrDefault(LocalDate.EPOCH.atStartOfDay())
+/** One of the server's times in a zone: with an offset the same moment, without one the same clock, a date alone its beginning. */
+internal fun at(text: String, zone: ZoneId): LocalDateTime = runCatching {
+    when {
+        'T' !in text -> LocalDate.parse(text.take(10)).atStartOfDay()
+        text.length > 19 -> OffsetDateTime.parse(text).atZoneSameInstant(zone).toLocalDateTime()
+        else -> LocalDateTime.parse(text)
+    }
+}.getOrDefault(LocalDate.EPOCH.atStartOfDay())
 
 enum class TaskGroup { OVERDUE, TODAY, NEXT, NO_DATE, DONE }
 
