@@ -67,7 +67,7 @@ open class CaleyApp : Application(), SingletonImageLoader.Factory {
 val Context.caley get() = (applicationContext as CaleyApp).caley
 
 /** What the server's event stream says has changed. */
-enum class Topic { MAIL, EVENTS, TASKS, CONTACTS, /** the wiki on the screen ([Caley.followWiki]) */ WIKI }
+enum class Topic { MAIL, EVENTS, TASKS, CONTACTS, /** the wiki on the screen ([Caley.followWiki]) */ WIKI, /** what the server could not do ([app.caley.core.Problem]) */ PROBLEMS }
 
 /** A line at the bottom of the screen; with `undo`, a change that can be taken back. */
 class Notice(@param:StringRes val text: Int, val args: List<Any> = emptyList(), val undo: Long? = null)
@@ -337,6 +337,7 @@ class Caley(private val context: Context, val keys: Vault) {
         event.startsWith("task") -> Topic.TASKS
         event.startsWith("contact") -> Topic.CONTACTS
         event.startsWith("email") || event == "new_email" || event == "mailboxes_changed" || event == "accounts_changed" || event == "folders_changed" -> Topic.MAIL
+        event == "notices_changed" -> Topic.PROBLEMS
         else -> null
     }
 }

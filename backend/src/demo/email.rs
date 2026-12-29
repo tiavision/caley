@@ -249,7 +249,11 @@ pub(super) async fn seed_messages(
             body_text: "Please find attached invoice #2405 for May services.\n\nAmount due: EUR 1,200.00\nDue date: 30 June 2026\nPayment reference: INV-2405\n\nPlease process via the finance portal.",
             body_html: r##"<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#222"><p>Please find attached invoice #2405 for May services.</p><table style="border-collapse:collapse;margin:16px 0;width:100%;max-width:400px"><tr style="background:#f5f5f5"><td style="padding:8px 12px;border:1px solid #ddd"><strong>Amount due</strong></td><td style="padding:8px 12px;border:1px solid #ddd">EUR 1,200.00</td></tr><tr><td style="padding:8px 12px;border:1px solid #ddd"><strong>Due date</strong></td><td style="padding:8px 12px;border:1px solid #ddd">30 June 2026</td></tr><tr style="background:#f5f5f5"><td style="padding:8px 12px;border:1px solid #ddd"><strong>Reference</strong></td><td style="padding:8px 12px;border:1px solid #ddd">INV-2405</td></tr></table></div>"##,
             headers: "",
-            attachment: None,
+            attachment: Some(DemoAttachment {
+                filename: "invoice-2405.pdf",
+                content_type: "application/pdf",
+                content: include_str!("invoice-2405.pdf"),
+            }),
             is_unread: true,
         },
         MessageSeed {

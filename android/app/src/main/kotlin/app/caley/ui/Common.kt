@@ -252,8 +252,13 @@ val LocalNotice = compositionLocalOf { false }
 ) {
     Row(Modifier.padding(start = 14.dp, end = 6.dp).heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(19.dp))
-        Text(text, Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
-        action?.let { (label, act) -> androidx.compose.material3.TextButton(act) { Text(label) } }
+        // (a long label stands below the text instead of taking its room)
+        val below = action != null && action.first.length > 14
+        Column(Modifier.weight(1f)) {
+            Text(text, Modifier.padding(top = 10.dp, bottom = if (below) 0.dp else 10.dp, end = if (below) 8.dp else 0.dp), style = MaterialTheme.typography.bodyMedium)
+            if (below) androidx.compose.material3.TextButton(action.second, Modifier.align(Alignment.End)) { Text(action.first) }
+        }
+        if (!below) action?.let { (label, act) -> androidx.compose.material3.TextButton(act) { Text(label) } }
     }
 }
 

@@ -283,6 +283,8 @@ val json = Json {
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+/** An uploaded file as the wiki has it. */
+@Serializable data class WikiFile(val url: String, @SerialName("mime_type") val type: String = "")
 @Serializable data class Pages(val items: List<Page> = emptyList())
 @Serializable data class WikiFound(val items: List<WikiHit> = emptyList())
 @Serializable data class WikiHit(val id: String, val title: String = "", val path: String = "", val snippet: Snippet? = null)
@@ -334,3 +336,19 @@ val json = Json {
         fun key(text: String, dark: Boolean, kind: String = "d2") = "$kind:$dark:" + java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
+
+/** Background work of the server whose latest attempt failed (backend/src/notices.rs). */
+@Serializable data class Problem(
+    val kind: String, val subject: String, val name: String = "", val reason: String = "", val item: String? = null, val detail: String = "",
+    @SerialName("last_at") val lastAt: Long = 0,
+) {
+    val key get() = "$kind|$subject"
+    /** the page that opens the account's or the storage's dialog; null when changing it would not help */
+    val fix: String? get() = if (reason == "signed_out" || reason == "failed" && kind != "shared_files") null else if (kind == "mail") "/mail/" else "/settings/"
+}
+
+// ── File storages, and files sent as links ───────────────────────────────────
+
+@Serializable data class Storage(@SerialName("storage_id") val id: String, @SerialName("display_name") val name: String = "", @SerialName("link_folder") val linkFolder: String? = null)
+@Serializable data class StorageEntry(val name: String, val path: String, val folder: Boolean = false, val size: Long? = null, val modified: Long? = null)
+@Serializable data class SharedFile(val id: String, val url: String, val name: String, val size: Long = 0, @SerialName("expires_at") val expiresAt: Long = 0, val password: String? = null)
