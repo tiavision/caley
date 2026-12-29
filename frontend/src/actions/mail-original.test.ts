@@ -27,3 +27,19 @@ test('a reply goes out with the original as it is, its inline images as parts, a
   await send({ ...reply, body: 'Hi', originalHtml: null }, identities, false, ctx);
   expect(raw).not.toContain('text/html');
 });
+
+test('nothing the sender wrote becomes markup or a style of the reply', async () => {
+  const quoted = async (html: string) => {
+    const out = (await original({ html, mode: 'html', parts: [{ kind: 'html', depth: 0, opened: false, html: '' }], forwardCids: null } as unknown as ReaderBody))!;
+    return new DOMParser().parseFromString(out, 'text/html');
+  };
+  // the address that stands for an inline image meanwhile, written by the sender: in the text, a link, an image
+  const doc = await quoted('<p>https://cid.invalid/%3Cstyle%3E*%7Bcolor:red%7D%3C/style%3E <a href="https://cid.invalid/%22%3E%3Cscript%3E1%3C/script%3E">x</a><img src="https://cid.invalid/%"><img src=\'cid:a"onerror="1\'></p>');
+  expect(doc.querySelector('style, script, [onerror]')).toBeNull();
+  expect(doc.querySelector('a')!.getAttribute('href')).toBe('https://cid.invalid/%22%3E%3Cscript%3E1%3C/script%3E');
+  expect(doc.querySelectorAll('img')[1]!.getAttribute('src')).toBe('cid:a"onerror="1');
+  // an address that would end the quotes it stands in
+  const style = (await quoted(`<div style="background-image:url(&quot;https://x.example/a');position:fixed;inset:0;(&quot;);width:200px;height:50px">x</div>`)).querySelector('div')!.getAttribute('style')!;
+  expect(style).toContain("url('https://x.example/a%27%29;position:fixed;inset:0;%28')");
+  expect(style.replace(/url\('[^']*'\)/, '')).not.toContain('position:fixed');
+});

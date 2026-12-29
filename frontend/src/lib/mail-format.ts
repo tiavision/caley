@@ -134,22 +134,29 @@ const css = (style: Style) => Object.entries(style).map(([p, v]) => `${p}:${ligh
 
 const VOID = new Set(['br', 'hr', 'img', 'col', 'wbr']);
 
-function element(n: Element): string {
+/** an address in quotes in CSS: nothing in it ends the quotes (encodeURIComponent leaves `'()` as they are) */
+const inCss = (url: string) => url.replace(/["'\\\s()]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
+/** what stands for an image's address in the HTML */
+type Source = (src: string) => string;
+
+function element(n: Element, source: Source): string {
   let style = css(n.style);
-  const bg = n.background;
-  if (bg && /^https?:/.test(bg.src)) style += `;background-image:url('${bg.src.replace(/['\\\s()]/g, encodeURIComponent)}');background-size:${bg.size};background-position:${bg.position};background-repeat:${bg.repeat}`;
-  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
+  const bg = n.background, image = bg && source(bg.src);
+  if (bg && image && /^(?:https?|cid):/.test(image)) style += `;background-image:url('${inCss(image)}');background-size:${bg.size};background-position:${bg.position};background-repeat:${bg.repeat}`;
+  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${esc(k === 'src' ? source(v) : v)}"`).join('');
   const open = `<${n.tag}${attrs}${style ? ` style="${esc(style)}"` : ''}>`;
-  return VOID.has(n.tag) ? open : `${open}${nodes(n.children)}</${n.tag}>`;
+  return VOID.has(n.tag) ? open : `${open}${nodes(n.children, source)}</${n.tag}>`;
 }
 
-const nodes = (list: readonly Node[]): string => list.map((n) => (n.type === 'text' ? esc(n.value) : element(n))).join('');
+const nodes = (list: readonly Node[], source: Source): string => list.map((n) => (n.type === 'text' ? esc(n.value) : element(n, source))).join('');
 
 /**
  * A mail's parsed body as HTML to quote: as the mail looked, each element with the styles the mail's stylesheet gave it, so
- * the text written above it does not take them, and a mail program that drops stylesheets shows it as it was.
+ * the text written above it does not take them, and a mail program that drops stylesheets shows it as it was. `source`: what
+ * to write for an image's address. The HTML goes out in the user's name, so nothing of the tree gets into it unescaped.
  */
-export function originalHtml(body: Body): string {
+export function originalHtml(body: Body, source: Source = (src) => src): string {
   const style = css(body.style);
-  return style ? `<div style="${esc(style)}">${nodes(body.children)}</div>` : nodes(body.children);
+  return style ? `<div style="${esc(style)}">${nodes(body.children, source)}</div>` : nodes(body.children, source);
 }
