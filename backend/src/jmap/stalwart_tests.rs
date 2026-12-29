@@ -540,9 +540,14 @@ async fn stalwart_push() {
         let client = client.clone();
         tokio::spawn(async move {
             client
-                .listen("Email,Mailbox", 30, move |changed| {
-                    let _ = tx.send(changed.clone());
-                })
+                .listen(
+                    "Email,Mailbox",
+                    30,
+                    || (),
+                    move |changed| {
+                        let _ = tx.send(changed.clone());
+                    },
+                )
                 .await
         })
     };

@@ -512,9 +512,14 @@ async fn push_reports_state_changes() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let listener = tokio::spawn(async move {
         client
-            .listen("Email", 300, move |changed| {
-                let _ = tx.send(changed.clone());
-            })
+            .listen(
+                "Email",
+                300,
+                || (),
+                move |changed| {
+                    let _ = tx.send(changed.clone());
+                },
+            )
             .await
     });
     // the listener subscribes once its request has arrived: push until it hears one
@@ -1191,6 +1196,36 @@ async fn push_triggers_a_sync() {
     })
     .await;
     assert!(ok.is_ok(), "the pushed change was synced");
+    env.mgr.stop_idle_for(ACC);
+    env.mgr.stop_task_for(ACC);
+}
+
+/// Nobody tells what came while the push stream was gone: it is synced once the stream is open again.
+#[tokio::test]
+async fn mail_that_came_while_push_was_gone_is_synced() {
+    let env = env().await;
+    let inbox = env.fake.mailbox_id("inbox");
+    env.fake
+        .deliver(&[&inbox], &mail("Before", "a@example.org"), &[]);
+    env.mgr.ensure_task_for(ACC);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while env.cached("INBOX").await.is_empty() || !env.fake.has_listener() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    env.fake.break_push();
+    // delivered without a word on the stream
+    env.fake
+        .deliver(&[&inbox], &mail("Meanwhile", "a@example.org"), &[]);
+    let ok = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while env.cached("INBOX").await.len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(ok.is_ok(), "synced once the stream was open again");
     env.mgr.stop_idle_for(ACC);
     env.mgr.stop_task_for(ACC);
 }

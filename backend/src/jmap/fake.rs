@@ -365,6 +365,16 @@ impl FakeJmap {
         let _ = self.push.send(change.to_string());
     }
 
+    /// Whether anybody has the push stream open.
+    pub fn has_listener(&self) -> bool {
+        self.push.receiver_count() > 0
+    }
+
+    /// Breaks the open push streams off, as a proxy that closes silent connections does.
+    pub fn break_push(&self) {
+        let _ = self.push.send(BROKEN.to_owned());
+    }
+
     pub fn calls(&self) -> Vec<String> {
         self.inner.lock().unwrap().calls.clone()
     }
@@ -621,6 +631,9 @@ async fn upload(State(fake): State<FakeJmap>, headers: HeaderMap, body: Bytes) -
     .into_response()
 }
 
+/// What `break_push` sends the listeners.
+const BROKEN: &str = "broken";
+
 async fn eventsource(State(fake): State<FakeJmap>, headers: HeaderMap) -> Response {
     if !authorized(&fake, &headers) {
         return unauthorized();
@@ -628,10 +641,10 @@ async fn eventsource(State(fake): State<FakeJmap>, headers: HeaderMap) -> Respon
     let rx = fake.push.subscribe();
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         match rx.recv().await {
-            Ok(data) => Some((
-                Ok::<_, std::convert::Infallible>(Event::default().event("state").data(data)),
-                rx,
-            )),
+            Ok(data) if data == BROKEN => {
+                Some((Err(std::io::Error::other("the stream broke off")), rx))
+            }
+            Ok(data) => Some((Ok(Event::default().event("state").data(data)), rx)),
             Err(_) => None,
         }
     });

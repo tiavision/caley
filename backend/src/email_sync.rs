@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_imap::extensions::idle::IdleResponse;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{Duration, sleep};
+use tokio::time::{Duration, Instant, sleep};
 
 use crate::email_db::{self, MailAccountId};
 use crate::imap_client;
@@ -46,6 +46,57 @@ fn body_batches(
         }
     }
     batches
+}
+
+/// How often a JMAP server is asked to ping on the push stream. The stream is otherwise silent while no mail comes,
+/// and proxies close a connection on which nothing moves, often after 5 minutes, some after one.
+pub(crate) const PUSH_PING_SECS: u32 = 45;
+
+/// How long to wait before opening an account's live connection (IDLE, JMAP push) again once it has ended.
+pub(crate) struct Reconnect {
+    wait: Duration,
+    /// when the connection was open and listening; None while it is not
+    opened: Option<Instant>,
+    /// whether a connection has been tried before
+    again: bool,
+}
+
+impl Reconnect {
+    const FIRST: Duration = Duration::from_secs(5);
+    const LONGEST: Duration = Duration::from_secs(300);
+    /// A connection that lasted this long worked: that it ended is no reason to wait longer the next time.
+    const WORKED: Duration = Duration::from_secs(60);
+
+    pub(crate) fn new() -> Self {
+        Self {
+            wait: Self::FIRST,
+            opened: None,
+            again: false,
+        }
+    }
+
+    /// The connection is open and listens. True when it is not the first one: the server does not tell what came
+    /// in between, so the caller asks for a sync.
+    pub(crate) fn opened(&mut self) -> bool {
+        self.opened = Some(Instant::now());
+        self.again
+    }
+
+    /// The connection ended, or could not be opened: how long to wait now. Longer each time, but for one that
+    /// worked for a while.
+    pub(crate) fn ended(&mut self) -> Duration {
+        self.again = true;
+        if self
+            .opened
+            .take()
+            .is_some_and(|at| at.elapsed() >= Self::WORKED)
+        {
+            self.wait = Self::FIRST;
+        }
+        let wait = self.wait;
+        self.wait = (wait * 2).min(Self::LONGEST);
+        wait
+    }
 }
 
 pub enum EmailSyncTrigger {
@@ -425,8 +476,7 @@ impl EmailSyncManager {
         if self.demo_mode {
             return;
         }
-        let mut backoff = Duration::from_secs(5);
-        const MAX_BACKOFF: Duration = Duration::from_secs(300);
+        let mut reconnect = Reconnect::new();
         let is_jmap = match self.load_account(&account_id).await {
             Ok((account, _)) => account.is_jmap(),
             Err(e) => {
@@ -441,10 +491,8 @@ impl EmailSyncManager {
             return;
         }
         loop {
-            match self.idle_once(&account_id).await {
-                Ok(true) => {
-                    backoff = Duration::from_secs(5);
-                }
+            match self.idle_once(&account_id, &mut reconnect).await {
+                Ok(true) => sleep(reconnect.ended()).await,
                 Ok(false) => {
                     eprintln!(
                         "[idle] {account_id}: server does not support IDLE, falling back to polling"
@@ -452,9 +500,9 @@ impl EmailSyncManager {
                     break;
                 }
                 Err(e) => {
-                    eprintln!("[idle] {account_id}: error ({e}), retrying in {backoff:?}");
-                    sleep(backoff).await;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                    let wait = reconnect.ended();
+                    eprintln!("[idle] {account_id}: error ({e:#}), retrying in {wait:?}");
+                    sleep(wait).await;
                 }
             }
         }
@@ -466,7 +514,7 @@ impl EmailSyncManager {
     ///
     /// Returns `Ok(true)` on a clean disconnect/reconnect cycle, `Ok(false)` if
     /// the server doesn't support IDLE, and `Err` on any other failure.
-    async fn idle_once(&self, account_id: &str) -> anyhow::Result<bool> {
+    async fn idle_once(&self, account_id: &str, reconnect: &mut Reconnect) -> anyhow::Result<bool> {
         let (mut session, _user_id) = self
             .load_session_waiting(account_id, imap_client::IDLE_READ_TIMEOUT)
             .await?;
@@ -489,6 +537,9 @@ impl EmailSyncManager {
             .init()
             .await
             .map_err(|e| anyhow::anyhow!("IDLE init failed: {e}"))?;
+        if reconnect.opened() {
+            self.trigger(account_id, EmailSyncTrigger::Mailbox("INBOX".to_owned()));
+        }
 
         loop {
             // RFC 2177: re-issue IDLE at least every 29 minutes. We use 25 min to be safe.
@@ -994,6 +1045,27 @@ mod tests {
         let fifty_big: Vec<(u32, Option<u64>)> = (1..=50).map(|uid| (uid, Some(25 * mb))).collect();
         assert_eq!(body_batches(&fifty_big, 50, 32 * mb).len(), 50);
         assert!(body_batches(&[], 50, 32 * mb).is_empty());
+    }
+
+    /// Connections that never last wait longer and longer; one that lasted starts over.
+    #[test]
+    fn a_live_connection_that_worked_is_opened_again_soon() {
+        let secs = Duration::from_secs;
+        let mut reconnect = Reconnect::new();
+        assert!(!reconnect.opened(), "the first one asks for no sync");
+        assert_eq!(reconnect.ended(), secs(5));
+        assert_eq!(reconnect.ended(), secs(10), "it could not be opened");
+        assert!(reconnect.opened());
+        assert_eq!(reconnect.ended(), secs(20), "it broke at once");
+        for _ in 0..5 {
+            reconnect.ended();
+        }
+        assert_eq!(reconnect.ended(), secs(300));
+        for _ in 0..3 {
+            assert!(reconnect.opened());
+            reconnect.opened = reconnect.opened.map(|at| at - secs(300));
+            assert_eq!(reconnect.ended(), secs(5), "it worked for 5 minutes");
+        }
     }
 
     #[test]
