@@ -645,4 +645,35 @@
     <string name="file_secret">This came in an encrypted message. What you add is stored unencrypted.</string>
     <plurals name="add_events"><item quantity="one">Add event</item><item quantity="other">Add %1$d events</item></plurals>
     <plurals name="add_people"><item quantity="one">Add contact</item><item quantity="other">Add %1$d contacts</item></plurals>
+    <string name="wiki_top">Top of the wiki</string>
+    <string name="move_page">Move “%1$s”</string>
+    <string name="move_page_text">Which page should it be below? The pages below it move along, and links to it keep working.</string>
+    <string name="move_place">Where should it go?</string>
+    <string name="find_page">Find a page</string>
+    <string name="is_here">It is here now</string>
+    <string name="place_first">First</string>
+    <string name="place_after">After “%1$s”</string>
+    <string name="another_page">Choose another page</string>
+    <string name="delete_page">Delete “%1$s”?</string>
+    <string name="delete_page_text">The page goes to the wiki’s trash with its history and can be restored for 30 days. While it is there, links to it lead nowhere.</string>
+    <plurals name="delete_below"><item quantity="one">The page below it is deleted too.</item><item quantity="other">The %1$d pages below it are deleted too.</item></plurals>
+    <string name="page_deleted">Page moved to the trash</string>
+    <string name="linked_from">Linked from</string>
+    <string name="history">History</string>
+    <string name="version_now">As it is now</string>
+    <string name="page_empty">This page has no text.</string>
+    <string name="version_restored">Version restored</string>
+    <string name="version_conflict">Somebody changed the page meanwhile. Look at the history again.</string>
+    <string name="trash_days">Pages deleted in the last 30 days</string>
+    <string name="trash_text">Deleted pages stay here for 30 days, with their history, images and files. A page that was public is not public when it is restored.</string>
+    <string name="trash_empty">No deleted pages</string>
+    <string name="trash_until">Gone for good: %1$s</string>
+    <string name="trash_to_top">The page it was below is gone, so it goes to the top of the wiki.</string>
+    <string name="deleted_at">Deleted %1$s</string>
+    <string name="deleted_by">Deleted %1$s by %2$s</string>
+    <plurals name="with_below"><item quantity="one">With the page below it</item><item quantity="other">With the %1$d pages below it</item></plurals>
+    <string name="restore">Restore</string>
+    <string name="erase">Delete for good</string>
+    <string name="erase_title">Delete “%1$s” for good?</string>
+    <string name="erase_text">Its history goes too. This cannot be undone.</string>
 </resources>

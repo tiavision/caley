@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,8 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -145,6 +147,7 @@ import java.time.ZoneId
                             }
                         }
                     }
+                    if (t != null && (space.isEmpty() || here?.writable == true)) item { LinkRow(Icons.Trash, stringResource(R.string.trash), stringResource(R.string.trash_days)) { nav.controller.navigate(TrashRoute(space)) } }
                     if (t?.items.isNullOrEmpty() && tree.looked) item { Empty(stringResource(if (t == null && sealed) (if (tree.problem == Fetched.Offline) R.string.needs_connection else R.string.sealed_failed) else if (t == null) R.string.nothing_kept else R.string.no_pages)) }
                 }
             }
@@ -183,10 +186,25 @@ import java.time.ZoneId
     val mine = stringResource(R.string.my_wiki)
     val wiki = if (space.isEmpty()) mine else spaces.firstOrNull { it.param == space }?.name.orEmpty()
     var staging by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    val node = tree?.items?.firstOrNull { it.id == now }
+    if (moving && tree != null && node != null) MoveSheet(space, node, tree) { moving = false }
+    if (deleting && page != null) DeletePage(space, now, page.data.title, tree) { deleting = false }
     if (staging && page != null) StageSheet(space, now, Stage.of(page.data.stage), page.data.title) { staging = false }
     Column(Modifier.fillMaxSize()) {
         TopBar((listOf(wiki) + tree?.above(now).orEmpty().map { it.title }).joinToString(" / "), back = nav::back, titleTap = { nav.over = Over.Place(space, now) }) {
             if (writable && page != null) Act(Icons.Tag, stringResource(R.string.status)) { staging = true }
+            if (page != null) Box {
+                var more by remember { mutableStateOf(false) }
+                Act(Icons.More, stringResource(R.string.more)) { more = true }
+                DropdownMenu(more, { more = false }) {
+                    @Composable fun item(icon: ImageVector, label: Int, act: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { more = false; act() }, leadingIcon = { Icon(icon, null, Modifier.size(20.dp)) })
+                    if (writable && tree?.items.orEmpty().any { it.id == now }) item(Icons.Folder, R.string.move) { moving = true }
+                    item(Icons.Clock, R.string.history) { nav.controller.navigate(HistoryRoute(space, now, if (sealed) "" else page.data.title)) }
+                    if (writable && tree != null) item(Icons.Trash, R.string.delete) { deleting = true }
+                }
+            }
         }
         Box(Modifier.weight(1f)) {
             HorizontalPager(pager, Modifier.fillMaxSize(), key = { beside[it] }, verticalAlignment = Alignment.Top) { OnePage(space, beside[it], tree, writable) { staging = true } }
@@ -204,13 +222,11 @@ import java.time.ZoneId
 @Composable private fun OnePage(space: String, id: String, tree: Tree?, writable: Boolean, stage: () -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
-    val context = LocalContext.current
     val sealed = isSealed(space)
     val q = caley.repo.page(space, id)
     val loaded = load(q, Topic.WIKI)
     val page = loaded.value
-    val density = LocalDensity.current
-    val wide = with(density) { LocalWindowInfo.current.containerSize.width }
+    val linking = load(caley.repo.links(space, id), Topic.WIKI).value?.items.orEmpty()
     val tasks = load(caley.repo.tasks(), Topic.TASKS).value.orEmpty().filter { t -> t.url?.let { Target.of(it, caley.client.server) as? Target.WikiPage }?.let { it.id == id } == true }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (page == null) { if (loaded.looked) Empty(stringResource(when (val p = loaded.problem) {
@@ -222,22 +238,40 @@ import java.time.ZoneId
         page.updatedAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate() }.getOrNull() }
             ?.let { Text(stringResource(R.string.changed, dayName(it)), Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Stage.of(page.data.stage)?.let { AssistChip(stage, { Text(stageName(it)) }, Modifier.padding(horizontal = 20.dp), enabled = writable, leadingIcon = { Icon(Icons.Tag, stringResource(R.string.status), Modifier.size(18.dp)) }) }
-        SelectionContainer {
-            MarkdownView(
-                page.data.body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { if (sealed && isSealedFile(it)) ask(caley, caley.scope) { Files.open(context, caley, space, it) } else nav.link(it, space) },
-                tick = if (!writable) null else { index, done -> ask(caley, caley.scope) { tick(caley, space, id, index, done) } },
-                // (the server makes them smaller; images of other addresses are not asked for)
-                image = { src -> if (sealed) SealedImage(space, src).takeIf { isSealedFile(src) } else if (src.startsWith("/wiki-api/media/")) caley.repo.wikiImageUrl(src, if (wide <= 960) 960 else if (wide <= 1440) 1440 else 1920).toString() else null },
-                secret = sealed, formulas = true,
-            )
-        }
+        SelectionContainer { PageText(space, page.data.body, if (!writable) null else { index, done -> ask(caley, caley.scope) { tick(caley, space, id, index, done) } }) }
         val below = tree?.below(id).orEmpty()
         if (below.isNotEmpty()) Head(stringResource(R.string.pages_below), "${below.size}")
         for (n in below) { val more = tree!!.below(n.id).size; PageRow(n.title, if (more > 0) pluralStringResource(R.plurals.pages_below, more, more) else "") { nav.page(space, n.id, n.title) } }
         if (writable) LinkRow(Icons.Plus, stringResource(R.string.new_page_below)) { nav.over = Over.NewPage(space = space, parent = id) }
+        if (linking.isNotEmpty()) Head(stringResource(R.string.linked_from), "${linking.size}")
+        for (n in linking) PageRow(n.title.ifBlank { stringResource(R.string.untitled) }, tree?.above(n.id).orEmpty().joinToString(" / ") { it.title }) { nav.page(space, n.id, n.title) }
         if (tasks.isNotEmpty()) { Head(stringResource(R.string.connected)); for (t in tasks) LinkRow(Icons.Tasks, t.summary, taskLine(t)) { nav.over = Over.OneTask(t) } }
         Spacer(Modifier.height(120.dp))
     }
+}
+
+/** The text of a page, or of an earlier version of it. */
+@Composable internal fun PageText(space: String, body: String, tick: ((index: Int, done: Boolean) -> Unit)? = null) {
+    val caley = LocalCaley.current
+    val nav = LocalNav.current
+    val context = LocalContext.current
+    val sealed = isSealed(space)
+    val wide = LocalWindowInfo.current.containerSize.width
+    MarkdownView(
+        body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { if (sealed && isSealedFile(it)) ask(caley, caley.scope) { Files.open(context, caley, space, it) } else nav.link(it, space) },
+        tick = tick,
+        // (the server makes them smaller; images of other addresses are not asked for)
+        image = { src -> if (sealed) SealedImage(space, src).takeIf { isSealedFile(src) } else if (src.startsWith("/wiki-api/media/")) caley.repo.wikiImageUrl(src, if (wide <= 960) 960 else if (wide <= 1440) 1440 else 1920).toString() else null },
+        secret = sealed, formulas = true,
+    )
+}
+
+/** Whether the user may change what is in a wiki. */
+@Composable internal fun mayWrite(space: String): Boolean {
+    val repo = LocalCaley.current.repo
+    if (space.isEmpty()) return true
+    val spaces = if (isSealed(space)) load(repo.sealedSpaces).value.orEmpty().map { it.asSpace() } else load(repo.spaces).value?.items.orEmpty()
+    return spaces.firstOrNull { it.param == space }?.writable == true
 }
 
 /** A checkbox of the page as it is now: ticked at once, saved as a version like any other. */

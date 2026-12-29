@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -28,9 +29,14 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.Linking
+import app.caley.core.Trash
+import app.caley.core.Version
+import app.caley.core.Versions
 import app.caley.core.MailAddress
 import app.caley.core.MailView
 import app.caley.core.EventDraft
+import app.caley.core.OutgoingMail
 import app.caley.core.Page
 import app.caley.core.PageData
 import app.caley.core.Problem
@@ -258,6 +264,15 @@ class LiveScreensTest {
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
             override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
+            override suspend fun links(space: String, id: String) = Linking()
+            override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
+            override suspend fun delete(space: String, ids: List<String>) = Unit
+            override suspend fun versions(space: String, id: String) = Versions()
+            override suspend fun version(space: String, id: String, rev: Long) = Version(rev)
+            override suspend fun restore(space: String, id: String, old: Long, rev: Long) = Page(id, rev + 1)
+            override suspend fun trash(space: String) = Trash()
+            override suspend fun untrash(space: String, item: String) = Page(item)
+            override suspend fun erase(space: String, item: String) = Unit
         }
         tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
         await("Tresor"); shot("closed")
@@ -322,6 +337,50 @@ class LiveScreensTest {
 
     @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
+
+    /** A page with one below it and one that links to it: moved, its history, deleted, brought back, deleted for good. */
+    private fun wikiPages() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = (rule.activity.application as CaleyApp).caley
+        val name = "Attic ${System.nanoTime()}"
+        fun tree() = runBlocking { app.offline.refresh(app.repo.tree("")); app.offline.kept(app.repo.tree(""))!!.items }
+        val page = runBlocking {
+            val first = app.repo.addPage("", null, name, "Boxes by the window")
+            app.repo.addPage("", first.id, "$name shelf", "Lamps")
+            app.repo.addPage("", null, "$name plan", "See [it](entry:${first.id})")
+            app.repo.savePage("", first, name, "Boxes by the door")
+        }
+        val home = tree().first { it.title == "Travel" }
+        fun row(text: String) { rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)); tap(text) }
+        fun menu(item: Int) { tapLabel(s(R.string.more)); await(s(item)); shot("menu"); tap(s(item)) }
+        tap(s(R.string.wiki)); await("Travel"); rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(name); await("Boxes by the door"); await(s(R.string.linked_from)); await("$name plan"); shot("page")
+
+        menu(R.string.move); await(s(R.string.wiki_top)); shot("move")
+        rule.onAllNodesWithText("Travel").onLast().performScrollTo().performClick()
+        // (with pages below it already it asks for the place)
+        if (tree().any { it.parent == home.id }) { await(s(R.string.place_first)); shot("place"); tap(s(R.string.place_first)) }
+        rule.waitUntil(15_000) { tree().first { it.id == page.id }.parent == home.id }
+        await("Travel"); shot("moved")
+
+        menu(R.string.history); await(s(R.string.version_now)); shot("history")
+        val versions = runBlocking { app.repo.versions("", page.id) }
+        assertTrue(versions.size >= 2)
+        rule.onAllNodes(hasClickAction()).onLast().performClick(); await("Boxes by the window"); shot("version"); tap(s(R.string.restore))
+        await(s(R.string.version_restored)); await("Boxes by the window"); shot("restored")
+
+        menu(R.string.delete); await(s(R.string.delete_page_text)); shot("delete"); rule.onAllNodesWithText(s(R.string.delete)).onLast().performClick()
+        await(s(R.string.page_deleted)); assertTrue(tree().none { it.id == page.id || it.title == "$name shelf" })
+        rule.waitUntil(15_000) { rule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        row(s(R.string.trash)); await(name); shot("trash"); tap(name); await(s(R.string.restore)); shot("trashed"); tap(s(R.string.restore))
+        await("Boxes by the window"); assertEquals(home.id, tree().first { it.id == page.id }.parent); assertEquals(page.id, tree().first { it.title == "$name shelf" }.parent)
+
+        runBlocking { app.repo.deletePages("", listOf(page.id, tree().first { it.title == "$name shelf" }.id)) }
+        back(); await(s(R.string.wiki)); row(s(R.string.trash)); await(name); tap(name); await(s(R.string.erase)); tap(s(R.string.erase)); await(s(R.string.erase_text)); shot("erase"); tap(s(R.string.erase))
+        rule.waitUntil(15_000) { runBlocking { app.repo.trash("") }.none { it.title == name } }
+    }
+    @Test fun wiki_pages() { prefix = "pages-"; wikiPages() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_pages_on_a_small_phone() { prefix = "pages-de-"; wikiPages() }
 
     private fun problemsAndLinks() {
         fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
@@ -584,6 +643,52 @@ class LiveScreensTest {
         assertFalse(settings.month)
         back(); rule.waitUntil(15_000) { !aDay() }
         rule.onAllNodesWithText("Month").assertCountEquals(0)
+    }
+    /** The launcher's shortcuts lead to their screens from anywhere, and nothing being written is lost on the way. */
+    @Test fun shortcuts() {
+        prefix = "shortcut-"
+        fun s(id: Int) = rule.activity.getString(id)
+        val offered = {
+            rule.activity.getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts.sortedBy { it.rank }
+        }
+        rule.waitUntil(5000) { offered().isNotEmpty() }
+        assertEquals(listOf("Calendar", "Tasks", "Wiki", "Mail", "Today"), offered().map { it.shortLabel })
+        fun go(to: Shortcut) {
+            val intent = offered().single { it.id == to.id }.intent!!
+            assertEquals(to, Shortcut.of(intent))
+            rule.runOnUiThread { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent) }
+            rule.waitForIdle()
+        }
+        val newEvent = { rule.onAllNodesWithContentDescription(s(R.string.new_event)).fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithText(s(R.string.month)).fetchSemanticsNodes().isNotEmpty() }
+        // from two pages deep; the wiki is itself again, not the page that was open in it
+        tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough")
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }; shot("calendar")
+        go(Shortcut.WIKI); await("Work notes"); shot("wiki")
+        go(Shortcut.TASKS); await("Send the quarterly report"); shot("tasks")
+        go(Shortcut.TODAY); shot("today")
+        go(Shortcut.MAIL); await("Bob Chen")
+        // a mail being written goes to the drafts
+        val app = rule.activity.caley
+        val subject = "Half written ${System.currentTimeMillis()}"
+        app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), subject = subject, body = "Not done")))
+        await(subject)
+        go(Shortcut.TASKS); await("Send the quarterly report")
+        rule.waitUntil(15_000) { runBlocking { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } }
+        // an event with something typed asks first, and stays when nobody answers
+        go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }
+        tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
+        rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Half an event")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); shot("asks")
+        // (a quick answer goes on to where the shortcut leads, a late one back to where the form was opened)
+        fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
+        discard()
+        // so do a contact and a task
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
+        go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))
+        rule.onAllNodes(hasText(s(R.string.task)) and hasSetTextAction()).onFirst().performTextInput("Half a task"); shot("task")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")

@@ -1,6 +1,8 @@
 package app.caley.core
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.time.Instant
+import java.time.OffsetDateTime
 
 /** A page in the list of pages: how deep it is, whether pages are below it, whether they show. */
 data class Row(val node: TreeNode, val depth: Int, val hasBelow: Boolean, val open: Boolean)
@@ -24,6 +26,17 @@ interface Sealed {
     /** null: none */
     suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page
     suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile
+    suspend fun links(space: String, id: String): Linking
+    /** [after]: the page it comes after, null: first */
+    suspend fun move(space: String, id: String, parent: String?, after: String?)
+    /** the pages above before those below */
+    suspend fun delete(space: String, ids: List<String>)
+    suspend fun versions(space: String, id: String): Versions
+    suspend fun version(space: String, id: String, rev: Long): Version
+    suspend fun restore(space: String, id: String, old: Long, rev: Long): Page
+    suspend fun trash(space: String): Trash
+    suspend fun untrash(space: String, item: String): Page
+    suspend fun erase(space: String, item: String)
 }
 
 /** The pages directly below `id` (null: the wiki's top), in the wiki's order. */
@@ -44,6 +57,31 @@ fun Tree.rows(open: Set<String>): List<Row> {
     }
     walk(null, 0)
     return out
+}
+
+/** A page and all below it, those above before those below. */
+fun Tree.within(id: String): List<String> {
+    val below = items.groupBy({ it.parent }, { it.id })
+    val out = linkedSetOf(id)
+    var layer = listOf(id)
+    while (layer.isNotEmpty()) layer = layer.flatMap { below[it].orEmpty() }.filter(out::add)
+    return out.toList()
+}
+
+/** How far apart the pages of one deletion may be: each is a request of its own. */
+private const val ONE_DELETION_S = 60L
+
+/** The trash, last deleted first, a page and those that were deleted with it as one (the web's `wikiTrashed`). A page is
+ *  deleted after those below it, so it comes before them here. */
+fun trashed(items: List<Trashed>): List<Trashed> {
+    class Together(val of: Trashed, var last: Instant) { val ids = mutableListOf(of.id) }
+    val groups = mutableListOf<Together>()
+    for (t in items) {
+        val at = OffsetDateTime.parse(t.at).toInstant()
+        val with = groups.firstOrNull { it.of.path.isNotEmpty() && t.path.startsWith(it.of.path + "/") && it.of.by == t.by && it.last.epochSecond - at.epochSecond <= ONE_DELETION_S }
+        if (with == null) groups += Together(t, at) else { with.ids += t.id; with.last = at }
+    }
+    return groups.map { it.of.copy(ids = it.ids) }
 }
 
 /** The pages above one, the topmost first. */

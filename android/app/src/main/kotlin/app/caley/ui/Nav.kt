@@ -4,17 +4,21 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.withResumed
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.toRoute
 import app.caley.Caley
 import app.caley.Opening
 import app.caley.R
+import app.caley.Shortcut
 import app.caley.Writing
 import app.caley.core.Attachment
 import app.caley.core.Attendee
@@ -35,8 +39,10 @@ import app.caley.core.isSealed
 import app.caley.core.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.IOException
@@ -52,6 +58,10 @@ import java.time.LocalTime
 @Serializable data class WriteRoute(val id: String)
 @Serializable data class PageRoute(val space: String, val id: String)
 @Serializable data class EditRoute(val space: String, val id: String)
+/** a page's versions */
+@Serializable data class HistoryRoute(val space: String, val id: String, val title: String = "")
+/** a wiki's deleted pages */
+@Serializable data class TrashRoute(val space: String)
 /** the task form; what it begins with is [Nav.task] */
 @Serializable object TaskRoute
 /** the contact form; what it begins with is [Nav.contact] */
@@ -113,6 +123,32 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         restoreState = true
     }
 
+    /** The screen of a shortcut, wherever the app was left. */
+    suspend fun go(to: Shortcut) {
+        val route: Any = when (to) {
+            Shortcut.CALENDAR -> CalendarRoute
+            Shortcut.TASKS -> TasksRoute
+            Shortcut.WIKI -> WikiRoute
+            Shortcut.MAIL -> MailRoute
+            Shortcut.TODAY -> TodayRoute
+        }
+        // (the app may just have started)
+        val here = controller.currentBackStackEntryFlow.first().destination
+        over = null
+        // what is being written is left as Back leaves it: it is kept, or the screen asks, and then the user is there
+        if (isForm(here)) {
+            val activity = context as ComponentActivity
+            activity.lifecycle.withResumed { activity.onBackPressedDispatcher.onBackPressed() }
+            withTimeoutOrNull(500) { controller.currentBackStackEntryFlow.first { !isForm(it.destination) } } ?: return
+        }
+        // (from a tab, as a tap on another one: what was open over it is not to be there when it is come back to)
+        while (controller.currentDestination?.let(::isTab) == false) if (!controller.popBackStack()) break
+        if (controller.currentDestination?.hasRoute(route::class) != true) tab(route)
+    }
+
+    private fun isForm(d: NavDestination) = d.hasRoute<WriteRoute>() || d.hasRoute<EditRoute>() || d.hasRoute<EventRoute>() ||
+        d.hasRoute<TaskRoute>() || d.hasRoute<ContactRoute>()
+
     fun mail(mail: Mail, among: List<Mail> = emptyList()) {
         caley.scope.launch { caley.ready(mail.ref) }
         caley.listed = (among + mail).associateBy { it.ref }
@@ -131,6 +167,9 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
         if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))
     }
+
+    /** a page of a wiki was deleted: away from it, unless the user has left it already */
+    fun gone(space: String) { if (controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()?.space == space) back() }
 
     /** the whole form of an event, a new one or one to change */
     fun event(form: EventForm) {

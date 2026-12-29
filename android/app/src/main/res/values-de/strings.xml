@@ -644,4 +644,35 @@
     <string name="file_secret">Das kam in einer verschlüsselten Mail. Was du hinzufügst, wird unverschlüsselt gespeichert.</string>
     <plurals name="add_events"><item quantity="one">Termin anlegen</item><item quantity="other">%1$d Termine anlegen</item></plurals>
     <plurals name="add_people"><item quantity="one">Kontakt anlegen</item><item quantity="other">%1$d Kontakte anlegen</item></plurals>
+    <string name="wiki_top">Oberste Ebene</string>
+    <string name="move_page">„%1$s“ verschieben</string>
+    <string name="move_page_text">Unter welche Seite soll sie? Ihre Unterseiten kommen mit, und Links auf sie funktionieren weiter.</string>
+    <string name="move_place">An welche Stelle?</string>
+    <string name="find_page">Seite suchen</string>
+    <string name="is_here">Hier ist sie jetzt</string>
+    <string name="place_first">Zuerst</string>
+    <string name="place_after">Nach „%1$s“</string>
+    <string name="another_page">Andere Seite wählen</string>
+    <string name="delete_page">„%1$s“ löschen?</string>
+    <string name="delete_page_text">Die Seite kommt mit ihrem Verlauf in den Papierkorb des Wikis und lässt sich 30 Tage lang wiederherstellen. Solange sie dort ist, führen Links auf sie ins Leere.</string>
+    <plurals name="delete_below"><item quantity="one">Ihre Unterseite wird mitgelöscht.</item><item quantity="other">Ihre %1$d Unterseiten werden mitgelöscht.</item></plurals>
+    <string name="page_deleted">Seite in den Papierkorb verschoben</string>
+    <string name="linked_from">Verlinkt von</string>
+    <string name="history">Verlauf</string>
+    <string name="version_now">So ist sie jetzt</string>
+    <string name="page_empty">Diese Seite hat keinen Text.</string>
+    <string name="version_restored">Version wiederhergestellt</string>
+    <string name="version_conflict">Jemand hat die Seite inzwischen geändert. Sieh dir den Verlauf noch einmal an.</string>
+    <string name="trash_days">In den letzten 30 Tagen gelöschte Seiten</string>
+    <string name="trash_text">Gelöschte Seiten bleiben 30 Tage hier, mit ihrem Verlauf, ihren Bildern und Dateien. Eine Seite, die öffentlich war, ist es nach dem Wiederherstellen nicht mehr.</string>
+    <string name="trash_empty">Keine gelöschten Seiten</string>
+    <string name="trash_until">Endgültig weg: %1$s</string>
+    <string name="trash_to_top">Ihre übergeordnete Seite gibt es nicht mehr, deshalb kommt sie auf die oberste Ebene.</string>
+    <string name="deleted_at">Gelöscht: %1$s</string>
+    <string name="deleted_by">Gelöscht: %1$s von %2$s</string>
+    <plurals name="with_below"><item quantity="one">Mit ihrer Unterseite</item><item quantity="other">Mit ihren %1$d Unterseiten</item></plurals>
+    <string name="restore">Wiederherstellen</string>
+    <string name="erase">Endgültig löschen</string>
+    <string name="erase_title">„%1$s“ endgültig löschen?</string>
+    <string name="erase_text">Auch der Verlauf geht verloren. Das lässt sich nicht rückgängig machen.</string>
 </resources>
