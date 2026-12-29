@@ -57,6 +57,7 @@ import app.caley.core.Task
 import app.caley.core.above
 import app.caley.core.below
 import app.caley.core.end
+import app.caley.core.isSealed
 import app.caley.core.plainInMarkdown
 import app.caley.core.start
 import kotlinx.coroutines.CoroutineScope
@@ -209,6 +210,7 @@ fun Calendar.takesEvents() = isActive && hasEvents && !readOnly
     var chosen by rememberSaveable { mutableStateOf(caley.settings.taskList) }
     val list = lists.firstOrNull { it.key == chosen } ?: lists.firstOrNull { !it.shared } ?: lists.firstOrNull()
     Sheet(stringResource(R.string.new_task), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close) {
+        if (o.secret) Note(Icons.Warn, stringResource(R.string.task_unencrypted))
         Title(title, R.string.task) { title = it }
         Group(stringResource(R.string.due_label)) { Days(day, true) { day = it } }
         if (lists.size > 1) Group(stringResource(R.string.list_label)) { Choices(lists, list, { it.name }) { chosen = it.key; caley.settings.taskList = it.key } }
@@ -373,9 +375,12 @@ object Maps {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val spaces = load(caley.repo.spaces).value?.items.orEmpty().filter { it.writable }
+    // an encrypted wiki gets pages from itself only: what comes from a mail or an event goes to a readable one, as on the web
+    val within = o.space?.takeIf(::isSealed)
+    val spaces = if (within == null) load(caley.repo.spaces).value?.items.orEmpty().filter { it.writable }
+        else load(caley.repo.sealedSpaces).value.orEmpty().map { it.asSpace() }.filter { it.param == within }
     var title by rememberSaveable { mutableStateOf(o.title) }
-    var space by rememberSaveable { mutableStateOf(o.space ?: caley.settings.space) }
+    var space by rememberSaveable { mutableStateOf(o.space ?: caley.settings.space.takeUnless(::isSealed).orEmpty()) }
     var parent by rememberSaveable { mutableStateOf(o.parent) }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(spaces) { if (spaces.isNotEmpty() && spaces.none { it.param == space }) { space = spaces.first().param; parent = null } }

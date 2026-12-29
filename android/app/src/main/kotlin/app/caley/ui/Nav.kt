@@ -25,6 +25,7 @@ import app.caley.core.SignedOut
 import app.caley.core.Target
 import app.caley.core.Task
 import app.caley.core.byAddress
+import app.caley.core.isSealed
 import app.caley.core.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -47,13 +48,15 @@ import java.time.LocalTime
 /** a contact by its key, or somebody who is not in the contacts by their address */
 @Serializable data class PersonRoute(val key: String? = null, val address: String? = null, val name: String = "")
 @Serializable object SearchRoute
+/** the search of an encrypted wiki, which the server has no part in; `q` is what it begins with */
+@Serializable data class SealedSearchRoute(val space: String, val q: String = "")
 @Serializable object SettingsRoute
 @Serializable object EncryptionRoute
 
 /** What comes up over a screen. */
 sealed interface Over {
     data object NewAny : Over
-    data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "") : Over
+    data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "", /** what it is made from is encrypted */ val secret: Boolean = false) : Over
     data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "") : Over
     /** `start` is what the page begins with */
     data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "") : Over
@@ -96,7 +99,8 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     }
 
     fun page(space: String, id: String, title: String = "") {
-        opened("page", title, "/wiki/?space=${Uri.encode(space)}&id=${Uri.encode(id)}")
+        // (what was opened lately is kept as it reads)
+        if (!isSealed(space)) opened("page", title, "/wiki/?space=${Uri.encode(space)}&id=${Uri.encode(id)}")
         // (not `launchSingleTop`, which puts a page below in the place of the one it was opened from: Back goes there)
         val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
         if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))
@@ -160,7 +164,8 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
                 val contact = caley.offline.kept(caley.repo.contacts)?.contacts?.firstOrNull { it.uid == target.uid }
                 if (contact != null) person(contact) else caley.say(R.string.not_here)
             }
-            is Target.WikiPage -> {
+            // (its pages are listed once it is open: the page's screen says how it stands)
+            is Target.WikiPage -> if (isSealed(target.space)) (target.id ?: target.path)?.let { page(target.space, it) } else {
                 val space = if (target.space in ownSpaces()) "" else target.space
                 val q = caley.repo.tree(space)
                 fun node() = caley.offline.kept(q)?.items?.firstOrNull { it.id == target.id || (target.id == null && it.path == target.path) }

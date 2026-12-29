@@ -51,7 +51,7 @@ open class CaleyApp : Application(), SingletonImageLoader.Factory {
         private set
 
     // photos and the wiki's images come from the server, with the sign-in; nothing else is asked for
-    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context).components { add(OkHttpNetworkFetcherFactory(callFactory = { caley.client.http })) }.crossfade(true).build()
+    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context).components { add(SealedImage.Opener(caley)); add(OkHttpNetworkFetcherFactory(callFactory = { caley.client.http })) }.crossfade(true).build()
 
     /** (tests have no Keystore) */
     protected open fun vault(): Vault = Keys(this)
@@ -97,6 +97,7 @@ class Caley(private val context: Context, val keys: Vault) {
     val writings = Writings(context, this)
     val mermaid = Mermaid(context)
     val encryption = Encryption(context, this)
+    val sealed = SealedWikis(this).also { repo.sealed = it }
     val mailPages = app.caley.ui.MailPages(context)
 
     val signedIn = MutableStateFlow(if (keys.tokens == null) SignedIn.NO else SignedIn.YES)

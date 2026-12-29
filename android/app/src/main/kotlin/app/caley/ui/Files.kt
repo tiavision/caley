@@ -29,6 +29,14 @@ object Files {
     private fun secret(context: Context) = File(context.cacheDir, "attachments/opened")
     fun forgetOpened(context: Context) { secret(context).deleteRecursively() }
 
+    /** A file of an encrypted wiki. What opens it goes by the name, which whoever wrote the page chose: it is made to say what the file is. */
+    suspend fun open(context: Context, caley: Caley, space: String, url: String) {
+        val f = caley.sealed.file(space, url)
+        val types = MimeTypeMap.getSingleton()
+        val name = if (types.getMimeTypeFromExtension(f.name.substringAfterLast('.', "").lowercase()) == f.type) f.name else "${f.name}.${types.getExtensionFromMimeType(f.type) ?: "bin"}"
+        open(context, caley, name, f.type, secret = true) { it.writeBytes(f.bytes) }
+    }
+
     suspend fun open(context: Context, caley: Caley, filename: String, contentType: String, secret: Boolean = false, write: suspend (File) -> Unit) {
         val name = filename.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trimStart('.').takeLast(120).ifEmpty { "file" }
         val file = withContext(Dispatchers.IO) {

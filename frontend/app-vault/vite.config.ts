@@ -14,7 +14,7 @@ export default defineConfig({
     resolveId: (id) => (id === 'virtual:messages' ? '\0messages' : null),
     load(id) {
       if (id !== '\0messages') return null;
-      const read = (lang: string) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(resolve(here, `../messages/${lang}.json`), 'utf8')) as Record<string, string>).filter(([key]) => /^(pgp|mail)_/.test(key)));
+      const read = (lang: string) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(resolve(here, `../messages/${lang}.json`), 'utf8')) as Record<string, string>).filter(([key]) => /^(pgp|mail|sealed|wiki)_/.test(key)));
       return `export default ${JSON.stringify({ en: read('en'), de: read('de') })}`;
     },
   }],

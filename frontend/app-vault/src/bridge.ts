@@ -5,7 +5,7 @@ import { b64uDecode, b64uEncode } from '../../src/lib/pgp/kek.ts';
 /** The app (VaultPage.kt, `@JavascriptInterface`). Each `id` is answered with `answer()`. */
 interface App {
   /** a request with a body, whose bytes came before with chunk() */
-  request(id: string, method: string, path: string, type: string): void;
+  request(id: string, method: string, path: string, headers: string): void;
   chunk(id: string, base64: string): void;
   /** a passkey made (`create`) or used (`get`) */
   passkey(id: string, kind: string, options: string): void;
@@ -67,7 +67,7 @@ window.fetch = async (input, init) => {
     const { pathname, search } = new URL(request.url);
     const a = await ask((id) => {
       give(id, body);
-      window.app.request(id, request.method, pathname + search, request.headers.get('Content-Type') ?? '');
+      window.app.request(id, request.method, pathname + search, JSON.stringify(Object.fromEntries(request.headers)));
     });
     // (a status of 0: the app has no connection)
     if (!a.status) throw new TypeError('offline');

@@ -124,4 +124,42 @@ class OfflineTest {
         offline.clear()
         assertNull(offline.watch(repo.mails(view)).first())
     }
+
+    /** What an encrypted wiki says is read by [Sealed], asked of no server under another name, and never in the database. */
+    @Test fun decrypted_pages_stay_in_memory() = runBlocking<Unit> {
+        var reading: suspend () -> Unit = {}
+        repo.sealed = object : Sealed {
+            override suspend fun tree(space: String) = Tree(listOf(TreeNode("p", title = "Diary")))
+            override suspend fun page(space: String, id: String): Page { reading(); return Page(id, 1, data = PageData("Diary", "secret words")) }
+            override suspend fun search(space: String, q: String) = listOf(WikiHit("p", "Diary"))
+            override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
+            override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1, data = PageData("title $title", "body $body"))
+        }
+        val page = repo.page("e.1", "p")
+        assertEquals(Fetched.Fresh, offline.refresh(page))
+        assertEquals(Fetched.Fresh, offline.refresh(repo.tree("e.1")))
+        offline.edit(page) { it.copy(data = it.data.copy(body = "secret words, ticked")) }
+        val shown = offline.kept(page)!!
+        assertEquals("secret words, ticked", shown.data.body)
+        assertEquals(listOf("p"), repo.searchWiki("e.1", "words").map { it.id })
+        // only what changed is handed on
+        assertEquals(PageData("title null", "body new"), repo.savePage("e.1", shown, "Diary", "new").data)
+        assertEquals(emptyList(), store.keys(""))
+        assertEquals(emptyList(), seen.toList())
+
+        offline.forgetSecrets()
+        assertNull(offline.kept(page))
+        assertNull(offline.watch(page).first())
+        // locked while a page was on its way
+        reading = { offline.forgetSecrets() }
+        offline.refresh(page)
+        assertNull(offline.kept(page))
+    }
+
+    @Test fun addresses_of_encrypted_wikis() {
+        assertTrue(isSealed("e.01MB00MAMK2ES49FGA6G9DZ6F8")); assertFalse(isSealed("")); assertFalse(isSealed("01MB00MAMK2ES49FGA6G9DZ6F8"))
+        assertTrue(isSealedFile("/wiki-api/media/01MB00MB92WTK8GJSGTH8MPMAH/8297c0f676e49d8ae57da3a2fb9cdda0.sealed"))
+        assertFalse(isSealedFile("/wiki-api/media/01MB00MB92WTK8GJSGTH8MPMAH/garden.png"))
+        assertEquals(Target.WikiPage("e.1", "abc", null), Target.of("entry:abc", "https://caley.example", "e.1"))
+    }
 }

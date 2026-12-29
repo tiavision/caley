@@ -52,15 +52,15 @@ import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.task.list.items.TaskListItemMarker
 import org.commonmark.node.*
 
-/** Markdown as the app shows it: wiki pages, tasks' and events' notes. Links and checkboxes report; images only from the wiki. */
-@Composable fun MarkdownView(source: String, modifier: Modifier = Modifier, open: (String) -> Unit, tick: ((index: Int, done: Boolean) -> Unit)? = null, image: ((String) -> String?)? = null) {
+/** Markdown as the app shows it: wiki pages, tasks' and events' notes. Links and checkboxes report; images only from the wiki (`image`: what loads one). `secret`: nothing of it goes to the server or stays on the phone. */
+@Composable fun MarkdownView(source: String, modifier: Modifier = Modifier, open: (String) -> Unit, tick: ((index: Int, done: Boolean) -> Unit)? = null, image: ((String) -> Any?)? = null, secret: Boolean = false) {
     val doc = remember(source) { Markdown.parse(source) }
     // the checkboxes' places in the page, as Markdown.tick counts them
     val boxes = remember(doc) { HashMap<Node, Int>().also { map -> fun walk(n: Node) { if (n is TaskListItemMarker) map[n] = map.size; children(n).forEach(::walk) }; walk(doc) } }
-    Column(modifier, Arrangement.spacedBy(12.dp)) { for (n in children(doc)) Block(n, Show(open, tick, image, boxes)) }
+    Column(modifier, Arrangement.spacedBy(12.dp)) { for (n in children(doc)) Block(n, Show(open, tick, image, boxes, secret)) }
 }
 
-private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit)?, val image: ((String) -> String?)?, val boxes: Map<Node, Int>)
+private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit)?, val image: ((String) -> Any?)?, val boxes: Map<Node, Int>, val secret: Boolean)
 
 @Composable private fun Block(n: Node, show: Show) {
     when (n) {
@@ -80,7 +80,7 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
             val line = MaterialTheme.colorScheme.outlineVariant
             Column(Modifier.drawBehind { drawRect(line, size = Size(3.dp.toPx(), size.height)) }.padding(start = 14.dp), Arrangement.spacedBy(10.dp)) { children(n).forEach { Block(it, show) } }
         }
-        is FencedCodeBlock -> n.info.orEmpty().trim().substringBefore(' ').lowercase().let { lang -> if (lang in DIAGRAMS) Diagram(n.literal, lang) else CodeBlock(n.literal) }
+        is FencedCodeBlock -> n.info.orEmpty().trim().substringBefore(' ').lowercase().let { lang -> if (lang in DIAGRAMS && !(show.secret && lang == "d2")) Diagram(n.literal, lang, show.secret) else CodeBlock(n.literal) }
         is IndentedCodeBlock -> CodeBlock(n.literal)
         is ThematicBreak -> HorizontalDivider(Modifier.padding(vertical = 6.dp))
         is TableBlock -> Table(n, show)

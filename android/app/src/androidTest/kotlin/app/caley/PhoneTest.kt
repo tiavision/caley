@@ -138,13 +138,9 @@ class PhoneTest {
         val secret = mails.firstOrNull { it.isEncrypted }
         assumeTrue("no browser with a vault", secret != null)
         openMail(secret!!.ref)
-        tap(text(R.string.set_up)); await(text(R.string.vault_join)); picture("vault-join")
-        tap(text(R.string.vault_join))
-        withPin("the emojis or the vault") { has("Approve this phone") || has(text(R.string.vault_locked).take(12)) || has(text(R.string.vault_open).take(12)) }
-        picture("vault-waiting")
-        withPin("the browser to let it in") { !has("Approve this phone") && (has(text(R.string.vault_unlock_button)) || has(text(R.string.vault_lock))) }
-        picture("vault-in")
-        back()
+        wait("how the phone stands to the vault") { (app.encryption.state.value != null).takeIf { it } }
+        Thread.sleep(1000)
+        if (has(text(R.string.set_up))) joinTheVault()
         // (opened: it asks for the PIN by itself)
         withPin("the mail's text") { !has(text(R.string.set_up)) && app.encryption.state.value?.unlocked == true }
         time("encrypted") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
@@ -152,6 +148,53 @@ class PhoneTest {
         runBlocking { app.encryption.lock() }
         Thread.sleep(1500); picture("encrypted-locked")
         assertTrue(!screen().has { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 })
+    }
+
+    private fun joinTheVault() {
+        tap(text(R.string.set_up)); await(text(R.string.vault_join)); picture("vault-join")
+        tap(text(R.string.vault_join))
+        withPin("the emojis or the vault") { has("Approve this phone") || has(text(R.string.vault_locked).take(12)) || has(text(R.string.vault_open).take(12)) }
+        picture("vault-waiting")
+        withPin("the browser to let it in") { !has("Approve this phone") && (has(text(R.string.vault_unlock_button)) || has(text(R.string.vault_lock))) }
+        picture("vault-in")
+        back()
+    }
+
+    /** The wiki that browser made: opened with the PIN, read with its picture, changed, searched; nothing of it in the database, nothing on the screen once locked. */
+    @Test fun an_encrypted_wiki_is_read_and_written() {
+        val magenta = { it: Int -> Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        val wiki = runBlocking { app.offline.refresh(app.repo.sealedSpaces); app.offline.kept(app.repo.sealedSpaces) }!!.firstOrNull { it.name == "Diary" }
+        assumeTrue("no browser with an encrypted wiki", wiki != null)
+        tap(text(R.string.wiki)); await("Work notes")
+        tap(text(R.string.my_wiki)); await("Diary"); Thread.sleep(1000); picture("wikis"); tap("Diary")
+        withPin("how the wiki stands") { has(text(R.string.set_up)) || has("Garden") }
+        if (has(text(R.string.set_up))) {
+            picture("wiki-closed"); joinTheVault(); Thread.sleep(1000)
+            if (has(text(R.string.vault_unlock_button))) tap(text(R.string.vault_unlock_button))
+            withPin("the wiki's pages") { has("Garden") }
+        }
+        Thread.sleep(500); picture("wiki-open")
+        tap("Garden"); await("pot"); time("wiki-picture", magenta); Thread.sleep(500); picture("wiki-page")
+
+        tap(text(R.string.edit)); val field = wait("the text") { node { it.isEditable && "pot" in it.text?.toString().orEmpty() } }
+        val written = "Moved on the phone, under the fifth pot.\n\n" + field.text
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, written) })
+        // (long enough for the text under way to be kept)
+        Thread.sleep(1500); tap(text(R.string.save)); wait("the page again") { (has("fifth pot") && node { it.isEditable } == null).takeIf { it } }
+        Thread.sleep(1000); picture("wiki-saved")
+        back()
+        val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }
+        shell("input tap ${search.centerX()} ${search.centerY()}")
+        wait("its field") { node { it.isEditable } }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "blue tin") })
+        await("Seeds"); picture("wiki-found")
+
+        runBlocking { app.encryption.lock() }
+        await(text(R.string.sealed_locked)); picture("wiki-locked")
+        assertTrue(!has("Seeds"))
+        for (f in instrument.targetContext.dataDir.walk().filter { it.isFile && it.length() < 50_000_000 }) {
+            val bytes = String(f.readBytes(), Charsets.ISO_8859_1)
+            for (word in listOf("fifth pot", "third pot", "Poppies")) assertTrue("$f has “$word”", word !in bytes)
+        }
     }
 
     /** Waits, and gives the phone's PIN whenever its lock asks for it. */

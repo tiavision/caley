@@ -83,6 +83,8 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
     }
     val contacts = load(caley.repo.contacts, Topic.CONTACTS).value?.contacts.orEmpty()
     val tasks = load(caley.repo.tasks(), Topic.TASKS).value.orEmpty()
+    // (the server cannot search these: each is searched by itself, on the phone)
+    val sealed = load(caley.repo.sealedSpaces).value.orEmpty().map { it.asSpace() }
     val gone = hidden()
     Column(Modifier.fillMaxSize().imePadding()) {
         Surface(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), CircleShape, MaterialTheme.colorScheme.surfaceVariant) {
@@ -100,7 +102,7 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
             val f = found
             if (f != null && f.pages.isNotEmpty()) {
                 item { Head(stringResource(R.string.wiki)) }
-                items(f.pages) { (space, p) -> LinkRow(Icons.Wiki, p.title, p.snippet?.parts.orEmpty().joinToString("") { it.text }.replace(Regex("\\s+"), " ").trim()) { nav.page(space, p.id, p.title) } }
+                items(f.pages) { (space, p) -> PageHit(p) { nav.page(space, p.id, p.title) } }
             }
             if (due.isNotEmpty()) { item { Head(stringResource(R.string.tasks)) }; items(due, { it.key }) { LinkRow(Icons.Tasks, it.summary, taskLine(it)) { nav.over = Over.OneTask(it) } } }
             if (f != null && f.events.isNotEmpty()) { item { Head(stringResource(R.string.calendar)) }; items(f.events) { LinkRow(Icons.Calendar, it.summary, eventTime(it)) { nav.over = Over.OneEvent(it) } } }
@@ -109,6 +111,8 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
             if (f != null && f.q == words) {
                 if (!f.whole) item { Note(Icons.Offline, stringResource(R.string.search_offline)) }
                 else if (people.isEmpty() && due.isEmpty() && f.pages.isEmpty() && f.events.isEmpty() && mails.isEmpty()) item { Empty(stringResource(R.string.nothing_found)) }
+                if (sealed.isNotEmpty()) item { Head(stringResource(R.string.sealed_wikis)) }
+                items(sealed, { it.id }) { s -> LinkRow(Icons.Lock, stringResource(R.string.search_in, s.name)) { nav.controller.navigate(SealedSearchRoute(s.param, words)) } }
             }
         }
     }

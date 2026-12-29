@@ -17,9 +17,20 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.Page
+import app.caley.core.PageData
+import app.caley.core.Sealed
+import app.caley.core.SealedSpace
+import app.caley.core.Snippet
+import app.caley.core.SnippetPart
 import app.caley.core.Target
+import app.caley.core.Tree
+import app.caley.core.TreeNode
+import app.caley.core.WikiHit
 import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,6 +170,43 @@ class LiveScreensTest {
         back(); tap("Today"); tapLabel("Settings"); await("Image sources"); shot("settings"); tap("Image sources"); await("img1.shop.example"); shot("all")
         tapLabel("Remove img0.shop.example"); tapLabel("Remove img1.shop.example")
         rule.waitUntil(15_000) { app.offline.kept(app.repo.origins)!!.origins.isEmpty() && app.offline.kept(app.repo.ignoredOrigins)!!.origins.isEmpty() }
+    }
+
+    /** Encrypted wikis as they look closed and open; what opens them (a web view, a passkey) is played here, the real way is PhoneTest's. */
+    @Test @Config(qualifiers = "+de-night") fun encrypted_wikis() {
+        prefix = "sealed-"
+        val app = (rule.activity.application as CaleyApp).caley
+        val space = runBlocking {
+            if (app.client.read<List<SealedSpace>>(app.client.url("/api/wiki/encrypted")).isEmpty()) app.client.send("POST", app.client.url("/api/wiki/encrypted"), buildJsonObject { put("name", "Tagebuch") })
+            app.offline.refresh(app.repo.sealedSpaces)
+            app.offline.kept(app.repo.sealedSpaces)!!.first().asSpace()
+        }
+        val body = "Der Schlüssel liegt unter dem dritten Topf.\n\n- [ ] Rosen gießen\n- [x] Mohn säen\n\n```d2\na -> b\n```\n"
+        app.repo.sealed = object : Sealed {
+            override suspend fun tree(space: String) = Tree(listOf(TreeNode("g", title = "Garten"), TreeNode("s", "g", "Samen"), TreeNode("r", title = "Reisen")))
+            override suspend fun page(space: String, id: String) = Page(id, 1, data = PageData(if (id == "g") "Garten" else "Samen", body))
+            override suspend fun search(space: String, q: String) = listOf(WikiHit("s", "Samen", snippet = Snippet(listOf(SnippetPart("Mohn, in der blauen Dose.")))))
+            override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
+            override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
+        }
+        tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
+        await("Tresor"); shot("closed")
+        app.encryption.state.value = VaultState(exists = true, member = true); await("Entsperre es"); shot("locked")
+        val asked = WikiLock.Asked("Alice Brennan", "alice@acme.example", "8f3a1c5b9d7e2f4a6b8c0d1e3f5a7b9c1d3e5f70", listOf("Alice <alice@acme.example>"), "", "Vergleiche den Fingerabdruck mit der Person.", "Diesem Schlüssel vertrauen und öffnen")
+        app.sealed.locks.value = mapOf(space.param to WikiLock("offer", "Jemand hat dir den Schlüssel zu diesem Wiki gegeben.", asked))
+        app.encryption.state.value = VaultState(exists = true, member = true, unlocked = true)
+        await("Alice Brennan"); shot("offer")
+        app.sealed.locks.value = mapOf(space.param to WikiLock("open"))
+        await("Garten"); shot("open")
+        tap("Garten"); await("dritten Topf"); shot("page")
+        tap("Erinnere mich"); await("unverschlüsselt"); shot("remind"); back(); back()
+        tapLabel("Suchen"); rule.onNode(hasSetTextAction()).performTextInput("mohn"); await("blauen Dose"); shot("found")
+        // locked: nothing of it stays on the screen
+        app.encryption.state.value = VaultState(exists = true, member = true)
+        await("Entsperre es"); rule.onAllNodesWithText("Samen").assertCountEquals(0); shot("locked-again")
+        back(); app.settings.space = ""
+        // the words of a search for everything are not taken into them by themselves
+        tap("Heute"); tapLabel("Suchen"); rule.onNode(hasSetTextAction()).performTextInput("board"); await("In ${space.name} suchen"); shot("everything")
     }
 
     @Test fun more() { prefix = "more-"; sheets() }
