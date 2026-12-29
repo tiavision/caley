@@ -9,6 +9,7 @@ use tokio::time::{Duration, sleep};
 
 use crate::email_db::{self, MailAccountId};
 use crate::imap_client;
+use crate::notices::{In, Kind, Notices};
 use crate::oidc_tokens::OidcTokens;
 use crate::search::SearchMode;
 use crate::sse::{SseBroadcaster, SseMessage};
@@ -203,14 +204,14 @@ impl EmailSyncManager {
         mut rx: mpsc::UnboundedReceiver<EmailSyncTrigger>,
     ) {
         // Initial sync
-        if let Err(e) = self.sync_account(&account_id).await {
+        if let Err(e) = self.sync_and_report(&account_id, None).await {
             eprintln!("[email_sync] initial sync failed for account {account_id}: {e}");
         }
 
         loop {
             tokio::select! {
                 _ = sleep(self.sync_interval) => {
-                    if let Err(e) = self.sync_account(&account_id).await {
+                    if let Err(e) = self.sync_and_report(&account_id, None).await {
                         eprintln!("[email_sync] periodic sync failed for account {account_id}: {e}");
                     }
                 }
@@ -224,17 +225,17 @@ impl EmailSyncManager {
                                     mailboxes.push(mb);
                                 }
                             }
-                            if let Err(e) = self.sync_account(&account_id).await {
+                            if let Err(e) = self.sync_and_report(&account_id, None).await {
                                 eprintln!("[email_sync] full sync failed for account {account_id}: {e}");
                             }
                             for mb in mailboxes {
-                                if let Err(e) = self.sync_mailbox(&account_id, &mb).await {
+                                if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
                                     eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
                                 }
                             }
                         }
                         Some(EmailSyncTrigger::Mailbox(mb)) => {
-                            if let Err(e) = self.sync_mailbox(&account_id, &mb).await {
+                            if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
                                 eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
                             }
                         }
@@ -243,6 +244,28 @@ impl EmailSyncManager {
                 }
             }
         }
+    }
+
+    /// Syncs an account, or one mailbox of it, and reports how it went (notices.rs): one mailbox that works says
+    /// nothing about the others.
+    pub(crate) async fn sync_and_report(
+        &self,
+        account_id: &str,
+        mailbox: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let result = match mailbox {
+            None => self.sync_account(account_id).await,
+            Some(mailbox) => self.sync_mailbox(account_id, mailbox).await,
+        };
+        let notices = Notices {
+            db: &self.db,
+            broadcaster: &self.broadcaster,
+        };
+        match (&result, mailbox) {
+            (Ok(()), Some(_)) => {}
+            _ => notices.whole(Kind::Mail, account_id, &result).await,
+        }
+        result
     }
 
     /// An account and its user.
@@ -331,7 +354,8 @@ impl EmailSyncManager {
             );
         }
 
-        // Sync each subscribed mailbox
+        // Sync each subscribed mailbox; the first failure is the result, the others still sync
+        let mut failure = None;
         for mailbox in &server_mailboxes {
             if !mailbox.subscribed {
                 continue;
@@ -356,11 +380,12 @@ impl EmailSyncManager {
             );
             if let Err(e) = result {
                 eprintln!("[email_sync] mailbox {name} sync error: {e}");
+                failure.get_or_insert_with(|| e.context(In(name.clone())));
             }
         }
 
         let _ = session.logout().await;
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     async fn sync_mailbox(&self, account_id: &str, mailbox: &str) -> anyhow::Result<()> {
@@ -391,7 +416,7 @@ impl EmailSyncManager {
             },
         );
         let _ = session.logout().await;
-        result
+        result.map_err(|e| e.context(In(mailbox.to_owned())))
     }
 
     // ── IMAP IDLE ─────────────────────────────────────────────────────────────
@@ -657,6 +682,8 @@ impl EmailSyncManager {
             );
         }
 
+        // the first failed batch is the result, the others are still tried
+        let mut failure = None;
         for batch in body_batches(&missing, BODY_BATCH_MESSAGES, BODY_BATCH_BYTES) {
             let fetched = match imap_client::fetch_bodies(
                 session,
@@ -669,6 +696,7 @@ impl EmailSyncManager {
                 Ok(b) => b,
                 Err(e) => {
                     eprintln!("[email_sync] fetch_bodies error for {mailbox}: {e}");
+                    failure.get_or_insert(e);
                     continue;
                 }
             };
@@ -681,7 +709,7 @@ impl EmailSyncManager {
                 .await?;
         }
 
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     /// Caches a message's header row and addresses (both or neither); `new_email` reports it when `notify`

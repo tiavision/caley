@@ -20,6 +20,13 @@
   <sn-resource name="caldavAccounts" src="/caldav/accounts" order="sort_order"></sn-resource>
   <sn-resource name="storages" src="/storages"></sn-resource>
   <sn-resource name="links" src="/storage/links"></sn-resource>
+  <!-- a notice's link to an account or a storage (?edit=, src/components/app-notices.html): its dialog, once -->
+  <sn-resource name="accountToEdit" call="notify.toEdit($url.edit)" when="caldavAccounts.some((a) => a.account_id === $url.edit)"
+               then="$url.edit = null; draftError = ''; draft = caldavDraft(caldavAccounts.find((a) => a.account_id === $result) ?? null);
+                     openDialog('caldav-account-dialog')"></sn-resource>
+  <sn-resource name="storageToEdit" call="notify.toEdit($url.edit)" when="storages.some((s) => s.storage_id === $url.edit)"
+               then="$url.edit = null; storageFailed = ''; storage = storageDraft(storages.find((s) => s.storage_id === $result) ?? null, false);
+                     openDialog('storage-dialog')"></sn-resource>
   <!-- the AI agents tab -->
   <sn-resource name="agents" src="/agents" when="$url.tab === 'agents'"></sn-resource>
   <sn-resource name="wikis" src="wiki:/admin/api/spaces" when="$url.tab === 'agents'"></sn-resource>

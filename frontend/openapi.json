@@ -3550,7 +3550,7 @@
         "operationId": "events_stream",
         "responses": {
           "200": {
-            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `tasks_refetch` (/api/tasks, /api/tasks/days), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `task_updated` and `task_removed` `{key, account_id, calendar_href, href, uid}` (`key` the task's in /api/tasks), `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`, `heartbeat` (data `1`) after 30 s without another event.",
+            "description": "Server-sent events, each an `event:` name with a `data:` line. With data `1` (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` (/api/contacts), `tasks_refetch` (/api/tasks, /api/tasks/days), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its devices, e.g. a pending device approved), `notices_changed` (/api/notices). With JSON data: `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, `event_removed` `{account_id, uid, calendar_href}`, `task_updated` and `task_removed` `{key, account_id, calendar_href, href, uid}` (`key` the task's in /api/tasks), `contact_updated` `{account_id, uid, addressbook_href, contact?: ContactJson}`, `contact_removed` `{account_id, uid, addressbook_href}`, `emails_refetch` `{account_id, mailbox}`, `email_updated` `{account_id, uid: number, mailbox, flags: string[]}`, `email_removed` `{account_id, uid: number, mailbox}`, `new_email` `{account_id, uid: number, mailbox, from: string|null, subject: string|null}`, `mailboxes_changed` `{account_id}`, `sync_started` and `sync_completed` `{account_id, mailbox}`, `heartbeat` (data `1`) after 30 s without another event.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -3736,6 +3736,143 @@
           },
           "500": {
             "description": "the wiki could not be read (plain text)"
+          }
+        }
+      }
+    },
+    "/notice": {
+      "delete": {
+        "summary": "Closes a notice on all the user's devices, until its reason changes or it has worked and fails again.",
+        "operationId": "dismiss",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Kind"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notice/retry": {
+      "post": {
+        "summary": "Tries what failed again, in the background: `notices_changed` on the event stream says when it is done, the notice\ngone or with a new `last_at`.",
+        "operationId": "retry",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Kind"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notices": {
+      "get": {
+        "summary": "The notices to show, the oldest first: background work whose latest attempt failed, without the ones the user\nclosed.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notice"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -8380,6 +8517,16 @@
           }
         }
       },
+      "Kind": {
+        "type": "string",
+        "description": "What a notice is about.",
+        "enum": [
+          "mail",
+          "calendars",
+          "contacts",
+          "shared_files"
+        ]
+      },
       "Known": {
         "type": "string",
         "description": "How the user knows a sender's address.",
@@ -8987,6 +9134,57 @@
           }
         }
       },
+      "Notice": {
+        "type": "object",
+        "description": "A notice shown at the top of the pages.",
+        "required": [
+          "kind",
+          "subject",
+          "name",
+          "reason",
+          "item",
+          "detail",
+          "since",
+          "last_at"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "subject": {
+            "type": "string",
+            "description": "the id of what it is about: an account's or a storage's"
+          },
+          "name": {
+            "type": "string",
+            "description": "its name"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the part that failed (a mail folder, a calendar, an address book, a file), `null` for all of it"
+          },
+          "detail": {
+            "type": "string",
+            "description": "the error's own words, in English or the server's language"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the first failure since it last worked, epoch milliseconds"
+          },
+          "last_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the latest attempt, epoch milliseconds"
+          }
+        }
+      },
       "OrderBody": {
         "type": "object",
         "description": "A list's new order.",
@@ -9095,6 +9293,18 @@
             "description": "`true` refuses writes to the collection in Caley; `false` allows them again (as far as the server does)"
           }
         }
+      },
+      "Reason": {
+        "type": "string",
+        "description": "Why it failed, as far as the user can do something about it.",
+        "enum": [
+          "sign_in",
+          "sign_in_expired",
+          "signed_out",
+          "unreachable",
+          "not_allowed",
+          "failed"
+        ]
       },
       "RecurrenceInfo": {
         "type": "object",

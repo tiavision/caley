@@ -1,5 +1,5 @@
 <!-- The document of the app pages with the navigation rail (/calendar/, /contacts/, /mail/, /search/, /settings/, …):
-     the head, the fixed shell, the `user` resource and the rail (src/components/app-nav.html). A page is this tag:
+     the head, the fixed shell, the `user` resource, the rail (src/components/app-nav.html) and the notices (src/components/app-notices.html). A page is this tag:
        <app-layout data-sn-with="{ here: '/mail/', title: mailTitle(unread) }" data-sn-state="{ … }" data-sn-on-…>
          …resources, <main>, <script type="module" src="/src/main/<page>.ts"></script>
        </app-layout>
@@ -13,6 +13,7 @@
 <body data-tm-shell="fixed">
   <sn-resource name="user" src="/user"></sn-resource>
   <app-nav data-sn-with="{ here }"></app-nav>
+  <app-notices data-sn-early="off"></app-notices>
   <slot></slot>
 </body>
 </html>

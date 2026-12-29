@@ -28,3 +28,9 @@ export async function toggle(current: NotificationStatus): Promise<NotificationS
   if (permission === 'granted') localStorage.setItem(mailNotificationsStorageKey, '1');
   return { ...status(), permission };
 }
+
+/** The account or storage whose dialog a notice's link opens (`?edit=<id>`, src/lib/notices.ts): the id itself, so that
+ *  the page's `then` runs once its lists are loaded, and again for the next link. */
+export function toEdit(id: string | null): string | null {
+  return id;
+}

@@ -160,7 +160,7 @@ pub async fn connect_with_timeout(
     let addrs = servers.connect_addrs(host, port).await?;
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&addrs[..]))
         .await
-        .map_err(|_| anyhow!("IMAP connection to {host} timed out"))??;
+        .map_err(|_| timed_out(format!("IMAP connection to {host} timed out")))??;
     let server_name: ServerName<'static> = ServerName::try_from(host.to_owned())
         .map_err(|_| anyhow!("invalid IMAP hostname: {host}"))?;
     let login = async {
@@ -171,11 +171,42 @@ pub async fn connect_with_timeout(
         client
             .login(username, password)
             .await
-            .map_err(|(e, _)| anyhow!("IMAP login failed: {e}"))
+            .map_err(|(e, _)| login_failed(e))
     };
     tokio::time::timeout(LOGIN_TIMEOUT, login)
         .await
-        .map_err(|_| anyhow!("IMAP sign-in at {host} timed out"))?
+        .map_err(|_| timed_out(format!("IMAP sign-in at {host} timed out")))?
+}
+
+fn timed_out(what: String) -> anyhow::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, what).into()
+}
+
+/// The IMAP server refused the username or the password (not a server that cannot check them just now).
+#[derive(Debug)]
+pub struct SignInRefused(String);
+
+impl std::fmt::Display for SignInRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "IMAP login failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for SignInRefused {}
+
+fn login_failed(e: async_imap::error::Error) -> anyhow::Error {
+    let said = e.to_string();
+    match e {
+        // RFC 5530: codes of a refusal that has nothing to do with the credentials
+        async_imap::error::Error::No(_)
+            if !["UNAVAILABLE", "INUSE", "LIMIT", "SERVERBUG"]
+                .iter()
+                .any(|code| said.contains(code)) =>
+        {
+            SignInRefused(said).into()
+        }
+        e => anyhow::Error::from(e).context("IMAP login failed"),
+    }
 }
 
 /// A mailbox as the server lists it.

@@ -222,6 +222,18 @@ fn cases() -> Vec<Case> {
         form(&f)
     };
     vec![
+        // ── notices ──
+        case("GET", "/api/notices", Payload::None),
+        case(
+            "DELETE",
+            format!("/api/notice?kind=mail&subject={A_MAIL}"),
+            Payload::None,
+        ),
+        case(
+            "POST",
+            format!("/api/notice/retry?kind=mail&subject={A_MAIL}"),
+            Payload::None,
+        ),
         // ── connected AI agents ──
         case("GET", "/api/agents", Payload::None),
         case(
@@ -1265,6 +1277,15 @@ async fn seed(state: &AppState) {
     .bind(A_LINK)
     .bind(ALICE)
     .bind(A_STORAGE)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO notices(user_id, kind, subject, reason, item, detail, since, last_at)
+         VALUES (?, 'mail', ?, 'failed', 'ALICESECRET', 'ALICESECRET', 1, 1)",
+    )
+    .bind(ALICE)
+    .bind(A_MAIL)
     .execute(pool)
     .await
     .unwrap();

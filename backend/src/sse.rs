@@ -93,6 +93,8 @@ pub enum SseMessage {
     SyncCompleted { account_id: String, mailbox: String },
     /// The PGP vault or its devices changed — client should re-fetch /api/pgp/vault
     VaultChanged,
+    /// What the bar at the top of the pages shows changed — client should re-fetch /api/notices
+    NoticesChanged,
 }
 
 /// A task in an SSE message (`task_updated`, `task_removed`): its object and UID.
@@ -187,7 +189,7 @@ pub(crate) fn until_lagged(
 (re-fetch): `events_refetch` (/api/events), `calendars_changed` (/api/calendars), `contacts_refetch` \
 (/api/contacts), `tasks_refetch` (/api/tasks, /api/tasks/days), `accounts_changed` (the email accounts), `folders_changed` (/api/email/folders), `identities_changed` \
 (/api/email/identities), `vault_changed` (/api/pgp/vault: the vault, its keys or its \
-devices, e.g. a pending device approved). With JSON data: \
+devices, e.g. a pending device approved), `notices_changed` (/api/notices). With JSON data: \
 `event_updated` `{account_id, uid, calendar_href, event?: EventJson}`, \
 `event_removed` `{account_id, uid, calendar_href}`, \
 `task_updated` and `task_removed` `{key, account_id, calendar_href, href, uid}` (`key` the task's in /api/tasks), \
@@ -324,6 +326,9 @@ pub async fn events_stream(
             }
             Ok(SseMessage::VaultChanged) => {
                 Some(Event::default().event("vault_changed").data("1"))
+            }
+            Ok(SseMessage::NoticesChanged) => {
+                Some(Event::default().event("notices_changed").data("1"))
             }
             // (until_lagged ends the stream at the first error)
             Err(_) => None,

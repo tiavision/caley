@@ -3,6 +3,7 @@ import { render, mockRequests, mockStream, memoryStorage } from '@tiaforge-ui/si
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../test-messages.ts';
 import { app, scripts as components } from '../test-components.ts';
+import { noticeFix, noticeTried, noticeWhat, noticeWhy } from '../lib/notices.ts';
 import type { NotificationStatus } from '../actions/notify.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
@@ -30,10 +31,10 @@ function notify(initial: NotificationStatus) {
 }
 
 async function show(here: string, options: { status?: NotificationStatus; storage?: Storage; userResponse?: unknown; reminders?: unknown } = {}) {
-  const requests = mockRequests({ 'GET /api/user': options.userResponse ?? user, 'GET /api/tasks/reminders': options.reminders ?? [] });
+  const requests = mockRequests({ 'GET /api/notices': [], 'GET /api/user': options.userResponse ?? user, 'GET /api/tasks/reminders': options.reminders ?? [] });
   const actions = { notify: notify(options.status ?? { supported: true, permission: 'default', enabled: false }) };
   const r = await render(page(here), {
-    ...app, scripts, requests, actions, messages, storage: options.storage, helpers: { userTz: () => 'UTC' },
+    ...app, scripts, requests, actions, messages, storage: options.storage, helpers: { userTz: () => 'UTC', noticeFix, noticeTried, noticeWhat, noticeWhy },
     streams: { '/api/events/stream': mockStream() },
   });
   await r.settle();

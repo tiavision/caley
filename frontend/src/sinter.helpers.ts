@@ -17,6 +17,9 @@ export {
   formatAlarm,
 } from './lib/format.ts';
 
+// the notices at the top of the pages (src/components/app-notices.html)
+export { noticeWhat, noticeWhy, noticeTried, noticeFix } from './lib/notices.ts';
+
 export { contactShare, eventShare } from './lib/share.ts';
 
 // files dragged onto the page from the desktop (compose, the calendar)

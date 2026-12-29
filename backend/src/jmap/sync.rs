@@ -464,6 +464,8 @@ impl EmailSyncManager {
                 "[jmap] {account_id}: {too_large} message(s) larger than {max} bytes not downloaded"
             );
         }
+        // the first failed download is the result, the others are still tried
+        let mut failure = None;
         for batch in by_blob.chunks(DOWNLOADS_AT_ONCE) {
             let raws = futures_util::future::join_all(
                 batch.iter().map(|(blob, _)| client.download(blob, max)),
@@ -491,6 +493,7 @@ impl EmailSyncManager {
                     }
                     Err(e) => {
                         eprintln!("[jmap] {account_id}: download failed: {e}");
+                        failure.get_or_insert(e);
                         continue;
                     }
                 };
@@ -516,7 +519,7 @@ impl EmailSyncManager {
                 self.store_bodies(account_id, &mailbox, bodies).await?;
             }
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     /// Listens to a JMAP account's push stream and syncs the account whenever its mail changes; reconnects after
