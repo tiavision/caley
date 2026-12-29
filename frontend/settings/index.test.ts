@@ -24,8 +24,10 @@ import { sortableText } from '../src/lib/alloy-text.ts';
 import * as alloy from '@tiavision/sinter-alloy';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
+import { toEdit } from '../src/actions/notify.ts';
+import { noticeFix, noticeTried, noticeWhat, noticeWhy } from '../src/lib/notices.ts';
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
-const helpers = { calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
+const helpers = { noticeFix, noticeTried, noticeWhat, noticeWhy, calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
@@ -122,7 +124,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
   const requests = mockRequests({
     'GET /api/storages': [],
     'GET /api/storage/links': [],
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/caldav/accounts': { accounts: [account()] },
     'GET /api/pgp/keys': [
       { fingerprint: 'AAAA1111', email: 'ada@example.com', armored: '', is_own: true, source: 'imported', trust: 'trusted' },
@@ -133,7 +135,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
   const stream = mockStream();
   const pgp = fakeVault(vault, failUnlock);
   const actions = {
-    notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
+    notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s, toEdit },
     ics,
     pgpVault: pgp.ns,
     pgpKeys: { keyFile, publicKey, storedKeyFacts },
@@ -159,6 +161,15 @@ function multipart(body: unknown): Record<string, string> {
 
 const button = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll('button')].find((b) => b.textContent === text || b.getAttribute('aria-label') === text)!;
+
+test('a notice\'s link opens the dialog of its account, once; an unknown one opens none', async () => {
+  const { root } = await show({}, lockedVault, false, readKey, `/settings/?edit=${account().account_id}`);
+  const dialog = root.querySelector<HTMLDialogElement>('#caldav-account-dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector<HTMLInputElement>('input[autocomplete="username"]')!.value).toBe('ada');
+  const other = await show({}, lockedVault, false, readKey, '/settings/?edit=gone');
+  expect(other.root.querySelector<HTMLDialogElement>('#caldav-account-dialog')!.open).toBe(false);
+});
 
 test('lists the CalDAV accounts with their calendars and address books', async () => {
   const { root } = await show();

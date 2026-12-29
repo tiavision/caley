@@ -45,6 +45,8 @@ impl std::fmt::Display for DavError {
     }
 }
 
+impl std::error::Error for DavError {}
+
 impl From<anyhow::Error> for DavError {
     fn from(e: anyhow::Error) -> Self {
         DavError::Failed(e.to_string())

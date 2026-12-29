@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::caldav::CalDavClient;
 use crate::carddav;
 use crate::db;
+use crate::notices::{In, Kind, Notices, Reason};
 use crate::search::SearchMode;
 use crate::sse::{SseBroadcaster, SseMessage};
 
@@ -132,37 +133,39 @@ impl SyncManager {
         mut rx: mpsc::UnboundedReceiver<SyncTrigger>,
     ) {
         // Initial population on first login
-        if let Err(e) = self.sync_user(&user_id, true).await {
+        if let Err(e) = self.sync_user(&user_id).await {
             eprintln!("[sync] initial sync failed for {user_id}: {e}");
         }
 
         loop {
             tokio::select! {
                 _ = sleep(self.sync_interval) => {
-                    if let Err(e) = self.sync_user(&user_id, false).await {
+                    if let Err(e) = self.sync_user(&user_id).await {
                         eprintln!("[sync] periodic sync failed for {user_id}: {e}");
                     }
                 }
                 msg = rx.recv() => {
                     match msg {
                         Some(SyncTrigger::Full) => {
-                            if let Err(e) = self.sync_user(&user_id, true).await {
+                            if let Err(e) = self.sync_user(&user_id).await {
                                 eprintln!("[sync] full sync failed for {user_id}: {e}");
                             }
                         }
                         Some(SyncTrigger::Incremental) => {
-                            if let Err(e) = self.sync_user(&user_id, false).await {
+                            if let Err(e) = self.sync_user(&user_id).await {
                                 eprintln!("[sync] incremental sync failed for {user_id}: {e}");
                             }
                         }
                         Some(SyncTrigger::Calendar { account_id, href }) => {
                             if let Err(e) = self.sync_single_calendar(&user_id, &account_id, &href).await {
                                 eprintln!("[sync] single-calendar sync failed for {href}: {e}");
+                                self.part_failed(Kind::Calendars, &account_id, &href, e).await;
                             }
                         }
                         Some(SyncTrigger::Addressbook { account_id, href }) => {
                             if let Err(e) = self.sync_single_addressbook(&user_id, &account_id, &href).await {
                                 eprintln!("[sync] single-addressbook sync failed for {href}: {e}");
+                                self.part_failed(Kind::Contacts, &account_id, &href, e).await;
                             }
                         }
                         None => break,
@@ -170,6 +173,39 @@ impl SyncManager {
                 }
             }
         }
+    }
+
+    fn notices(&self) -> Notices<'_> {
+        Notices {
+            db: &self.db,
+            broadcaster: &self.broadcaster,
+        }
+    }
+
+    /// Reports the failed sync of one collection. One the server no longer has (404) is no error: the next sync of
+    /// the account drops it.
+    async fn part_failed(&self, kind: Kind, account_id: &str, href: &str, e: anyhow::Error) {
+        if is_gone(&e) {
+            return;
+        }
+        let name = match kind {
+            Kind::Calendars => {
+                "SELECT name FROM cached_calendars WHERE account_id = ? AND href = ?"
+            }
+            _ => "SELECT name FROM cached_addressbooks WHERE account_id = ? AND href = ?",
+        };
+        let name: Option<String> = sqlx::query_scalar(name)
+            .bind(account_id)
+            .bind(href)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten();
+        let e = match name {
+            Some(name) => e.context(In(name)),
+            None => e,
+        };
+        self.notices().failed(kind, account_id, &e).await;
     }
 
     /// Sync a single calendar by href — used by the push webhook so we don't
@@ -195,7 +231,7 @@ impl SyncManager {
             .await
     }
 
-    async fn sync_user(&self, user_id: &str, _full: bool) -> anyhow::Result<()> {
+    pub(crate) async fn sync_user(&self, user_id: &str) -> anyhow::Result<()> {
         if self.demo_mode {
             return Ok(());
         }
@@ -210,6 +246,9 @@ impl SyncManager {
             let account_id = account.account_id.clone();
             if let Err(e) = self.sync_account(user_id, account).await {
                 eprintln!("[sync] account {account_id} of {user_id} failed: {e}");
+                self.notices()
+                    .failed(Kind::Calendars, &account_id, &e)
+                    .await;
             }
         }
         Ok(())
@@ -228,6 +267,8 @@ impl SyncManager {
         // Rediscover the calendar list from CalDAV on every sync — a single PROPFIND,
         // so the cost is low. This ensures new calendars added on the server are picked
         // up within one sync interval and get push subscriptions registered.
+        let mut failure: Option<anyhow::Error> = None;
+        let mut undiscovered = false;
         let calendars: Vec<db::CachedCalendar> = match client.calendars().await {
             Ok(fresh) if !fresh.is_empty() => {
                 let fresh_hrefs: HashSet<String> = fresh.iter().map(|c| c.href.clone()).collect();
@@ -295,11 +336,14 @@ impl SyncManager {
             }
             Err(e) => {
                 eprintln!("[sync] calendars() failed for {user_id}: {e}");
-                db::get_cached_calendars(&self.db, user_id)
+                let cached: Vec<_> = db::get_cached_calendars(&self.db, user_id)
                     .await?
                     .into_iter()
                     .filter(|c| c.account_id == account_id)
-                    .collect()
+                    .collect();
+                undiscovered = cached.is_empty();
+                failure = Some(e);
+                cached
             }
         };
 
@@ -308,8 +352,7 @@ impl SyncManager {
                 .sync_calendar(&client, user_id, &account_id, &cal.href)
                 .await
             {
-                let err_str = e.to_string();
-                if err_str.contains("404") {
+                if is_gone(&e) {
                     eprintln!(
                         "[sync] calendar {} returned 404, removing from cache",
                         cal.href
@@ -330,24 +373,64 @@ impl SyncManager {
                     self.broadcaster.send(user_id, SseMessage::CalendarsChanged);
                 } else {
                     eprintln!("[sync] calendar {} failed: {e}", cal.href);
+                    failure.get_or_insert_with(|| e.context(In(cal.name.clone())));
                 }
             }
         }
 
         // Sync contacts alongside calendars
-        if let Err(e) = self.sync_contacts(&client, user_id, &account_id).await {
+        let result = self.sync_contacts(&client, user_id, &account_id).await;
+        if let Err(e) = &result {
             eprintln!("[sync] contact sync failed for {user_id}: {e}");
         }
+        self.notices()
+            .whole(Kind::Contacts, &account_id, &result)
+            .await;
+        // (now that the account's address books are known)
+        if let Some(e) = failure.take_if(|_| undiscovered) {
+            failure = self
+                .other_kind_only("cached_addressbooks", &account_id, e)
+                .await;
+        }
+        self.notices()
+            .whole(Kind::Calendars, &account_id, &failure.map_or(Ok(()), Err))
+            .await;
 
         Ok(())
     }
 
+    /// The error of looking for an account's collections of one kind, of which none are known; `None` when it is
+    /// nothing to tell: a server that has only the other kind (`other`, its cache table) answers with an error each
+    /// time. A failed sign-in or connection is always told.
+    async fn other_kind_only(
+        &self,
+        other: &'static str,
+        account_id: &str,
+        e: anyhow::Error,
+    ) -> Option<anyhow::Error> {
+        if Reason::of(&e) != Reason::Failed {
+            return Some(e);
+        }
+        let others = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT 1 FROM {other} WHERE account_id = ? LIMIT 1"
+        )))
+        .bind(account_id)
+        .fetch_optional(&self.db)
+        .await;
+        match others {
+            Ok(Some(_)) => None,
+            _ => Some(e),
+        }
+    }
+
+    /// Everything of the account's address books. The first failure is the result; the others still sync.
     async fn sync_contacts(
         &self,
         client: &CalDavClient,
         user_id: &str,
         account_id: &str,
     ) -> anyhow::Result<()> {
+        let mut failure = None;
         // Rediscover addressbooks on every sync — ensures new ones are picked up within
         // one sync interval and get push subscriptions registered.
         let addressbooks: Vec<db::CachedAddressbook> = match carddav::discover_addressbooks(client)
@@ -389,11 +472,18 @@ impl SyncManager {
             }
             Err(e) => {
                 eprintln!("[sync] discover_addressbooks failed for {user_id}: {e}");
-                db::get_cached_addressbooks(&self.db, user_id)
+                let cached: Vec<_> = db::get_cached_addressbooks(&self.db, user_id)
                     .await?
                     .into_iter()
                     .filter(|a| a.account_id == account_id)
-                    .collect()
+                    .collect();
+                failure = if cached.is_empty() {
+                    self.other_kind_only("cached_calendars", account_id, e)
+                        .await
+                } else {
+                    Some(e)
+                };
+                cached
             }
         };
 
@@ -403,9 +493,10 @@ impl SyncManager {
                 .await
             {
                 eprintln!("[sync] addressbook {} failed: {e}", ab.href);
+                failure.get_or_insert_with(|| e.context(In(ab.name.clone())));
             }
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     async fn sync_single_addressbook(
@@ -778,6 +869,13 @@ impl SyncManager {
     }
 }
 
+/// The server has nothing at that address.
+fn is_gone(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<crate::caldav::Answered>())
+        .any(|a| a.status == reqwest::StatusCode::NOT_FOUND)
+}
+
 /// Derive an EC P-256 key pair and auth secret deterministically from the encryption key.
 /// Returns `(p256dh_base64url, auth_base64url)` or `None` on failure (extremely unlikely).
 fn derive_push_keys(
@@ -897,7 +995,7 @@ mod tests {
             .unwrap();
         assert_eq!(accounts[0].account_id, "first");
 
-        state.sync_manager.sync_user(USER, true).await.unwrap();
+        state.sync_manager.sync_user(USER).await.unwrap();
         let cached = db::get_cached_calendars(&state.db, USER).await.unwrap();
         let cached: Vec<_> = cached.iter().map(|c| c.account_id.as_str()).collect();
         assert_eq!(cached, ["second"]);

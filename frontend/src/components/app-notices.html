@@ -1,0 +1,76 @@
+<!-- What the server's background work could not do (GET /notices, backend/src/notices.rs), in a bar over the content of
+     every page with the rail (src/layouts/app-layout.html): a line per account and kind, the latest error. It goes by itself
+     once it works again (`notices_changed`); closing it hides it on all devices until the reason changes or it fails anew.
+     The bar takes its own space (app.scss, `.app-notices`), it covers nothing: an error may stay for days. On narrow
+     screens several are one line that opens.
+     Its tag has data-sn-early="off": rarely there, it is not worth its size in every page's early script.
+     tried (each line's): the `last_at` when "Try again" was pressed; while it is still that, the attempt runs; said: the error's own words are shown. -->
+<template data-sn-props="">
+  <div class="live-region" role="status" data-sn-state="{ open: false }">
+    <sn-resource name="notices" src="/notices"></sn-resource>
+    <sn-sync src="/events/stream" heartbeat="30s">
+      <sn-event name="notices_changed" resource="notices" op="refresh"></sn-event>
+    </sn-sync>
+    <template data-sn-if="notices?.length">
+      <section class="app-notices" data-tm-callout data-tm-tone="danger" data-sn-attr="{ 'aria-label': m.notice_heading() }">
+        <template data-sn-if="notices.length > 1">
+          <button type="button" class="notices-toggle" data-tm-show="narrow" data-tm-variant="ghost" data-tm-tone="danger" data-tm-icon="triangle-alert"
+                  data-sn-on-click="open = !open" data-sn-attr="{ 'aria-expanded': open ? 'true' : 'false' }"
+                  data-sn-text="m.notice_several({ count: notices.length })"></button>
+        </template>
+        <ul data-sn-class="{ folded: notices.length > 1 && !open }">
+          <template data-sn-for="n in notices" data-sn-key="n.kind + n.subject">
+            <li data-sn-state="{ tried: 0, said: false }">
+              <div class="notice-text">
+                <strong data-sn-text="noticeWhat(n)"></strong>
+                <template data-sn-if="noticeWhy(n)"><span data-sn-text="noticeWhy(n)"></span></template>
+                <small data-sn-text="noticeTried(n, $locale, $now)"></small>
+                <button type="button" data-tm-variant="link" data-tm-size="sm" data-sn-on-click="said = !said"
+                        data-sn-attr="{ 'aria-expanded': said ? 'true' : 'false' }" data-sn-text="m.notice_details()"></button>
+                <template data-sn-if="said"><small class="notice-detail" data-sn-text="n.detail"></small></template>
+              </div>
+              <div class="notice-actions">
+                <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                        data-sn-post="/notice/retry?kind={n.kind}&subject={n.subject}"
+                        data-sn-on-click="tried = n.last_at" data-sn-catch="tried = 0"
+                        data-sn-attr="{ disabled: tried === n.last_at }"
+                        data-sn-text="tried === n.last_at ? m.notice_trying() : m.notice_retry()"></button>
+                <template data-sn-if="noticeFix(n) === '/mail/'">
+                  <a data-sn-href="/mail/?edit={n.subject}" data-sn-text="m.notice_editAccount()"></a>
+                </template>
+                <template data-sn-if="noticeFix(n) === '/settings/'">
+                  <a data-sn-href="/settings/?edit={n.subject}" data-sn-text="n.kind === 'shared_files' ? m.notice_editStorage() : m.notice_editAccount()"></a>
+                </template>
+                <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-size="sm" data-tm-icon="x"
+                        data-sn-delete="/notice?kind={n.kind}&subject={n.subject}" data-sn-optimistic="remove(n)"
+                        data-sn-attr="{ 'aria-label': m.notice_close() }"></button>
+              </div>
+            </li>
+          </template>
+        </ul>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style>
+  .app-notices { padding: var(--tm-space-xs) var(--tm-space-sm); }
+  ul { display: flex; flex-direction: column; gap: var(--tm-space-sm); margin: 0; padding: 0; list-style: none; }
+  li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px var(--tm-space-md); }
+  .notice-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--tm-space-sm); flex: 1 1 20rem; min-inline-size: 0; overflow-wrap: anywhere; }
+  .notice-detail { flex-basis: 100%; }
+  .notice-actions { display: flex; align-items: center; gap: var(--tm-space-sm); margin-inline-start: auto; }
+  .notice-actions a { white-space: nowrap; }
+  .notices-toggle { inline-size: 100%; justify-content: start; padding-inline: 0; }
+  .notices-toggle::after {
+    content: '';
+    inline-size: 0.5rem; block-size: 0.5rem;
+    margin-inline: auto var(--tm-space-xs);
+    border: solid currentColor; border-width: 0 2px 2px 0;
+    rotate: 45deg;
+  }
+  .notices-toggle[aria-expanded='true']::after { rotate: 225deg; }
+  @media (width < 48rem) {
+    .folded { display: none; }
+  }
+</style>

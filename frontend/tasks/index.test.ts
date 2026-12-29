@@ -44,7 +44,7 @@ afterEach(() => configure({ confirm: null as never }));
 
 async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {}, more: Record<string, unknown> = {}) {
   const requests = mockRequests({
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/calendars': calendars,
     'GET /api/linked-pages': [],
     'GET /api/caldav/accounts': { accounts: [{ account_id: 'acc', display_name: 'Demo' }] },
@@ -136,7 +136,7 @@ test('quick add puts a titled task into the list shown, due today in Today', asy
   const post = requests.calls.find((c) => c.method === 'POST')!;
   expect(post.body).toEqual({ account_id: 'acc', calendar_href: '/cal/work/', summary: 'Call Alice', due: { date: '2026-12-01', time: null, tz: null } });
   expect(input.value).toBe('');
-  expect(root.querySelector('.live-region')!.textContent!.trim()).toBe('Task added.');
+  expect(root.querySelector('main .live-region')!.textContent!.trim()).toBe('Task added.');
 });
 
 test('the form posts only the fields that changed', async () => {
@@ -353,7 +353,7 @@ test('phones pick the list from the heading, with the open counts; the page open
   const storage = memoryStorage();
   storage.setItem('sn:tasks', JSON.stringify({ views: {}, showDone: false, last: 'acc|/cal/home/', into: 'acc|/cal/home/' }));
   const r = await render(page, { ...app,
-    messages, requests: mockRequests({ 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [groceries] }),
+    messages, requests: mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [groceries] }),
     actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
     helpers, now: NOW, locale: 'en', url: '/tasks/', storage, streams: { '/api/events/stream': mockStream() },
   });
@@ -365,7 +365,7 @@ test('phones pick the list from the heading, with the open counts; the page open
 test('from a smart list, new tasks go to the task list shown last', async () => {
   const storage = memoryStorage();
   storage.setItem('sn:tasks', JSON.stringify({ views: {}, showDone: false, last: 'today', into: 'acc|/cal/home/' }));
-  const requests = mockRequests({ 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [badge, report] });
+  const requests = mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [badge, report] });
   const r = await render(page, { ...app,
     messages, requests,
     actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },

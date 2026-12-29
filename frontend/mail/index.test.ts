@@ -1,3 +1,4 @@
+import { toEdit } from '../src/actions/notify.ts';
 import * as mailTemplates from '../src/actions/mail-templates.ts';
 import * as files from '../src/actions/files.ts';
 import * as wikiNote from '../src/actions/wiki-note.ts';
@@ -58,7 +59,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   const listed = routes['GET /api/email/messages'];
   const current: Message[] = listed && typeof listed === 'object' && 'messages' in listed ? (listed as { messages: Message[] }).messages : inbox;
   const requests = mockRequests({
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/email/accounts': { accounts: [{ account_id: 'work', display_name: 'Work', host: 'imap', port: 993, username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null }] },
     'GET /api/email/mailboxes': { mailboxes: [
       { account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true },
@@ -91,7 +92,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     maps: { open: async () => {} },
-    notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
+    notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s, toEdit },
     mail: {
       open: async (ref: { uid: number }) => { opened.push(ref); return current.find((msg) => msg.uid === ref.uid) ?? inbox[0]; },
       body: async (ref: { account_id: string; mailbox: string; uid: number }) => {
@@ -1335,7 +1336,7 @@ test('the column widths set with the dividers are remembered for the next visit'
 test('adding an account the address\'s domain has a JMAP server for: JMAP, signed in with the user\'s OIDC sign-in, no password', async () => {
   discovery = { found: false, jmap_url: 'https://example.com/.well-known/jmap' };
   const { root, settle, requests } = await show({
-    'GET /api/user': { ...user, oidc_enabled: true, oidc_signed_in: true },
+    'GET /api/notices': [], 'GET /api/user': { ...user, oidc_enabled: true, oidc_signed_in: true },
     'POST /api/email/account': { account_id: 'new' },
   });
   const field = (sel: string, value: string) => {
@@ -1470,6 +1471,18 @@ test('an account\'s authserv-ids: the ids seen on its recent mail offered when i
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();
   expect(requests.calls.find((c) => c.method === 'POST' && c.path === '/api/email/account')!.body).toMatchObject({ account_id: 'work', authserv_id: 'mx.work.example' });
+});
+
+test('a notice\'s link opens the dialog of its account, once', async () => {
+  const { root } = await show({
+    'GET /api/email/account/authserv': { ids: [], messages: 0 },
+    'GET /api/email/accounts': { accounts: [{ account_id: 'work', display_name: 'Work', protocol: 'imap', auth: 'password', host: 'imap', port: 993,
+      username: 'me@x', use_tls: true, smtp_host: null, smtp_port: null }] },
+  }, null, memoryStorage(), 'http://localhost/mail/?edit=work');
+  const dialog = root.querySelector<HTMLDialogElement>('#email-account')!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain(m.mail_imapHost());
+  expect(location.search).not.toContain('edit');
 });
 
 test('editing an account: a changed server asks for the password again, and the server\'s refusal says so', async () => {

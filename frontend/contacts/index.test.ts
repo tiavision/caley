@@ -43,7 +43,7 @@ async function show(routes: Record<string, RouteResponse> = {}, books = [book('/
   const email = here.searchParams.get('email');
   let asked = false;
   const requests = mockRequests({
-    'GET /api/user': user,
+    'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/contacts': { addressbooks: books, contacts: [ada, alan, bob] },
     ...about,
     ...routes,
@@ -379,7 +379,7 @@ test('keyboard: c opens a new contact, e edits the open one', async () => {
 
 test('placeholder cards until the contacts arrive; a failed load says so', async () => {
   // mockRequests holds every response until the test delivers it (settle)
-  const requests = mockRequests({ 'GET /api/user': user, 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, bob] }, ...about });
+  const requests = mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, bob] }, ...about });
   const r = await render(page, { ...app,
     messages, requests, helpers, streams: { '/api/events/stream': mockStream() },
     actions: {

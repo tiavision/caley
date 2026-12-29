@@ -607,14 +607,18 @@ async fn files_whose_links_have_ended_are_deleted() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     // a storage that refuses is tried again later, and not for ever
     held.lock().unwrap().redirect = Some("http://elsewhere.example/".into());
-    Cleaner::of(&t.state).run(None).await;
+    Cleaner::of(&t.state).run(Clean::All).await;
     assert_eq!(left().await.unwrap().len(), 2);
+    let (_, told) = t.call("GET", "/api/notices", None).await;
+    assert_eq!(told[0]["kind"], "shared_files");
+    assert_eq!(told[0]["item"], "old.txt");
     held.lock().unwrap().redirect = None;
-    Cleaner::of(&t.state).run(None).await;
+    Cleaner::of(&t.state).run(Clean::All).await;
     assert_eq!(left().await.unwrap(), [new["id"].as_str().unwrap()]);
     let files = uploaded(&held);
     assert!(files.iter().any(|f| f.ends_with("/new.txt")));
     assert!(!files.iter().any(|f| f.ends_with("/old.txt")));
+    assert_eq!(t.call("GET", "/api/notices", None).await.1, json!([]));
 }
 
 #[tokio::test]

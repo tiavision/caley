@@ -39,6 +39,7 @@ export function apis<T, W>(openapi: T, wiki: W) {
         'GET /storages': { key: 'storage_id' },
         'GET /storage/files': { key: 'path' },
         'GET /storage/links': { key: 'id' },
+        'GET /notices': { key: 'kind,subject' },
         'GET /agents': { key: 'id' },
         'GET /agent/log': { key: 'id' },
       },

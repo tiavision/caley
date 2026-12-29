@@ -25,6 +25,7 @@ mod imap_client;
 mod jmap;
 mod landing;
 mod local_auth;
+mod notices;
 mod notifications;
 mod oidc;
 mod oidc_tokens;
