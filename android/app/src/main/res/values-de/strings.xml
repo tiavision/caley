@@ -550,4 +550,20 @@
         <item>fünften</item>
         <item>letzten</item>
     </string-array>
+    <string name="no_events_or_people">Caley öffnet Kalenderdateien (.ics) und Kontakte (.vcf)</string>
+    <string name="file_events">In den Kalender</string>
+    <string name="file_no_events">In dieser Datei ist kein Termin, der sich übernehmen lässt.</string>
+    <string name="file_no_calendar">Es gibt keinen Kalender, in den Termine eingetragen werden können.</string>
+    <string name="file_and_more">und %1$d weitere</string>
+    <string name="file_replaces">Schon in diesem Kalender: der Termin dort wird ersetzt</string>
+    <string name="file_added_some">%1$d hinzugefügt, %2$d nicht</string>
+    <string name="file_people">Zu den Kontakten</string>
+    <string name="file_no_people">In dieser Datei ist kein Kontakt.</string>
+    <string name="file_no_book">Es gibt kein Adressbuch, in das Kontakte eingetragen werden können.</string>
+    <string name="file_person_known">Schon in deinen Kontakten</string>
+    <string name="address_book">Adressbuch</string>
+    <string name="file_attach">An eine Mail anhängen</string>
+    <string name="file_secret">Das kam in einer verschlüsselten Mail. Was du hinzufügst, wird unverschlüsselt gespeichert.</string>
+    <plurals name="add_events"><item quantity="one">Termin anlegen</item><item quantity="other">%1$d Termine anlegen</item></plurals>
+    <plurals name="add_people"><item quantity="one">Kontakt anlegen</item><item quantity="other">%1$d Kontakte anlegen</item></plurals>
 </resources>
