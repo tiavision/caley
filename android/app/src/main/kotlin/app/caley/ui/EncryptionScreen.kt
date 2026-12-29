@@ -40,7 +40,6 @@ import app.caley.PasskeyStore
 import app.caley.R
 import app.caley.core.HttpError
 import app.caley.core.SignedOut
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -99,8 +98,7 @@ private var unseen = 0
     var again by remember { mutableIntStateOf(0) }
     val run = { step: suspend () -> Unit -> if (!busy) nav.scope.launch { busy = true; problem = attempt(step); busy = false }; Unit }
     LaunchedEffect(again) { problem = attempt { caley.encryption.refresh() } }
-    // (the server says when the browser has let it in; asked for as well, in case that was missed)
-    LaunchedEffect(vault?.waiting?.isNotEmpty() == true) { while (caley.encryption.state.value?.waiting?.isNotEmpty() == true) { delay(4000); caley.encryption.look() } }
+    LaunchedEffect(vault?.waiting?.isNotEmpty() == true) { caley.encryption.await() }
     val browser = { nav.browse(caley.settings.server + "/settings/?tab=encryption") }
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.encryption), back = nav::back, big = true)

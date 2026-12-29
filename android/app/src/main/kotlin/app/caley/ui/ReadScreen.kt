@@ -325,6 +325,7 @@ private sealed interface Reading {
     // asked for once when it is opened, not again after it was refused
     var asked by rememberSaveable { mutableStateOf(false) }
     val locked = !ready && vault?.member == true
+    LaunchedEffect(current, vault?.waiting?.isNotEmpty() == true) { if (current) e.await() }
     LaunchedEffect(locked, current) { if (locked && current && !asked) { asked = true; unlock() } }
     val m = mail
     if (m?.decrypted == true) Unseen()

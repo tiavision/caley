@@ -181,11 +181,15 @@ async function uploadPublicKey(key: openpgp.PrivateKey, fingerprint: string) {
   }).catch(() => {});
 }
 
-/** Loads the vault, this browser's devices and the stored public copies of the own keys. */
+/**
+ * Loads the vault, this browser's devices and the stored public copies of the own keys. A vault that cannot be read
+ * (no connection for a moment) is not a vault that is not there: the one known stays, and stays unlocked; without one
+ * this fails.
+ */
 export async function status(): Promise<VaultView> {
   // One round trip: the three requests do not depend on each other.
   const [v, credentials, publicKeys] = await Promise.all([
-    readVault().catch(() => null),
+    readVault().catch((e: unknown) => { if (vault) return vault; throw e; }),
     listCredentials().catch(() => []),
     listPublicKeys().catch(() => []),
   ]);

@@ -599,6 +599,7 @@
   "pgp_decrypting": "Decrypting…",
   "pgp_vaultHeading": "Private key vault",
   "pgp_vaultUnlocked": "Vault unlocked",
+  "pgp_vaultLoadError": "Your private key vault could not be loaded. Check your connection and reload the page.",
   "pgp_vaultLocked": "Vault locked",
   "pgp_enrolledKeys": "Private keys",
   "pgp_privateKeysHeading": "Private keys",

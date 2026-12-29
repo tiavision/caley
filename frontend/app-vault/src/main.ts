@@ -38,7 +38,8 @@ async function read(ref: Asked): Promise<ReaderBody> {
     if (ref.whole) mail.verify(ref);
     body = await mail.body(ref, ctx());
   }
-  last = { key, body };
+  // (one that failed is read again the next time)
+  if (!body.error) last = { key, body };
   return body;
 }
 
@@ -75,8 +76,8 @@ const calls = {
   async unlock() {
     const v = await steps.status();
     const device = local(v);
-    if (!device) throw new Error('not_member');
-    if (!v.unlocked) await steps.unlock(device.cred_id);
+    // (not let in, or no longer: the app shows how it stands)
+    if (device && !v.unlocked) await steps.unlock(device.cred_id);
     return status();
   },
   async lock() { last = null; mail.wipe(); await steps.lock(); return null; },

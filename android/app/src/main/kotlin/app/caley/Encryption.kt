@@ -284,7 +284,12 @@ class Encryption(private val context: Context, private val caley: Caley) {
         // (Android stops the clocks of an app that is not shown)
         if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > MINUTES * 60_000L) caley.scope.launch { lock() }
         leftAt = 0
+        // (a browser may have let it in meanwhile, which an app that is not shown is not told)
+        if (state.value?.member == false) caley.scope.launch { look() }
     }
+
+    /** Asks, while this phone waits to be let in, whether it was: the server says so too, but that can be missed. */
+    suspend fun await() { while (state.value?.waiting?.isNotEmpty() == true) { delay(4000); look() } }
 
     /** Whose vault it is: the passkeys stay when one signs out and in again, not for another person. */
     fun belongTo(owner: String) {
@@ -312,7 +317,12 @@ class Encryption(private val context: Context, private val caley: Caley) {
 
     suspend fun read(ref: MailRef, asking: Asking = Asking()): OpenedMail = known(ref, asking) ?: run {
         val key = key(ref, asking)
-        withContext(Dispatchers.Default) { json.decodeFromString<OpenedMail>(ask("read", said(ref, asking)).first).also { it.content.imageOrigins } }.also { if (key == key(ref, asking)) opened.put(key, it) }
+        withContext(Dispatchers.Default) { json.decodeFromString<OpenedMail>(ask("read", said(ref, asking)).first).also { it.content.imageOrigins } }.also {
+            // the page has locked by itself (the vault's key was changed elsewhere)
+            if (it.locked && state.value?.unlocked == true) look()
+            // (one that failed or stayed closed is read again the next time)
+            else if (key == key(ref, asking) && it.error.isEmpty() && !it.locked) opened.put(key, it)
+        }
     }
 
     /** A decrypted attachment. */

@@ -56,6 +56,7 @@
       </template>
       <template data-sn-else>
         <div class="settings-encryption" data-tm-layout="stack" data-tm-gap="lg">
+          <template data-sn-if="$meta.vault.error && !vault"><div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="loadErrorOr($meta.vault.error, m.pgp_vaultLoadError())"></div></template>
           <template data-sn-if="vault">
             <template data-sn-if="vault.exists">
               <section data-tm-layout="stack" data-tm-gap="md">
