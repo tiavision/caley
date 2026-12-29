@@ -428,7 +428,10 @@ pub async fn renew(
         anyhow::Ok(None)
     };
     match renewed.await {
-        Ok(None) => Json(StatusOk::OK).into_response(),
+        Ok(None) => {
+            state.sealed_live.key_changed(&body.space).await;
+            Json(StatusOk::OK).into_response()
+        }
         Ok(Some(refusal)) => refusal,
         Err(e) => failed("a new key for an encrypted wiki", e),
     }
@@ -460,6 +463,7 @@ pub async fn leave(
     if let Err(e) = state.wiki.remove_space_member(&q.space, me, me).await {
         return space_error(e);
     }
+    state.sealed_live.members_changed(&q.space).await;
     match left(&state.db, me, Some(&q.space)).await {
         Ok(()) => Json(StatusOk::OK).into_response(),
         Err(e) => failed("leaving an encrypted wiki", e),
