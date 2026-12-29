@@ -5,7 +5,7 @@
 // shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
 import { m } from '@tiaforge-ui/sinter/messages';
 import { text as plainText, type Root } from '@tiaforge-ui/sinter-markdown';
-import type { RtText } from '@tiavision/sinter-richtext';
+import type { RtLanguage, RtText } from '@tiavision/sinter-richtext';
 import { pagePath } from './locale-path.ts';
 
 /** A page in the tree (GET …/pages/tree: parents before their children, siblings in their order). */
@@ -643,6 +643,25 @@ export function wikiConflict(error: { status: number | null; body: unknown } | n
   return typeof body?.current?.rev === 'number' ? body.current : null;
 }
 
+// (the words src/lib/code-colors.ts knows: refractor's, a test compares them)
+const CODE: ReadonlyArray<[value: string, label: string, ...also: string[]]> = [
+  ['bash', 'Bash', 'sh', 'shell'], ['c', 'C'], ['csharp', 'C#', 'cs', 'dotnet'], ['cpp', 'C++'], ['css', 'CSS'], ['diff', 'Diff'], ['dockerfile', 'Dockerfile', 'docker'],
+  ['go', 'Go'], ['html', 'HTML, XML', 'xml', 'svg', 'markup'], ['ini', 'INI'], ['java', 'Java'], ['javascript', 'JavaScript', 'js'], ['json', 'JSON'], ['kotlin', 'Kotlin', 'kt'],
+  ['markdown', 'Markdown', 'md'], ['nginx', 'nginx'], ['nix', 'Nix'], ['php', 'PHP'], ['powershell', 'PowerShell'], ['python', 'Python', 'py'], ['ruby', 'Ruby', 'rb'],
+  ['rust', 'Rust'], ['scss', 'SCSS'], ['sql', 'SQL'], ['swift', 'Swift'], ['toml', 'TOML'], ['typescript', 'TypeScript', 'ts'], ['yaml', 'YAML', 'yml'],
+];
+
+/** What a code block of a page can be: a drawing (an encrypted wiki has no D2), a formula, or code in a language that is coloured. */
+export const wikiCodeLanguages = (space: string): RtLanguage[] => [
+  { value: 'mermaid', label: m.wiki_codeDiagram({ kind: 'Mermaid' }) },
+  ...(wikiSealed(space) ? [] : [{ value: 'd2', label: m.wiki_codeDiagram({ kind: 'D2' }) }]),
+  { value: 'math', label: m.wiki_codeFormula() },
+  ...CODE.map(([value, label, ...also]) => ({ value, label, also })),
+];
+
+/** The tooltip of a button of the editors: its name and its key, "Bold (Ctrl+B)". */
+export const rtKey = (name: string, key: string, shift = false): string => `${name} (${m.wiki_rtCtrl()}+${shift ? m.wiki_rtShift() + '+' : ''}${key})`;
+
 /** sinter-richtext's words in the page's language, where the toolbar is not the app's own (its English ones stay without). */
 export function wikiEditorText(): Partial<RtText> {
   return {
@@ -664,10 +683,14 @@ export function wikiEditorText(): Partial<RtText> {
     taskList: m.wiki_checklist(),
     divider: m.wiki_divider(),
     ctrl: m.wiki_rtCtrl(),
+    shift: m.wiki_rtShift(),
+    insert: m.wiki_rtInsert(),
     kind: m.wiki_style(),
     paragraph: m.wiki_styleText(),
     headingOf: (level) => m.wiki_styleHeading({ level }),
     codeBlock: m.wiki_styleCode(),
+    language: m.wiki_rtLanguage(),
+    noLanguage: m.wiki_rtNoLanguage(),
     markdown: m.wiki_rtMarkdown(),
     visual: m.wiki_rtVisual(),
     address: m.wiki_address(),

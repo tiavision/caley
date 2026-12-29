@@ -250,22 +250,11 @@
   --rt-accent: var(--tm-accent);
   --rt-surface: var(--tm-surface);
 
-  // "Markdown" and "Show as text", the two ways of one switch, at the same place: the end of the bar's first line
-  // (sinter-richtext puts the second one above its Markdown editor)
-  [data-rt-editor]:has(> .field) { position: relative; }
-  [data-rt-mode] {
-    position: absolute;
-    z-index: 1;
-    inset: 5px 7px auto auto;
-    border-color: var(--rt-line);
-  }
-  .field > .bar { padding-inline-end: 6.375rem; }
-  .source .bar { padding-inline-end: 10rem; }
-  // a finger: the buttons are above the keyboard, so nothing is left of the bar; the switch to Markdown is at the end of the line
-  // above ("Link to…", "Insert a file")
+  // a finger: the buttons are above the keyboard, the switch to Markdown their last, so nothing is left of the bar over the text
+  .md .wiki-tools [data-rt-mode] { display: none; }
   @media (pointer: coarse) {
-    .field > .bar { padding: 0; border: 0; }
-    .field > .bar [data-rt-mode] { inset: -46px 0 auto auto; padding-inline: var(--tm-space-xs); border-color: transparent; }
+    .field:not(.md) > .bar { padding: 0; border: 0; }
+    .field:not(.md) > .bar > .switch { display: none; }
   }
 }
 

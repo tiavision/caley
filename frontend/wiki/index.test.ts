@@ -224,10 +224,10 @@ test('an edit is saved over the revision it started from', async () => {
   expect(r.root.querySelector('.wiki-editor')).toBeNull();
 });
 
-test('the text has a button for a table, and its menus speak the page\'s language', async () => {
+test('the text has one button to put things in, a table among them, and its menus speak the page\'s language', async () => {
   const r = await show('/wiki/?path=travel/lisbon');
   await click(r, '.wiki-toolbar button', 'Edit');
-  expect(r.root.querySelector('[data-rt-command=table]')!.getAttribute('aria-label')).toBe(messages.en.wiki_rtTable);
+  expect(r.root.querySelector('[data-rt-command=insert]')!.getAttribute('aria-label')).toBe(messages.en.wiki_rtInsert);
   const text = wikiEditorText();
   expect(Object.entries(text).filter(([k, v]) => /column|row|cell|table/i.test(k) && !(typeof v === 'function' ? (v as (...a: unknown[]) => string)('Alice', 3) : v))).toEqual([]);
   expect(text.writingInColumn!('Alice')).toContain('Alice');
@@ -657,7 +657,10 @@ test('"Link to…" finds mails, events, contacts and tasks too, and puts in a li
     'GET /api/contacts': { addressbooks: [], contacts: [{ account_id: 'a', addressbook_href: '/ab/', uid: 'c1', fn_name: 'Tram Office', emails: [], phones: [], addresses: [], org: '', has_photo: false, photo_rev: null }] },
   });
   await click(r, '.wiki-toolbar button', 'Edit');
-  await click(r, '.wiki-editor button', messages.en.wiki_linkTo);
+  // (chosen in the editor's menu "+")
+  r.root.querySelector('.wiki-editor [data-rt-editor]')!.dispatchEvent(new CustomEvent('entry', { detail: 'page', bubbles: true }));
+  await r.settle();
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-link')!.open).toBe(true);
   expect(r.requests.calls.some((c) => c.path === '/api/email/search')).toBe(false);
   type(r.root.querySelector('#wiki-link input'), 'tram');
   await expect.poll(async () => { await r.settle(); return [...r.root.querySelectorAll('#wiki-link section')].map((s) => words(s.querySelector('h3')) + ': ' + words(s.querySelector('.wiki-hit span'))); })
