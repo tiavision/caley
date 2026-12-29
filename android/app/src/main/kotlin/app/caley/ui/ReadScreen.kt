@@ -227,7 +227,7 @@ private sealed interface Reading {
             if (loaded.looked) Empty(stringResource(if (loaded.problem == app.caley.core.Fetched.Offline) R.string.needs_connection else R.string.not_here)) else Patience()
             return@Column
         }
-        Text(secret?.subject?.ifBlank { null } ?: mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Text(secret?.subject?.ifBlank { null } ?: mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 12.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Header(mail, contacts.byAddress(mail.fromAddress))
         SenderNotes(mail)
         when (val c = content) {
@@ -260,7 +260,7 @@ private sealed interface Reading {
     val nav = LocalNav.current
     var all by remember { mutableStateOf(false) }
     val from = mail.from?.let { MailAddress.name(it) } ?: stringResource(R.string.unknown_sender)
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Box(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_person, from)) { nav.person(mail.fromAddress, from) }.padding(8.dp)) { Avatar(from, contact) }
         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.details)) { all = !all }.padding(vertical = 4.dp)) {
             Text(from, style = MaterialTheme.typography.titleMedium)
@@ -268,7 +268,7 @@ private sealed interface Reading {
             if (!all) Text(stringResource(R.string.to, mail.to.joinToString(", ") { MailAddress.name(it) }), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    if (all) SelectionContainer(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
+    if (all) SelectionContainer(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             @Composable fun line(label: Int, value: List<String>) { if (value.isNotEmpty()) Text(stringResource(label) + ": " + value.joinToString(", "), style = MaterialTheme.typography.bodyMedium) }
             line(R.string.from, listOfNotNull(mail.from))
@@ -282,7 +282,7 @@ private sealed interface Reading {
 /** What the web's code says of a mail's encryption and signature. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable private fun Badges(mail: OpenedMail, whole: () -> Unit) {
-    if (mail.badges.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(14.dp)) {
+    if (mail.badges.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), Arrangement.spacedBy(14.dp)) {
         for (b in mail.badges) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
             val tint = if (b.good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             Icon(if (b.id == "encrypted") Icons.Lock else if (b.good) Icons.Shield else Icons.Warn, null, Modifier.size(15.dp), tint)
@@ -360,7 +360,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
         if (other != null) add(stringResource(R.string.warn_reply_to, other))
     }
     if (warnings.isNotEmpty()) Note(Icons.Warn, warnings.joinToString("\n\n"), warn = true)
-    else if (s?.known == "new") Text(stringResource(R.string.first_message, address), Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else if (s?.known == "new") Text(stringResource(R.string.first_message, address), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable private fun Body(ref: MailRef, content: MailContent, near: Boolean, sources: (Set<String>) -> Unit, secret: Boolean = false, openPart: (String) -> Unit = {}, stands: () -> Unit) {
@@ -385,15 +385,15 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     else if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { consent = true; caley.images { allowImages(blocked) } })
     else if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.choose) to { consent = true; sources(wanted) })
     content.parts.forEachIndexed { i, part ->
-        if (i > 0) HorizontalDivider(Modifier.padding(20.dp))
-        part.label?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 20.dp))
+        part.label?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         part.step?.let { Note(Icons.Lock, stringResource(R.string.encrypted_part), action = stringResource(R.string.open_part) to { openPart(it) }) }
         if (part.html == null && part.text == null) { LaunchedEffect(Unit) { stands() }; return@forEachIndexed }
         val html = part.html
         // (the page's process ended, by a fault in it or for want of memory: the mail's text then)
         var gone by remember(html) { mutableStateOf(false) }
         if (html == null || gone) LaunchedEffect(Unit) { stands() }
-        if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty())) { open(it, null) } }
+        if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty())) { open(it, null) } }
         else if (near) HtmlView(ref, html, allowed, part.cids, open, stands) { gone = true }
         else Spacer(Modifier.height(400.dp))
     }

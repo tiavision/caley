@@ -165,6 +165,17 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         return drawing
     }
 
+    /** A page's formulas, which [layOut] lays out on the phone; kept there, but for those of an encrypted wiki (`secret`). */
+    suspend fun formulas(texts: List<FormulaText>, secret: Boolean, layOut: suspend (List<FormulaText>) -> List<Formula>): List<Formula> {
+        if (secret) return layOut(texts)
+        val key = formulasKey(texts)
+        offline.note(key)?.let { return json.decodeFromString(it) }
+        val formulas = layOut(texts)
+        // (one that failed is tried again)
+        if (formulas.none { it == Formula() }) { offline.note(key, json.encodeToString(ListSerializer(Formula.serializer()), formulas)); offline.trim("note:formulas", 100) }
+        return formulas
+    }
+
     // ── Calendar ─────────────────────────────────────────────────────────────
 
     val calendars = Query("calendars", ListSerializer(Calendar.serializer()), "/api/calendars")
@@ -353,6 +364,9 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         const val FLAGGED = "\\Flagged"
         /** how the keys of what is decrypted begin */
         const val SECRET = "secret:"
+
+        /** (the number is that of how they are laid out: another one lays out anew what the phone has kept) */
+        fun formulasKey(texts: List<FormulaText>) = Drawing.key(json.encodeToString(ListSerializer(FormulaText.serializer()), texts), false, "formulas1")
         const val WIKI = "/wiki-api/admin/api"
         val MAIL_LISTS = listOf("mails:", "unread", "mail:")
         private val CMS = mapOf("X-CMS-Request" to "1")

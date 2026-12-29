@@ -96,6 +96,7 @@ class Caley(private val context: Context, val keys: Vault) {
     val settings = Settings(context)
     val writings = Writings(context, this)
     val mermaid = Mermaid(context)
+    val formulas = Formulas(context)
     val encryption = Encryption(context, this)
     val sealed = SealedWikis(this).also { repo.sealed = it }
     val mailPages = app.caley.ui.MailPages(context)
