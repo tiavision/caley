@@ -232,7 +232,7 @@ export {
   wikiFileInsert,
   wikiUploadError,
   wikiMatches,
-  wikiSpace, wikiSpaces, wikiSpaceIn, wikiSpaceId, wikiShut, wikiMayWrite, wikiAt, wikiSealed, wikiLockText,
+  wikiSpace, wikiSpaces, wikiSpaceIn, wikiSpaceId, wikiShut, wikiMayWrite, wikiAt, wikiSealed, sealedFileUrl, wikiLockText,
   wikiSpaceName,
   wikiRoles,
   wikiPeopleError,

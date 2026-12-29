@@ -77,6 +77,7 @@
     <div class="wiki-around" data-sn-state="{ taskList: '' }" data-sn-persist="wiki-task-list">
     <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }" data-sn-on-task-saved="taskList = taskListKey($event.detail); refresh(pageTasks)">
     <wiki-import data-sn-with="{ space: inSpace }" data-sn-on-wiki-imported="refresh(plainTree, sealedTree, plainRecent, sealedRecent, plainPage, sealedPage)">
+    <wiki-files data-sn-with="{ space: inSpace }" data-sn-on-wiki-file-error="tickError = { id: current?.id ?? '', text: m.sealed_fileError() }">
     <wiki-insert data-sn-with="{ pages: wikiPages, space: inSpace }">
     <wiki-history data-sn-with="{ space: inSpace, writable }" data-sn-on-wiki-restored="refresh(plainPage, sealedPage, plainTree, sealedTree)">
     <wiki-trash data-sn-with="{ space: inSpace }" data-sn-on-wiki-trash-changed="refresh(plainTree, sealedTree, plainPage, sealedPage)"
@@ -425,6 +426,7 @@
     </wiki-trash>
     </wiki-history>
     </wiki-insert>
+    </wiki-files>
     </wiki-import>
     </task-form>
     </div>

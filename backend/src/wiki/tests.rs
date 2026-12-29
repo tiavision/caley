@@ -1617,6 +1617,42 @@ async fn an_encrypted_wiki() {
     let (status, _) = ask(&app, MALLORY, "GET", &there, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // a file is stored as it comes, for the wiki's members and its pages alone; no other wiki takes one like that
+    let cipher = b"\x89PNG? whatever these bytes are";
+    let (status, _) = upload_to(&app, ALICE, "?opaque=true", &[], cipher).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let query = format!("?opaque=true&space={space}");
+    let (status, _) = upload_to(&app, MALLORY, &query, &[], cipher).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, file) = upload_to(&app, ALICE, &query, &[], cipher).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    assert_eq!(file["mime_type"], "application/octet-stream");
+    let url = file["url"].as_str().unwrap();
+    assert_eq!(ask(&app, ALICE, "GET", url, None).await.0, StatusCode::OK);
+    let (status, _) = ask(&app, MALLORY, "GET", url, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for (files, expected) in [
+        (json!([file["id"]]), StatusCode::CREATED),
+        (json!(["no such file"]), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let slug = slug.replace(
+            '0',
+            if expected == StatusCode::CREATED {
+                "a"
+            } else {
+                "b"
+            },
+        );
+        let mut data = page(&boxed("a"), &slug, &boxed("b")).unwrap();
+        data["data"]["files"] = files;
+        let (status, answer) = ask(&app, ALICE, "POST", &there, Some(data)).await;
+        assert_eq!(status, expected, "{answer}");
+        // (what the browser goes by to leave a file out: src/lib/sealed-wiki.ts)
+        if expected != StatusCode::CREATED {
+            assert_eq!(answer["errors"][0]["path"], "/data/files/0", "{answer}");
+        }
+    }
+
     // deleted, its keys go too
     let uri = format!("{SPACES}/{space}?force=true");
     assert_eq!(

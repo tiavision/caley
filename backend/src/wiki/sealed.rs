@@ -2,7 +2,10 @@
 //! and read by the browser alone (frontend/src/lib/sealed.ts). Each has a random key, kept here once per member as an
 //! OpenPGP message to that member's own keys, those of encrypted mail; the server can open neither.
 //!
-//! The server sees the wiki's name and members, the tree without its titles, how long each text is, and who saved when.
+//! Images and PDFs are encrypted as well (`?opaque=true`: hazel-cms does not look into them, and Caley cannot tell what
+//! they are either); each page names those it uses in a field of its own, since hazel-cms deletes files that none does.
+//! The server sees the wiki's name and members, the tree without its titles, how large each text and file is and which
+//! page a file is on, and who saved when.
 //! `guard` holds the spaces apart: an encrypted one takes no readable page or file, by whatever client, and an ordinary
 //! one no encrypted page. Everything else of Caley that reads wikis (agents, the pages that link to a mail, the lists of
 //! wikis to add to) goes by `wikis_of` or hazel-cms's list of spaces, and neither names an encrypted wiki.
@@ -78,8 +81,14 @@ fn spaces_named(path: &str, query: &str) -> Vec<String> {
     named
 }
 
+/// Whether an upload asks hazel-cms to store the file without looking into it.
+fn is_opaque(query: &str) -> bool {
+    url::form_urlencoded::parse(query.as_bytes())
+        .any(|(name, value)| name == "opaque" && value != "false")
+}
+
 /// Why a write to a space is refused, for one that is `encrypted` or not.
-fn refusal(path: &str, encrypted: bool) -> Option<&'static str> {
+fn refusal(path: &str, query: &str, encrypted: bool) -> Option<&'static str> {
     // (hazel-cms decodes what stands between the slashes: a name written `p%61ges` is that collection too)
     let parts: Vec<_> = path
         .split('/')
@@ -100,7 +109,11 @@ fn refusal(path: &str, encrypted: bool) -> Option<&'static str> {
         },
         Some(_) if encrypted => Some("this wiki takes encrypted pages only"),
         Some(_) => None,
-        None if encrypted && path == UPLOAD_PATH => Some("this wiki takes no files"),
+        None if path == UPLOAD_PATH => match (encrypted, is_opaque(query)) {
+            (true, false) => Some("this wiki takes encrypted files only"),
+            (false, true) => Some("this wiki is not encrypted"),
+            _ => None,
+        },
         None if encrypted && parts.iter().any(|p| p == "members") => {
             Some("an encrypted wiki cannot be shared yet")
         }
@@ -127,14 +140,15 @@ pub(super) async fn guard(State(db): State<SqlitePool>, request: Request, next: 
     if reads {
         return next.run(request).await;
     }
-    let named = spaces_named(&path, request.uri().query().unwrap_or_default());
+    let query = request.uri().query().unwrap_or_default().to_owned();
+    let named = spaces_named(&path, &query);
     let encrypted = match encrypted_among(&db, &named).await {
         Ok(found) => found,
         Err(e) => return failed(&e),
     };
     let refused = named
         .iter()
-        .find_map(|space| refusal(&path, encrypted.contains(space)));
+        .find_map(|space| refusal(&path, &query, encrypted.contains(space)));
     if let Some(message) = refused {
         let body = serde_json::json!({ "code": "encrypted_wiki", "message": message });
         return (StatusCode::FORBIDDEN, Json(body)).into_response();
@@ -396,7 +410,7 @@ mod tests {
 
     #[test]
     fn what_is_refused() {
-        let refused = |path: &str, encrypted| refusal(path, encrypted).is_some();
+        let refused = |path: &str, encrypted| refusal(path, "", encrypted).is_some();
         let sealed = "/admin/api/collections/sealed/entries";
         let pages = "/admin/api/collections/pages/entries";
         assert!(!refused(sealed, true) && refused(sealed, false));
@@ -409,6 +423,11 @@ mod tests {
         assert!(refused(&format!("{sealed}/a/live"), true));
         assert!(refused("/admin/api/collections/sealed/import", true));
         assert!(refused("/admin/api/media", true) && !refused("/admin/api/media", false));
+        let upload = |query, encrypted| refusal(UPLOAD_PATH, query, encrypted).is_some();
+        for query in ["opaque=true", "space=s&op%61que=true"] {
+            assert!(!upload(query, true) && upload(query, false));
+        }
+        assert!(upload("opaque=false", true) && !upload("opaque=false", false));
         assert!(refused("/admin/api/spaces/s/members", true));
         assert!(!refused("/admin/api/spaces/s", true));
     }
