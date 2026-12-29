@@ -13,6 +13,7 @@ use crate::public_net::{ServerPolicy, read_text_limited, refusal};
 use crate::version;
 
 pub(crate) mod generation;
+pub(crate) mod itip;
 pub(crate) mod parsing;
 pub(crate) mod pin;
 pub mod tasks;
@@ -650,6 +651,36 @@ impl CalDavClient {
             bail!("DELETE returned {status}");
         }
         Ok(())
+    }
+
+    /// Whether the server exchanges invitations and answers for its users by itself (RFC 6638 2:
+    /// `calendar-auto-schedule` in the `DAV` header of the calendar); `false` when it does not say.
+    pub async fn schedules_itself(&self, calendar_href: &str) -> bool {
+        if self.demo_mode {
+            return false;
+        }
+        match self
+            .send(
+                Method::OPTIONS,
+                calendar_href,
+                HeaderMap::new(),
+                None,
+                "OPTIONS",
+            )
+            .await
+        {
+            Ok(resp) => resp
+                .headers()
+                .get_all("dav")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|v| v.split(','))
+                .any(|class| class.trim().eq_ignore_ascii_case("calendar-auto-schedule")),
+            Err(e) => {
+                eprintln!("OPTIONS of a calendar failed: {e}");
+                false
+            }
+        }
     }
 
     pub async fn get_event(&self, event_href: &str) -> anyhow::Result<String> {

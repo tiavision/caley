@@ -692,4 +692,27 @@
     <string name="when_sent">Wann gesendet</string>
     <string name="first_day">Ab einem Tag</string>
     <string name="last_day">Bis zu einem Tag</string>
+    <string name="invite_invites">%1$s lädt dich ein</string>
+    <string name="invite_changed">%1$s hat diesen Termin geändert</string>
+    <string name="invite_cancelled">%1$s hat diesen Termin abgesagt</string>
+    <string name="invite_cancelled_one">%1$s hat diesen Termin der Serie abgesagt</string>
+    <string name="invite_one">Nur dieser Termin der Serie</string>
+    <string name="invite_with">Mit %1$s</string>
+    <string name="invite_clashes">Zur selben Zeit: %1$s</string>
+    <string name="invite_accept">Zusagen</string>
+    <string name="invite_maybe">Vielleicht</string>
+    <string name="invite_decline">Absagen</string>
+    <string name="invite_remove">Aus dem Kalender entfernen</string>
+    <string name="invite_accepted">Du hast zugesagt, und %1$s weiß Bescheid. Der Termin steht in deinem Kalender.</string>
+    <string name="invite_tentative">Du hast „vielleicht“ geantwortet, und %1$s weiß Bescheid. Der Termin steht in deinem Kalender.</string>
+    <string name="invite_declined">Du hast abgesagt, und %1$s weiß Bescheid.</string>
+    <string name="invite_gone">Du hast %1$s geantwortet, aber der Termin steht nicht mehr in deinem Kalender.</string>
+    <string name="invite_not_there">Er steht nicht in deinem Kalender.</string>
+    <string name="invite_not_invited">Keine deiner Adressen ist eingeladen, deshalb gibt es nichts zu beantworten.</string>
+    <string name="invite_older">Dein Kalender hat schon eine neuere Fassung dieses Termins.</string>
+    <string name="invite_foreign">In deinem Kalender steht dieser Termin von jemand anderem, deshalb ändert diese Mail nichts.</string>
+    <string name="invite_other">Deine Antwort geht an %1$s, nicht an den Absender dieser Mail.</string>
+    <string name="invite_secret">Diese Mail ist verschlüsselt. Deine Antwort wird unverschlüsselt verschickt, und der Termin steht unverschlüsselt in deinem Kalender.</string>
+    <string name="invite_not_told">Dein Kalender ist auf dem neuesten Stand, aber die Antwort an %1$s konnte nicht verschickt werden. Versuche es noch einmal.</string>
+    <string name="invite_read_only">Der Termin steht in einem Kalender, den du nicht ändern kannst.</string>
 </resources>

@@ -106,7 +106,12 @@ pub(crate) fn user() -> CurrentUser {
     }
 }
 
-fn body(fake: &FakeJmap, auth: AccountAuth, username: &str, password: &str) -> AccountBody {
+pub(crate) fn body(
+    fake: &FakeJmap,
+    auth: AccountAuth,
+    username: &str,
+    password: &str,
+) -> AccountBody {
     AccountBody {
         account_id: None,
         display_name: "Fake".into(),
@@ -128,7 +133,7 @@ fn body(fake: &FakeJmap, auth: AccountAuth, username: &str, password: &str) -> A
     }
 }
 
-async fn text(r: axum::response::Response) -> (StatusCode, String) {
+pub(crate) async fn text(r: axum::response::Response) -> (StatusCode, String) {
     let status = r.status();
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
     (status, String::from_utf8_lossy(&bytes).into_owned())

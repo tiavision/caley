@@ -156,6 +156,7 @@
             </template>
             <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-icon="plus" data-tm-self="start"
                     data-sn-on-click="draft.attendees.push(newAttendee())" data-sn-text="m.event_attendeeAdd()"></button>
+            <template data-sn-if="draft.attendees.length > 0"><small data-tm-muted data-sn-text="m.event_attendeesNotTold()"></small></template>
           </fieldset>
 
           <!-- Recurrence (was RecurrenceBuilder.svelte) -->

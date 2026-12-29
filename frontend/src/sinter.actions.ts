@@ -19,5 +19,7 @@ export * as mailTemplates from './actions/mail-templates.ts';
 export * as contacts from './actions/contacts.ts';
 // Mail pages: reading (MIME, OpenPGP), compose and send, bulk actions.
 export * as mail from './actions/mail.ts';
+// An invitation in the open mail: read, answered, a cancelled event removed.
+export * as invite from './actions/invitations.ts';
 // Files on the user's storages (WebDAV) and those sent as links.
 export * as files from './actions/files.ts';

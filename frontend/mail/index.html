@@ -78,7 +78,8 @@
     </div>
     <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
     <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
-         data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+         data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)"
+           data-sn-on-invitation-calendar="defaultCal = $event.detail">
   <!-- taskList: the list the last task made from a mail went to ("Make a task", remembered). -->
   <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
   <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"

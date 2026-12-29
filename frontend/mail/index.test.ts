@@ -1,6 +1,7 @@
 import { toEdit } from '../src/actions/notify.ts';
 import * as mailTemplates from '../src/actions/mail-templates.ts';
 import * as files from '../src/actions/files.ts';
+import * as invitations from '../src/actions/invitations.ts';
 import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
@@ -88,6 +89,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
   const actions = {
     files,
     wikiNote,
+    invite: invitations,
     mailTemplates,
     ics: { preview: async () => [], run: async () => ({ imported: 0, errors: 0, calendar: '' }) },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },

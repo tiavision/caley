@@ -146,7 +146,7 @@ test('a result opens the detail; edit this instance fills the form; saving posts
   expect(detail.open).toBe(false);
   expect(form.open).toBe(true);
   expect(form.querySelector<HTMLInputElement>('input[type=text]')!.value).toBe('Standup');
-  expect(form.querySelector('small[data-tm-muted]')!.textContent).toBe('Repeat settings apply to the whole series.');
+  expect([...form.querySelectorAll('small[data-tm-muted]')].map((e) => e.textContent)).toContain('Repeat settings apply to the whole series.');
 
   type(form.querySelector<HTMLInputElement>('input[type=text]')!, 'Standup (moved)');
   const before = requests.calls.length;

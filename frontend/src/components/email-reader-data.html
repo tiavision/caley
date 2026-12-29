@@ -3,6 +3,7 @@
      `open` (MessageRef|null): the message in the reader; `threadRef` (ThreadRef|null, <thread-dialog>); `wiped`: the
      key of the encrypted message whose decrypted content was dropped while the page was hidden, or ''.
      taskCalendars and mailTasks: tasks made from the open message (src/lib/mail-tasks.ts).
+     invitation: the invitation in the open message, beside the user's calendar (src/lib/invitations.ts).
      mailPages: the wiki pages that link to the open message.
      Its #mark-read action: once the body is there, an unread message is marked read. -->
 <template data-sn-props="{ open: MessageRef | null; threadRef: ThreadRef | null; wiped: string }">
@@ -15,6 +16,8 @@
          body (unlock, key import) from marking it again. -->
     <sn-resource name="body" call="mail.body(open)" when="open && wiped !== messageKey(open)"
                  then="$result && message && !message.is_read && run('mark-read')"></sn-resource>
+    <!-- What a calendar file in the mail invites to (<email-invitation>); null without one, or for another kind. -->
+    <sn-resource name="invitation" call="invite.read(invitationFile(message, body))" when="invitationFile(message, body)"></sn-resource>
     <sn-resource name="thread" src="/email/thread?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>
     <sn-resource name="threadEvents" src="/email/thread-events?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>
     <sn-resource name="allowedOrigins" src="/email/image-origins"></sn-resource>

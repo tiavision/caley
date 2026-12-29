@@ -82,7 +82,6 @@ pub async fn send_raw_email(
     );
 
     let Checked {
-        identity,
         account,
         smtp_from,
         parsed,
@@ -138,31 +137,38 @@ pub async fn send_raw_email(
         return (StatusCode::BAD_REQUEST, "invalid recipient address").into_response();
     }
 
+    let sent = deliver(
+        &state,
+        &user.user_id,
+        &account,
+        &smtp_from,
+        &recipients,
+        raw_mime,
+    )
+    .await;
+    if let (true, Some(id)) = (sent.status().is_success(), &draft_message_id) {
+        delete_sent_draft(&state, &user.user_id, &account, id).await;
+    }
+    sent
+}
+
+/// Sends a checked message (`check_message`) through the account to `recipients` and keeps a copy in its Sent
+/// mailbox: 200, or why it was not sent (plain text). Demo mode sends nothing.
+async fn deliver(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    smtp_from: &str,
+    recipients: &[String],
+    raw_mime: Bytes,
+) -> axum::response::Response {
     if state.demo_mode {
-        eprintln!(
-            "[demo] send_raw_email suppressed for identity {}",
-            identity.email
-        );
-        if let Some(id) = &draft_message_id {
-            delete_sent_draft(&state, &user.user_id, &account, id).await;
-        }
+        eprintln!("[demo] send_raw_email suppressed for identity {smtp_from}");
         return StatusCode::OK.into_response();
     }
 
     if account.is_jmap() {
-        let response = send_over_jmap(
-            &state,
-            &user.user_id,
-            &account,
-            &smtp_from,
-            &recipients,
-            raw_mime,
-        )
-        .await;
-        if let (true, Some(id)) = (response.status().is_success(), &draft_message_id) {
-            delete_sent_draft(&state, &user.user_id, &account, id).await;
-        }
-        return response;
+        return send_over_jmap(state, user_id, account, smtp_from, recipients, raw_mime).await;
     }
 
     let smtp_host = account.smtp_host.as_deref().unwrap_or(&account.host);
@@ -173,8 +179,8 @@ pub async fn send_raw_email(
         smtp_port,
         &account.username,
         &account.password,
-        &smtp_from,
-        &recipients,
+        smtp_from,
+        recipients,
         &raw_mime,
     )
     .await
@@ -204,17 +210,127 @@ pub async fn send_raw_email(
         ),
         Err(e) => eprintln!("[email] failed to append sent message: {e}"),
     }
-    if let Some(id) = &draft_message_id {
-        delete_sent_draft(&state, &user.user_id, &account, id).await;
-    }
-
     StatusCode::OK.into_response()
 }
 
-/// What a message to send or keep as a draft was checked for: the identity's and account's, the identity's address
+/// A mail Caley writes itself about an event (`calendar/invitations.rs`): a text, and the calendar part programs act
+/// on. (A calendar part's `method` is the one of its METHOD property, RFC 6047 2.4.)
+pub(crate) struct CalendarMail<'a> {
+    pub identity_id: &'a str,
+    pub to: &'a crate::caldav::itip::Person,
+    pub subject: &'a str,
+    pub text: &'a str,
+    pub method: &'a str,
+    pub ics: &'a str,
+}
+
+/// Sends it as the user's identity: `Err` is why it was not sent, a response as `/email/send-raw`'s.
+pub(crate) async fn send_calendar_mail(
+    state: &AppState,
+    user_id: &str,
+    mail: CalendarMail<'_>,
+) -> Result<(), axum::response::Response> {
+    use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart, header};
+    let bad = |text: &'static str| (StatusCode::BAD_REQUEST, text).into_response();
+    let identity = match email_db::get_identity(&state.db, mail.identity_id, user_id).await {
+        Ok(Some(identity)) => identity,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "identity not found").into_response()),
+        Err(e) => {
+            eprintln!("[email] identity lookup: {e}");
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response());
+        }
+    };
+    let to = match normalize_envelope_address(&mail.to.email) {
+        Ok(Some(to)) => to,
+        _ => return Err(bad("invalid recipient address")),
+    };
+    let from = match normalize_envelope_address(&identity.email) {
+        Ok(Some(from)) => from,
+        _ => return Err(bad("selected identity address requires SMTPUTF8")),
+    };
+    let one_line = |s: &str| {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+    };
+    let mailbox = |name: &str, address: &str| {
+        let name = one_line(name).trim().to_owned();
+        Some(Mailbox::new(
+            (!name.is_empty()).then_some(name),
+            address.parse().ok()?,
+        ))
+    };
+    let (Some(from), Some(to_box)) = (mailbox(&identity.name, &from), mailbox(&mail.to.name, &to))
+    else {
+        return Err(bad("invalid recipient address"));
+    };
+    let domain = identity.email.rsplit('@').next().unwrap_or("caley.local");
+    let calendar_type = |s: String| header::ContentType::parse(&s).expect("a valid content type");
+    let base64 = |text: &str| {
+        Body::new_with_encoding(
+            text.as_bytes().to_vec(),
+            header::ContentTransferEncoding::Base64,
+        )
+        .expect("base64 takes anything")
+    };
+    let message = lettre::Message::builder()
+        .from(from)
+        .to(to_box)
+        .subject(one_line(mail.subject))
+        .message_id(Some(format!("<{}@{domain}>", uuid::Uuid::new_v4())))
+        .multipart(
+            MultiPart::mixed()
+                .multipart(
+                    MultiPart::alternative()
+                        .singlepart(
+                            SinglePart::builder()
+                                .header(header::ContentType::TEXT_PLAIN)
+                                .body(base64(mail.text)),
+                        )
+                        .singlepart(
+                            SinglePart::builder()
+                                .header(calendar_type(format!(
+                                    "text/calendar; charset=UTF-8; method={}",
+                                    mail.method
+                                )))
+                                .body(base64(mail.ics)),
+                        ),
+                )
+                // the same as a file, for programs that show no calendar part
+                .singlepart(
+                    Attachment::new("invite.ics".to_owned())
+                        .body(base64(mail.ics), calendar_type("application/ics".into())),
+                ),
+        );
+    let raw = match message {
+        Ok(message) => message.formatted(),
+        Err(e) => {
+            eprintln!("[email] building a calendar mail: {e}");
+            return Err(bad("the mail could not be written"));
+        }
+    };
+    let Checked {
+        account, smtp_from, ..
+    } = check_message(state, user_id, mail.identity_id, &raw).await?;
+    let sent = deliver(
+        state,
+        user_id,
+        &account,
+        &smtp_from,
+        &[to],
+        Bytes::from(raw.clone()),
+    )
+    .await;
+    if sent.status().is_success() {
+        Ok(())
+    } else {
+        Err(sent)
+    }
+}
+
+/// What a message to send or keep as a draft was checked for: its account, the identity's address
 /// as the envelope sender, the message parsed (From that address alone, ASCII).
 struct Checked<'a> {
-    identity: email_db::EmailIdentityRow,
     account: email_db::ImapAccountRow,
     smtp_from: String,
     parsed: mail_parser::Message<'a>,
@@ -281,7 +397,6 @@ async fn check_message<'a>(
         return Err(bad("From does not match selected identity"));
     }
     Ok(Checked {
-        identity,
         account,
         smtp_from,
         parsed,

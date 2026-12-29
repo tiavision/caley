@@ -693,4 +693,27 @@
     <string name="when_sent">When it was sent</string>
     <string name="first_day">From a day on</string>
     <string name="last_day">Up to a day</string>
+    <string name="invite_invites">%1$s invites you</string>
+    <string name="invite_changed">%1$s changed this event</string>
+    <string name="invite_cancelled">%1$s cancelled this event</string>
+    <string name="invite_cancelled_one">%1$s cancelled this date of the series</string>
+    <string name="invite_one">Only this date of the series</string>
+    <string name="invite_with">With %1$s</string>
+    <string name="invite_clashes">At the same time: %1$s</string>
+    <string name="invite_accept">Accept</string>
+    <string name="invite_maybe">Maybe</string>
+    <string name="invite_decline">Decline</string>
+    <string name="invite_remove">Remove from calendar</string>
+    <string name="invite_accepted">You accepted, and %1$s was told. The event is in your calendar.</string>
+    <string name="invite_tentative">You said maybe, and %1$s was told. The event is in your calendar.</string>
+    <string name="invite_declined">You declined, and %1$s was told.</string>
+    <string name="invite_gone">You answered %1$s, but the event is no longer in your calendar.</string>
+    <string name="invite_not_there">It is not in your calendar.</string>
+    <string name="invite_not_invited">None of your addresses is among the guests, so there is nothing to answer.</string>
+    <string name="invite_older">Your calendar already has a later version of this event.</string>
+    <string name="invite_foreign">Your calendar has this event from another organizer, so this mail changes nothing.</string>
+    <string name="invite_other">Your answer goes to %1$s, not to the sender of this mail.</string>
+    <string name="invite_secret">This mail is encrypted. Your answer is sent unencrypted, and the event is stored unencrypted in your calendar.</string>
+    <string name="invite_not_told">Your calendar is up to date, but the answer could not be sent to %1$s. Try again.</string>
+    <string name="invite_read_only">The event is in a calendar you cannot change.</string>
 </resources>

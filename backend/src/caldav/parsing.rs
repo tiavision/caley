@@ -1260,19 +1260,12 @@ fn parse_raw_events(ical_data: &str) -> (Vec<RawIcalEvent>, TzResolver) {
                 }
                 "ORGANIZER" => {
                     let raw = property.value.as_deref().unwrap_or("");
-                    // (`MAILTO:` too, as Outlook writes it)
-                    let email = match raw.get(..7) {
-                        Some(scheme) if scheme.eq_ignore_ascii_case("mailto:") => &raw[7..],
-                        _ => raw,
-                    };
+                    let email = without_mailto(raw);
                     organizer = bounded(email.to_string(), MAX_ATTENDEE_TEXT_BYTES);
                 }
                 "ATTENDEE" if attendees.len() < MAX_ATTENDEES => {
                     let raw = property.value.as_deref().unwrap_or("");
-                    let email = bounded(
-                        raw.strip_prefix("mailto:").unwrap_or(raw).to_string(),
-                        MAX_ATTENDEE_TEXT_BYTES,
-                    );
+                    let email = bounded(without_mailto(raw).to_string(), MAX_ATTENDEE_TEXT_BYTES);
                     if !email.is_empty() {
                         let mut cn = String::new();
                         let mut partstat = PartStat::default();
@@ -2036,7 +2029,15 @@ pub(super) fn parse_rrule_info(rrule_str: &str) -> RecurrenceInfo {
     info
 }
 
-fn naive_to_utc_timestamp(dt: NaiveDateTime, tz: &ResolvedTz) -> i64 {
+/// A calendar user's address without its `mailto:` (`MAILTO:` too, as Outlook writes it).
+pub(super) fn without_mailto(raw: &str) -> &str {
+    match raw.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("mailto:") => &raw[7..],
+        _ => raw,
+    }
+}
+
+pub(super) fn naive_to_utc_timestamp(dt: NaiveDateTime, tz: &ResolvedTz) -> i64 {
     match tz {
         ResolvedTz::Named(tz) => match tz.from_local_datetime(&dt) {
             chrono::LocalResult::Single(local_dt) => local_dt.timestamp(),
@@ -2054,7 +2055,7 @@ fn naive_to_utc_timestamp(dt: NaiveDateTime, tz: &ResolvedTz) -> i64 {
     }
 }
 
-fn parse_dtstart(raw: &str) -> Option<NaiveDateTime> {
+pub(super) fn parse_dtstart(raw: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%S")
         .ok()
         .or_else(|| NaiveDateTime::parse_from_str(raw, "%Y%m%dT%H%M%SZ").ok())
@@ -2063,6 +2064,14 @@ fn parse_dtstart(raw: &str) -> Option<NaiveDateTime> {
                 .ok()
                 .map(|d| d.and_hms_opt(0, 0, 0).unwrap())
         })
+}
+
+/// The day an object's first VEVENT begins on (its master's, when that comes first).
+pub(crate) fn first_day(raw_ical: &str) -> Option<NaiveDate> {
+    parse_raw_events(raw_ical)
+        .0
+        .first()
+        .map(|e| e.dtstart.date())
 }
 
 pub fn preview_events_from_raw_ical(raw_ical: &str) -> Vec<Event> {

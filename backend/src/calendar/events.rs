@@ -887,7 +887,7 @@ pub(crate) fn write_error(what: &str, e: &anyhow::Error) -> Response {
 /// the server since it was read) the object is read again and `build` applied to the fresh copy for one more
 /// PUT; a second 412 is the error. The object written and its new ETag (when the server said it).
 #[allow(clippy::too_many_arguments)]
-async fn put_over(
+pub(super) async fn put_over(
     state: &AppState,
     client: &CalDavClient,
     account: db::CalDavAccountId<'_>,
@@ -1008,7 +1008,7 @@ pub(crate) async fn delete_object(
 
 /// Current iCalendar data of an event and its ETag (when the server sent one). Demo mode has no CalDAV
 /// server, so the local cache is the source of truth there; `Ok(None)` means not cached.
-async fn fetch_event_ical(
+pub(super) async fn fetch_event_ical(
     state: &AppState,
     client: &CalDavClient,
     account: db::CalDavAccountId<'_>,

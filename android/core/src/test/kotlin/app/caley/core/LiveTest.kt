@@ -141,6 +141,25 @@ class LiveTest {
         assertEquals("Pier 9, 24103 Kiel", made.addresses.single().oneLine)
     }
 
+    @Test fun `an invitation is answered, and only by the one invited`() = runBlocking {
+        val mail = now(repo.mails(inbox)).messages.first { it.subject == "Invitation: Release planning" }
+        val file = client.get(repo.attachmentUrl(mail.ref, "invite.ics"))!!.first
+        val i = assertNotNull(repo.invitation(file, mail.ref))
+        assertEquals("Alice Brennan", i.who)
+        assertEquals("demo@work.example", i.invited!!.email)
+        assertEquals(listOf("Ben Carter"), i.guests)
+        assertTrue(i.canAnswer && i.isOwn(listOf("Alice@acme.example")))
+        val into = now(repo.calendars).first { it.name == "Work" }
+        val said = assertNotNull(repo.answerInvitation(file, mail.ref, "TENTATIVE", into, "de"))
+        assertEquals("TENTATIVE" to "same", said.answer to said.standing)
+        assertEquals("Release planning", repo.findEvent("release-planning@acme.example", null).summary)
+        // one that is cancelled is taken out
+        val end = file.decodeToString().replace("METHOD:REQUEST", "METHOD:CANCEL").replace("SEQUENCE:0", "SEQUENCE:1").encodeToByteArray()
+        assertTrue(repo.invitation(end, mail.ref)!!.canRemove)
+        assertEquals("new", repo.removeCancelled(end, mail.ref)!!.standing)
+        assertNull(repo.invitation("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".encodeToByteArray(), mail.ref))
+    }
+
     @Test fun `files come from a storage and go there as links`() = runBlocking {
         val storage = now(repo.storages).first { it.linkFolder != null }
         val top = repo.storageFiles(storage.id, "")
