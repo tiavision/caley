@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Cookie
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -13,8 +15,10 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 internal suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
@@ -159,6 +163,21 @@ class Client(private val vault: Vault, base: OkHttpClient = OkHttpClient(), priv
         val content = body ?: if (method == "GET" || method == "DELETE") null else EMPTY
         val request = Request.Builder().url(url).method(method, content).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         execute(request).use { it.body.string() }
+    }
+
+    /** A POST of a large body: the answer may take long after its last byte, and one that is given up is broken off. */
+    suspend fun upload(url: HttpUrl, body: RequestBody): String {
+        val call = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build().newCall(Request.Builder().url(url).post(body).build())
+        return suspendCancellableCoroutine { waiting ->
+            waiting.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) { waiting.resumeWithException(e) }
+                override fun onResponse(call: Call, response: Response) {
+                    val got = runCatching { response.use { val text = it.body.string(); if (it.isSuccessful) text else throw HttpError(it.code, text.take(500)) } }
+                    waiting.resumeWith(got)
+                }
+            })
+        }
     }
 
     companion object {

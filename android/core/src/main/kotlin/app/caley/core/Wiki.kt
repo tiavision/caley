@@ -21,6 +21,9 @@ interface Sealed {
     suspend fun add(space: String, parent: String?, title: String, body: String): Page
     /** null: as it was */
     suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?): Page
+    /** null: none */
+    suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page
+    suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile
 }
 
 /** The pages directly below `id` (null: the wiki's top), in the wiki's order. */
@@ -49,12 +52,66 @@ fun Tree.above(id: String): List<TreeNode> {
     return generateSequence(byId[id]?.parent) { byId[it]?.parent }.take(50).mapNotNull { byId[it] }.toList().reversed()
 }
 
-private val TEMPLATES = setOf("mail-templates", "email-templates", "e-mail-vorlagen", "mail-vorlagen")
+private val MAIL_TEMPLATES = setOf("mail-templates", "email-templates", "e-mail-vorlagen", "mail-vorlagen")
 
 /** The texts for mails: the pages below a top-level page of one of these addresses (the web's `wikiMailTemplates`). */
 fun Tree.mailTemplates(): List<TreeNode> {
+    val above = items.filter { it.parent == null && it.slug in MAIL_TEMPLATES }.mapTo(HashSet()) { it.id }
+    return items.filter { it.parent in above }
+}
+
+private val TEMPLATES = setOf("templates", "vorlagen")
+
+/** What a new page can begin with: the pages directly below a top-level page of one of these addresses (the web's `wikiTemplates`). */
+fun Tree.templates(): List<TreeNode> {
     val above = items.filter { it.parent == null && it.slug in TEMPLATES }.mapTo(HashSet()) { it.id }
     return items.filter { it.parent in above }
+}
+
+/** Whether a page is a template, holds them or is below one, those for mails included: nothing is added to these. */
+fun Tree.isTemplate(id: String) = (above(id) + items.filter { it.id == id }).firstOrNull()?.slug.let { it in TEMPLATES || it in MAIL_TEMPLATES }
+
+/** A page's status, in the board's order (the web's `wikiStages`; backend/src/wiki/pages.yaml). */
+enum class Stage(val id: String) {
+    OPEN("open"), TALKING("talking"), WAITING("waiting"), DONE("done"), REJECTED("rejected");
+    companion object { fun of(id: String?) = entries.firstOrNull { it.id == id } }
+}
+
+/** What the wiki takes as a file: images and PDFs up to 20 MB, whose type it reads from their bytes. */
+object WikiFiles {
+    const val MAX = 20L * 1024 * 1024
+    private val types = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf")
+    private val names = Regex("\\.(png|jpe?g|gif|webp|avif|pdf)$", RegexOption.IGNORE_CASE)
+
+    /** (a mail often calls a PDF `application/octet-stream`) */
+    fun takes(name: String, type: String, size: Long) = size <= MAX && (type.substringBefore(';').trim().lowercase() in types || names.containsMatchIn(name))
+
+    /** What a file is by its bytes, or null when the wiki does not take it. */
+    fun typeOf(b: ByteArray): String? {
+        fun at(i: Int, s: String) = b.size >= i + s.length && s.indices.all { b[i + it] == s[it].code.toByte() }
+        return when {
+            b.size > 3 && b[0] == 0x89.toByte() && at(1, "PNG") -> "image/png"
+            b.size > 2 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte() -> "image/jpeg"
+            at(0, "GIF87a") || at(0, "GIF89a") -> "image/gif"
+            at(0, "RIFF") && at(8, "WEBP") -> "image/webp"
+            at(4, "ftypavif") || at(4, "ftypavis") -> "image/avif"
+            at(0, "%PDF-") -> "application/pdf"
+            else -> null
+        }
+    }
+
+    /** A file in a page's text: an image shown, a PDF as a link. */
+    fun markdown(name: String, file: WikiFile) =
+        if (file.type.startsWith("image/")) "![${plainInMarkdown(name.replace(Regex("\\.[^.]*$"), ""))}](${file.url})" else "[${plainInMarkdown(name)}](${file.url})"
+}
+
+/** `block` as a paragraph of its own after the line that `at` is in: the text, and the place after it. */
+fun withBlock(text: String, at: Int, block: String): Pair<String, Int> {
+    val end = text.indexOf('\n', at.coerceIn(0, text.length)).let { if (it < 0) text.length else it }
+    val before = text.substring(0, end).trimEnd()
+    val after = text.substring(end).trimStart('\n')
+    val new = (if (before.isEmpty()) "" else "$before\n\n") + block + "\n\n"
+    return new + after to new.length
 }
 
 /** Markdown as a mail takes it: without images, links into Caley as their text. */
@@ -99,7 +156,9 @@ sealed interface Target {
         /** as a wiki page stores it: without the server */
         fun mailLink(messageId: String) = "/mail/?mid=" + encode(messageId.trim('<', '>'))
         fun personLink(uid: String) = "/contacts/?uid=" + encode(uid)
-        fun eventLink(e: Event) = "/calendar/?uid=" + encode(e.uid) + (if (e.isRecurring) "&on=" + e.startDate else "")
+        fun taskLink(uid: String) = "/tasks/?uid=" + encode(uid)
+        /** `on`: to this occurrence of a series, else to its next */
+        fun eventLink(e: Event, on: Boolean = true) = "/calendar/?uid=" + encode(e.uid) + (if (on && e.isRecurring) "&on=" + e.startDate else "")
         private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("_", "%5F")
     }
 }

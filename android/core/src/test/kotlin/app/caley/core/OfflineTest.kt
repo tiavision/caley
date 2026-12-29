@@ -134,6 +134,8 @@ class OfflineTest {
             override suspend fun search(space: String, q: String) = listOf(WikiHit("p", "Diary"))
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1, data = PageData("title $title", "body $body"))
+            override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page = error("")
+            override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = error("")
         }
         val page = repo.page("e.1", "p")
         assertEquals(Fetched.Fresh, offline.refresh(page))

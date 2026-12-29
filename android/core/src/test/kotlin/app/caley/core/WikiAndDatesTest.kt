@@ -24,6 +24,28 @@ class WikiAndDatesTest {
         assertEquals(emptyList(), Tree(listOf(TreeNode("a", "b"), TreeNode("b", "a"))).rows(setOf("a", "b")))
     }
 
+    @Test fun `templates are the pages below a top page of that address`() {
+        val t = Tree(listOf(TreeNode("v", title = "Vorlagen", slug = "vorlagen"), TreeNode("a", "v", "Protokoll", "protokoll"), TreeNode("b", "a", "Deeper", "deeper"), TreeNode("n", title = "Notes", slug = "notes"), TreeNode("x", "n", "Templates", "templates"), TreeNode("y", "x", "None", "none")))
+        assertEquals(listOf("a"), t.templates().map { it.id })
+        assertEquals(listOf("v", "a", "b"), t.items.filter { t.isTemplate(it.id) }.map { it.id })
+    }
+
+    @Test fun `a file goes into a paragraph of its own`() {
+        assertEquals("X\n\n" to 3, withBlock("", 0, "X"))
+        assertEquals("one two\n\nX\n\nthree" to 12, withBlock("one two\nthree", 3, "X"))
+        assertEquals("one\n\nX\n\n" to 8, withBlock("one\n\n", 5, "X"))
+        assertEquals("![a \\[b\\]](/m/1)", WikiFiles.markdown("a [b].png", WikiFile("/m/1", "image/png")))
+        assertEquals("[Plan.pdf](/m/2)", WikiFiles.markdown("Plan.pdf", WikiFile("/m/2", "application/pdf")))
+    }
+
+    @Test fun `what the wiki takes is told by the bytes`() {
+        assertEquals("application/pdf", WikiFiles.typeOf("%PDF-1.7".toByteArray()))
+        assertEquals("image/gif", WikiFiles.typeOf("GIF89a..".toByteArray()))
+        assertNull(WikiFiles.typeOf("<svg/>".toByteArray()))
+        assertNull(WikiFiles.typeOf(ByteArray(0)))
+        assertEquals(listOf(true, true, false, false), listOf(WikiFiles.takes("a", "image/png; name=a", 5), WikiFiles.takes("A.PDF", "application/octet-stream", 5), WikiFiles.takes("a.zip", "application/zip", 5), WikiFiles.takes("a.pdf", "application/pdf", WikiFiles.MAX + 1)))
+    }
+
     @Test fun `code between dollar signs is a formula, as on the web, and nothing else is`() {
         fun line(source: String) = Markdown.children(Markdown.parsePage(source).firstChild).map { if (it is Markdown.InlineFormula) "[${it.text}]" else Markdown.plain(it) }
         assertEquals(listOf("Area ", "[a_1 * b_2 \\ c]", ", and ", "[x]", "."), line("Area \$`a_1 * b_2 \\ c`$, and \$`x`$."))
@@ -46,6 +68,7 @@ class WikiAndDatesTest {
         assertEquals(Target.Person("u 1"), of(Target.personLink("u 1")))
         assertEquals(Target.CalendarEvent("e", "2026-12-28"), of("/calendar/?uid=e&on=2026-12-28"))
         assertEquals(Target.OneTask("t"), of("/de/tasks/?uid=t"))
+        assertEquals(Target.OneTask("t/1 2"), of(Target.taskLink("t/1 2")))
         assertEquals(Target.Web("https://caley.example/settings/"), of("/settings/"))
         assertEquals(Target.Web("https://caley.example.evil.example/mail/?mid=x"), of("https://caley.example.evil.example/mail/?mid=x"))
         assertEquals(Target.Web("mailto:a@b.example"), of("mailto:a@b.example"))

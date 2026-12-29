@@ -6,6 +6,11 @@
 //! The token is checked here (signature against the provider's keys, issuer, audience, client, expiry): an access
 //! token, not an ID token, so `openidconnect`'s verifier (which wants the client as the audience) does not fit.
 
+//!
+//! Without a client for the app at the provider (no `APP_CLIENT_ID`), Caley signs the app in itself ([`own`]).
+
+pub mod own;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,6 +29,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::api::ApiError;
 use crate::oidc::{AppState, UserIdClaim};
+use crate::public_origin::RequestOrigin;
 
 /// How far the provider's clock may be off.
 const LEEWAY_SECS: i64 = 60;
@@ -284,9 +290,10 @@ impl Token {
 }
 
 /// How the phone app signs in here: at `issuer`, as the public client `client_id`, asking for a token for `resource`.
+/// The issuer is the identity provider (`APP_CLIENT_ID`), or Caley itself, whose own sign-in the browser then shows.
 #[derive(serde::Serialize, ToSchema)]
 pub struct AppConfig {
-    /// whether the app can sign in (`APP_CLIENT_ID` and `APP_RESOURCE` are set); the fields below are null otherwise
+    /// whether the app can sign in (always, but in the demo); the fields below are null otherwise
     pub enabled: bool,
     /// whether this is the demo, which signs in without credentials (`POST /auth/login`)
     pub demo_mode: bool,
@@ -302,7 +309,21 @@ pub struct AppConfig {
 
 /// Public: what the phone app needs to know before anyone is signed in.
 #[utoipa::path(get, path = "/auth/app", responses((status = 200, body = AppConfig)))]
-pub async fn config(State(state): State<AppState>) -> Json<AppConfig> {
+pub async fn config(
+    State(state): State<AppState>,
+    RequestOrigin(origin): RequestOrigin,
+) -> Json<AppConfig> {
+    if own::is_on(&state) {
+        let origin = own::public_origin(&state, origin);
+        return Json(AppConfig {
+            enabled: true,
+            demo_mode: false,
+            issuer: Some(own::issuer(&origin)),
+            client_id: Some(own::CLIENT.to_owned()),
+            resource: Some(origin),
+            scopes: Vec::new(),
+        });
+    }
     let auth = state.app_auth.as_deref();
     Json(AppConfig {
         enabled: auth.is_some(),
@@ -323,9 +344,9 @@ pub async fn sign_in(
 ) -> Response {
     let refuse =
         |status: StatusCode, error: &str| (status, Json(ApiError::new(error))).into_response();
-    let Some(auth) = state.app_auth.as_deref() else {
+    if state.app_auth.is_none() && !own::is_on(&state) {
         return refuse(StatusCode::NOT_FOUND, "not_configured");
-    };
+    }
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -334,6 +355,16 @@ pub async fn sign_in(
         .map(|(_, token)| token.trim());
     let Some(token) = token else {
         return refuse(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    let Some(auth) = state.app_auth.as_deref() else {
+        return match own::collect_session(&state, &session, token).await {
+            Ok(true) => StatusCode::NO_CONTENT.into_response(),
+            Ok(false) => refuse(StatusCode::UNAUTHORIZED, "invalid_token"),
+            Err(e) => {
+                eprintln!("[app sign-in] {e:#}");
+                refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed")
+            }
+        };
     };
     let person = match auth.person(token, &state.oidc_user_id_claim).await {
         Ok(Some(person)) => person,
@@ -367,20 +398,33 @@ pub async fn sign_in(
         );
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
-    // a new session ID at the change of privilege, against session fixation
-    if session.cycle_id().await.is_err() || session.insert("user_id", &person.id).await.is_err() {
+    if let Err(e) = begin_session(&state, &session, &person.id, person.name.as_deref()).await {
+        eprintln!("[app sign-in] {e:#}");
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
-    crate::oidc::new_logout_token(&session).await;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// The session becomes `user_id`'s.
+async fn begin_session(
+    state: &AppState,
+    session: &Session,
+    user_id: &str,
+    name: Option<&str>,
+) -> anyhow::Result<()> {
+    // a new session ID at the change of privilege, against session fixation
+    session.cycle_id().await?;
+    session.insert("user_id", user_id).await?;
+    crate::oidc::new_logout_token(session).await;
     let _ = session
-        .insert("display_name", person.name.as_deref().unwrap_or(&person.id))
+        .insert("display_name", name.unwrap_or(user_id))
         .await;
     state
         .email_sync_manager
-        .ensure_tasks_for_user(&person.id)
+        .ensure_tasks_for_user(user_id)
         .await;
-    let _ = state.sync_manager.ensure_task_for(&person.id);
-    StatusCode::NO_CONTENT.into_response()
+    let _ = state.sync_manager.ensure_task_for(user_id);
+    Ok(())
 }
 
 /// This module's public routes, relative to `/api` (api.rs).
@@ -592,9 +636,10 @@ mod tests {
             (status, String::from_utf8(body.to_vec()).unwrap())
         };
         let good = format!("Bearer {}", token(&key(1), header("k1"), &claims()));
+        // a provider's token means nothing where Caley signs the app in itself
         assert_eq!(
             call(&state, Some(good.clone())).await.0,
-            StatusCode::NOT_FOUND
+            StatusCode::UNAUTHORIZED
         );
         state.app_auth = Some(Arc::new(auth));
         assert_eq!(

@@ -62,7 +62,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `OIDC_LOGOUT` | Set to `false` to skip OIDC RP-initiated logout. Default: `true`. | No |
 | `OIDC_USER_ID_CLAIM` | OIDC claim used as user ID: `sub`, `preferred-username`, `email`, or `name`. Default: `sub`. A sign-in whose ID token lacks the claim is refused; `email` counts only with `email_verified`. `name` and `preferred-username` can often be changed by users, so they get a warning at startup. | No |
 | `OIDC_SCOPES` | Scopes asked for at sign-in besides `openid profile email`, space-separated. For JMAP accounts that use your OIDC sign-in: `offline_access` (a refresh token) and what the mail server wants (with Stalwart as the provider: `urn:ietf:params:oauth:scope:mail`). Default: none. | No |
-| `APP_CLIENT_ID` | The OIDC client your provider has for the phone app: a public client (PKCE). See [Phone App Sign-In](#phone-app-sign-in). | For the phone app |
+| `APP_CLIENT_ID` | The OIDC client your provider has for the phone app: a public client (PKCE). See [Phone App Sign-In](#phone-app-sign-in). | Only behind a proxy with its own sign-in |
 | `APP_RESOURCE` | The resource (audience) the app's access tokens are made for, e.g. `https://calendar.example.com/api`. | With `APP_CLIENT_ID` |
 | `APP_SCOPES` | Scopes the app asks for besides `openid profile email offline_access`, space-separated: with Pocket ID a permission of the API above. | No |
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
@@ -309,7 +309,13 @@ There is no sign-in with CalDAV credentials: it would let anyone create an accou
 
 ## Phone App Sign-In
 
-The Android app (`android/`) signs in once, in the phone's browser, at the same identity provider as the web pages. With [authward](https://github.com/tiaforge/authward) in front of Caley, that one sign-in opens the proxy too.
+The Android app (`android/`) signs in once, in the phone's browser. Where Caley is reachable by itself there is nothing to set up: install the app ([The Android App](#the-android-app)), enter Caley's address and sign in as on the web. Caley then asks whether to let the app in.
+
+The provider needs no other client for this. Caley gives the phone a sign-in of its own, which ends when you sign out in the app or under Settings → Phones signed in, or when the phone was not used for 90 days. Removing or disabling someone at the provider does not end it by itself. The app needs an `https://` address: behind a TLS proxy, set `APP_BASE_URL` to it (or `TRUSTED_PROXIES`).
+
+### Behind a Proxy With a Sign-In of Its Own
+
+A proxy that asks for a sign-in before anything reaches Caley (forward auth) stops the app. With [authward](https://github.com/tiaforge/authward) the app can sign in at the identity provider instead, and that one sign-in opens the proxy and Caley. Only this setup needs the steps below.
 
 The app needs a client of its own at the provider. Keep the client the web pages sign in with (`OIDC_CLIENT_ID`) as it is. The steps below use Pocket ID's words; another provider needs the same things.
 

@@ -278,7 +278,7 @@ export function agentDidAt(did: AgentDid): string {
   return dateFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(did.at * 1000);
 }
 
-export function agentUsed(agent: AgentConnection): string {
+export function agentUsed(agent: Pick<AgentConnection, 'last_used_at'>): string {
   if (agent.last_used_at === null) return m.agents_neverUsed();
   const when = dateFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(agent.last_used_at * 1000);
   return m.agents_used({ when });

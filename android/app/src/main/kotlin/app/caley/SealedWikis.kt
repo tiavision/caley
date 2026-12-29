@@ -4,7 +4,9 @@ import app.caley.core.HttpError
 import app.caley.core.Page
 import app.caley.core.Repository
 import app.caley.core.Sealed
+import app.caley.core.Stage
 import app.caley.core.Tree
+import app.caley.core.WikiFile
 import app.caley.core.WikiFound
 import app.caley.core.json
 import coil3.ImageLoader
@@ -81,6 +83,10 @@ class SealedWikis(private val caley: Caley) : Sealed {
         read("wikiAdd", space) { put("parent", parent.orEmpty()); put("title", title); put("body", body) }
     override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?): Page =
         read("wikiSave", space) { put("id", id); put("rev", rev); title?.let { put("title", it) }; body?.let { put("body", it) } }
+    override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page =
+        read("wikiSave", space) { put("id", id); put("rev", rev); put("stage", stage?.id.orEmpty()) }
+    override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile =
+        caley.encryption.lending(bytes) { from -> read("wikiUpload", space) { put("name", name); put("type", type); put("from", from) } }
 
     @Serializable private data class Named(val name: String, val type: String)
     class File(val name: String, val type: String, val bytes: ByteArray)
