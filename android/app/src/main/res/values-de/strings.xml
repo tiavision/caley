@@ -102,7 +102,6 @@
     <string name="images_loaded">Geladen</string>
     <string name="images_not_loaded">Nicht geladen</string>
     <string name="images_secret">Die Bilder dieser verschlüsselten Mail sind nicht geladen: Der Absender erführe sonst, dass du sie gelesen hast</string>
-    <string name="in_browser">Im Browser</string>
     <string name="in_minutes">In %1$d Min.</string>
     <string name="inbox">Posteingang</string>
     <string name="italic">Kursiv</string>
@@ -380,4 +379,79 @@
     <string name="live_many">%1$s schreiben hier auch</string>
     <string name="live_one">%1$s schreibt hier auch</string>
     <string name="live_somebody">Jemand</string>
+    <string name="more_options">Weitere Angaben</string>
+    <string name="edit_event">Termin bearbeiten</string>
+    <string name="edit_series_text">Dieser Termin wiederholt sich. Welche möchtest du ändern?</string>
+    <string name="edits_series">Änderungen gelten für die ganze Serie.</string>
+    <string name="edits_one">Änderungen gelten nur für diesen Termin.</string>
+    <string name="begins">Beginn</string>
+    <string name="ends">Ende</string>
+    <string name="ends_before">Das Ende liegt vor dem Beginn</string>
+    <string name="guests">Gäste</string>
+    <string name="add_guest">Gast hinzufügen</string>
+    <string name="guests_text">Caley verschickt keine Einladungen: Sag deinen Gästen selbst Bescheid.</string>
+    <string name="repeat_none">Nie</string>
+    <string name="repeat_daily">Täglich</string>
+    <string name="repeat_weekly">Wöchentlich</string>
+    <string name="repeat_two_weeks">Alle 2 Wochen</string>
+    <string name="repeat_monthly">Monatlich</string>
+    <string name="repeat_yearly">Jährlich</string>
+    <string name="repeat_forever">Ohne Ende</string>
+    <string name="repeat_last">Letzten Tag wählen</string>
+    <string name="on_monthday">am %1$s.</string>
+    <string name="on_nth">am %1$s %2$s</string>
+    <string name="mail_note">Manche Kalenderserver schreiben eingeladenen Gästen dazu eine E-Mail.</string>
+    <string name="reminders">Erinnerungen</string>
+    <string name="remind_start">Zu Beginn</string>
+    <string name="remind_on_day">Am Tag, %1$s</string>
+    <string name="remind_day_before">Am Vortag, %1$s</string>
+    <string name="remind_own">Andere Erinnerung</string>
+    <string name="mail_title">Dein Kalenderserver schreibt vielleicht den Gästen</string>
+    <string name="mail_save_text">Zu diesem Termin wurden Gäste eingeladen. Manche Kalenderserver teilen ihnen Änderungen per E-Mail mit. Speichern?</string>
+    <string name="mail_delete_text">Zu diesem Termin wurden Gäste eingeladen. Manche Kalenderserver teilen ihnen per E-Mail mit, wenn er gelöscht wird. Löschen?</string>
+    <string name="event_saved">Termin gespeichert</string>
+    <string name="event_leave">Du hast diesen Termin geändert und noch nicht gespeichert.</string>
+    <string name="event_changed">Dieser Termin wurde inzwischen woanders geändert. Öffne ihn zum Bearbeiten neu.</string>
+    <string name="event_exists">In diesem Kalender gibt es den Termin schon</string>
+    <string name="event_read_only">Dieser Kalender kann nur gelesen werden</string>
+    <plurals name="repeat_days">
+        <item quantity="one">Jeden Tag</item>
+        <item quantity="other">Alle %d Tage</item>
+    </plurals>
+    <plurals name="repeat_weeks">
+        <item quantity="one">Jede Woche</item>
+        <item quantity="other">Alle %d Wochen</item>
+    </plurals>
+    <plurals name="repeat_months">
+        <item quantity="one">Jeden Monat</item>
+        <item quantity="other">Alle %d Monate</item>
+    </plurals>
+    <plurals name="repeat_years">
+        <item quantity="one">Jedes Jahr</item>
+        <item quantity="other">Alle %d Jahre</item>
+    </plurals>
+    <plurals name="repeat_times">
+        <item quantity="one">einmal</item>
+        <item quantity="other">%d-mal</item>
+    </plurals>
+    <plurals name="minutes_before">
+        <item quantity="one">%d Minute vorher</item>
+        <item quantity="other">%d Minuten vorher</item>
+    </plurals>
+    <plurals name="hours_before">
+        <item quantity="one">%d Stunde vorher</item>
+        <item quantity="other">%d Stunden vorher</item>
+    </plurals>
+    <plurals name="days_before">
+        <item quantity="one">%d Tag vorher</item>
+        <item quantity="other">%d Tage vorher</item>
+    </plurals>
+    <string-array name="nth">
+        <item>ersten</item>
+        <item>zweiten</item>
+        <item>dritten</item>
+        <item>vierten</item>
+        <item>fünften</item>
+        <item>letzten</item>
+    </string-array>
 </resources>

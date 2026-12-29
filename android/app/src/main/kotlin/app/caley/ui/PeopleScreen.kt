@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.caley.R
 import app.caley.Topic
 import app.caley.Writing
+import app.caley.core.Attendee
 import app.caley.core.Contact
 import app.caley.core.Event
 import app.caley.core.OutgoingMail
@@ -108,7 +109,7 @@ fun Contact.matches(q: String): Boolean {
             Row(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
                 Big(Icons.Mail, R.string.mail, to != null) { nav.write(Writing(OutgoingMail(identity = defaultIdentity(caley, null), to = listOf("${name.replace(Regex("[,;<>\"]"), " ")} <$to>")))) }
                 Big(Icons.Phone, R.string.call, phone != null) { nav.call(phone!!) }
-                Big(Icons.Calendar, R.string.meet, true) { nav.over = Over.NewEvent(meeting, LocalDate.now().plusDays(1)) }
+                Big(Icons.Calendar, R.string.meet, true) { nav.over = Over.NewEvent(meeting, LocalDate.now().plusDays(1), people = listOfNotNull(to?.let { Attendee(name, it) })) }
                 Big(Icons.Clock, R.string.remind, true) { nav.over = Over.NewTask(getBack, LocalDate.now().plusDays(1), c?.let { caley.client.url("/contacts/", "uid" to it.uid).toString() }, from = if (c != null) name else "") }
             }
             if (people.isNotEmpty()) { Head(stringResource(R.string.people), "${people.size}"); for (p in people) PersonRow(p.name, p.emails.firstOrNull()?.value.orEmpty(), p) { nav.person(p) } }

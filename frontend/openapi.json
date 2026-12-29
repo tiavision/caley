@@ -8072,6 +8072,7 @@
           "recurrence_tz",
           "alarms",
           "attendees",
+          "organizer",
           "read_only"
         ],
         "properties": {
@@ -8155,6 +8156,10 @@
             "items": {
               "$ref": "#/components/schemas/AttendeeFields"
             }
+          },
+          "organizer": {
+            "type": "string",
+            "description": "who invited, by address (ORGANIZER); empty for none. Only of an event that has one may the calendar server\ntell the guests or the organizer of a change by itself (RFC 6638)."
           },
           "read_only": {
             "type": "boolean",
