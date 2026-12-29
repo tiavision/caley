@@ -801,6 +801,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-stream",
+ "tokio-tungstenite",
  "tokio-util",
  "tower",
  "tower-http 0.7.1",
@@ -2143,9 +2144,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa64f56bb45248e67acb1bdf61b0a90cf2084c69b2763893da56d7b4ce10e41f"
+checksum = "6ee981ac210c5f87a947161b1e5bb0e3ec7bc99d9f4fa8da36e9013aa9c09439"
 dependencies = [
  "axum",
  "figment",
@@ -2165,9 +2166,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f73e4f35e7dd5baf33ca191d208cec4c299f204cc8e1bee8f37fe0a05d09f0d5"
+checksum = "13d3c403c3c48e644ae99b752a5d21d56bd2e1108dddb6563d3080421056a78b"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2185,9 +2186,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d006a7f2e2c0023e7eeecbd129bd8e835ad6a569637f13dccf023966f58da5f8"
+checksum = "3f2acaeceb18f07d0bda983499ec07beefa4873d9864058ceda6ac044ff6fbb2"
 dependencies = [
  "async-trait",
  "axum",
@@ -2226,9 +2227,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b49d05cec90c81e447b32940ecc8dc931e3ca56b58b0f2f7743c4a95054603e2"
+checksum = "754892da5bc76acba937d3c43dbc4093c2b577a385be9d32168f3ea19c53407f"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2242,9 +2243,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36a27b7caf4a780a288d32385141a509119983caff8b0ed28e39bc07538c5432"
+checksum = "828edc041fd24ae817ce732e7f0b18b072849e6f89d0a7f353a6ad7d7d9f6ed0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

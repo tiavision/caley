@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 aes-gcm = "0.11"
 anyhow = "1.0.102"
-axum = { version = "0.8.9", features = ["macros", "multipart"] }
+axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 openidconnect = { version = "4", default-features = false }
 base64 = "0.23"
 chrono = "0.4.44"
@@ -67,7 +67,10 @@ utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
 utoipa-axum = "0.3"
 axum-extra = { version = "0.12", default-features = false, features = ["query", "form"] }
 axum_typed_multipart = { version = "0.18", default-features = false }
-hazel-cms = { version = "0.6", default-features = false }
-hazel-cms-store = { version = "0.6", default-features = false }
+hazel-cms = { version = "0.7", default-features = false }
+hazel-cms-store = { version = "0.7", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

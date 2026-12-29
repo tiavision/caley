@@ -3,10 +3,10 @@
 // is inside. The server sees how large each is and which pages use it (it deletes files that none does).
 import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
-import { apiFetch } from './api.ts';
+import { apiFetch, request } from './api.ts';
 import { withoutLocation } from './photo-location.ts';
 import { onLock } from './pgp/session.ts';
-import { headers, id, withKeys, type Request } from './sealed-wiki.ts';
+import { headers, id, withKeys } from './sealed-wiki.ts';
 import { newSlug, sealFile, unsealFile } from './sealed.ts';
 import { sealedFileUrl, wikiUploadError } from './wiki.ts';
 
@@ -51,14 +51,6 @@ export async function upload(file: File, space: string, ctx: CallContext): Promi
   });
   return { ...made, filename: file.name, mime_type: type };
 }
-
-/** Requests of Caley's API outside an action. */
-const request: Request['request'] = async (url, init) => {
-  const json = init?.body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {};
-  const res = await apiFetch(url, { method: init?.method ?? 'GET', ...json });
-  if (!res.ok) throw Object.assign(new Error(`${url}: ${res.status}`), { status: res.status });
-  return res.json();
-};
 
 /** The file at `url` (sealedFileUrl), decrypted; throws when it is not there, another one, or no image or PDF. */
 export function open(url: string, space: string): Promise<OpenedFile> {

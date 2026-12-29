@@ -1,17 +1,19 @@
 // The script of <wiki-editor>: live editing. While the editor is open, its title and text are one shared text with
 // everyone else who edits the page (@tiavision/hazel-cms-live, a WebSocket to hazel-cms), whose changes and cursors come
-// in as they type. Without one (`unavailable`: a proxy that passes no WebSockets, say) the editor saves by itself.
-import type { LiveContent, LiveCursors, LiveSession } from '@tiavision/hazel-cms-live';
+// in as they type; in an encrypted wiki src/lib/sealed-live.ts is between the two. Without one (`unavailable`: a proxy that passes no WebSockets, say) the editor saves by itself.
+import type { LiveContent, LiveCursors, LiveRequest, LiveSession } from '@tiavision/hazel-cms-live';
+import type { SealedLive } from '../lib/sealed-live.ts';
+import { request } from '../lib/api.ts';
 import { setLiveEditor } from '../lib/wiki-live.ts';
 import { wikiSealed, type WikiSaved } from '../lib/wiki.ts';
 import { WikiEditorComponent } from './wiki-editor.html';
 
 const API = '/wiki-api/admin/api';
 
-const content = (page: WikiSaved): LiveContent => ({ data: page.data, parent: page.parent_id ?? '', type: '' });
-
 export class WikiEditor extends WikiEditorComponent {
   #session: LiveSession | null = null;
+  /** In an encrypted wiki: what encrypts, and saves. */
+  #sealed: SealedLive | null = null;
   #says: LiveContent = { data: {}, parent: '', type: '' };
   #cursors: LiveCursors = {};
   #package: typeof import('@tiavision/hazel-cms-live') | null = null;
@@ -20,9 +22,7 @@ export class WikiEditor extends WikiEditorComponent {
   #met = false;
 
   connected() {
-    // (the server would have to read what is typed)
-    if (wikiSealed(this.props.space)) return;
-    this.#says = content(this.props.page);
+    this.#says = this.#content(this.props.page);
     // (on the root, after the fields' own handlers wrote the state)
     for (const type of ['input', 'change']) this.root.addEventListener(type, this.#typed);
     this.root.addEventListener('cursor', this.#pointed);
@@ -41,17 +41,30 @@ export class WikiEditor extends WikiEditorComponent {
     if (this.#session) setLiveEditor(null);
   }
 
+  /** What the shared text has of the page: of an encrypted one its title and text, no more. */
+  #content(page: WikiSaved): LiveContent {
+    if (wikiSealed(this.props.space)) return { data: { title: page.data.title, body: page.data.body ?? '' }, parent: '', type: '' };
+    return { data: page.data, parent: page.parent_id ?? '', type: '' };
+  }
+
   async #open(): Promise<void> {
+    const { page, space } = this.props;
     try {
       this.#package = await import('@tiavision/hazel-cms-live');
-    } catch {
+      // (it reaches openpgp, which an ordinary wiki does without)
+      if (wikiSealed(space)) this.#sealed = await (await import('../lib/sealed-live.ts')).SealedLive.of(page, space, { request });
+    } catch (e) {
+      console.error('[wiki] no live editing', e);
+      this.state.live = { status: 'ended', people: [], reason: 'unavailable' };
       return;   // saved without it
     }
     if (this.#closed) return;
     const { LiveSession, applied, liveUrl } = this.#package;
+    const sealed = this.#sealed;
     const session = new LiveSession({
-      url: liveUrl(API, { collection: 'pages', id: this.props.page.id, space: this.props.space }),
-      base: content(this.props.page),
+      url: sealed?.url() ?? liveUrl(API, { collection: 'pages', id: page.id, space }),
+      ...(sealed ? { socket: sealed.socket } : {}),
+      base: this.#content(page),
       content: this.#now(),
       onChange: (change) => {
         this.#says = applied(this.#now(), change);
@@ -73,10 +86,11 @@ export class WikiEditor extends WikiEditorComponent {
       },
     });
     this.#session = session;
+    const by = (ctx: Parameters<SealedLive['request']>[0]): LiveRequest => sealed?.request(ctx) ?? ((url, init) => ctx.request(url, init));
     setLiveEditor({
       get joined() { return session.joined; },
-      save: (title, body, request) => session.save<WikiSaved>(this.#with(title, body), { request }),
-      discard: (request) => session.discard(request),
+      save: (title, body, ctx) => session.save<WikiSaved>(this.#with(title, body), { request: by(ctx) }),
+      discard: (ctx) => session.discard(by(ctx)),
     });
   }
 
@@ -110,6 +124,13 @@ export class WikiEditor extends WikiEditorComponent {
 
   async #rebase(): Promise<void> {
     const { page, space } = this.props;
+    if (this.#sealed) {
+      const now = await this.#sealed.stored().catch(() => null);
+      if (!now || this.#closed) return;
+      this.state.base = now;
+      this.state.found = false;
+      return this.#sealed.take(now);
+    }
     const answer = await fetch(`${API}/collections/pages/entries/${encodeURIComponent(page.id)}${space ? `?space=${encodeURIComponent(space)}` : ''}`).catch(() => null);
     if (!answer?.ok || this.#closed) return;
     this.state.base = (await answer.json()) as WikiSaved;

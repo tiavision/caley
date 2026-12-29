@@ -1,7 +1,7 @@
 //! Encrypted wikis: shared spaces of hazel-cms whose pages are a collection of their own (`wiki/sealed.yaml`), written
 //! and read by the browser alone (frontend/src/lib/sealed.ts). Each has a random key, kept here once per member as an
 //! OpenPGP message to that member's own keys, those of encrypted mail; the server can open neither. `members` adds people
-//! and takes them out, which gives those who stay a new key.
+//! and takes them out, which gives those who stay a new key; `live` passes on what people type at the same time.
 //!
 //! Images and PDFs are encrypted as well (`?opaque=true`: hazel-cms does not look into them, and Caley cannot tell what
 //! they are either); each page names those it uses in a field of its own, since hazel-cms deletes files that none does.
@@ -11,6 +11,7 @@
 //! one no encrypted page. Everything else of Caley that reads wikis (agents, the pages that link to a mail, the lists of
 //! wikis to add to) goes by `wikis_of` or hazel-cms's list of spaces, and neither names an encrypted wiki.
 
+pub mod live;
 pub mod members;
 
 use std::collections::HashSet;
@@ -21,6 +22,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use hazel_cms::SpaceRole;
 use sqlx::SqlitePool;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -190,12 +192,26 @@ pub(super) async fn guard(State(db): State<SqlitePool>, request: Request, next: 
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|id| request.method() == Method::DELETE && !id.contains('/'))
         .map(str::to_owned);
+    // a page on its way to the trash
+    let page = path
+        .split_once("/collections/sealed/entries/")
+        .filter(|(_, id)| request.method() == Method::DELETE && !id.contains('/'))
+        .map(|(_, id)| id.to_owned());
     let response = next.run(request).await;
     if let Some(space) = deletes
         && response.status().is_success()
         && let Err(e) = forget(&db, &space).await
     {
         eprintln!("[wiki] the keys of a deleted wiki: {e}");
+    }
+    if let Some(page) = page
+        && response.status().is_success()
+    {
+        for space in &encrypted {
+            if let Err(e) = live::forget_page(&db, space, &page).await {
+                eprintln!("[wiki] what was typed into a deleted page stays: {e}");
+            }
+        }
     }
     response
 }
@@ -520,6 +536,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list, create))
         .routes(routes!(store_keys))
+        .route("/wiki/encrypted/live", get(live::connect))
         .merge(members::routes())
 }
 

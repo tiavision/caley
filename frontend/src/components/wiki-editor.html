@@ -7,7 +7,7 @@
      is put together with it (wiki.save), and only where both changed the same words the two stand in the text, for the
      user to look at. Leaving the page with unsaved changes is refused (not a dialog's history entry, nor a search beside
      the page).
-     An encrypted wiki has no live editing.
+     In an encrypted wiki the browsers put the text together, and the server passes on what it cannot read (src/lib/sealed-live.ts).
      `rev` is the page's current revision, `open` whether it is public.
      Emits `wiki-saved`, `wiki-cancel` (`wiki-merged` is its own). -->
 <template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean }"
