@@ -130,15 +130,6 @@ jobs:
             for f in back mail; do adb pull /data/local/tmp/$f.mp4 app/build/outputs/connected_android_test_additional_output/ || true; done
             test ! -e ../failed
       - if: always()
-        name: TEMPORARY pictures into the log
-        working-directory: android/app/build/outputs/connected_android_test_additional_output
-        run: |
-          which ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg >/dev/null; }
-          ffmpeg -loglevel error -ss 1 -t 5 -i mail.mp4 -vf "mpdecimate=hi=600:lo=300:frac=0.005,setpts=N/20/TB,scale=200:-1,tile=10x3" -frames:v 1 -q:v 5 /tmp/film-mail.jpg || true
-          ffprobe -v error -f lavfi -i "movie=mail.mp4,mpdecimate=hi=600:lo=300:frac=0.005" -show_entries frame=pts_time -of csv=p=0 | tr '\n' ' ' || true
-          find . -name '*.png' | grep -E 'd2|mermaid|mail|failed' | while read -r f; do ffmpeg -nostdin -loglevel error -y -i "$f" -vf scale=360:-1 -q:v 6 "/tmp/$(basename "$f" .png).jpg" || true; done
-          for f in /tmp/*.jpg; do echo "PICTURE $(basename $f) $(base64 -w0 $f)"; done
-      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: caley-app-pictures

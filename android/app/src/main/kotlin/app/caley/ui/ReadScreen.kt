@@ -357,9 +357,14 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val nav = LocalNav.current
     val repo = LocalCaley.current.repo
     val id = mail.messageId?.trim('<', '>')
-    val tasks = load(id?.let { repo.mailTasks(it) }, Topic.TASKS).value.orEmpty()
-    val pages = load(id?.let { repo.linkedPages("mail", it) }).value.orEmpty()
-    val thread = load(repo.thread(mail.ref), Topic.MAIL).value?.messages.orEmpty().filter { it.ref != mail.ref }
+    val tasksLoad = load(id?.let { repo.mailTasks(it) }, Topic.TASKS)
+    val pagesLoad = load(id?.let { repo.linkedPages("mail", it) })
+    val threadLoad = load(repo.thread(mail.ref), Topic.MAIL)
+    // all at once, so that none pushes another down
+    if (listOf(tasksLoad, pagesLoad, threadLoad).any { it.value == null && !it.looked }) return
+    val tasks = tasksLoad.value.orEmpty()
+    val pages = pagesLoad.value.orEmpty()
+    val thread = threadLoad.value?.messages.orEmpty().filter { it.ref != mail.ref }
     val gone = hidden()
     val from = mail.from?.let { MailAddress.name(it) }
     if (thread.isNotEmpty()) {
