@@ -36,6 +36,8 @@ import app.caley.Caley
 import app.caley.answer
 import app.caley.asset
 import app.caley.core.Html
+import app.caley.core.ImageOrigins
+import app.caley.core.MailContent
 import app.caley.core.MailRef
 import app.caley.imageType
 import app.caley.nothing
@@ -75,7 +77,7 @@ private const val LINK_HOST = "link.invalid"
         val room = if (drawn) 40.dp else with(LocalDensity.current) { height.toDp() }.coerceAtLeast(40.dp)
         AndroidView(
             { context ->
-                val page = caley.mailPages.take(context, dark)
+                val page = caley.mailPages.take(context, dark, html, allowed)
                 page.show(MailShown(html, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { told = true }, { end() }))
                 page.view
             },
@@ -97,6 +99,8 @@ internal class MailPage(app: Context, val dark: Boolean) {
     private val context = MutableContextWrapper(themed(app))
     @Volatile private var shown: MailShown? = null
     private var loaded = false
+    private var told = false
+    private var drawn = false
 
     /** its process ended before it was used */
     var dead = false
@@ -140,7 +144,7 @@ internal class MailPage(app: Context, val dark: Boolean) {
                     "/" -> asset(view.context.assets, "mail", "/index.html", POLICY)
                     "/message" -> answer("application/json", buildJsonObject { put("html", shown?.html.orEmpty()) }.toString().encodeToByteArray(), POLICY)
                     "/image" -> shown?.image?.invoke(url) ?: nothing()
-                    "/drawn" -> { view.post { shown?.drawn?.invoke() }; answer("text/plain", ByteArray(0), POLICY) }
+                    "/drawn" -> { view.post { drawn = true; shown?.drawn?.invoke() }; answer("text/plain", ByteArray(0), POLICY) }
                     else -> if (path.startsWith("/assets/") && ".." !in path) asset(view.context.assets, "mail", path, POLICY) else nothing()
                 }
             }
@@ -151,17 +155,21 @@ internal class MailPage(app: Context, val dark: Boolean) {
     /** from here on it belongs to the screen */
     fun at(activity: Context) { context.baseContext = themed(activity) }
 
-    fun show(mail: MailShown) { shown = mail; if (dead) mail.lost() else if (loaded) tell() }
+    /** Shows a mail; one it has already (its HTML is the same) is only another's to hear of from now on. */
+    fun show(mail: MailShown) { shown = mail; if (dead) mail.lost() else if (drawn) mail.drawn() else if (loaded) tell() }
 
-    private fun tell() { view.evaluateJavascript("document.body.dispatchEvent(new CustomEvent('mail'))", null) }
+    private fun tell() { if (told) return; told = true; view.evaluateJavascript("document.body.dispatchEvent(new CustomEvent('mail'))", null) }
 }
 
-/** The next mail's page, made while there is time. */
+/** The next mail's page, made while there is time, and the page of the mail a finger is on. */
 class MailPages(private val app: Context) {
+    private class Expected(val page: MailPage, val html: String, val allowed: Set<String>)
+    private var expected: Expected? = null
+
     private val hand = Handler(Looper.getMainLooper())
     private var next: MailPage? = null
     private var dark = false
-    private val make = Runnable { if (next?.let { it.dead || it.dark != dark } != false) { drop(); next = MailPage(app, dark) } }
+    private val make = Runnable { if (next?.let { it.dead || it.dark != dark } != false) { next?.view?.destroy(); next = MailPage(app, dark) } }
 
     /** Has a page ready soon (called on the main thread, as the rest). */
     fun prepare(dark: Boolean) {
@@ -170,14 +178,30 @@ class MailPages(private val app: Context) {
         hand.postDelayed(make, 700)
     }
 
-    internal fun take(context: Context, dark: Boolean): MailPage {
-        val page = next?.takeIf { it.dark == dark && !it.dead }
-        if (page != null) next = null
+    /** Draws a mail that is about to be opened; not where there is no page for it yet. */
+    fun expect(caley: Caley, ref: MailRef, content: MailContent) {
+        val html = content.parts.firstOrNull()?.html ?: return
+        // (as Body counts them; when they are not known yet, the mail is drawn as it is opened)
+        val origins = if (content.imageOrigins.isEmpty()) emptyList() else (caley.lately.get(caley.repo.origins.key) as? ImageOrigins ?: return).origins
+        val allowed = content.imageOrigins intersect origins.toSet()
+        if (expected?.let { it.html == html && it.allowed == allowed && !it.page.dead } == true) return
+        val page = next?.takeIf { it.dark == dark && !it.dead } ?: return
+        next = null
+        expected?.page?.view?.destroy()
+        expected = Expected(page, html, allowed)
+        page.show(MailShown(html, { image(caley, ref, it, allowed) }, { _, _ -> }, {}, {}))
+        prepare(dark)
+    }
+
+    internal fun take(context: Context, dark: Boolean, html: String, allowed: Set<String>): MailPage {
+        val drawn = expected?.takeIf { it.html == html && it.allowed == allowed && it.page.dark == dark && !it.page.dead }?.page
+        if (drawn != null) expected = null
+        val page = drawn ?: next?.takeIf { it.dark == dark && !it.dead }?.also { next = null }
         prepare(dark)
         return (page ?: MailPage(app, dark)).also { it.at(context) }
     }
 
-    fun drop() { hand.removeCallbacks(make); next?.view?.destroy(); next = null }
+    fun drop() { hand.removeCallbacks(make); next?.view?.destroy(); next = null; expected?.page?.view?.destroy(); expected = null }
 }
 
 private const val POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'"

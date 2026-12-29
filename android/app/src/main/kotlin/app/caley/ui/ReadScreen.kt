@@ -125,7 +125,7 @@ import java.io.IOException
                     Act(Icons.More, stringResource(R.string.more)) { more = true }
                     DropdownMenu(more, { more = false }) {
                         @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, act: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { more = false; act() }, leadingIcon = { Icon(icon, null, Modifier.size(20.dp)) })
-                        val c = content[now]
+                        val c = content[now] ?: caley.contentRead(now)
                         if (c != null && !c.encrypted) {
                             item(Icons.ReplyAll, R.string.reply_all) { answer(ComposeMode.REPLY_ALL, mail, c) }
                             item(Icons.Forward, R.string.forward) { answer(ComposeMode.FORWARD, mail, c) }
@@ -142,7 +142,7 @@ import java.io.IOException
         Box(Modifier.weight(1f)) {
             HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = if (beside) 1 else 0, key = { among[it].key }, verticalAlignment = Alignment.Top) { i -> MailPage(among[i], near = kotlin.math.abs(i - pager.settledPage) <= (if (beside) 1 else 0)) { content[among[i]] = it } }
             if (mail != null) ActionBar(Modifier.align(Alignment.BottomCenter)) {
-                val c = content[now]
+                val c = content[now] ?: caley.contentRead(now)
                 if (mail.isDraft()) BarButton(Icons.Compose, stringResource(R.string.edit_draft), main = true, text = true, enabled = c != null) { c?.let { answer(null, mail, it) } }
                 else if (c?.encrypted == true) BarButton(Icons.Open, stringResource(R.string.open_in_browser), main = true, text = true) { nav.browse(webUrl(caley, now)) }
                 else BarButton(Icons.Reply, stringResource(R.string.reply), main = true, text = true, enabled = c != null) { c?.let { answer(ComposeMode.REPLY, mail, it) } }

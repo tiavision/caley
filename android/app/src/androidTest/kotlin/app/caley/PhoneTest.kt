@@ -112,6 +112,8 @@ class PhoneTest {
     @Test fun a_mail_comes_in_one_piece() {
         runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
         app.lately.evictAll()
+        // (the list has them loaded when it is come to, not when they are taken from under it)
+        tap(text(R.string.today)); Thread.sleep(1500)
         tap(text(R.string.mail)); await("Urgent: new bank"); Thread.sleep(4000)
         filmed("mail") { tap("Urgent: new bank details for invoice #2405"); Thread.sleep(3000) }
     }

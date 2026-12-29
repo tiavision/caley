@@ -3,6 +3,8 @@ package app.caley.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +47,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import app.caley.Caley
 import app.caley.R
@@ -182,7 +187,7 @@ private val viewSaver = listSaver<MailView?, String>({ v -> if (v == null) empty
                     }
                     items(mails, { it.ref.key }) { m ->
                         MailRow(
-                            m, contacts, m.messageId?.trim('<', '>') in linked, m.ref in chosen, Modifier.animateItem(),
+                            m, contacts, m.messageId?.trim('<', '>') in linked, m.ref in chosen, Modifier.animateItem().onTouch { caley.contentRead(m.ref)?.let { caley.mailPages.expect(caley, m.ref, it) } },
                             swipe = if (chosen.isNotEmpty()) null else actions, person = { nav.person(m.fromAddress ?: m.from?.let { MailAddress.bare(it) }, m.from?.let { MailAddress.name(it) }.orEmpty()) },
                             hold = { if (chosen.isEmpty()) held = m else chosen = toggle(chosen, m.ref) },
                             open = { if (chosen.isEmpty()) nav.mail(m, mails) else chosen = toggle(chosen, m.ref) },
@@ -202,6 +207,26 @@ private val viewSaver = listSaver<MailView?, String>({ v -> if (v == null) empty
     if (folders) FoldersSheet(accounts, view, { folders = false }) { view = it; folders = false }
     held?.let { m -> MailSheet(m, actions, { held = null }, select = { chosen = setOf(m.ref) }, move = { moving = listOf(m.ref) }) }
     if (moving.isNotEmpty()) MoveSheet(moving, actions) { moving = emptyList() }
+}
+
+/** A finger that stays where it came down for a moment, as one that taps does and one that scrolls does not. */
+@Composable private fun Modifier.onTouch(act: () -> Unit): Modifier {
+    val now by rememberUpdatedState(act)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // (true: lifted, null: still there)
+            val still = withTimeoutOrNull(30) {
+                while (true) {
+                    val at = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                    if ((at.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) return@withTimeoutOrNull false
+                    if (!at.pressed) return@withTimeoutOrNull true
+                }
+                @Suppress("UNREACHABLE_CODE") false
+            }
+            if (still != false) now()
+        }
+    }
 }
 
 private fun <T> toggle(set: Set<T>, item: T) = if (item in set) set - item else set + item
