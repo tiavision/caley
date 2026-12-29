@@ -3,6 +3,7 @@ package app.caley.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonElement
@@ -228,10 +229,17 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun searchEvents(q: String): List<Event> = client.read(client.url("/api/search", "q" to q))
 
     /** Saves an event, a new one too. It is not put in line: the user is told when it did not work, and has what they wrote. */
-    suspend fun saveEvent(e: EventDraft) {
+    suspend fun saveEvent(e: EventDraft): String {
         val form = FormBody.Builder().apply { for ((name, value) in e.fields(zone())) add(name, value) }.build()
-        client.send("POST", client.url("/api/event"), form)
+        return json.decodeFromString<Saved>(client.send("POST", client.url("/api/event"), form)).uid
     }
+    @Serializable private data class Saved(val uid: String = "")
+
+    /** Mails the guests of a saved event of the user's: an invitation, what changed, or that they are no longer asked. Returns how many. */
+    suspend fun invite(uid: String, into: Calendar, identity: Identity, lang: String): Int = json.decodeFromString<Told>(client.send("POST", client.url("/api/event/invite"), buildJsonObject {
+        put("account_id", into.account); put("calendar_href", into.href); put("uid", uid); put("identity_id", identity.id); put("tz", tz); put("lang", lang)
+    })).run { invited.size + removed.size }
+    @Serializable private data class Told(val invited: List<String> = emptyList(), val removed: List<String> = emptyList())
 
     /** The events of a calendar file, and which of them the calendar has already; a 400 when there are none, or too many. */
     suspend fun fileEvents(file: ByteArray, into: Calendar): List<FileEvent> = json.decodeFromString(client.send("POST", client.url("/api/import/preview"), calendarFile(file, into).build()))
@@ -247,8 +255,11 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         .addFormDataPart("account_id", into.account).addFormDataPart("calendar_href", into.href)
         .addFormDataPart("file", "events.ics", readText(file).toRequestBody("text/calendar; charset=utf-8".toMediaType()))
 
-    /** What a mail's calendar file invites to; null for any other. It is asked for each time: the answer depends on the calendar. */
-    suspend fun invitation(file: ByteArray, mail: MailRef): Invitation? = invitation("/api/invitation", file, mail) { }
+    /** What a mail's calendar file invites to, or which guest answers with it; neither for any other. It is asked for each time: the answer depends on the calendar. */
+    suspend fun invitation(file: ByteArray, mail: MailRef): MailedInvitation = invitation("/api/invitation", file, mail) { }
+
+    /** Notes a guest's answer in the event. */
+    suspend fun noteReply(file: ByteArray, mail: MailRef): GuestReply? = invitation("/api/invitation/reply", file, mail) { }
 
     /** Answers it: the organizer gets a mail, and the event goes to `into` unless a calendar has it; one declined is kept in none. */
     suspend fun answerInvitation(file: ByteArray, mail: MailRef, answer: String, into: Calendar?, lang: String): Invitation? = invitation("/api/invitation/answer", file, mail) {
@@ -259,7 +270,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     /** Takes a cancelled event out of the calendar. */
     suspend fun removeCancelled(file: ByteArray, mail: MailRef): Invitation? = invitation("/api/invitation/remove", file, mail) { }
 
-    private suspend fun invitation(path: String, file: ByteArray, mail: MailRef, more: JsonObjectBuilder.() -> Unit): Invitation? = json.decodeFromString(client.send("POST", client.url(path), buildJsonObject {
+    private suspend inline fun <reified T> invitation(path: String, file: ByteArray, mail: MailRef, more: JsonObjectBuilder.() -> Unit): T = json.decodeFromString(client.send("POST", client.url(path), buildJsonObject {
         put("file", readText(file)); put("tz", tz); put("email_account_id", mail.account); put("email_mailbox", mail.mailbox); put("email_uid", mail.uid)
         more()
     }))
@@ -267,13 +278,14 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     /** An event as the server has it now, the same one of a series; null when it is not there (any more) as it was. */
     suspend fun eventNow(e: Event): Event? = findEvent(e.uid, e.startDate).takeIf { it.key == e.key }
 
-    /** Deletes an event, of a series only this occurrence unless `series`. */
-    suspend fun deleteEvent(e: Event, series: Boolean): Long = offline.change(Change(
+    /** Deletes an event, of a series only this occurrence unless `series`; with `tell` (a language) its guests are mailed that it is off. */
+    suspend fun deleteEvent(e: Event, series: Boolean, tell: String? = null): Long = offline.change(Change(
         method = "DELETE", path = "/api/event",
         params = listOfNotNull(
             "uid" to e.uid, "account_id" to e.account, "calendar_href" to e.calendar, "tz" to tz,
             if (e.isRecurring) "scope" to (if (series) "series" else "this_instance") else null,
             if (e.isRecurring && !series) "original_dtstart" to e.recurrenceId else null,
+            if (tell != null) "tell" to "true" else null, if (tell != null) "lang" to tell else null,
         ),
         hides = setOf(e.key), touches = listOf("events:"), after = now() + UNDO_MS,
     ))

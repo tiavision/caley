@@ -59,6 +59,10 @@ import app.caley.core.Attendee
 import app.caley.core.Calendar
 import app.caley.core.Event
 import app.caley.core.EventDraft
+import app.caley.core.Untold
+import app.caley.core.Invitation
+import app.caley.core.Identity
+import app.caley.core.Guests
 import app.caley.core.HttpError
 import app.caley.core.MailAddress
 import app.caley.core.Named
@@ -118,18 +122,28 @@ private class Saving(private val caley: Caley, private val scope: kotlinx.corout
     var busy by mutableStateOf(false)
         private set
     var asking by mutableStateOf<EventDraft?>(null)
+    /** saved, but its guests got no mail: that is tried again, or left */
+    var untold by mutableStateOf<Letter?>(null)
+        private set
 
-    fun save(d: EventDraft) { if (d.mayMail) asking = d else go(d) }
+    class Letter(val uid: String, val to: Calendar, val from: Identity, val isNew: Boolean)
 
-    fun go(d: EventDraft) {
+    var identities = emptyList<Identity>()
+
+    fun save(d: EventDraft) { if (d.mayMail || Guests(d, identities).asks) asking = d else go(d, null) }
+
+    /** Saves it, and with [tellAs] mails the guests. */
+    fun go(d: EventDraft, tellAs: Identity?) {
         asking = null
         busy = true
         scope.launch {
             try {
-                caley.repo.saveEvent(d)
+                val uid = caley.repo.saveEvent(d)
                 caley.topics.emit(Topic.EVENTS)
-                caley.say(if (d.event == null) R.string.event_added else R.string.event_saved)
-                saved()
+                if (tellAs != null) tell(Letter(uid, d.calendar!!, tellAs, d.event == null)) else {
+                    caley.say(if (d.event == null) R.string.event_added else R.string.event_saved)
+                    saved()
+                }
             } catch (_: IOException) {
                 caley.say(R.string.needs_connection)
             } catch (e: HttpError) {
@@ -145,16 +159,64 @@ private class Saving(private val caley: Caley, private val scope: kotlinx.corout
             busy = false
         }
     }
+
+    private suspend fun tell(letter: Letter) {
+        val told = try {
+            caley.repo.invite(letter.uid, letter.to, letter.from, Locale.getDefault().language)
+        } catch (_: IOException) { null } catch (e: HttpError) {
+            // (no other try would do better)
+            when (Invitation.problem(e)) { "too_many_guests" -> R.string.guests_too_many; "server_tells" -> R.string.guests_server; else -> null }?.let { caley.say(it); saved(); return }
+            null
+        }
+        if (told == null) { untold = letter; return }
+        caley.topics.emit(Topic.EVENTS)
+        caley.say(if (told > 0) R.string.event_sent else if (letter.isNew) R.string.event_added else R.string.event_saved)
+        saved()
+    }
+
+    fun again(letter: Letter) {
+        untold = null
+        busy = true
+        scope.launch { try { tell(letter) } catch (_: SignedOut) { caley.signedIn.value = SignedIn.AGAIN }; busy = false }
+    }
+
+    fun leave() { untold = null; saved() }
 }
 
 @Composable private fun rememberSaving(saved: () -> Unit): Saving {
     val caley = LocalCaley.current
     val scope = rememberCoroutineScope()
     val saving = remember { Saving(caley, scope, saved) }
-    saving.asking?.let { d ->
+    val identities = load(caley.repo.identities).value?.identities.orEmpty()
+    saving.identities = identities
+    saving.untold?.let { letter ->
         AlertDialog(
+            { saving.leave() }, title = { Text(stringResource(R.string.guests_not_told)) }, text = { Text(stringResource(R.string.guests_not_told_text)) },
+            confirmButton = { TextButton({ saving.again(letter) }) { Text(stringResource(R.string.try_again)) } },
+            dismissButton = { TextButton({ saving.leave() }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+    saving.asking?.let { d ->
+        val guests = Guests(d, identities)
+        var chosen by remember { mutableStateOf<String?>(null) }
+        if (guests.asks) AlertDialog(
+            { saving.asking = null }, title = { Text(stringResource(R.string.guests_ask)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                    val names = d.guests.map { it.cn.ifBlank { it.email } }
+                    if (names.isNotEmpty()) Text(names.take(6).joinToString(", ") + if (names.size > 6) " +${names.size - 6}" else "")
+                    if (guests.choices.isNotEmpty()) Column {
+                        Text(stringResource(R.string.from), style = MaterialTheme.typography.labelMedium)
+                        Choices(guests.choices, guests.writeAs(chosen), { it.email }) { chosen = it.id }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ saving.go(d, guests.writeAs(chosen)) }) { Text(stringResource(R.string.save_and_send)) } },
+            dismissButton = { TextButton({ saving.go(d, null) }) { Text(stringResource(R.string.save_only)) } },
+        )
+        else AlertDialog(
             { saving.asking = null }, title = { Text(stringResource(R.string.mail_title)) }, text = { Text(stringResource(R.string.mail_save_text)) },
-            confirmButton = { TextButton({ saving.go(d) }) { Text(stringResource(R.string.save)) } },
+            confirmButton = { TextButton({ saving.go(d, null) }) { Text(stringResource(R.string.save)) } },
             dismissButton = { TextButton({ saving.asking = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
@@ -444,7 +506,14 @@ private fun answer(a: Attendee) = answers.firstOrNull { it.first == a.partstat.u
         )
         for (f in found) PersonRow(MailAddress.name(f), MailAddress.bare(f).orEmpty(), contacts.byAddress(MailAddress.bare(f))) { add(f) }
         // (whom a server mails, saving asks about)
-        if (d.guests.isNotEmpty() && !d.mayMail) Text(stringResource(R.string.guests_text), Modifier.padding(horizontal = 22.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val identities = load(caley.repo.identities).value?.identities
+        if (d.guests.isNotEmpty() && identities != null) Text(
+            when (Guests(d, identities).untold) {
+                Untold.SERVER -> stringResource(R.string.guests_server)
+                Untold.NOT_YOURS -> stringResource(R.string.guests_not_yours, d.event?.organizer.orEmpty())
+                Untold.NO_IDENTITY -> stringResource(R.string.guests_no_identity)
+                null -> stringResource(R.string.guests_text)
+            }, Modifier.padding(horizontal = 22.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -543,7 +612,11 @@ private val WHOLE = listOf(Alarm("after-start", "9", "60"), Alarm("before-start"
             nav.event(EventForm(EventDraft.of(now, onlyThis, calendar, zone)))
         }
     }
-    fun delete(series: Boolean) { close(); caley.undoable(R.string.event_deleted) { caley.repo.deleteEvent(e, series) } }
+    val known = Guests(e, load(caley.repo.identities).value?.identities.orEmpty()).know
+    // (whether the guests are told is asked last: of the whole series, or of this one)
+    var telling by remember { mutableStateOf<Boolean?>(null) }
+    fun delete(series: Boolean, tell: Boolean) { close(); caley.undoable(R.string.event_deleted) { caley.repo.deleteEvent(e, series, if (tell) Locale.getDefault().language else null) } }
+    fun delete(series: Boolean) { if (known) { deleting = false; telling = series } else delete(series, false) }
     val rule = remember(e) { if (e.isRecurring) EventDraft.of(e, false, null, zone).rule else null }
     val repeats = rule?.let { repeatText(it, e.start.toLocalDate()) }.orEmpty()
     Sheet(title, listOf(eventTime(e), repeats, calendar?.name.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"), close) {
@@ -558,7 +631,7 @@ private val WHOLE = listOf(Alarm("after-start", "9", "60"), Alarm("before-start"
         }
         if (!e.readOnly) {
             SheetOption(Icons.Compose, stringResource(R.string.edit)) { if (e.isRecurring) editing = true else edit(false) }
-            SheetOption(Icons.Trash, stringResource(R.string.delete)) { if (e.isRecurring || e.mayMail()) deleting = true else delete(false) }
+            SheetOption(Icons.Trash, stringResource(R.string.delete)) { if (e.isRecurring || e.mayMail) deleting = true else delete(false) }
         }
     }
     if (editing) AlertDialog(
@@ -567,13 +640,20 @@ private val WHOLE = listOf(Alarm("after-start", "9", "60"), Alarm("before-start"
         dismissButton = { TextButton({ edit(false) }) { Text(stringResource(R.string.whole_series)) } },
     )
     val mail = stringResource(R.string.mail_delete_text)
+    telling?.let { series ->
+        AlertDialog(
+            { telling = null }, title = { Text(stringResource(R.string.guests_tell_off)) }, text = { Text(stringResource(R.string.guests_tell_off_text)) },
+            confirmButton = { TextButton({ delete(series, true) }) { Text(stringResource(R.string.delete_and_tell), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ delete(series, false) }) { Text(stringResource(R.string.delete_quietly), color = MaterialTheme.colorScheme.error) } },
+        )
+    }
     if (deleting && !e.isRecurring) AlertDialog(
         { deleting = false }, title = { Text(stringResource(R.string.mail_title)) }, text = { Text(mail) },
         confirmButton = { TextButton({ delete(false) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.cancel)) } },
     )
     else if (deleting) AlertDialog(
-        { deleting = false }, title = { Text(stringResource(R.string.delete_series_title)) }, text = { Text(stringResource(R.string.delete_series_text) + if (e.mayMail()) "\n\n${stringResource(R.string.mail_note)}" else "") },
+        { deleting = false }, title = { Text(stringResource(R.string.delete_series_title)) }, text = { Text(stringResource(R.string.delete_series_text) + if (e.mayMail) "\n\n${stringResource(R.string.mail_note)}" else "") },
         confirmButton = { TextButton({ delete(false) }) { Text(stringResource(R.string.only_this)) } },
         dismissButton = { TextButton({ delete(true) }) { Text(stringResource(R.string.whole_series), color = MaterialTheme.colorScheme.error) } },
     )

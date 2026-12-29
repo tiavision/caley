@@ -323,7 +323,7 @@ class LiveScreensTest {
         tap(s(R.string.mail)); await("Bob Chen")
         val mail = runBlocking {
             val view = app.repo.mails(MailView(account = "demo-work", mailbox = "INBOX"), 50)
-            app.offline.refresh(view); app.offline.kept(view)!!.messages.first { it.hasAttachments && it.uid != 15L }
+            app.offline.refresh(view); app.offline.kept(view)!!.messages.first { it.hasAttachments && it.uid !in setOf(15L, 16L) }
         }
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(mail.subject!!, substring = true)); tap(mail.subject!!, true)
         await(s(R.string.reply)); tap(s(R.string.turn_into)); tap(s(R.string.wiki_page)); await(s(R.string.attachments)); shot("mail")
@@ -448,9 +448,9 @@ class LiveScreensTest {
     private fun answering() {
         fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
         val alice = "Alice Brennan"
-        tap("Invitation: Release planning"); await(s(R.string.invite_invites, alice)); await(s(R.string.invite_accept)); shot("asked")
+        val app = rule.activity.caley
+        app.openings.trySend(Opening.To(Target.MailMessage("invite-release-planning@acme.example"))); await(s(R.string.invite_invites, alice)); await(s(R.string.invite_accept)); shot("asked")
         rule.onNodeWithText(s(R.string.invite_accept)).performScrollTo().performClick(); await(s(R.string.invite_accepted, alice)); shot("accepted")
-        val app = (rule.activity.application as CaleyApp).caley
         assertEquals("Release planning", runBlocking { app.repo.findEvent("release-planning@acme.example", null) }.summary)
         rule.onNodeWithText(s(R.string.invite_decline)).performScrollTo().performClick(); await(s(R.string.invite_declined, alice)); shot("declined")
         assertTrue(runBlocking { runCatching { app.repo.findEvent("release-planning@acme.example", null) } }.isFailure)
@@ -496,24 +496,26 @@ class LiveScreensTest {
         tap("Alice Brennan", true); shot("taken")
         tap("More options"); await("Reminders"); shot("form")
         tap("Every 2 weeks"); tap("1 hour before"); rule.onNode(hasText("Add a guest") and hasSetTextAction()).performTextInput("ben@demo.example "); await("ben@demo.example"); shot("filled")
-        tap("Save"); await("Event added")
+        // whether the guests hear of it is asked
+        tap("Save"); await("Mail the guests about it?"); shot("ask"); tap("Save and send"); await("Event saved, guests told")
         val app = rule.activity.caley
         val made = runBlocking { app.repo.searchEvents(name).minBy { it.dtstart } }
         assertEquals(listOf("alice@acme.example", "ben@demo.example"), made.attendees.map { it.email })
         assertEquals("WEEKLY 2", made.recurrence!!.run { "$freq $interval" })
         assertEquals("12:30", made.start.toLocalTime().toString())
         assertEquals(name, made.summary)
+        assertTrue(!made.organizer.isNullOrEmpty())
         // one of them, at another place
         val second = runBlocking { app.repo.findEvent(made.uid, made.start.toLocalDate().plusDays(14).toString()) }
         app.openings.trySend(Opening.To(Target.CalendarEvent(made.uid, second.startDate))); await("Edit"); shot("sheet")
         tap("Edit"); await("Only this one"); shot("which"); tap("Only this one"); await("Changes apply to this one only"); shot("one")
         rule.onNode(hasText("Place") and hasSetTextAction()).performTextInput("Harbour"); rule.waitForIdle(); back(); await("Save your changes?"); shot("leave")
-        rule.onAllNodesWithText("Save").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Event saved")
+        rule.onAllNodesWithText("Save").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Save only"); tap("Save only"); await("Event saved")
         assertEquals(listOf("", "Harbour"), listOf(made, second).map { e -> runBlocking { app.repo.findEvent(e.uid, e.startDate) }.location })
         // where the ones of that name were is offered for the next
         runBlocking { app.repo.saveEvent(EventDraft.of(made, false, app.offline.kept(app.repo.calendars)!!.first { it.href == made.calendar && it.account == made.account }, java.time.ZoneId.systemDefault()).copy(place = "Harbour")) }
         tapLabel("New event"); await("Add event"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name); await("Harbour"); shot("place"); back()
-        runBlocking { app.repo.deleteEvent(second, true) }
+        app.openings.trySend(Opening.To(Target.CalendarEvent(made.uid, made.startDate))); await("Delete"); tap("Delete"); await("The whole series"); tap("The whole series"); await("Tell the guests?"); shot("off"); tap("Delete and tell them"); await("Event deleted")
     }
 
     @Test @Config(qualifiers = "+de-w360dp-h2400dp-night", fontScale = 1.3f) fun an_invitation() {
@@ -522,12 +524,11 @@ class LiveScreensTest {
         val e = invited("invited-${System.currentTimeMillis()}@test")
         app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Bearbeiten"); shot("sheet")
         tap("Bearbeiten"); await("Die ganze Serie"); tap("Die ganze Serie"); await("ganze Serie"); shot("form")
-        rule.onNode(hasText("Ort") and hasSetTextAction()).performTextInput("Neu "); tap("Speichern"); await("Kalenderserver"); shot("asks")
-        rule.onAllNodesWithText("Speichern").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Termin gespeichert")
+        rule.onNode(hasText("Ort") and hasSetTextAction()).performTextInput("Neu "); tap("Speichern"); await("Termin gespeichert")
         val now = runBlocking { app.repo.findEvent(e.uid, e.startDate) }
         assertTrue(now.location.contains("Neu"))
         assertEquals(e.copy(location = now.location), now)
-        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Löschen"); tap("Löschen"); await("eingeladenen"); shot("deletes"); tap("Die ganze Serie"); await("Termin gelöscht")
+        app.openings.trySend(Opening.To(Target.CalendarEvent(e.uid, e.startDate))); await("Löschen"); tap("Löschen"); await("Die ganze Serie"); shot("deletes"); tap("Die ganze Serie"); await("Termin gelöscht")
     }
 
     @Test fun more() { prefix = "more-"; sheets() }
@@ -719,7 +720,9 @@ class LiveScreensTest {
         fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
         discard()
         // so do a contact and a task
-        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan")
+        // (the notice about the draft lies over the button for a while)
+        rule.waitUntil(20_000) { rule.onAllNodesWithText(s(R.string.draft_kept)).fetchSemanticsNodes().isEmpty() }; tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
         rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
         go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
         go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))

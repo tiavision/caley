@@ -177,6 +177,8 @@ val json = Json {
     val attendees: List<Attendee> = emptyList(),
     /** who invited the guests; empty for nobody, null from a server that does not say */
     val organizer: String? = null,
+    /** the calendar's server mails the guests of this event by itself; Caley then does not */
+    @SerialName("server_tells") val serverTells: Boolean = false,
     val alarms: List<Alarm> = emptyList(),
     @SerialName("read_only") val readOnly: Boolean = false,
 ) {

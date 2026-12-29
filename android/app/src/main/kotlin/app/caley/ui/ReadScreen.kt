@@ -227,6 +227,7 @@ private sealed interface Reading {
     var secret by remember { mutableStateOf<OpenedMail?>(null) }
     // an invitation stands over the text, which waits a moment for it
     var invited by remember { mutableStateOf<ReadInvitation?>(null) }
+    var replied by remember { mutableStateOf<ReadReply?>(null) }
     var asked by remember { mutableStateOf(false) }
     val inside = secret?.files?.firstOrNull { FileKind.of(it.type, it.name) == FileKind.EVENTS && it.size <= Writings.MOST_READ }?.name
     val invitation = mail?.attachments?.firstOrNull { FileKind.of(it.contentType, it.filename) == FileKind.EVENTS && it.size <= Writings.MOST_READ }?.filename
@@ -234,11 +235,14 @@ private sealed interface Reading {
     LaunchedEffect(invitation, inside, near) {
         // (gone with what was decrypted)
         if (inside == null && invited?.secret == true) invited = null
+        if (inside == null && replied?.secret == true) replied = null
         if (near && (invitation ?: inside) != null) try {
             val file = if (inside != null) caley.encryption.file(ref, inside) else caley.client.get(repo.attachmentUrl(ref, invitation!!))!!.first
             // (one's own, in the sent mail or back from somebody, is not answered)
             val mine = caley.offline.kept(repo.identities)?.identities.orEmpty().map { it.email }
-            invited = repo.invitation(file, ref)?.takeIf { !it.isOwn(mine) }?.let { ReadInvitation(it, file, inside != null) }
+            val read = repo.invitation(file, ref)
+            invited = read.invitation?.takeIf { !it.isOwn(mine) }?.let { ReadInvitation(it, file, inside != null) }
+            replied = read.reply?.takeIf { it.event != null }?.let { ReadReply(it, file, inside != null) }
         } catch (_: IOException) { } catch (_: HttpError) { } catch (_: SignedOut) { } catch (_: app.caley.EncryptionError) { } catch (_: app.caley.NotUnlocked) { }  // (it is an attachment still)
         if (near) asked = true
     }
@@ -252,6 +256,7 @@ private sealed interface Reading {
         Header(mail, contacts.byAddress(mail.fromAddress))
         SenderNotes(mail)
         invited?.let { i -> if (!i.secret || secret != null) InvitationCard(mail, i) { invited = it } }
+        replied?.let { r -> if (!r.secret || secret != null) ReplyCard(mail, r) { replied = it } }
         when (val c = content) {
             Reading.Busy -> Patience()
             is Reading.Failed -> Note(Icons.Offline, stringResource(if (c.offline) R.string.needs_connection else R.string.server_trouble), action = stringResource(R.string.try_again) to { again++ })
