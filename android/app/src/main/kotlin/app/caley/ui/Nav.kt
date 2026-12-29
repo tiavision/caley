@@ -15,6 +15,7 @@ import androidx.navigation.toRoute
 import app.caley.Caley
 import app.caley.R
 import app.caley.Writing
+import app.caley.core.Attachment
 import app.caley.core.Contact
 import app.caley.core.Event
 import app.caley.core.HttpError
@@ -58,8 +59,8 @@ sealed interface Over {
     data object NewAny : Over
     data class NewTask(val title: String = "", val day: LocalDate? = LocalDate.now(), val url: String? = null, val notes: String = "", val from: String = "", /** what it is made from is encrypted */ val secret: Boolean = false) : Over
     data class NewEvent(val title: String = "", val day: LocalDate = LocalDate.now(), val time: LocalTime? = null, val notes: String = "", val from: String = "") : Over
-    /** `start` is what the page begins with */
-    data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "") : Over
+    /** `start` is what the page begins with, then a template or, without one, `own`, then `rest` and the `files` of a mail */
+    data class NewPage(val title: String = "", val space: String? = null, val parent: String? = null, val start: String = "", val from: String = "", val own: String = "", val rest: String = "", val files: List<Attachment> = emptyList(), val mail: MailRef? = null) : Over
     data class TurnInto(val mail: Mail, val content: MailContent?) : Over
     data class ToWiki(val mail: Mail, val content: MailContent?) : Over
     data class AnotherDay(val task: Task) : Over

@@ -2,6 +2,7 @@ package app.caley
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -9,24 +10,31 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.unit.dp
+import app.caley.core.MailView
 import app.caley.core.Page
 import app.caley.core.PageData
 import app.caley.core.Sealed
 import app.caley.core.SealedSpace
 import app.caley.core.Snippet
 import app.caley.core.SnippetPart
+import app.caley.core.Stage
 import app.caley.core.Target
 import app.caley.core.Tree
 import app.caley.core.TreeNode
+import app.caley.core.WikiFile
 import app.caley.core.WikiHit
+import app.caley.core.templates
 import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
@@ -42,6 +50,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
@@ -188,6 +197,8 @@ class LiveScreensTest {
             override suspend fun search(space: String, q: String) = listOf(WikiHit("s", "Samen", snippet = Snippet(listOf(SnippetPart("Mohn, in der blauen Dose.")))))
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
+            override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
+            override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
         }
         tap("Wiki"); await("Work notes"); tap("Mein Wiki"); await(space.name); shot("wikis"); tap(space.name)
         await("Tresor"); shot("closed")
@@ -208,6 +219,50 @@ class LiveScreensTest {
         // the words of a search for everything are not taken into them by themselves
         tap("Heute"); tapLabel("Suchen"); rule.onNode(hasSetTextAction()).performTextInput("board"); await("In ${space.name} suchen"); shot("everything")
     }
+
+    private fun wikiTools() {
+        fun s(id: Int) = rule.activity.getString(id)
+        val app = (rule.activity.application as CaleyApp).caley
+        val name = "Plan ${System.nanoTime()}"
+        val page = runBlocking {
+            val tree = app.repo.tree("")
+            app.offline.refresh(tree)
+            if (app.offline.kept(tree)!!.templates().isEmpty()) app.repo.addPage("", app.repo.addPage("", null, "Templates", "").id, "Meeting", "## Who\n\n## What\n")
+            app.repo.addPage("", null, name, "First line")
+        }
+        tap(s(R.string.wiki)); await(name); tap(name); await("First line")
+        tapLabel(s(R.string.status)); await(s(R.string.stage_waiting)); shot("status"); tap(s(R.string.stage_waiting))
+        rule.waitUntil(15_000) { runBlocking { app.client.read<Page>(app.client.url("/wiki-api/admin/api/collections/pages/entries/${page.id}")).data.stage == "waiting" } }
+        await(s(R.string.stage_waiting)); shot("with-status")
+        tap(s(R.string.edit)); await(s(R.string.save)); shot("edit")
+        tapLabel(s(R.string.link_to)); await(s(R.string.link_find)); shot("link")
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("board"); await("Prepare the board slides"); shot("linked"); tap("Prepare the board slides")
+        await("](/tasks/?uid=")
+        tapLabel(s(R.string.add_file)); await(s(R.string.take_photo)); shot("file"); tap(s(R.string.files))
+        val shadow = shadowOf(rule.activity)
+        val uri = android.net.Uri.parse("content://files.example/1")
+        shadowOf(rule.activity.contentResolver).registerInputStream(uri, java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").inputStream())
+        rule.runOnUiThread { shadow.receiveResult(shadow.nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri)) }
+        await("![file](/wiki-api/media/"); shot("added")
+        tap(s(R.string.save)); await(s(R.string.changed).substringBefore(" %")); shot("saved"); back()
+        // an attachment and a mail's text go into a page that is made from a template
+        tap(s(R.string.mail)); await("Bob Chen")
+        val mail = runBlocking {
+            val view = app.repo.mails(MailView(account = "demo-work", mailbox = "INBOX"), 50)
+            app.offline.refresh(view); app.offline.kept(view)!!.messages.first { it.hasAttachments && it.uid != 15L }
+        }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(mail.subject!!, substring = true)); tap(mail.subject!!, true)
+        await(s(R.string.reply)); tap(s(R.string.turn_into)); tap(s(R.string.wiki_page)); await(s(R.string.attachments)); shot("mail")
+        tap(s(R.string.new_page)); await(s(R.string.template)); shot("new"); tap("Meeting")
+        // the title of a page that is there already is refused, another one taken
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement(name); tap(s(R.string.add_page)); await(s(R.string.title_taken)); shot("taken")
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("$name mail"); tap(s(R.string.add_page)); await("## Who")
+        rule.onAllNodesWithText(mail.attachmentName(app), substring = true).onFirst().assertExists(); shot("made")
+    }
+    private fun app.caley.core.Mail.attachmentName(caley: Caley) = runBlocking { val q = caley.repo.mail(ref); caley.offline.refresh(q); caley.offline.kept(q)!!.attachments.first().filename }
+
+    @Test fun wiki_tools() { prefix = "tools-"; wikiTools() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun wiki_tools_on_a_small_phone() { prefix = "tools-de-"; wikiTools() }
 
     @Test fun more() { prefix = "more-"; sheets() }
     /** A full month: titles over several lines, days over several columns, what has no room counted. */

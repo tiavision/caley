@@ -11,7 +11,9 @@ import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caley.core.MailRef
 import app.caley.core.MailView
+import app.caley.core.Stage
 import app.caley.core.Target
+import app.caley.core.isSealedFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -188,6 +190,13 @@ class PhoneTest {
         Thread.sleep(500); picture("wiki-saved")
         val at = runBlocking { app.repo.sealedSpaces.let { app.offline.kept(it)!! }.first { it.name == "Diary" }.asSpace().param }
         val garden = runBlocking { app.sealed.tree(at) }.items.first { it.title == "Garden" }
+        // a picture and a status go in by the page as well: the server gets the picture as something it cannot read
+        val gif = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", 0)
+        val file = runBlocking { app.repo.setStage(at, garden.id, Stage.WAITING); app.repo.upload(at, "dot.gif", "image/gif", gif) }
+        assertTrue(file.url, isSealedFile(file.url) && file.type == "image/gif")
+        assertTrue(!runBlocking { app.client.get(app.client.url(file.url))!!.first }.decodeToString().startsWith("GIF"))
+        assertTrue(runBlocking { app.sealed.page(at, garden.id) }.data.stage == "waiting")
+        await(text(R.string.stage_waiting)); picture("wiki-status")
         writeTogether("/en/wiki/?space=$at&path=${garden.path}", "wiki-together")
         back()
         val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }

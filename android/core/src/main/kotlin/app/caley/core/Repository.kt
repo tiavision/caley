@@ -323,6 +323,30 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         }, CMS + ("If-Match" to "\"${page.rev}\""),
     ))
 
+    /** Gives a page a status, or takes it away: a version like any other, of the page as it is now. */
+    suspend fun setStage(space: String, id: String, stage: Stage?): Page {
+        val q = page(space, id)
+        var tries = 0
+        while (true) {
+            if (tries > 0 || offline.kept(q) == null) when (val got = offline.refresh(q)) { Fetched.Offline -> throw java.io.IOException("offline"); Fetched.SignedOut -> throw SignedOut(); is Fetched.Failed -> throw got.error; Fetched.Fresh -> {} }
+            val rev = offline.kept(q)?.rev ?: throw HttpError(404, "gone")
+            try {
+                return if (isSealed(space)) sealed.setStage(space, id, rev, stage) else json.decodeFromString(client.send(
+                    "PATCH", client.url("$WIKI/collections/pages/entries/$id", *space(space).toTypedArray()),
+                    buildJsonObject { putJsonObject("data") { put("stage", stage?.let { JsonPrimitive(it.id) } ?: JsonNull) } }, CMS + ("If-Match" to "\"$rev\""),
+                ))
+            } catch (e: HttpError) {
+                if (e.status != 409 || ++tries == 5) throw e
+            }
+        }
+    }
+
+    /** Puts an image or a PDF into a wiki, for its pages to show. */
+    suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = if (isSealed(space)) sealed.upload(space, name, type, bytes) else json.decodeFromString(client.send(
+        "POST", client.url("$WIKI/media", *space(space).toTypedArray()),
+        MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, bytes.toRequestBody(type.toMediaType())).build(), CMS,
+    ))
+
     fun wikiImageUrl(path: String, width: Int) = client.url("/wiki-api/img", "url" to path, "w" to width)
 
     // ── Keeping it all on the phone ──────────────────────────────────────────

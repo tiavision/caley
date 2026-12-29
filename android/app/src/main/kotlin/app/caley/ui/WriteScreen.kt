@@ -345,17 +345,19 @@ import java.io.IOException
     }
 }
 
-/** What Markdown can do, above the keyboard: for mails and wiki pages alike. */
-@Composable fun FormatBar(value: TextFieldValue, change: (TextFieldValue) -> Unit, page: Boolean = false, extra: @Composable () -> Unit = {}) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+/** What Markdown can do, above the keyboard: for mails and wiki pages alike. `file`, `link`: what a page has besides, and in place of an ordinary link. */
+@Composable fun FormatBar(value: TextFieldValue, change: (TextFieldValue) -> Unit, page: Boolean = false, file: (() -> Unit)? = null, link: (() -> Unit)? = null, extra: @Composable () -> Unit = {}) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 6.dp)) {
         @Composable fun act(icon: ImageVector, label: Int, edit: (TextFieldValue) -> TextFieldValue) = Act(icon, stringResource(label)) { change(edit(value)) }
+        file?.let { Act(Icons.Image, stringResource(R.string.add_file), onClick = it) }
+        link?.let { Act(Icons.Link, stringResource(R.string.link_to), onClick = it) }
         act(Icons.Bold, R.string.bold) { Format.around(it, "**") }
         act(Icons.Italic, R.string.italic) { Format.around(it, "*") }
         if (page) act(Icons.Heading, R.string.heading) { Format.lines(it, "## ") }
         act(Icons.List, R.string.list) { Format.lines(it, "- ") }
         if (page) act(Icons.Checklist, R.string.checklist) { Format.lines(it, "- [ ] ") }
         act(Icons.Quote, R.string.quote) { Format.lines(it, "> ") }
-        act(Icons.Link, R.string.link) { Format.link(it) }
+        if (link == null) act(Icons.Link, R.string.link) { Format.link(it) }
         extra()
     }
 }

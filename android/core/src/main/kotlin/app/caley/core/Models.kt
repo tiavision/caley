@@ -260,6 +260,8 @@ val json = Json {
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+/** An uploaded file as the wiki has it. */
+@Serializable data class WikiFile(val url: String, @SerialName("mime_type") val type: String = "")
 @Serializable data class Pages(val items: List<Page> = emptyList())
 @Serializable data class WikiFound(val items: List<WikiHit> = emptyList())
 @Serializable data class WikiHit(val id: String, val title: String = "", val path: String = "", val snippet: Snippet? = null)
