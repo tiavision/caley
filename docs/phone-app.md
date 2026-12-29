@@ -25,11 +25,52 @@ An app installed before, signed with the stand-in key or under the earlier ID `a
 
 ## Google Play
 
-With the signing key in place, every run of the App workflow (Actions → App) also has the bundle Google Play takes: the artifact `caley-play-bundle`, an `.aab` file in a zip. Nothing is uploaded by itself.
+With the signing key in place, every run of the App workflow (Actions → App) also has the bundle Google Play takes: the artifact `caley-play-bundle`, an `.aab` file in a zip.
 
 Play signs what it gives to phones, so it must have the same key: only then can the app from Play and the one from GitHub update each other. That is set while the app's first release is made, before anyone installs it: App signing → **Change app signing key** → the option to export and upload a key from a Java keystore. Play Console then gives a tool (PEPK) and the command to run beside `caley.jks`; the file it makes is encrypted for Google. The same key goes on signing the uploads.
 
-Each upload needs a higher version code than the last; it is the number of commits, so a bundle of a later commit on main has one.
+Each upload needs a higher version code than the last; it is the minutes since the beginning of 2026, so a later build always has one.
+
+### New Versions by Themselves
+
+Once set up, each Caley release also puts the app into Google Play's **internal test**, and never further: a closed or open test and the public release stay yours to make in the Play Console. Without the setup a release leaves Google Play out. No key or password is stored anywhere: Google trusts this repository's Release workflow on `main` and gives it access for an hour.
+
+1. **Make the access at Google.** Open [Cloud Shell](https://shell.cloud.google.com/) with the Google account you like (it needs no billing) and paste this. It makes a project of its own, in which the service account has no rights at all:
+
+   ```bash
+   cat > play.sh <<'END'
+   set -eu
+   project="caley-play-$(openssl rand -hex 3)"
+   gcloud projects create "$project" --name="Caley Play"
+   number="$(gcloud projects describe "$project" --format='value(projectNumber)')"
+   gcloud services enable androidpublisher.googleapis.com iamcredentials.googleapis.com iam.googleapis.com sts.googleapis.com --project="$project"
+   gcloud iam service-accounts create caley-release --display-name="Caley releases" --project="$project"
+   gcloud iam workload-identity-pools create github --location=global --project="$project"
+   gcloud iam workload-identity-pools providers create-oidc caley --location=global --workload-identity-pool=github --project="$project" \
+     --issuer-uri=https://token.actions.githubusercontent.com \
+     --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id" \
+     --attribute-condition="assertion.repository_id == '1471476419' && assertion.workflow_ref in ['tiavision/caley/.github/workflows/release.yml@refs/heads/main', 'tiavision/caley/.github/workflows/play.yml@refs/heads/main']"
+   account="caley-release@$project.iam.gserviceaccount.com"
+   for try in 1 2 3 4 5 6; do
+     gcloud iam service-accounts add-iam-policy-binding "$account" --project="$project" --role=roles/iam.workloadIdentityUser \
+       --member="principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/github/attribute.repository_id/1471476419" > /dev/null && break
+     [ "$try" != 6 ] || exit 1
+     sleep 10
+   done
+   echo
+   echo "PLAY_SERVICE_ACCOUNT    $account"
+   echo "PLAY_IDENTITY_PROVIDER  projects/$number/locations/global/workloadIdentityPools/github/providers/caley"
+   END
+   bash play.sh
+   ```
+
+2. **Let it into the Play Console:** Users and permissions → invite a new user, with the `PLAY_SERVICE_ACCOUNT` address the script printed. Nothing under account permissions; under app permissions add Caley with **Release apps to testing tracks** alone (the Play Console may tick read-only ones with it). Google has no smaller right than all testing tracks; that only the internal one is used is up to `.github/scripts/play-internal.sh`.
+3. **Tell GitHub:** the repository's Settings → Secrets and variables → Actions → **Variables** → New repository variable, twice, with the names and values the script printed. Neither is a secret.
+4. **Check it** after some minutes: Actions → Google Play → Run workflow, on `main`. This changes nothing and says whether the access works.
+
+While the app's setup in the Play Console is not finished, Google may take only drafts from outside. The release then waits under Internal testing, the workflow says so, and you roll it out there with a tap.
+
+To end the access, remove the user in the Play Console, or delete the project.
 
 ## Phone App Sign-In
 

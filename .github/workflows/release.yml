@@ -9,7 +9,9 @@ name: Release
 #    an installer);
 # 3. only then tags it v<version>, pushes the image ghcr.io/<owner>/caley:v<version> (and :latest unless it is a
 #    pre-release), makes the GitHub release with the app files and generated notes, moves main to the release
-#    commit and deletes the branch.
+#    commit and deletes the branch;
+# 4. puts the Android app into Google Play's internal test (.github/workflows/play.yml), once that is set up. The
+#    release is out by then: when Google refuses, only this fails, and "Re-run failed jobs" tries it again.
 #
 # A run that fails before the tag leaves nothing behind: run it again with the same version. After the tag,
 # "Re-run failed jobs" picks up where it stopped.
@@ -209,6 +211,16 @@ jobs:
           shopt -s nullglob
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
             "${flags[@]}" "$RUNNER_TEMP"/out/*
+
+  # the internal test only; skipped until the access is set up
+  play:
+    needs: [prepare, release]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/play.yml
+    with:
+      ref: ${{ needs.prepare.outputs.tag }}
 
   # whatever happened: the release branch goes. The tag, once made, holds the commit
   cleanup:
