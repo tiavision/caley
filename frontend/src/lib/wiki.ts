@@ -48,6 +48,19 @@ export function wikiSpaceId(space: string | null | undefined): string | null {
 
 export const sealedSpace = (id: string): string => SEALED + id;
 
+const SEALED_FILE = /\/wiki-api\/media\/([0-9A-Z]{26})\/([0-9a-f]{32})\.sealed/;
+
+/** What the address of an encrypted wiki's file (src/lib/sealed-files.ts) names: hazel-cms's id and the random name; null for any other address. */
+export function sealedFileUrl(url: string): { id: string; name: string } | null {
+  const [whole, id, name] = SEALED_FILE.exec(url) ?? [];
+  return whole && whole === url ? { id: id!, name: name! } : null;
+}
+
+/** The ids of the encrypted files a text names, each once. */
+export function sealedFileIds(text: string): string[] {
+  return [...new Set([...text.matchAll(new RegExp(SEALED_FILE, 'g'))].map((found) => found[1]!))];
+}
+
 /** All the wikis the user is in, the encrypted ones last. */
 export function wikiSpaces(spaces: readonly WikiSpace[], sealed: readonly { space: string; name: string; role: string }[]): WikiSpace[] {
   return [...spaces, ...sealed.map((s) => ({ id: sealedSpace(s.space), name: s.name, role: s.role as WikiRole, personal: false, sealed: true }))];
@@ -560,9 +573,9 @@ export function wikiFileInsert(file: { url: string; filename: string; alt: strin
 }
 
 /** An uploaded image `width` pixels wide, or as wide as it is if that is less (hazel-cms's /img, which takes the widths of
- *  its own steps); null for an image from elsewhere, which is not resized. */
+ *  its own steps); null for one it cannot resize: from elsewhere, or encrypted. */
 export function wikiImage(url: string, width: 384 | 960 | 1440 | 1920): string | null {
-  return url.startsWith('/wiki-api/media/') ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
+  return url.startsWith('/wiki-api/media/') && !sealedFileUrl(url) ? `/wiki-api/img?url=${encodeURIComponent(url)}&w=${width}` : null;
 }
 
 /** Whether a page's image is loaded at all: a file of the wiki's, or one written into the text. Any other address of

@@ -13,7 +13,7 @@ import { unlockVault } from './pgp/unlock.ts';
 import { localActiveDevice, readVault } from './pgp/vault.ts';
 import { lockWikiKey, openWikiKey, type EncryptedWiki } from './pgp/wiki-key.ts';
 import { importWikiKey, newSlug, newWikiKey, seal, sealHead, searchWords, snippet, unseal, unsealHead } from './sealed.ts';
-import { sealedSpace, wikiConflict, wikiSpaceId, wikiStage, wikiTrashed, type WikiCard, type WikiHit, type WikiLock, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
+import { sealedFileIds, sealedSpace, wikiConflict, wikiSpaceId, wikiStage, wikiTrashed, type WikiCard, type WikiHit, type WikiLock, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/sealed`;
@@ -24,7 +24,7 @@ const LIST = '100';
 const SINGLY = 10;
 const HITS = 30;
 
-interface Data { head: string; slug: string; body: string }
+interface Data { head: string; slug: string; body: string; files?: string[] }
 interface Entry { id: string; rev: number; parent_id: string | null; updated_at: string; published_at: string | null; data: Data }
 interface Listed { items: { id: string; rev: number; updated_at: string; data: Partial<Data> }[]; next: string | null }
 interface Text { rev: number; title: string; body: string }
@@ -37,21 +37,21 @@ onLock(() => {
   texts.clear();
 });
 
-const id = (space: string) => wikiSpaceId(space) ?? '';
+export const id = (space: string) => wikiSpaceId(space) ?? '';
 const url = (path: string, space: string, params: Record<string, string> = {}) =>
   `${PAGES}/${path}?${new URLSearchParams({ ...params, space: id(space) }).toString()}`;
 const entryUrl = (server: string, space: string, more = '') => url(`entries/${encodeURIComponent(server)}${more}`, space);
 
-function headers(rev?: number): Record<string, string> {
+export function headers(rev?: number): Record<string, string> {
   return rev === undefined ? { 'X-CMS-Request': '1' } : { 'X-CMS-Request': '1', 'If-Match': `"${rev}"` };
 }
 
-async function wikis(ctx: CallContext): Promise<EncryptedWiki[]> {
+async function wikis(ctx: Pick<CallContext, 'request'>): Promise<EncryptedWiki[]> {
   return (await ctx.request(WIKIS)) as EncryptedWiki[];
 }
 
 /** The wiki's key; throws while the vault is locked or its keys do not open it. */
-async function keyOf(space: string, ctx: CallContext): Promise<CryptoKey> {
+export async function keyOf(space: string, ctx: Pick<CallContext, 'request'>): Promise<CryptoKey> {
   const known = keys.get(space);
   if (known) return known;
   const message = (await wikis(ctx)).find((w) => w.space === id(space))?.key;
@@ -182,6 +182,23 @@ export async function read(slug: string, space: string, ctx: CallContext): Promi
   };
 }
 
+/** Sends a page with the files its text names, in a field the server can read: it deletes files that no page uses. A file
+ *  that is not there (a link copied from another wiki, a file deleted before the page was saved) is left out of the field. */
+async function sendWithFiles(body: string | undefined, send: (files: { files?: string[] }) => Promise<unknown>): Promise<Entry> {
+  if (body === undefined) return (await send({})) as Entry;
+  const files = sealedFileIds(body);
+  for (;;) {
+    try {
+      return (await send({ files })) as Entry;
+    } catch (e) {
+      const { status, body: answer } = e as { status: number | null; body: { errors?: { path: string }[] } | null };
+      const gone = status === 422 ? (answer?.errors ?? []).map((f) => /^\/data\/files\/(\d+)$/.exec(f.path)?.[1]) : [];
+      if (!gone.length || gone.includes(undefined)) throw e;
+      for (const i of gone.map(Number).sort((a, b) => b - a)) files.splice(i, 1);
+    }
+  }
+}
+
 /** Makes a page below `parent` ('' for the top level). */
 export async function add(parent: string, data: { title: string; body?: string }, space: string, ctx: CallContext): Promise<WikiSaved> {
   const key = await keyOf(space, ctx), slug = newSlug();
@@ -190,8 +207,9 @@ export async function add(parent: string, data: { title: string; body?: string }
     sealHead(key, id(space), slug, { title: data.title, stage: null }),
     seal(key, id(space), slug, 'body', data.body ?? ''),
   ]);
-  const entry = await ctx.request(url('entries', space), { method: 'POST', headers: headers(), body: { parent_id, data: { head, slug, body } } });
-  return saved(entry as Entry, space, ctx);
+  const entry = await sendWithFiles(data.body ?? '', (files) =>
+    ctx.request(url('entries', space), { method: 'POST', headers: headers(), body: { parent_id, data: { head, slug, body, ...files } } }));
+  return saved(entry, space, ctx);
 }
 
 /** Saves what changed of a page over its revision `rev`. A page changed meanwhile is the same 409 as a readable one's. */
@@ -205,8 +223,9 @@ export async function change(slug: string, rev: number, data: { title?: string; 
   }
   if (data.body !== undefined) sealed.body = await seal(key, id(space), slug, 'body', data.body);
   try {
-    const after = await ctx.request(entryUrl(entry.id, space), { method: 'PATCH', headers: headers(rev), body: { data: sealed } });
-    return await saved(after as Entry, space, ctx);
+    const after = await sendWithFiles(data.body, (files) =>
+      ctx.request(entryUrl(entry.id, space), { method: 'PATCH', headers: headers(rev), body: { data: { ...sealed, ...files } } }));
+    return await saved(after, space, ctx);
   } catch (e) {
     const now = wikiConflict(e as { status: number | null; body: unknown });
     if (!now) throw e;

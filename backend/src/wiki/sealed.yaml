@@ -21,6 +21,14 @@ fields:
     required: true
     pattern: "^[0-9a-f]{32}$"
     x-cms-label: Page
+  # the files the text names, readable: hazel-cms deletes those that no page uses
+  files:
+    type: array
+    maxItems: 5000
+    items:
+      type: string
+      x-cms-media: application/octet-stream
+    x-cms-label: Files
   body:
     type: string
     required: true

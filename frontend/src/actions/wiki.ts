@@ -235,6 +235,7 @@ export async function copyLink(id: string, _ctx: CallContext): Promise<void> {
 
 /** Uploads a file into the wiki shown. */
 export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile> {
+  if (wikiSealed(space)) return (await import('../lib/sealed-files.ts')).upload(file, space, ctx);
   const form = new FormData();
   form.append('file', file);
   return (await ctx.request(at(`${API}/media`, space), { method: 'POST', headers: headers(), body: form })) as WikiFile;
@@ -282,7 +283,11 @@ export async function removeMember(space: string, person: string, ctx: CallConte
 /** Puts Markdown in at the cursor of the editor in `#wiki-editor`, whose text is the editor's own, not the page's
  *  state. False when there is none. */
 export async function insert(markdown: string, block: boolean, _ctx: CallContext): Promise<boolean> {
-  return await insertMarkdown(document.getElementById('wiki-editor'), markdown, { block });
+  const editor = document.getElementById('wiki-editor');
+  // (the closed dialog left the focus on the button that opened it, where typing on would press that; before the text
+  // goes in, so that the cursor goes behind it)
+  editor?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
+  return await insertMarkdown(editor, markdown, { block });
 }
 
 /** Saves what the user's AI agents may do in a wiki (`levels` by the agent's id; the others stay as they are). */

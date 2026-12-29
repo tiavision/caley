@@ -10,7 +10,7 @@ import { lock, openVault } from './pgp/session.ts';
 import * as wiki from './sealed-wiki.ts';
 import { wikiSpaces } from './wiki.ts';
 
-interface Page { id: string; rev: number; parent_id: string | null; updated_at: string; published_at: null; data: { head: string; slug: string; body: string }; old: Page['data'][] }
+interface Page { id: string; rev: number; parent_id: string | null; updated_at: string; published_at: null; data: { head: string; slug: string; body: string; files?: string[] }; old: Page['data'][] }
 
 /** hazel-cms's API as far as an encrypted wiki uses it. */
 function server() {
@@ -21,6 +21,8 @@ function server() {
   const ctx = { request: async (address: string, init: { method?: string; headers?: Record<string, string>; body?: any } = {}) => {
     sent.push(address + JSON.stringify(init.body ?? ''));
     const url = new URL(address, 'http://x'), method = init.method ?? 'GET', body = init.body;
+    const gone = (body?.data?.files ?? []).flatMap((f: string, i: number) => (f.startsWith('GONE') ? [{ path: `/data/files/${i}`, message: 'no such media' }] : []));
+    if (gone.length) fail(422, { errors: gone });
     if (url.pathname === '/api/wiki/encrypted/keys') return void (wikiKey = body.keys[0].key);
     if (url.pathname === '/api/wiki/encrypted') {
       const one = { space: 'S', name: body?.name ?? 'Private', role: 'owner', key: wikiKey };
@@ -91,6 +93,18 @@ test('pages are written, read, found and linked, and the server sees none of it'
   expect(await wiki.search('tram', space, ctx)).toEqual([]);
 
   expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|tram|bus|open"/i);
+});
+
+test('the server is told which files a text uses, without those that are gone', async () => {
+  const { ctx, pages } = server();
+  const { id: space } = await wiki.create('Private', ctx);
+  const file = (id: string) => `/wiki-api/media/${id.padEnd(26, '0')}/${'a'.repeat(32)}.sealed`;
+  const page = await wiki.add('', { title: 'A', body: `![](${file('ONE')}) ![](${file('GONE1')}) [x](${file('TWO')}) ![](${file('ONE')}) [y](${file('GONE2')})` }, space, ctx);
+  expect(pages[0]!.data.files).toEqual(['ONE', 'TWO'].map((id) => id.padEnd(26, '0')));
+  await wiki.change(page.id, 1, { title: 'B' }, space, ctx);
+  expect(pages[0]!.data.files).toHaveLength(2);
+  await wiki.change(page.id, 2, { body: 'none' }, space, ctx);
+  expect(pages[0]!.data.files).toEqual([]);
 });
 
 test('a page saved elsewhere meanwhile is put together with the draft here', async () => {

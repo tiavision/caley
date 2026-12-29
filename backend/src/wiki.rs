@@ -68,6 +68,11 @@ fn config(search: &SearchMode) -> Config {
         ..Config::default()
     };
     config.media.max_size_mb = MAX_FILE_MB;
+    // the files of encrypted wikis, stored as they come; `sealed::guard` lets no other wiki take one
+    config
+        .media
+        .allowed_types
+        .push("application/octet-stream".to_owned());
     config.media.delete_unused_after_days = UNUSED_FILE_DAYS;
     config.trash_days = TRASH_DAYS;
     config.search.mode = search.as_str();
