@@ -142,7 +142,8 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         if (controller.currentDestination?.hasRoute(route::class) != true) tab(route)
     }
 
-    private fun isForm(d: NavDestination) = d.hasRoute<WriteRoute>() || d.hasRoute<EditRoute>() || d.hasRoute<EventRoute>()
+    private fun isForm(d: NavDestination) = d.hasRoute<WriteRoute>() || d.hasRoute<EditRoute>() || d.hasRoute<EventRoute>() ||
+        d.hasRoute<TaskRoute>() || d.hasRoute<ContactRoute>()
 
     fun mail(mail: Mail, among: List<Mail> = emptyList()) {
         caley.scope.launch { caley.ready(mail.ref) }

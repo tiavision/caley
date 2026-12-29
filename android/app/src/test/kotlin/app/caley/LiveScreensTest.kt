@@ -595,6 +595,16 @@ class LiveScreensTest {
         tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
         rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Half an event")
         go(Shortcut.WIKI); await(s(R.string.leave_title)); shot("asks")
+        // (a quick answer goes on to where the shortcut leads, a late one back to where the form was opened)
+        fun discard() { tap(s(R.string.discard)); rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.save)).fetchSemanticsNodes().isEmpty() }; go(Shortcut.WIKI); await("Work notes") }
+        discard()
+        // so do a contact and a task
+        go(Shortcut.MAIL); await("Bob Chen"); tapLabel(s(R.string.search)); await(s(R.string.all_people)); tap(s(R.string.all_people)); await("Alice Brennan"); tapLabel(s(R.string.new_contact)); await(s(R.string.is_company))
+        rule.waitForIdle(); rule.onAllNodes(hasText(s(R.string.name)) and hasSetTextAction()).onFirst().performTextInput("Half a contact"); shot("contact")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
+        go(Shortcut.TASKS); await("Send the quarterly report"); tapLabel(s(R.string.new_task)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.priority))
+        rule.onAllNodes(hasText(s(R.string.task)) and hasSetTextAction()).onFirst().performTextInput("Half a task"); shot("task")
+        go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")
