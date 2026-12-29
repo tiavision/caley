@@ -379,6 +379,7 @@
     <string name="live_many">%1$s schreiben hier auch</string>
     <string name="live_one">%1$s schreibt hier auch</string>
     <string name="live_somebody">Jemand</string>
+    <string name="only_words">„%1$s“ im Titel lassen</string>
     <string name="more_options">Weitere Angaben</string>
     <string name="edit_event">Termin bearbeiten</string>
     <string name="edit_series_text">Dieser Termin wiederholt sich. Welche möchtest du ändern?</string>

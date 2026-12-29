@@ -380,6 +380,7 @@
     <string name="live_many">%1$s are writing here too</string>
     <string name="live_one">%1$s is writing here too</string>
     <string name="live_somebody">Somebody</string>
+    <string name="only_words">Keep “%1$s” in the title</string>
     <string name="more_options">More options</string>
     <string name="edit_event">Edit event</string>
     <string name="edit_series_text">This event repeats. Which ones do you want to change?</string>

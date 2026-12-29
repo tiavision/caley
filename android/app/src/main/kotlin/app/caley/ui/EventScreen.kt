@@ -66,7 +66,7 @@ import app.caley.core.Repeat
 import app.caley.core.Rule
 import app.caley.core.SignedOut
 import app.caley.core.Target
-import app.caley.core.TitleTime
+import app.caley.core.TitledDraft
 import app.caley.core.alarmBefore
 import app.caley.core.at
 import app.caley.core.byAddress
@@ -98,11 +98,17 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /** What the event form begins with and holds. */
-class EventForm(private val start: EventDraft, /** who may be meant to come */ val people: List<Attendee> = emptyList(), /** `start` holds changes already */ private val begun: Boolean = false) {
-    var draft by mutableStateOf(start)
-    val edited get() = begun || draft != start
-    /** the title says something new, which may be when it is */
-    val titled get() = draft.event == null || draft.title != draft.event?.summary
+class EventForm(start: EventDraft, /** who may be meant to come */ val people: List<Attendee> = emptyList()) {
+    var titled by mutableStateOf(TitledDraft.of(start, LocalDate.now(), Locale.getDefault()))
+        private set
+    private val first = titled.draft
+    /** as it is shown, the title as it is typed; [done] is what is saved */
+    var draft: EventDraft
+        get() = titled.draft
+        set(d) { titled = titled.set(d) }
+    val done get() = titled.done
+    val edited get() = draft != first
+    fun take(other: TitledDraft) { titled = other }
 }
 
 // ── Saving ───────────────────────────────────────────────────────────────────
@@ -176,16 +182,25 @@ private class Saving(private val caley: Caley, private val scope: kotlinx.corout
 
 // ── What the title says ──────────────────────────────────────────────────────
 
-/** What the title says besides what it is: when, who comes, and where it was the last times. Nothing is taken over until it is tapped. */
+/** The title as it is typed. The words that say when it is are marked: they go with saving, or are ordinary words again once touched. */
+@Composable private fun EventTitle(form: EventForm) {
+    val marks = form.titled.marks
+    val title = form.draft.title
+    val back = stringResource(R.string.only_words)
+    MarkedField(title, R.string.event, marks, { form.take(form.titled.plain(it)) }, { back.format(title.substring(it)) }) { form.draft = form.draft.copy(title = it) }
+}
+
+/**
+ * What the title says besides what it is: who comes, and where it was the last times. Nobody is a guest until tapped. The
+ * time it says is the event's already (TitledDraft); here is what else it can mean (at 8: in the evening).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Suggestions(form: EventForm) {
     val caley = LocalCaley.current
     val d = form.draft
-    val locale = Locale.getDefault()
-    val times = remember(d.title, form.titled) { if (form.titled) TitleTime.read(d.title, LocalDate.now(), locale) else emptyList() }
-        .map { it.into(d) }.filter { it.copy(title = d.title) != d }.take(3)
-    // (the name alone, once its time is out of the way)
-    val name = remember(d.title, form.titled) { (if (form.titled) TitleTime.read(d.title, LocalDate.now(), locale).firstOrNull()?.title else null) ?: d.title }
+    val times = form.titled.others
+    // (the name alone, without its time)
+    val name = form.done.title
 
     val contacts = load(caley.repo.contacts).value?.contacts.orEmpty()
     val touched = load(caley.repo.lastTouch).value.orEmpty()
@@ -210,7 +225,7 @@ private class Saving(private val caley: Caley, private val scope: kotlinx.corout
 
     if (times.isEmpty() && people.isEmpty() && places.isEmpty()) return
     FlowRow(Modifier.padding(horizontal = 22.dp).padding(top = 6.dp), Arrangement.spacedBy(8.dp)) {
-        for (t in times) Suggestion(draftTime(t), { Icon(Icons.Clock, null, Modifier.size(18.dp)) }) { form.draft = t }
+        for (t in times) Suggestion(draftTime(t.draft), { Icon(Icons.Clock, null, Modifier.size(18.dp)) }) { form.take(t) }
         for (n in people) {
             // (two of one name are told apart by their address)
             val same = people.count { it.person.cn == n.person.cn } > 1
@@ -247,7 +262,7 @@ private fun nextHour() = LocalTime.now().plusHours(1).withMinute(0).withSecond(0
     val all = calendars(form)
     val saving = rememberSaving(close)
     Sheet(stringResource(R.string.new_event), if (o.from.isEmpty()) "" else stringResource(R.string.from_thing, o.from), close) {
-        Title(d.title, R.string.event) { form.draft = form.draft.copy(title = it) }
+        EventTitle(form)
         Suggestions(form)
         Group(stringResource(R.string.day_label)) { Days(d.firstDay, false) { day -> day?.let { form.draft = form.draft.begin(it.atTime(form.draft.start.toLocalTime())) } } }
         AllDay(form)
@@ -260,11 +275,11 @@ private fun nextHour() = LocalTime.now().plusHours(1).withMinute(0).withSecond(0
         }
         Title(d.place, R.string.place) { form.draft = form.draft.copy(place = it) }
         if (d.guests.isNotEmpty()) Group(stringResource(R.string.guests)) { GuestChips(form) }
-        // (what a tapped suggestion set besides)
+        // (what the title set besides)
         d.rule?.let { Line(Icons.Repeat, repeatText(it, d.firstDay)) }
         CalendarChoice(form, all)
-        SheetButton(stringResource(R.string.add_event), d.ready && !saving.busy) { saving.save(form.draft) }
-        TextButton({ close(); nav.event(EventForm(form.draft, form.people, begun = form.edited)) }, Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 4.dp).heightIn(min = 48.dp), enabled = !saving.busy) { Text(stringResource(R.string.more_options)) }
+        SheetButton(stringResource(R.string.add_event), d.ready && !saving.busy) { saving.save(form.done) }
+        TextButton({ close(); nav.event(form) }, Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 4.dp).heightIn(min = 48.dp), enabled = !saving.busy) { Text(stringResource(R.string.more_options)) }
     }
 }
 
@@ -315,7 +330,7 @@ private fun EventDraft.lastDay(day: LocalDate) = copy(end = maxOf(day, firstDay)
     var typed by remember { mutableStateOf("") }
     fun save() {
         MailAddress.bare(typed)?.let { a -> form.draft = form.draft.with(Attendee(MailAddress.name(typed).takeIf { it != a }.orEmpty(), a)); typed = "" }
-        saving.save(form.draft)
+        saving.save(form.done)
     }
     BackHandler(form.edited || typed.isNotBlank()) { leaving = true }
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -325,7 +340,7 @@ private fun EventDraft.lastDay(day: LocalDate) = copy(end = maxOf(day, firstDay)
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
             if (d.event?.isRecurring == true) Line(Icons.Repeat, stringResource(if (d.onlyThis) R.string.edits_one else R.string.edits_series))
-            Title(d.title, R.string.event) { form.draft = form.draft.copy(title = it) }
+            EventTitle(form)
             Suggestions(form)
             AllDay(form)
             When(R.string.begins, d.start, d.allDay) { form.draft = form.draft.begin(it) }

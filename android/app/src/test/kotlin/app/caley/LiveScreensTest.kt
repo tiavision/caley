@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -235,9 +237,20 @@ class LiveScreensTest {
         val name = "Lunch with Alice ${System.currentTimeMillis() % 100000}x"
         tap("Calendar"); tapLabel("New event"); await("Add event")
         rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("$name tomorrow 12:30-14:00")
-        await("Tomorrow, 12:30"); await("Alice Brennan"); shot("title")
-        tap("Tomorrow, 12:30", true); tap("Alice Brennan", true)
-        rule.onAllNodesWithText("$name tomorrow", substring = true).assertCountEquals(0); shot("taken")
+        // the time is taken over at once; touched, its words are words again and the time is the one before
+        val before = java.time.LocalTime.of(12, 30).format(java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), if (android.text.format.DateFormat.is24HourFormat(rule.activity)) "Hmm" else "hmma"), java.util.Locale.getDefault()))
+        rule.waitUntilAtLeastOneExists(hasText(before), 15_000); await("Alice Brennan"); shot("title")
+        val title = rule.onNode(hasText("$name tomorrow 12:30-14:00") and hasSetTextAction())
+        fun touch(words: String) = title.performTouchInput {
+            val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            title.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(lines)
+            val box = lines.first().run { getBoundingBox(layoutInput.text.text.indexOf(words) + 2) }
+            // (the text stands in the middle of the field, 16 dp from its edge)
+            click(androidx.compose.ui.geometry.Offset(box.center.x + 16.dp.toPx(), height - 16.dp.toPx() - lines.first().size.height + box.center.y))
+        }
+        touch("12:30"); rule.waitForIdle(); rule.onAllNodesWithText(before).assertCountEquals(0); shot("words")
+        title.performTextReplacement(name); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput(" tomorrow 12:30-14:00"); rule.waitUntilAtLeastOneExists(hasText(before), 15_000)
+        tap("Alice Brennan", true); shot("taken")
         tap("More options"); await("Reminders"); shot("form")
         tap("Every 2 weeks"); tap("1 hour before"); rule.onNode(hasText("Add a guest") and hasSetTextAction()).performTextInput("ben@demo.example "); await("ben@demo.example"); shot("filled")
         tap("Save"); await("Event added")
@@ -246,6 +259,7 @@ class LiveScreensTest {
         assertEquals(listOf("alice@acme.example", "ben@demo.example"), made.attendees.map { it.email })
         assertEquals("WEEKLY 2", made.recurrence!!.run { "$freq $interval" })
         assertEquals("12:30", made.start.toLocalTime().toString())
+        assertEquals(name, made.summary)
         // one of them, at another place
         val second = runBlocking { app.repo.findEvent(made.uid, made.start.toLocalDate().plusDays(14).toString()) }
         app.openings.trySend(Opening.To(Target.CalendarEvent(made.uid, second.startDate))); await("Edit"); shot("sheet")
