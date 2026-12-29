@@ -427,7 +427,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
         fun list(l: List<String>) = l.mapNotNull { MailAddress.bare(it) }.joinToString(", ")
         put("mode", mode(m.mode)); put("identity_id", identity.id)
         put("to", list(m.to)); put("cc", list(m.cc)); put("bcc", list(m.bcc))
-        put("subject", m.subject); put("body", m.body)
+        put("subject", m.subject); put("body", app.caley.core.Markdown.hardLines(m.body))
         put("in_reply_to", m.inReplyTo); put("references", m.references)
         put("originalHtml", m.originalHtml); put("originalText", m.originalText)
         m.originalRef?.let { r -> putJsonObject("originalRef") { ref(r) } }

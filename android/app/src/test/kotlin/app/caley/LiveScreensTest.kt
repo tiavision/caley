@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.click
@@ -146,7 +148,30 @@ class LiveScreensTest {
         tap("Wiki"); await("Travel"); rule.onAllNodesWithContentDescription("Show the pages below", substring = true).onFirst().performClick(); shot("unfolded")
     }
 
-    /** Half way back: the page before is there already, whole, and covered by the one that goes. */
+    @Test fun `links in a mail are shown as links`() {
+        val res = rule.activity.resources
+        fun text() = rule.onNodeWithContentDescription(res.getString(R.string.your_message))
+        fun shown() = text().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        tapLabel(res.getString(R.string.new_message)); await(res.getString(R.string.your_message))
+        text().performTextInput("Hi Bob,\nsee ")
+        rule.onNodeWithContentDescription(res.getString(R.string.link)).performClick(); await("Address")
+        shot("link-new")
+        rule.onNode(hasText("Address") and hasSetTextAction()).performTextInput("no address")
+        tap("Save"); await(res.getString(R.string.link_no_address))
+        rule.onNode(hasText("Address") and hasSetTextAction()).performTextReplacement("caley.example/plan_a")
+        rule.onNode(hasText("Text") and hasSetTextAction()).performTextInput("the plan")
+        shot("link-filled")
+        tap("Save"); rule.waitForIdle(); assertEquals("Hi Bob,\nsee the plan", shown())
+        await("https://caley.example/plan_a")
+        shot("link-in-mail")
+        // the key deletes a character of its words, not a sign of the Markdown
+        text().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Backspace) }
+        assertEquals("Hi Bob,\nsee the pla", shown())
+        tap("https://caley.example/plan_a"); await("Remove link"); shot("link-edit")
+        tap("Remove link"); rule.waitForIdle(); assertEquals("Hi Bob,\nsee the pla", shown())
+        rule.onAllNodesWithText("https://caley.example/plan_a").assertCountEquals(0)
+    }
+
     /** Signing in once more: as oneself everything stays, as somebody of the same name nothing of the one before does. */
     @Test fun another_person_of_the_same_name() {
         val caley = rule.activity.caley
@@ -169,6 +194,7 @@ class LiveScreensTest {
         await("Bob Chen")
     }
 
+    /** Half way back: the page before is there already, whole, and covered by the one that goes. */
     @Test @Config(qualifiers = "+night") fun going_back() {
         prefix = "back-"
         tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough"); shot("0")

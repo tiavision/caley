@@ -43,7 +43,7 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
         fun more(now: List<String>, new: List<String>) = (now + new.flatMap { MailAddress.split(it) }).distinct()
         return copy(
             to = more(this.to, to), cc = more(this.cc, cc), bcc = more(this.bcc, bcc),
-            subject = this.subject.ifBlank { subject.replace(Regex("\\s+"), " ").trim() }, body = body.ifBlank { Markdown.ofText(text) },
+            subject = this.subject.ifBlank { subject.replace(Regex("\\s+"), " ").trim() }, body = body.ifBlank { Markdown.bareLines(Markdown.ofText(text)) },
         )
     }
 
@@ -108,7 +108,7 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
             fun list(name: String) = fields[name].orEmpty().flatMap { MailAddress.split(it) }
             return OutgoingMail(
                 to = MailAddress.split(decode(rest.substringBefore('?'))) + list("to"), cc = list("cc"), bcc = list("bcc"),
-                subject = fields["subject"]?.first()?.replace(Regex("\\s+"), " ").orEmpty(), body = Markdown.ofText(fields["body"]?.first().orEmpty()),
+                subject = fields["subject"]?.first()?.replace(Regex("\\s+"), " ").orEmpty(), body = Markdown.bareLines(Markdown.ofText(fields["body"]?.first().orEmpty())),
             )
         }
     }
@@ -120,7 +120,7 @@ object Drafts {
         val original = mail.originalText?.let {
             "<div data-caley-original=\"${Html.escape(it)}\"${if (mail.originalHtml == null) " data-caley-plain=\"\"" else ""}>${mail.originalHtml ?: Markdown.textAsHtml(it)}</div>"
         }
-        return "<div data-caley-text=\"${Html.escape(mail.body)}\">$own</div>${original.orEmpty()}"
+        return "<div data-caley-text=\"${Html.escape(Markdown.hardLines(mail.body))}\">$own</div>${original.orEmpty()}"
     }
 
     /** A message of the drafts folder to go on with; `files` its attachments. */
@@ -129,7 +129,7 @@ object Drafts {
         val from = own.firstOrNull { it.email.equals(mail.fromAddress, ignoreCase = true) } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull()
         val base = OutgoingMail(
             identity = from?.id.orEmpty(), to = mail.to, cc = mail.cc, bcc = mail.draft?.bcc.orEmpty(), subject = mail.subject.orEmpty(),
-            body = Markdown.ofText(content.text), inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
+            body = Markdown.bareLines(Markdown.ofText(content.text)), inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
             draftId = mail.messageId?.trim('<', '>', ' ')?.takeIf { '@' in it && it.length <= 250 && it.all { c -> c in '!'..'~' && c !in "\"\\<>" } },
         )
         return content.html?.let { kept(it, base) }?.copy(originalRef = mail.ref) ?: base
@@ -146,7 +146,7 @@ object Drafts {
         val plain = original?.hasAttr("data-caley-plain") == true
         fun same(e: org.jsoup.nodes.Element, now: String) = Html.says(e.outerHtml()) == Html.says(now)
         if (!same(own, Markdown.mail(body).html) || (plain && !same(original, Markdown.textAsHtml(text!!)))) return null
-        return base.copy(body = body, originalText = text, originalHtml = if (original != null && !plain) original.html() else null)
+        return base.copy(body = Markdown.bareLines(body), originalText = text, originalHtml = if (original != null && !plain) original.html() else null)
     }
 }
 
