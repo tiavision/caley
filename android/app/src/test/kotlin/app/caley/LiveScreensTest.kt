@@ -695,7 +695,7 @@ class LiveScreensTest {
         await(subject)
         go(Shortcut.TASKS); await("Send the quarterly report")
         // (what puts it away may need this very thread to go on)
-        rule.waitUntil(15_000) { runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } == true } } }
+        rule.waitUntil(15_000) { runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all().any { it.mail.subject == subject } || app.repo.searchMail(subject).isNotEmpty() } == true } }
         // an event with something typed asks first, and stays when nobody answers
         go(Shortcut.CALENDAR); rule.waitUntil(5000) { newEvent() }
         tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options))
