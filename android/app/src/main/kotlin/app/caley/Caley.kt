@@ -81,10 +81,11 @@ sealed interface Entering {
     data class Failed(val why: SignInError.Why) : Entering
 }
 
-/** Something to open: a tapped notification, a shared text, a link. */
+/** Something to open: a tapped notification, a shared text, a link, a shortcut of the launcher. */
 sealed interface Opening {
     data class To(val target: Target) : Opening
     data class Write(val mail: OutgoingMail) : Opening
+    data class Go(val to: Shortcut) : Opening
 }
 
 /** The app's one of everything. */

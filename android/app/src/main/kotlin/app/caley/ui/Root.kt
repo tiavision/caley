@@ -100,6 +100,7 @@ private val tabs = listOf(
         for (o in caley.openings) when (o) {
             is Opening.To -> nav.open(o.target)
             is Opening.Write -> nav.write(Writing(o.mail))
+            is Opening.Go -> nav.go(o.to)
         }
     }
     // the first mail opens as fast as the ones after it
@@ -158,7 +159,7 @@ private val tabs = listOf(
     Column { Box(Modifier.weight(1f)) { content() }; Problems(); Tabs(tabs.first { it.route == route }, nav) }
 }
 
-private fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }
+internal fun isTab(d: androidx.navigation.NavDestination) = tabs.any { d.hasRoute(it.type) }
 
 @Composable private fun Tabs(here: Tab, nav: Nav) {
     val caley = LocalCaley.current

@@ -309,5 +309,20 @@ class PhoneTest {
         }
     }
 
+    /** What the launcher starts when a shortcut is tapped, with the app left on a page. */
+    @Test fun a_shortcut_leads_to_its_screen() {
+        tap(text(R.string.wiki)); await("Work notes")
+        tap("Home"); await("Pages below")
+        shell("input keyevent 3"); Thread.sleep(1500)
+        val context = instrument.targetContext
+        val offered = context.getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts
+        assertTrue("$offered", offered.size == Shortcut.entries.size)
+        // (as a tap in the launcher, which this test is not allowed to be)
+        fun go(to: Shortcut) = shell("am start -a ${Shortcut.ACTION} --es app.caley.to ${to.id} -n ${context.packageName}/${MainActivity::class.java.name}")
+        go(Shortcut.TASKS); await("Send the quarterly report"); picture("shortcut-tasks")
+        go(Shortcut.WIKI); await("Work notes")
+        assertTrue(!has("Pages below"))
+    }
+
     private companion object { const val SERVER = "http://localhost:3000" }
 }

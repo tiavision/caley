@@ -10,12 +10,15 @@ import app.caley.core.OutgoingMail
 import app.caley.core.SignIn
 import app.caley.core.Target
 import app.caley.ui.Root
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) take(intent)
+        // (here, so that they are in the phone's language: a new one makes the activity anew)
+        caley.scope.launch { Shortcut.offer(this@MainActivity) }
         setContent { Root(caley) }
     }
 
@@ -33,6 +36,7 @@ class MainActivity : ComponentActivity() {
         if (data != null && data.startsWith(SignIn.REDIRECT)) return caley.cameBack(data)
         val server = caley.keys.tokens?.server ?: return
         val opening = when (intent.action) {
+            Shortcut.ACTION -> Shortcut.of(intent)?.let { Opening.Go(it) }
             Intent.ACTION_VIEW -> {
                 val link = intent.getStringExtra(LINK)
                 // a notification's link is a path of the server; another site's is not for this door
