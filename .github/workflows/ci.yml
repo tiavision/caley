@@ -34,6 +34,15 @@ jobs:
       # openapi_spec_is_current among them: frontend/openapi.json is the routes' spec
       - run: cargo test --locked
 
+  # what puts a release into Google Play's internal test, against a stand-in for Google
+  play:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - run: .github/scripts/play-internal.test.sh
+
   # the program that draws the wiki's D2 diagrams
   d2:
     runs-on: ubuntu-latest

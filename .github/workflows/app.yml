@@ -4,7 +4,7 @@ name: App
 # every push that changes android/ and from Actions → App → Run workflow. The Release workflow calls it too and attaches
 # the APK (artifact "app-caley") to the release, but only one signed with the release key: whoever installed a release
 # with the stand-in key could not update to the next. With the release key a run also has the bundle for Google Play
-# (artifact "caley-play-bundle"), which nobody but the owner uploads.
+# (artifact "caley-play-bundle"), which the Release workflow puts into the internal test (.github/workflows/play.yml).
 #
 # It is signed with the release key when the repository has it (the secrets below), else with a stand-in key the runs
 # share through the Actions cache (kept while a build uses it at least once a week). A build signed with another key does
@@ -46,8 +46,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # the version code is the number of commits, so that a later build installs over an earlier one
-          fetch-depth: 0
           ref: ${{ inputs.ref }}
       - uses: actions/setup-java@v4
         with:
@@ -107,7 +105,10 @@ jobs:
         run: |
           # a test build: the last release's version and the commit
           version="${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -n1)-$(git rev-parse --short HEAD)}"
-          ./gradlew :app:assembleRelease :app:bundleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
+          # the version code: the minutes since 2026 began. A later build installs over an earlier one, whatever branch
+          # each is from, and Google Play takes no code twice: never go back to smaller numbers
+          code=$(( ($(date +%s) - 1767225600) / 60 ))
+          ./gradlew :app:assembleRelease :app:bundleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$code"
           suffix=""
           if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
           mkdir -p "$RUNNER_TEMP/out"
@@ -122,7 +123,7 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
           signer="$("$tools/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E 'certificate (DN|SHA-256)' | sed 's/.*certificate //' | paste -sd ' ')"
           id="$("$tools/aapt2" dump packagename app/build/outputs/apk/release/app-release.apk)"
-          echo "::notice::$id, signed by $signer"
+          echo "::notice::$id, version code $code, signed by $signer"
           if [ "$RELEASE" = true ] && [[ -z "$signer" || "$signer" == *stand-in* ]]; then echo "::error::not signed with the release key"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
