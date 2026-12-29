@@ -66,7 +66,7 @@ open class CaleyApp : Application(), SingletonImageLoader.Factory {
 val Context.caley get() = (applicationContext as CaleyApp).caley
 
 /** What the server's event stream says has changed. */
-enum class Topic { MAIL, EVENTS, TASKS, CONTACTS }
+enum class Topic { MAIL, EVENTS, TASKS, CONTACTS, /** the wiki on the screen ([Caley.followWiki]) */ WIKI }
 
 /** A line at the bottom of the screen; with `undo`, a change that can be taken back. */
 class Notice(@param:StringRes val text: Int, val args: List<Any> = emptyList(), val undo: Long? = null)
@@ -276,7 +276,11 @@ class Caley(private val context: Context, val keys: Vault) {
             var wait = 1000L
             while (isActive) {
                 try {
-                    listen { wait = 1000 }
+                    listen(client.url("/api/events/stream"), { wait = 1000 }) { e ->
+                        topicOf(e)?.let { topics.emit(it) }
+                        // (let in by a browser, a key added)
+                        if (e == "vault_changed" && encryption.state.value != null) scope.launch { encryption.look() }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: SignedOut) {
@@ -292,8 +296,22 @@ class Caley(private val context: Context, val keys: Vault) {
         }
     }
 
-    private suspend fun listen(connected: () -> Unit) = coroutineScope {
-        val call = client.http.newCall(Request.Builder().url(client.url("/api/events/stream")).header("Accept", "text/event-stream").build())
+    /** While a wiki's page is on the screen: what others do in that wiki, for as long as it is asked for. */
+    suspend fun followWiki(space: String) {
+        while (true) {
+            try {
+                listen(client.url("/wiki-api/admin/api/events", "space" to space.removePrefix("e.").ifEmpty { null }), {}) { if (it == "content") topics.emit(Topic.WIKI) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            delay(5000)
+            topics.emit(Topic.WIKI)
+        }
+    }
+
+    private suspend fun listen(url: okhttp3.HttpUrl, connected: () -> Unit, heard: suspend (String) -> Unit) = coroutineScope {
+        val call = client.http.newCall(Request.Builder().url(url).header("Accept", "text/event-stream").build())
         // a blocking read ends only when its call does
         val end = launch { try { awaitCancellation() } finally { call.cancel() } }
         try {
@@ -303,11 +321,7 @@ class Caley(private val context: Context, val keys: Vault) {
                 val source = answer.body.source()
                 while (true) {
                     val line = runInterruptible(Dispatchers.IO) { source.readUtf8Line() } ?: break
-                    if (line.startsWith("event:")) line.removePrefix("event:").trim().let { e ->
-                        topicOf(e)?.let { topics.emit(it) }
-                        // (let in by a browser, a key added)
-                        if (e == "vault_changed" && encryption.state.value != null) scope.launch { encryption.look() }
-                    }
+                    if (line.startsWith("event:")) line.removePrefix("event:").trim().let { heard(it) }
                 }
             }
         } finally {

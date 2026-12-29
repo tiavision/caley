@@ -183,6 +183,9 @@ class PhoneTest {
         Thread.sleep(1500); tap(text(R.string.save)); wait("the page again") { (has("fifth pot") && node { it.isEditable } == null).takeIf { it } }
         time("wiki-formula") { Color.red(it) < 40 && Color.green(it) > 230 && Color.blue(it) < 40 }
         Thread.sleep(500); picture("wiki-saved")
+        val at = runBlocking { app.repo.sealedSpaces.let { app.offline.kept(it)!! }.first { it.name == "Diary" }.asSpace().param }
+        val garden = runBlocking { app.sealed.tree(at) }.items.first { it.title == "Garden" }
+        writeTogether("/en/wiki/?space=$at&path=${garden.path}", "wiki-together")
         back()
         val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }
         shell("input tap ${search.centerX()} ${search.centerY()}")
@@ -194,8 +197,36 @@ class PhoneTest {
         assertTrue(!has("Seeds"))
         for (f in instrument.targetContext.dataDir.walk().filter { it.isFile && it.length() < 50_000_000 }) {
             val bytes = String(f.readBytes(), Charsets.ISO_8859_1)
-            for (word in listOf("fifth pot", "third pot", "Poppies", "watering")) assertTrue("$f has “$word”", word !in bytes)
+            for (word in listOf("fifth pot", "By the phone", "by the web", "third pot", "Poppies", "watering")) assertTrue("$f has “$word”", word !in bytes)
         }
+    }
+
+    /** With the browser beside it (scripts/vault-browser), which writes in the page at `address`, shown here, as soon as it is asked to. */
+    private fun writeTogether(address: String, name: String) {
+        runBlocking { app.repo.addPage("", null, "Write with me: $address", "") }
+        tap(text(R.string.edit))
+        val field = { node { it.isEditable && it.contentDescription?.toString() == text(R.string.start_writing) } }
+        wait("what the browser writes") { field()?.takeIf { it.text.endsWith("and by the web") } }
+        picture("$name-theirs")
+        assertTrue(node { it.contentDescription?.toString().orEmpty().endsWith("is writing here too") } != null)
+        // (typed as a keyboard does, at the beginning, while the other's cursor is at the end)
+        field()!!.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        field()!!.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply { putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0); putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, 0) })
+        shell("input text By%sthe%sphone.%s")
+        wait("the browser to see it") { field()?.takeIf { it.text.endsWith("by the web, which saw it") && it.text.startsWith("By the phone. ") } }
+        picture("$name-both")
+        tap(text(R.string.save))
+        wait("the page again") { (has("By the phone. ") && node { it.isEditable } == null).takeIf { it } }
+    }
+
+    @Test fun a_page_is_written_together() {
+        assumeTrue("no browser beside it", runBlocking { app.offline.refresh(app.repo.sealedSpaces); app.offline.kept(app.repo.sealedSpaces) }!!.any { it.name == "Diary" })
+        val page = runBlocking { app.repo.addPage("", null, "Together", "## Plan\n\n- [ ] Tickets\n- [ ] A room with a view\n\nWritten by nobody") }
+        app.openings.trySend(Opening.To(Target.WikiPage("", page.id, null)))
+        await("Written by nobody")
+        writeTogether("/en/wiki/?path=${page.path}", "together")
+        val saved = runBlocking { app.offline.refresh(app.repo.page("", page.id)); app.offline.kept(app.repo.page("", page.id)) }!!.data.body
+        assertTrue(saved, saved.startsWith("By the phone. ## Plan") && saved.endsWith("Written by nobody and by the web, which saw it"))
     }
 
     /** Waits, and gives the phone's PIN whenever its lock asks for it. */
