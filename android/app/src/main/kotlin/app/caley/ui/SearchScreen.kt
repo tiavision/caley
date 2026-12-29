@@ -107,7 +107,7 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
             if (due.isNotEmpty()) { item { Head(stringResource(R.string.tasks)) }; items(due, { it.key }) { LinkRow(Icons.Tasks, it.summary, taskLine(it)) { nav.over = Over.OneTask(it) } } }
             if (f != null && f.events.isNotEmpty()) { item { Head(stringResource(R.string.calendar)) }; items(f.events) { LinkRow(Icons.Calendar, it.summary, eventTime(it)) { nav.over = Over.OneEvent(it) } } }
             val mails = f?.mails.orEmpty().filter { it.ref.key !in gone }
-            if (mails.isNotEmpty()) { item { Head(stringResource(R.string.mail)) }; items(mails, { it.ref.key }) { m -> LinkRow(Icons.Mail, m.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), mailName(m) + ", " + mailTime(m.sentAt)) { nav.mail(m, mails) } } }
+            if (mails.isNotEmpty()) { item { Head(stringResource(R.string.mail)) }; items(mails, { it.ref.key }) { m -> LinkRow(Icons.Mail, m.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), mailName(m) + ", " + mailTime(m.sentAt)) { nav.mail(m, mails) } }; item { LinkRow(Icons.Search, stringResource(R.string.search_mail_for, words), stringResource(R.string.search_mail_text)) { nav.controller.navigate(MailSearchRoute(words)) } } }
             if (f != null && f.q == words) {
                 if (!f.whole) item { Note(Icons.Offline, stringResource(R.string.search_offline)) }
                 else if (people.isEmpty() && due.isEmpty() && f.pages.isEmpty() && f.events.isEmpty() && mails.isEmpty()) item { Empty(stringResource(R.string.nothing_found)) }

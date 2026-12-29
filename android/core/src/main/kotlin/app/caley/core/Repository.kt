@@ -28,6 +28,12 @@ data class MailView(val account: String? = null, val mailbox: String? = null, va
     val key get() = folder?.let { "folder:$it" } ?: "$account|$mailbox"
 }
 
+/** What mails are searched for; [place]: null everywhere, [addresses]: from or to one of them. */
+data class MailQuery(val words: String = "", val place: MailView? = null, val addresses: List<String> = emptyList(), val from: LocalDate? = null, val until: LocalDate? = null, val unread: Boolean = false) {
+    /** nothing is found then: it would be every mail there is */
+    val isEmpty get() = words.isBlank() && addresses.isEmpty() && from == null && until == null && !unread
+}
+
 /** Caley as the app uses it: the server's answers as queries, what the user does as changes. */
 class Repository(val client: Client, val offline: Offline, private val zone: () -> ZoneId = ZoneId::systemDefault, private val now: () -> Long = System::currentTimeMillis) {
     private val tz get() = zone().id
@@ -142,6 +148,13 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
 
     suspend fun searchMail(q: String = "", addresses: List<String> = emptyList(), limit: Int = 30): List<Mail> =
         client.read<MailFound>(client.url("/api/email/search", "q" to q.ifBlank { null }, "addrs" to addresses.joinToString(",").ifEmpty { null }, "limit" to limit)).messages
+
+    /** The newest of what is found, or those that come [after] one of them. */
+    suspend fun searchMail(q: MailQuery, after: Mail? = null, limit: Int = PAGE): MailFound = client.read(client.url(
+        "/api/email/search", "q" to q.words.trim().ifEmpty { null }, "addrs" to q.addresses.joinToString(",").ifEmpty { null },
+        "account_id" to q.place?.account, "mailbox" to q.place?.mailbox, "folder_id" to q.place?.folder, "date_from" to q.from, "date_to" to q.until, "unread_only" to (if (q.unread) true else null),
+        "cursor_sent_at" to after?.sentAt, "cursor_rowid" to after?.rowid, "limit" to limit,
+    ))
 
     suspend fun locate(messageId: String): MailRef = client.read(client.url("/api/email/locate", "mid" to messageId))
     suspend fun knownAddresses(q: String): List<String> = client.read<Addresses>(client.url("/api/email/suggest-addrs", "q" to q)).addrs
