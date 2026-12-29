@@ -1,0 +1,62 @@
+// A task's notes and an event's description: <note-text> to read, <note-editor> to write. Imported by the pages that have them.
+
+.note-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+
+  // a line that ends in the text ends here
+  p, li { white-space: pre-line; }
+  > p { white-space: pre-wrap; }
+
+  .md { display: grid; gap: var(--tm-space-sm); }
+  .md > *, li > * { margin: 0; min-inline-size: 0; }
+  ul, ol { margin: 0; padding-inline-start: 1.5em; }
+  ul { list-style: disc; }
+  ol { list-style: decimal; }
+  .task-list-item { position: relative; list-style: none; }
+  .task-list-item > input {
+    inline-size: 1em;
+    block-size: 1em;
+    min-block-size: 0;
+    position: absolute;
+    inset: 0.25em auto auto -1.5em;
+    opacity: 1;
+  }
+  blockquote { padding-inline-start: 0.8em; border-inline-start: 3px solid var(--tm-border); }
+  pre { white-space: pre-wrap; }
+  .md-table { overflow-x: auto; }
+}
+
+.note-editor {
+  --rt-link: var(--tm-accent);
+  --rt-accent: var(--tm-accent);
+  --rt-surface: var(--tm-surface);
+
+  display: grid;
+  gap: var(--tm-space-xs);
+  min-inline-size: 0;
+
+  // as the names of the form's other fields
+  .note-label { font-size: var(--tm-text-sm); font-weight: 600; }
+
+  .ProseMirror {
+    min-block-size: 5.5rem;
+    max-block-size: 40vh;
+    // a finger: as high as the text, in the form that scrolls
+    @media (pointer: coarse) { max-block-size: none; }
+  }
+}
+
+// a finger: the form's end, Save on it, stays above the note's buttons, which are above the keyboard
+dialog:has(.note-editor) {
+  padding-block-end: var(--rt-dock, 0px);
+  // (and the line one writes in between the form's heading and its end, which stay in sight)
+  scroll-padding-block: 4.5rem calc(5rem + var(--rt-dock, 0px));
+}
+
+.note-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  @media (pointer: coarse) { flex-wrap: nowrap; }
+}

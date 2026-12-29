@@ -1,0 +1,11 @@
+<!-- Keeps the <dialog> of id `dialog` open while `shown` has a value and closed while it has none (dialog-shown.ts), for a
+     dialog the page keeps in its URL as the parameter `param`: Back removes the parameter and closes it, a reload opens it
+     again (the event detail's `?event=`, the calendar's day `?day=`). `shown` is the parameter's value, not only whether
+     there is one, so another value always opens the dialog. `waiting`: what it shows is still loading; it opens once that
+     is there, or after a moment without it, so that it does not grow under the reader's finger. A close by the user goes Back
+     (src/lib/dialog-history.ts), or, when the entry before is not this page without it (a reload) or another dialog
+     takes the entry over, emits `dialog-dismiss`: the page clears its parameter (a replace).
+     Put it outside the dialog (a closed dialog's contents are not rendered), before it. -->
+<template data-sn-props="{ dialog: string; param: string; shown: string | null; waiting?: boolean }" data-sn-emits="{ 'dialog-dismiss': void }">
+  <span hidden></span>
+</template>

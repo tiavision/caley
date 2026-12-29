@@ -1,0 +1,23 @@
+<!-- An encrypted wiki that is not open here (`lock`, wiki.lockOf): what it takes to read it, and the button that unlocks the
+     vault with this browser's passkey, the way encrypted mail is. `asked`: whose OpenPGP key gave the user this wiki, to be
+     confirmed first (`offer`). Emits `wiki-unlocked`. -->
+<template data-sn-props="{ lock: WikiLock; asked?: KeyAsk; space: string }" data-sn-emits="{ 'wiki-unlocked': null }">
+  <div class="wiki-lock" data-tm-callout data-tm-layout="stack" data-tm-gap="sm" data-tm-align="start" data-sn-state="{ lockError: '' }">
+    <p data-sn-text="wikiLockText(lock)"></p>
+    <template data-sn-if="lockError"><p data-tm-tone="danger" role="alert" data-sn-text="lockError"></p></template>
+    <template data-sn-if="lock === 'locked'">
+      <button type="button" data-tm-icon="lock-open" data-sn-concurrency="block" data-sn-call="wiki.unlock()"
+              data-sn-then="lockError = ''; emit('wiki-unlocked', null)" data-sn-catch="lockError = loadErrorOr($error, $error.detail ?? m.pgp_unlockError())"
+              data-sn-text="m.pgp_unlockVaultButton()"></button>
+    </template>
+    <template data-sn-else data-sn-if="lock === 'offer' && asked">
+      <wiki-key-ask data-sn-with="{ asks: [asked] }"></wiki-key-ask>
+      <button type="button" data-tm-icon="key-round" data-sn-concurrency="block" data-sn-call="wiki.acceptKey(space, asked?.fingerprint ?? '')"
+              data-sn-then="lockError = ''; emit('wiki-unlocked', null)" data-sn-catch="lockError = loadErrorOr($error, $error.detail ?? m.wiki_peopleError())"
+              data-sn-text="m.sealed_trustAndOpen()"></button>
+    </template>
+    <template data-sn-else data-sn-if="lock === 'device' || lock === 'vault'">
+      <a href="/settings/?tab=encryption" data-sn-text="m.sealed_toSettings()"></a>
+    </template>
+  </div>
+</template>

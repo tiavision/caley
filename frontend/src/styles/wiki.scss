@@ -1,0 +1,406 @@
+// Wiki page (wiki/index.html, src/components/wiki-*.html): the tree of pages beside the page shown, which scrolls by
+// itself. On phones one of the two shows: the tree, or (`.wiki-reading`) the page.
+
+.wiki-page, .wiki-layout { min-block-size: 0; min-inline-size: 0; }
+.wiki-layout { block-size: 100%; }
+// the components around the page that hold its dialogs
+.wiki-root, .wiki-around { display: contents; }
+
+.wiki-side {
+  block-size: 100%;
+  padding: var(--tm-space-md);
+  overflow-y: auto;
+}
+
+// The bar between the two is sinter-alloy's line; without temper's own mark for a focusable separator (as in mail.scss).
+.wiki-columns > [role='separator'] { border: 0; outline: none; }
+
+#wiki-space-menu [aria-current] { font-weight: 600; }
+
+.wiki-heading {
+  flex: 1;
+  min-inline-size: 0;
+  font-size: var(--tm-text-xl);
+  // (the name is the button that opens the wikis' menu)
+  button { inline-size: 100%; text-align: start; font-size: inherit; font-weight: inherit; }
+}
+
+.wiki-content {
+  block-size: 100%;
+  padding: var(--tm-space-md) var(--tm-space-lg) var(--tm-space-xl);
+}
+
+.wiki-article, .wiki-recent {
+  inline-size: 100%;
+  max-inline-size: 52rem;
+}
+// the page before, while the next one takes long to load
+.wiki-article[aria-busy] { opacity: 0.5; transition: opacity 200ms 300ms; }
+
+@media (max-width: 47.99rem) {
+  .wiki-columns { grid-template-columns: minmax(0, 1fr); }
+  .wiki-content { padding-inline: var(--tm-space-md); }
+  .wiki-columns > [role='separator'],
+  .wiki-reading .wiki-columns > .al-start,
+  .wiki-layout:not(.wiki-reading) .wiki-columns > .al-end { display: none; }
+}
+
+// ── The tree ───────────────────────────────────────────────────────────────────────────────────────────────
+
+.wiki-tree-row {
+  display: flex;
+  align-items: center;
+  min-block-size: 2rem; // (as high with a fold as without)
+  min-inline-size: 0;
+  border-radius: var(--tm-radius);
+
+  &[data-tm-drop] { outline: 2px solid var(--tm-accent); outline-offset: -2px; }
+  &[aria-disabled='true'] { opacity: 0.5; }
+}
+
+.wiki-tree-item { min-inline-size: 0; }
+// each level is indented by less than the fold's column
+.wiki-tree-group .wiki-tree-group { margin-inline-start: var(--tm-space-md); }
+// a page's handle lies over the end of its own row, so it takes no room before the title
+.wiki-tree-group li[data-al-key] > .al-handle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  min-inline-size: 0;
+  inline-size: 1.75rem;
+  padding-inline: 0;
+}
+.movable .wiki-tree-link { padding-inline-end: 1.75rem; }
+
+.wiki-fold, .wiki-leaf { flex: none; inline-size: 1.5rem; }
+.wiki-fold {
+  min-inline-size: 0;
+  padding-inline: 0;
+  &::before { transition: transform var(--tm-duration) var(--tm-ease); }
+  &.folded::before { transform: rotate(-90deg); }
+}
+
+.wiki-new { white-space: nowrap; }
+
+.wiki-tree-link {
+  display: flex;
+  align-items: center;
+  gap: var(--tm-space-sm);
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline-start: var(--tm-space-xs);
+  text-decoration: none;
+}
+
+.wiki-tree-public { flex: none; color: var(--tm-text-muted); }
+
+.wiki-tree-top {
+  padding: var(--tm-space-sm);
+  border: 1px dashed var(--tm-border);
+  border-radius: var(--tm-radius);
+  color: var(--tm-text-muted);
+
+  &[data-tm-drop] { outline: 2px solid var(--tm-accent); }
+  &[aria-disabled='true'] { opacity: 0.5; }
+}
+
+// ── Lists of pages: search results, changed last, the link dialog ──────────────────────────────────────────
+
+.wiki-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  min-inline-size: 0;
+  inline-size: 100%;
+  color: var(--tm-text);
+  text-align: start;
+  text-decoration: none;
+
+  &[aria-current] strong { color: var(--tm-accent); }
+  small { overflow-wrap: anywhere; }
+}
+// a page's title with its mark (<page-mark>)
+.page-mark-slot { flex: none; display: inline-flex; inline-size: 1.5rem; block-size: 1.5rem; }
+.wiki-marked { display: flex; align-items: center; gap: var(--tm-space-sm); min-inline-size: 0; }
+
+.wiki-pick {
+  max-block-size: 50vh;
+  overflow-y: auto;
+  h3 { margin-block-end: var(--tm-space-xs); }
+}
+
+// ── A page ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+.wiki-title { font-size: calc(var(--tm-text-xl) * 1.3); overflow-wrap: anywhere; }
+.wiki-back { text-decoration: none; }
+
+// The head of a page: the way up, its title with what is said under it, the buttons.
+.wiki-toolbar {
+  display: grid;
+  grid-template: 'crumbs crumbs' auto 'title actions' auto / minmax(0, 1fr) auto;
+  column-gap: var(--tm-space-md);
+  align-items: start;
+}
+.wiki-crumbs { grid-area: crumbs; padding-block-end: var(--tm-space-xs); }
+.wiki-heads { grid-area: title; min-inline-size: 0; }
+.wiki-actions { grid-area: actions; padding-block-start: var(--tm-space-xs); } // (level with the title's first line)
+@media (max-width: 47.99rem) {
+  .wiki-toolbar {
+    grid-template: 'back crumbs actions' auto 'title title title' auto / auto minmax(0, 1fr) auto;
+    gap: var(--tm-space-sm);
+    align-items: center;
+  }
+  .wiki-toolbar > .wiki-back { grid-area: back; }
+  .wiki-crumbs, .wiki-actions { padding: 0; }
+}
+.wiki-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tm-space-md); a { color: inherit; } }
+.wiki-public-link { min-inline-size: 0; }
+.public-page { padding-block: var(--tm-space-xl); }
+:root:has(.public-page), body:has(> .public-page) { background: var(--tm-surface); }
+
+// ── People in a space ──────────────────────────────────────────────────────────────────────────────────────
+
+.wiki-people {
+  max-block-size: 40vh;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  li { padding-block: var(--tm-space-xs); }
+  select { inline-size: auto; }
+}
+.wiki-role { inline-size: auto; }
+
+// What an import would do.
+.wiki-import-counts { list-style: none; padding: 0; }
+.wiki-import-files {
+  max-block-size: 25vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.wiki-crumbs {
+  min-inline-size: 0;
+
+  ol {
+    display: flex;
+    flex-wrap: wrap;
+    list-style: none;
+    padding: 0;
+    color: var(--tm-text-muted);
+    font-size: var(--tm-text-sm);
+  }
+  li:not(:last-child)::after { content: '/'; padding-inline: 0.5ch; }
+  a { color: inherit; }
+}
+
+.wiki-text {
+  max-inline-size: none;
+  overflow-wrap: anywhere;
+  // a link to a mail, an event, a contact or a task: its icon stays with the first word at the end of a line
+  a[data-tm-icon] {
+    position: relative;
+    padding-inline-start: 1.5em;
+    &::before { position: absolute; inset-inline-start: 0; inset-block-start: 0.1em; margin: 0; }
+  }
+  // a link to a page that is gone
+  a[href='#missing'] { color: var(--tm-danger); text-decoration-style: dashed; }
+  // one to a page that is not public
+  a:not([href]) { color: inherit; text-decoration: none; }
+  .md-table { overflow-x: auto; }
+  // an empty row is as high as one with a line of text
+  .md-table :is(td, th)::after { content: '\200b'; }
+}
+
+// an image in a text; one uploaded opens its original
+.wiki-picture { display: block; }
+// an encrypted image before it is decrypted (<wiki-files>)
+.wiki-page img[src$='.sealed']:not([data-failed]) { visibility: hidden; }
+.wiki-image { display: block; inline-size: fit-content; cursor: zoom-in; }
+
+.wiki-related {
+  padding-block-start: var(--tm-space-md);
+  border-block-start: 1px solid var(--tm-border);
+  ul { list-style: none; padding: 0; }
+  .cal-task { padding-inline: 0; }
+}
+
+// a checklist's box stands where a list's dot would (the page, an old version, the Markdown preview); one that only shows
+// the state is not greyed out as a disabled field
+.task-list-item {
+  position: relative;
+  padding-inline-start: 0.4em;
+  list-style: none;
+
+  > input[type='checkbox'], > p:first-child > input[type='checkbox']:first-child {
+    position: absolute;
+    inset-block-start: calc((1lh - 1.125em) / 2);
+    inset-inline-start: -1.25em;
+    inline-size: 1.125em;
+    block-size: 1.125em;
+    margin: 0;
+    opacity: 1;
+    // a finger's room around it, up to the lines above and below
+    &:enabled::after { content: ''; position: absolute; inset: -0.4em -0.75em; }
+  }
+}
+
+// ── Editing ────────────────────────────────────────────────────────────────────────────────────────────────
+
+.wiki-editor {
+  // sinter-richtext's text takes the app's link colour
+  --rt-link: var(--tm-accent);
+  --rt-accent: var(--tm-accent);
+  --rt-surface: var(--tm-surface);
+
+  // a finger: the buttons are above the keyboard, the switch to Markdown their last, so nothing is left of the bar over the text
+  .md .wiki-tools [data-rt-mode] { display: none; }
+  @media (pointer: coarse) {
+    .field:not(.md) > .bar { padding: 0; border: 0; }
+    .field:not(.md) > .bar > .switch { display: none; }
+  }
+}
+
+.wiki-others { color: var(--tm-text-muted); font-size: var(--tm-text-sm); }
+
+// the toolbar in sinter-richtext's bar
+.wiki-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  select { inline-size: auto; }
+  // one line beside the pages from 1200px on
+  @media (pointer: fine) { button { inline-size: 1.75rem; padding-inline: 0; } }
+  // a finger: one row above the keyboard (sinter-richtext)
+  @media (pointer: coarse) { flex-wrap: nowrap; }
+}
+
+// in reach below a long text
+// (a file that did not go in: said in sight, however long the text is)
+.wiki-file-error {
+  position: sticky;
+  bottom: var(--rt-dock, 0px);
+}
+
+.wiki-editor-back {
+  margin-inline-end: auto;
+  &:not([hidden]) { display: flex; }
+}
+@media (max-width: 47.99rem) {
+  // one row at the top: the way back is beside Save, the title's field says what it is by itself
+  .wiki-article:has(.wiki-editor) > .wiki-toolbar { display: none; }
+  .wiki-editor-title::after, .wiki-editor-title > span::after { content: none; }
+  .wiki-editor-title > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.wiki-editor-actions {
+  position: sticky;
+  inset-block-end: 0;
+  padding-block: var(--tm-space-sm);
+  background: var(--tm-surface);
+  // phones: at the top, as the buttons for the text and the keyboard take the bottom (and the page is on the ground, not
+  // on a card)
+  @media (max-width: 47.99rem) {
+    order: -1;
+    z-index: 2;
+    // (over the padding of what scrolls, where the text would show)
+    inset-block: calc(-1 * var(--tm-space-md)) auto;
+    margin-block: calc(-1 * var(--tm-space-md)) calc(-1 * var(--tm-space-sm));
+    background: var(--tm-bg);
+  }
+}
+
+// the line one writes in stays clear of them (sinter-richtext scrolls by this)
+.wiki-content:has(.wiki-editor) {
+  scroll-padding-block-end: 4rem;
+  @media (max-width: 47.99rem) { scroll-padding-block: 4rem 0; }
+}
+
+.wiki-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--tm-space-sm);
+  max-block-size: 40vh;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+
+  li, button { min-inline-size: 0; }
+  button { display: flex; flex-direction: column; inline-size: 100%; block-size: auto; }
+  small { max-inline-size: 100%; }
+  img, .wiki-file-icon { block-size: 5rem; inline-size: 100%; object-fit: contain; }
+  .wiki-file-icon { display: grid; place-items: center; }
+}
+
+// ── History ────────────────────────────────────────────────────────────────────────────────────────────────
+
+.wiki-versions {
+  display: grid;
+  gap: var(--tm-space-md);
+  @media (min-width: 48rem) { grid-template-columns: 15rem 1fr; }
+}
+.wiki-version-list {
+  max-block-size: 60vh;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  @media (max-width: 47.99rem) { max-block-size: 12rem; }
+  button { inline-size: 100%; }
+}
+.wiki-version-of { display: flex; flex-direction: column; align-items: start; min-inline-size: 0; }
+.wiki-version { min-inline-size: 0; }
+
+.wiki-trash-list {
+  display: grid;
+  gap: var(--tm-space-md);
+  list-style: none;
+  padding: 0;
+  li { display: flex; flex-wrap: wrap; gap: var(--tm-space-sm); align-items: center; justify-content: space-between; }
+}
+.wiki-trash-of { display: grid; flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
+
+// ── Diagrams (<wiki-diagram>) ──────────────────────────────────────────────────────────────────────────────
+
+.wiki-diagram {
+  // what lies behind a line's label
+  --mermaid-background: var(--tm-surface);
+  // (one too wide even so, a long timeline, is drawn smaller: the drawing's own width is 100 %)
+  min-inline-size: 0;
+}
+.wiki-diagram-drawing > :is(svg, img) { display: block; block-size: auto; margin-inline: auto; }
+.wiki-diagram-drawing > img { max-inline-size: 100%; }
+.wiki-diagram-wait { visibility: hidden; }
+.wiki-diagram-note { color: var(--tm-danger); overflow-wrap: anywhere; }
+
+// ── Formulas (<wiki-formula>) ──────────────────────────────────────────────────────────────────────────────
+
+.wiki-formula-block {
+  display: block;
+  min-inline-size: 0;
+  // (one too wide scrolls)
+  > .wiki-formula-drawing { display: block; overflow-x: auto; overflow-y: hidden; &[hidden] { display: none; } }
+  .typlet-display { margin: 0; }
+  > code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+.wiki-formula-wait { visibility: hidden; }
+.wiki-formula-note { color: var(--tm-danger); overflow-wrap: anywhere; }
+
+// ── The board ──────────────────────────────────────────────────────────────────────────────────────────────
+
+// The columns share the width; past their minimum the board scrolls sideways (sinter-alloy's own scroller).
+.wiki-board {
+  min-inline-size: 0;
+
+  .al-column { flex: 1 1 0; min-inline-size: 11rem; }
+}
+.wiki-card { min-inline-size: 0; padding: var(--tm-space-xs); overflow-wrap: anywhere; }
+
+// (the lock before an encrypted wiki's name)
+.wiki-sealed { font-size: 0.7em; flex: none; }

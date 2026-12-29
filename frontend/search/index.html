@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- The calendar's search, opened from its toolbar (no item of its own in the rail: Calendar is marked there).
+     The search is the URL: ?q=&start=&end=&cal=… (`cal` repeated: the checked calendars, none for every calendar).
+     q: the search box (the URL's q once submitted); detail: the event <event-detail> shows, open while the URL's
+     `event` names it (eventParam()).
+     <event-form> wraps the page content that opens it. -->
+<app-layout data-sn-with="{ here: '/calendar/', title: 'Caley - Calendar search' }"
+            data-sn-state="{
+              q: $url.q ?? '',
+              detail: /** @type {EventJson|null} */ (null),
+            }">
+  <!-- It reads only $url: the server embeds the results in the page, and the early file requests them on a reload. -->
+  <sn-resource name="results" when="$url.q"
+               src="/search?q={$url.q}&start={$url.start}&end={$url.end}&cal={$url.cal}" order="-dtstart"></sn-resource>
+  <!-- the event the URL's `event` names (eventParam(): <event-detail> is open), on a reload: its day's events -->
+  <sn-resource name="openDay" when="eventParamDay($url.event) && !isOpenEvent(detail, $url.event)"
+               src="/events?start={eventParamDay($url.event)}&end={eventParamDay($url.event)}&tz={userTz()}"
+               then="detail = eventByParam($result, $url.event) ?? detail"></sn-resource>
+  <main data-tm-gutter data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
+        data-sn-on-calendar-chosen="defaultCal = $event.detail">
+    <wiki-note>
+    <event-form data-tm-density="compact"
+                data-sn-on-event-saved="refresh(results)" data-sn-on-event-deleted="refresh(results)">
+      <div data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm">
+        <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+          <nav-toggle></nav-toggle>
+          <a role="button" href="/calendar/" data-tm-variant="ghost" data-tm-icon="arrow-left"
+             data-sn-attr="{'aria-label': m.search_back(), title: m.search_back()}"></a>
+          <!-- The field and its button are one unit (temper's data-tm-join).
+               Submitting puts the words into the URL, which loads the search; the same words again reload it.
+               The period and the calendars below write their URL parameters when changed: they apply at once. -->
+          <form data-tm-join data-tm-grow
+                data-sn-on-submit="$event.preventDefault();
+                                   q.trim() && q.trim() === $url.q && refresh(results);
+                                   q.trim() && ($url.q = q.trim())">
+            <input type="search" data-tm-grow autofocus data-sn-model="q"
+                   data-sn-attr="{placeholder: m.search_placeholder(), 'aria-label': m.search_placeholder()}">
+            <button type="submit" data-tm-icon="search" data-sn-text="m.search_submit()"></button>
+          </form>
+        </div>
+
+        <div data-tm-layout="row" data-tm-gap="sm">
+          <button type="button" popovertarget="search-calendars" data-tm-variant="outline" data-tm-size="sm"
+                  data-sn-text="calendarsLabel($url.cal.length, calendars.length)"></button>
+          <div popover id="search-calendars" data-tm-menu>
+            <template data-sn-for="cal in calendars">
+              <label>
+                <input type="checkbox" value="" data-sn-model="$url.cal" data-sn-attr="{value: calendarKey(cal)}">
+                <span class="event-color-dot" data-sn-show="cal.color" data-sn-style="{'--tm-tone': cal.color}"></span>
+                <span data-sn-text="cal.name"></span>
+              </label>
+            </template>
+          </div>
+
+          <!-- the period: <alloy-range> writes a range into the URL's start and end with navigate() (a history entry,
+               as the date inputs before it), which reloads the results; Clear removes them. Small, as the calendars' button beside it. -->
+          <alloy-range data-sn-with="{ params: ['start', 'end'], start: $url.start, end: $url.end, label: m.search_period(), text: rangeText(), size: 'sm' }"></alloy-range>
+        </div>
+
+        <!-- A new search keeps the last results, dimmed, with a bar above them; the text only while there are none. -->
+        <div class="search-progress">
+          <template data-sn-if="$meta.results.loading && results.length > 0">
+            <progress data-sn-attr="{'aria-label': m.search_loading()}"></progress>
+          </template>
+        </div>
+        <!-- The status (loading, nothing found) is one live region, always on the page, so a screen reader announces
+             each text as it changes; an error is an alert, announced as it appears. -->
+        <div class="live-region" role="status">
+          <template data-sn-if="$meta.results.loading && !results.length">
+            <p aria-busy="true" data-sn-text="m.search_loading()"></p>
+          </template>
+          <template data-sn-else data-sn-if="$url.q && $meta.results.loadedAt && !$meta.results.loading && !results.length && !$meta.results.error">
+            <p data-tm-muted data-sn-text="m.search_noResults()"></p>
+          </template>
+        </div>
+        <template data-sn-if="$meta.results.error && !$meta.results.loading">
+          <p data-tm-tone="danger" role="alert" data-sn-text="m.search_error()"></p>
+        </template>
+        <!-- rows on rules inside the page's card (no box of their own); each row's calendar is its colour dot and name -->
+        <ul class="search-results" role="list" data-sn-show="results.length > 0 && !($meta.results.error && !$meta.results.loading)"
+            data-sn-attr="{'aria-busy': $meta.results.loading ? 'true' : null}">
+          <template data-sn-for="item in results">
+            <li data-tm-pad="none">
+              <button type="button" class="search-result" data-tm-variant="item" data-tm-layout="stack" data-tm-gap="none"
+                      data-sn-on-click="detail = item; $url.event = eventParam(item)">
+                <strong data-sn-text="item.summary"></strong>
+                <small data-tm-muted data-sn-text="eventDateLong(item.dtstart, $locale) + (item.location ? ` · ${item.location}` : '')"></small>
+                <template data-sn-if="item.description">
+                  <small data-tm-muted data-tm-truncate data-sn-text="noteLine(item.description)"></small>
+                </template>
+                <template data-sn-if="calendarName(calendars, item)">
+                  <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                    <span class="event-color-dot" data-sn-show="item.color" data-sn-style="{'--tm-tone': item.color}"></span>
+                    <small data-tm-caption data-sn-text="calendarName(calendars, item)"></small>
+                  </span>
+                </template>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
+
+      <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
+      <dialog-shown data-sn-with="{ dialog: 'event-detail', param: 'event', shown: isOpenEvent(detail, $url.event) ? $url.event : null, waiting: $meta.eventPages.loading }"
+                    data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
+      <event-detail data-sn-with="{ event: detail, deletable: true }"></event-detail>
+    </event-form>
+    </wiki-note>
+  </main>
+  <script type="module" src="/src/main/search.ts"></script>
+</app-layout>

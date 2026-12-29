@@ -1,0 +1,40 @@
+<!-- The reader's resources (src/components/email-reader.html), once at page level, outside any <template>:
+       <email-reader-data data-sn-with="{ open, threadRef, wiped }"></email-reader-data>
+     `open` (MessageRef|null): the message in the reader; `threadRef` (ThreadRef|null, <thread-dialog>); `wiped`: the
+     key of the encrypted message whose decrypted content was dropped while the page was hidden, or ''.
+     taskCalendars and mailTasks: tasks made from the open message (src/lib/mail-tasks.ts).
+     mailPages: the wiki pages that link to the open message.
+     Its #mark-read action: once the body is there, an unread message is marked read. -->
+<template data-sn-props="{ open: MessageRef | null; threadRef: ThreadRef | null; wiped: string }">
+  <span hidden>
+    <!-- #mark-read: run by the body's `then` (data-sn-when: only with a message open). -->
+    <span id="mark-read" data-sn-patch="/email/message/flags" data-sn-retry="flags" data-sn-when="open" data-sn-body="flagBody(open, '\\Seen', true)"
+          data-sn-optimistic="merge(message, markedRead(message))"></span>
+    <sn-resource name="message" call="mail.open(open)" when="open" type="Message"></sn-resource>
+    <!-- Once the body is there, an unread message is marked read (#mark-read); the read message keeps later loads of the
+         body (unlock, key import) from marking it again. -->
+    <sn-resource name="body" call="mail.body(open)" when="open && wiped !== messageKey(open)"
+                 then="$result && message && !message.is_read && run('mark-read')"></sn-resource>
+    <sn-resource name="thread" src="/email/thread?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>
+    <sn-resource name="threadEvents" src="/email/thread-events?account_id={open.account_id}&mailbox={open.mailbox}&uid={open.uid}" when="open"></sn-resource>
+    <sn-resource name="allowedOrigins" src="/email/image-origins"></sn-resource>
+    <sn-resource name="ignoredOrigins" src="/email/image-blacklist"></sn-resource>
+    <!-- The thread of a message an event came from (event detail → threads), when it is not the open one. -->
+    <sn-resource name="otherThread" src="/email/thread?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}" when="threadRef && !threadRef.current"></sn-resource>
+    <sn-resource name="otherThreadEvents" src="/email/thread-events?account_id={threadRef.account_id}&mailbox={threadRef.mailbox}&uid={threadRef.uid}" when="threadRef && !threadRef.current"></sn-resource>
+    <!-- Calendars for importing a calendar attachment (src/components/import-dialog.html). -->
+    <sn-resource name="caldavAccounts" src="/caldav/accounts"></sn-resource>
+    <!-- Tasks made from a mail: the task lists ("Make a task", <task-form>) and the open message's tasks (the reader's
+         "Tasks from this mail"), open and done, kept current by the server's task events. -->
+    <sn-resource name="taskCalendars" src="/calendars"></sn-resource>
+    <sn-resource name="mailTasks" src="/tasks?mid={mailMid(message)}&tz={userTz()}" when="message && mailMid(message)"></sn-resource>
+    <sn-resource name="mailPages" src="/linked-pages?kind=mail&id={mailMid(message)}" when="message && mailMid(message)" key="id"></sn-resource>
+    <sn-sync src="/events/stream" heartbeat="30s">
+      <sn-event name="task_updated" resource="mailTasks" op="refresh"></sn-event>
+      <sn-event name="task_removed" resource="mailTasks" op="refresh"></sn-event>
+      <sn-event name="tasks_refetch" resource="mailTasks" op="refresh"></sn-event>
+      <sn-event name="calendars_changed" resource="taskCalendars" op="refresh"></sn-event>
+      <sn-event name="calendars_changed" resource="mailTasks" op="refresh"></sn-event>
+    </sn-sync>
+  </span>
+</template>

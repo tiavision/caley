@@ -1,0 +1,86 @@
+<!-- Reading a zipped folder of Markdown files into the wiki shown (#wiki-import): one that the menu's "Export" made, or notes
+     from another program, such as an Obsidian vault. It wraps the part of the page that opens it (`wiki-import`).
+     Choosing the file asks the server what the import would do, and shows that: how many pages are new, which ones are
+     replaced (as a new version, so the one before is in their history), which files are left out and why. Nothing is
+     written before "Import" is pressed. Emits `wiki-imported` once it is done; with something left out the dialog stays and says so. -->
+<template data-sn-props="{ space: string }" data-sn-emits="{ 'wiki-import': null; 'wiki-imported': null }">
+  <div class="wiki-root" data-sn-state="{ work: wikiImportOf(null), round: 0 }"
+       data-sn-on-wiki-import="work = wikiImportOf(null); round = round + 1; openDialog('wiki-import')">
+    <slot></slot>
+    <dialog id="wiki-import" closedby="any" aria-labelledby="wiki-import-title">
+      <header>
+        <h2 id="wiki-import-title" data-sn-text="m.wiki_importTitle()"></h2>
+        <button type="button" commandfor="wiki-import" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="work.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="work.error"></div>
+      </template>
+      <div data-tm-layout="stack" data-tm-gap="md">
+        <!-- (rendered anew each time it opens, so the same file can be chosen again) -->
+        <template data-sn-for="n in [round]" data-sn-key="n">
+          <label data-sn-show="!work.done">
+            <span data-sn-text="m.wiki_importFile()"></span>
+            <input type="file" accept=".zip,application/zip" data-sn-attr="{ disabled: work.importing }"
+                   data-sn-on-change="work = wikiImportOf($el.files?.[0]); run('wiki-import-plan')">
+            <small data-tm-muted data-sn-text="m.wiki_importHint()"></small>
+          </label>
+        </template>
+        <span hidden id="wiki-import-plan" data-sn-when="work.archive" data-sn-call="wiki.importPages(work.archive, true, space)"
+              data-sn-then="work.reading = false; work.plan = $result"
+              data-sn-catch="work.reading = false; work.error = wikiImportError($error, true)"></span>
+        <div class="live-region" role="status">
+          <template data-sn-if="work.reading"><span data-sn-text="m.wiki_importReading()"></span></template>
+          <template data-sn-if="work.importing"><span data-sn-text="m.wiki_importing()"></span></template>
+          <template data-sn-if="work.done"><strong data-sn-text="m.wiki_importDone()"></strong></template>
+        </div>
+        <template data-sn-if="work.plan">
+          <div data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ replaced: work.plan.entries.filter((e) => e.change === 'updated') }">
+            <ul role="list" class="wiki-import-counts">
+              <template data-sn-for="c in wikiImportCounts(work.plan)" data-sn-key="c.label">
+                <li data-tm-layout="row" data-tm-justify="between"><span data-sn-text="c.label"></span> <strong data-sn-text="c.value"></strong></li>
+              </template>
+            </ul>
+            <template data-sn-if="replaced.length && !work.done">
+              <div data-tm-callout data-tm-tone="warning" role="note" data-tm-layout="stack" data-tm-gap="xs">
+                <span data-sn-text="m.wiki_importReplaces()"></span>
+                <ul class="wiki-import-files">
+                  <template data-sn-for="e in replaced" data-sn-key="e.file"><li data-sn-text="e.title"></li></template>
+                </ul>
+              </div>
+            </template>
+            <template data-sn-if="work.plan.skipped.length">
+              <details open>
+                <summary data-sn-text="m.wiki_importSkipped({ count: work.plan.skipped.length })"></summary>
+                <ul class="wiki-import-files">
+                  <template data-sn-for="(p, i) in work.plan.skipped" data-sn-key="i"><li><strong data-sn-text="p.file"></strong> <small data-tm-muted data-sn-text="p.message"></small></li></template>
+                </ul>
+              </details>
+            </template>
+            <template data-sn-if="work.plan.notes.length">
+              <details>
+                <summary data-sn-text="m.wiki_importNotes({ count: work.plan.notes.length })"></summary>
+                <ul class="wiki-import-files">
+                  <template data-sn-for="(p, i) in work.plan.notes" data-sn-key="i"><li><strong data-sn-text="p.file"></strong> <small data-tm-muted data-sn-text="p.message"></small></li></template>
+                </ul>
+              </details>
+            </template>
+          </div>
+        </template>
+        <footer>
+          <template data-sn-if="work.done">
+            <button type="button" commandfor="wiki-import" command="close" data-sn-text="m.weekly_aria_close()"></button>
+          </template>
+          <template data-sn-else>
+            <button type="button" data-tm-variant="ghost" commandfor="wiki-import" command="close" data-sn-text="m.tasks_cancel()"></button>
+            <button type="button" data-sn-attr="{ disabled: work.importing || !work.plan || work.plan.created + work.plan.updated === 0 }"
+                    data-sn-on-click="work.importing = true; work.error = ''"
+                    data-sn-when="work.archive" data-sn-call="wiki.importPages(work.archive, false, space)"
+                    data-sn-then="work.importing = false; work.plan = $result; emit('wiki-imported', null); $result.skipped.length ? (work.done = true) : closeDialog('wiki-import')"
+                    data-sn-catch="work.importing = false; work.error = wikiImportError($error, false); emit('wiki-imported', null)"
+                    data-sn-text="m.wiki_importButton()"></button>
+          </template>
+        </footer>
+      </div>
+    </dialog>
+  </div>
+</template>

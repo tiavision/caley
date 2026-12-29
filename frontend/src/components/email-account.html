@@ -1,0 +1,291 @@
+<!-- Mail account and identity dialogs #email-account, #email-identities (/mail/). They wrap the part of the page that
+     opens them; an opener emits
+       - `account-edit` {acct: AccountForm, ui: AccountUi}: emit('account-edit', {acct: newAccount(), ui: accountUi('basic')});
+       - `identities-open` (an account id): the identities of that account.
+     State: acct, acctUi (AccountUi: the step, the autodiscovery result, whether the advanced settings are open, the
+     error, busy; set with accountUi()); idAccount (the account whose identities are shown), idForm (IdentityForm|null),
+     idError. Resources: accounts, identities, mailboxes, user (`oidc_signed_in`: a JMAP account may sign in with the
+     user's own OIDC sign-in). An account is IMAP (with SMTP) or JMAP (its server, signed in with a password, an API
+     token, the OIDC sign-in, or a sign-in at the server itself with the OAuth client the server has for Caley: saving
+     such an account goes to the server's sign-in page (the answer's `authorize` link), and the account is saved when
+     it comes back); autodiscovery takes a JMAP server it finds over IMAP. Its advanced settings hold the authserv-ids
+     whose Authentication-Results the server reads for the reader's sender check (`authserv_id`); for an existing
+     account, the ids seen on its recent inbox messages are offered (authservIds, loaded while those settings are open). -->
+<template data-sn-props="" data-sn-emits="{ 'account-edit': { acct: AccountForm; ui: AccountUi }; 'identities-open': string }">
+  <div data-sn-state="{
+         acct: newAccount(),
+         acctUi: accountUi('basic'),
+         idAccount: '',
+         idForm: /** @type {IdentityForm|null} */ (null),
+         idError: '',
+       }"
+       data-sn-on-account-edit="acct = $event.detail.acct; acctUi = $event.detail.ui; openDialog('email-account')"
+       data-sn-on-identities-open="idAccount = $event.detail; idForm = null; idError = ''; openDialog('email-identities')">
+    <slot></slot>
+    <!-- a notice's link to an account (?edit=, src/components/app-notices.html): its dialog, once -->
+    <sn-resource name="toEdit" call="notify.toEdit($url.edit)" when="$url.edit && !!$meta.accounts.loadedAt && !!$meta.identities.loadedAt"
+                 then="$url.edit = null;
+                       accounts.some((a) => a.account_id === $result) && (acct = editAccount(accounts.find((a) => a.account_id === $result) ?? accounts[0], identities));
+                       acctUi = accountUi('details');
+                       accounts.some((a) => a.account_id === $result) && openDialog('email-account')"></sn-resource>
+    <sn-resource name="authservIds" src="/email/account/authserv?account_id={acct.account_id}"
+                 when="acct.account_id && acctUi.step === 'details' && acctUi.advanced"></sn-resource>
+    <dialog id="email-identities" closedby="any">
+      <header>
+        <h2 data-sn-text="m.mail_identities()"></h2>
+        <button type="button" commandfor="email-identities" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="identities.some(i => i.account_id === idAccount)">
+        <!-- this account's identities, reordered by their handles (the order compose offers them in): the action saves
+             the order of all the user's identities (PUT /email/identities/order), this account's moved among them
+             (alloy.keysAfter places the row by its neighbours' keys); the sort value is between the rows shown -->
+        <alloy-sortable data-sn-with="{ items: identities.filter(i => i.account_id === idAccount), keyOf: (i) => i.identity_id, nameOf: (i) => i.name || i.email,
+                                        label: m.mail_identities(), disabled: !!idForm, text: sortableText() }"
+                        data-sn-put="/email/identities/order" data-sn-trigger="move"
+                        data-sn-body="{ order: alloy.keysAfter(identities, $event.detail, (i) => i.identity_id) }"
+                        data-sn-optimistic="merge(identities.find((i) => i.identity_id === $event.detail.key), { sort_order: alloy.between(identities.filter(i => i.account_id === idAccount), $event.detail, 'sort_order') })"
+                        data-sn-then="idError = ''"
+                        data-sn-catch="idError = m.sort_failed()">
+            <div slot="item" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-pad="xs" data-tm-grow data-sn-let="{ id: $slot.item }">
+              <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-grow>
+                <strong data-tm-truncate data-sn-text="id.name"></strong>
+                <small data-tm-muted data-tm-truncate data-sn-text="`<${id.email}>`"></small>
+                <template data-sn-if="id.is_default"><span data-tm-badge data-tm-tone="accent" data-sn-text="m.mail_identityDefault()"></span></template>
+              </span>
+              <template data-sn-if="!id.is_default">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="star" data-tm-tooltip
+                        data-sn-post="/email/identity" data-sn-body="identityBody(id, true)" data-sn-then="refresh(identities)"
+                        data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_identitySetDefault()}"></button>
+              </template>
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="pencil" data-tm-tooltip
+                      data-sn-on-click="idForm = {identity_id: id.identity_id, account_id: id.account_id, name: id.name, email: id.email}; idError = ''"
+                      data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_update()}"></button>
+              <template data-sn-if="!id.is_default">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-tm-tooltip
+                        data-sn-delete="/email/identity?identity_id={id.identity_id}"
+                        data-sn-confirm="m.mail_removeIdentityConfirm({name: id.name, email: id.email})"
+                        data-sn-then="refresh(identities)"
+                        data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_removeAttachment()}"></button>
+              </template>
+            </div>
+        </alloy-sortable>
+        <!-- a refused reorder: the identity went back -->
+        <template data-sn-if="idError && !idForm"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="idError"></p></template>
+      </template>
+      <template data-sn-if="!idForm">
+        <div data-tm-layout="row">
+          <button type="button" data-tm-variant="link" data-tm-icon="plus"
+                  data-sn-on-click="idForm = {identity_id: null, account_id: idAccount, name: '', email: ''}; idError = ''"
+                  data-sn-text="m.mail_addIdentity()"></button>
+        </div>
+      </template>
+      <template data-sn-else>
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-post="/email/identity" data-sn-body="identityBody(idForm, false)"
+              data-sn-then="refresh(identities); idForm = null"
+              data-sn-catch="idError = $error.detail ?? m.mail_saveIdentityError()">
+          <label>
+            <span data-sn-text="m.mail_name()"></span>
+            <input required data-sn-model="idForm.name" data-sn-attr="{placeholder: m.mail_namePlaceholder()}">
+          </label>
+          <label>
+            <span data-sn-text="m.mail_emailAddress()"></span>
+            <input type="email" required data-sn-model="idForm.email" data-sn-attr="{placeholder: m.mail_aliasPlaceholder()}">
+          </label>
+          <template data-sn-if="idError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="idError"></p></template>
+          <footer>
+            <button type="button" data-tm-variant="secondary" data-sn-on-click="idForm = null; idError = ''" data-sn-text="m.mail_cancel()"></button>
+            <button type="submit" data-sn-text="idForm.identity_id ? m.mail_update() : m.mail_add()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+
+    <dialog id="email-account" closedby="any">
+      <header>
+        <h2 data-sn-text="acct.account_id ? m.mail_editAccountHeading() : m.mail_addAccountHeading()"></h2>
+        <template data-sn-if="acct.account_id">
+          <a download role="button" data-tm-variant="ghost" data-tm-icon="download" data-tm-tooltip
+             data-sn-href="/api/email/export?account_id={acct.account_id}" data-sn-attr="{'aria-label': m.mail_exportAccount()}"></a>
+        </template>
+        <button type="button" commandfor="email-account" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="acctUi.step === 'basic'">
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-call="mail.autodiscover(acct.username)"
+              data-sn-on-submit="acctUi.busy = true"
+              data-sn-then="acct = discovered(acct, $result, user.oidc_signed_in); acctUi = accountUi('details', $result)"
+              data-sn-catch="acct = discovered(acct, null); acctUi = accountUi('details')">
+          <label>
+            <span data-sn-text="m.mail_yourName()"></span>
+            <input required data-sn-model="acct.sender_name" data-sn-attr="{placeholder: m.mail_namePlaceholder()}">
+          </label>
+          <label>
+            <span data-sn-text="m.mail_emailAddress()"></span>
+            <input type="email" required data-sn-model="acct.username" data-sn-attr="{placeholder: m.mail_emailPlaceholder()}">
+          </label>
+          <template data-sn-if="acctUi.busy"><p data-tm-muted aria-busy="true" data-sn-text="m.mail_detectingSettings()"></p></template>
+          <footer>
+            <button type="button" data-tm-variant="ghost" commandfor="email-account" command="close" data-sn-text="m.mail_cancel()"></button>
+            <button type="submit" data-sn-attr="{disabled: acctUi.busy}" data-sn-text="m.mail_continue()"></button>
+          </footer>
+        </form>
+      </template>
+      <template data-sn-else>
+        <form data-tm-layout="stack" data-tm-gap="md"
+              data-sn-post="/email/account" data-sn-body="accountBody(acct)"
+              data-sn-on-submit="acctUi.busy = true; acctUi.error = ''"
+              data-sn-then="$result.authorize ? navigate($result.authorize) : closeDialog('email-account');
+                            $result.authorize || refresh(accounts, identities, mailboxes)"
+              data-sn-catch="acctUi.busy = false; acctUi.error = accountSaveError($error)">
+          <template data-sn-if="acctUi.discovery?.provider_name">
+            <p data-tm-muted data-sn-text="m.mail_settingsDetected({provider: acctUi.discovery.provider_name})"></p>
+          </template>
+          <template data-sn-else>
+            <template data-sn-if="!acct.account_id"><p data-tm-muted data-sn-text="m.mail_enterServerDetails()"></p></template>
+          </template>
+          <label>
+            <span data-sn-text="m.mail_protocol()"></span>
+            <select data-sn-model="acct.protocol">
+              <option value="imap" data-sn-text="m.mail_protocolImap()"></option>
+              <option value="jmap" data-sn-text="m.mail_protocolJmap()"></option>
+            </select>
+          </label>
+          <template data-sn-if="acct.protocol === 'jmap'">
+            <label>
+              <span data-sn-text="m.mail_jmapUrl()"></span>
+              <input required data-sn-model="acct.jmap_url" data-sn-attr="{placeholder: m.mail_jmapUrlPlaceholder()}">
+            </label>
+            <label>
+              <span data-sn-text="m.mail_signInWith()"></span>
+              <select data-sn-model="acct.auth">
+                <option value="password" data-sn-text="m.mail_authPassword()"></option>
+                <option value="bearer" data-sn-text="m.mail_authBearer()"></option>
+                <option value="oauth" data-sn-text="m.mail_authOauth()"></option>
+                <template data-sn-if="user.oidc_signed_in || acct.auth === 'oidc'">
+                  <option value="oidc" data-sn-text="m.mail_authOidc()"></option>
+                </template>
+              </select>
+            </label>
+          </template>
+          <template data-sn-if="signsInAtServer(acct)">
+            <label>
+              <span data-sn-text="m.mail_oauthClientId()"></span>
+              <input required autocomplete="off" data-sn-model="acct.oauth_client_id">
+            </label>
+            <label>
+              <span data-sn-text="m.mail_oauthClientSecret()"></span>
+              <input type="password" autocomplete="off" data-sn-model="acct.oauth_client_secret"
+                     data-sn-attr="{placeholder: acct.account_id && !secretAgain(acct) ? m.mail_passwordPlaceholderKeep() : m.mail_oauthClientSecretPlaceholder(),
+                                    'aria-describedby': secretAgain(acct) ? 'email-secret-again' : null}">
+            </label>
+            <!-- the same client on another server: its stored secret is not sent there (a public client has none, so
+                 the field is not required) -->
+            <template data-sn-if="secretAgain(acct)">
+              <small id="email-secret-again" data-tm-tone="warning" data-sn-text="m.mail_clientSecretAgain()"></small>
+            </template>
+            <template data-sn-if="acct.account_id">
+              <label><input type="checkbox" data-sn-model="acct.authorize"> <span data-sn-text="m.mail_oauthSignInAgain()"></span></label>
+            </template>
+            <p data-tm-muted data-sn-text="m.mail_oauthHint({uri: jmapRedirectUri()})"></p>
+          </template>
+          <template data-sn-if="needsPassword(acct)">
+            <label>
+              <span data-sn-text="acct.protocol === 'jmap' && acct.auth === 'bearer' ? m.mail_authBearer() : m.mail_password()"></span>
+              <input type="password" autocomplete="current-password" data-sn-model="acct.password"
+                     data-sn-attr="{placeholder: acct.account_id && !passwordAgain(acct) ? m.mail_passwordPlaceholderKeep() : '',
+                                    required: passwordAgain(acct), 'aria-describedby': passwordAgain(acct) ? 'email-password-again' : null}">
+            </label>
+            <!-- an existing account's password is kept when left empty only while where and as whom it is sent are
+                 unchanged: the servers (IMAP and SMTP, or the JMAP URL's origin), the username, the sign-in -->
+            <template data-sn-if="passwordAgain(acct)">
+              <small id="email-password-again" data-tm-tone="warning" data-sn-text="m.mail_passwordAgain()"></small>
+            </template>
+          </template>
+          <template data-sn-else>
+            <template data-sn-if="acct.auth === 'oidc'">
+              <p data-tm-muted data-sn-text="m.mail_oidcSignInHint()"></p>
+            </template>
+          </template>
+          <details data-sn-attr="{open: acctUi.advanced}" data-sn-on-toggle="acctUi.advanced = $el.open">
+            <summary data-sn-text="m.mail_advancedSettings()"></summary>
+            <div data-tm-layout="stack" data-tm-gap="md">
+              <label>
+                <span data-sn-text="m.mail_displayName()"></span>
+                <input data-sn-model="acct.display_name" data-sn-attr="{placeholder: m.mail_displayNamePlaceholder()}">
+              </label>
+              <label>
+                <span data-sn-text="m.mail_usernameEmail()"></span>
+                <input data-sn-model="acct.username" data-sn-attr="{placeholder: m.mail_emailPlaceholder()}">
+              </label>
+              <template data-sn-if="acct.protocol === 'imap'">
+                <div class="server-fields" data-tm-layout="grid" data-tm-gap="sm">
+                  <label>
+                    <span data-sn-text="m.mail_imapHost()"></span>
+                    <input required data-sn-model="acct.host" data-sn-attr="{placeholder: m.mail_imapHostPlaceholder()}">
+                  </label>
+                  <label>
+                    <span data-sn-text="m.mail_imapPort()"></span>
+                    <input type="number" required data-sn-model="acct.port">
+                  </label>
+                </div>
+                <label><input type="checkbox" data-sn-model="acct.use_tls"> <span data-sn-text="m.mail_useTls()"></span></label>
+                <div class="server-fields" data-tm-layout="grid" data-tm-gap="sm">
+                  <label>
+                    <span data-sn-text="m.mail_smtpHost()"></span>
+                    <input data-sn-model="acct.smtp_host" data-sn-attr="{placeholder: m.mail_smtpHostPlaceholder()}">
+                  </label>
+                  <label>
+                    <span data-sn-text="m.mail_smtpPort()"></span>
+                    <input type="number" data-sn-model="acct.smtp_port">
+                  </label>
+                </div>
+              </template>
+              <!-- The account's own mail server's name in its Authentication-Results (RFC 8601): only those results are
+                   read for the reader's sender check, every other one ignored (anyone can write one). -->
+              <div data-tm-layout="stack" data-tm-gap="xs">
+                <label>
+                  <span data-sn-text="m.mail_authservLabel()"></span>
+                  <input autocomplete="off" spellcheck="false" aria-describedby="email-authserv-hint" placeholder="mx.example.com"
+                         data-sn-model="acct.authserv_id">
+                </label>
+                <small id="email-authserv-hint" data-tm-muted data-sn-text="m.mail_authservHint()"></small>
+                <template data-sn-if="acct.account_id && authservIds && !$meta.authservIds.loading">
+                  <template data-sn-if="authservIds.ids.length > 0">
+                    <div class="authserv-seen" role="group" aria-labelledby="email-authserv-seen" data-tm-layout="row" data-tm-gap="xs">
+                      <span id="email-authserv-seen" data-tm-caption data-sn-text="m.mail_authservSeen()"></span>
+                      <template data-sn-for="seen in authservIds.ids" data-sn-key="seen.authserv_id">
+                        <button type="button" data-tm-variant="outline" data-tm-size="sm"
+                                data-sn-attr="{'aria-pressed': hasAuthserv(acct.authserv_id, seen.authserv_id) ? 'true' : 'false'}"
+                                data-sn-on-click="acct.authserv_id = toggledAuthserv(acct.authserv_id, seen.authserv_id)"
+                                data-sn-text="m.mail_authservCount({ id: seen.authserv_id, count: seen.count, total: authservIds.messages })"></button>
+                      </template>
+                    </div>
+                  </template>
+                  <template data-sn-else data-sn-if="authservIds.messages > 0">
+                    <small data-tm-muted data-sn-text="m.mail_authservNoneSeen({ total: authservIds.messages })"></small>
+                  </template>
+                </template>
+              </div>
+            </div>
+          </details>
+          <template data-sn-if="acctUi.error"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="acctUi.error"></p></template>
+          <footer>
+            <template data-sn-if="!acct.account_id">
+              <button type="button" data-tm-variant="secondary" data-sn-on-click="acctUi.step = 'basic'; acctUi.error = ''" data-sn-text="m.mail_back()"></button>
+            </template>
+            <template data-sn-else>
+              <button type="button" data-tm-variant="ghost" commandfor="email-account" command="close" data-sn-text="m.mail_cancel()"></button>
+            </template>
+            <button type="submit" data-sn-attr="{disabled: acctUi.busy}" data-sn-text="acctUi.busy ? m.mail_testingConnection() : m.mail_save()"></button>
+          </footer>
+        </form>
+      </template>
+    </dialog>
+  </div>
+</template>
+
+<!-- The root only holds the dialog's state and handlers: it takes no part in the layout. -->
+<style>
+  :scope { display: contents; }
+</style>

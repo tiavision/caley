@@ -1,0 +1,65 @@
+<!-- The wiki's trash (#wiki-trash), opened by `wiki-trash` from its content: the pages deleted in the last 30 days
+     (TRASH_DAYS, backend/src/wiki.rs), last deleted first, each with the pages below it that were deleted with it.
+     "Restore" brings them back, history included, "Delete for good" (which asks once more) ends them. For who may
+     write. Emits `wiki-trash-restored` (the page's path now) and `wiki-trash-changed` (pages came back, but not all). -->
+<template data-sn-props="{ space: string }" data-sn-emits="{ 'wiki-trash': null; 'wiki-trash-restored': string; 'wiki-trash-changed': null }">
+  <div class="wiki-root" data-sn-state="{ seeing: false, busy: false, sure: '', trashError: '' }"
+       data-sn-on-wiki-trash="seeing = true; openDialog('wiki-trash')">
+    <sn-resource name="trashed" when="seeing" call="wiki.trash(space)" type="WikiTrashed[]"></sn-resource>
+    <slot></slot>
+    <dialog id="wiki-trash" closedby="any" aria-labelledby="wiki-trash-title" data-sn-on-close="seeing = false; busy = false; sure = ''; trashError = ''">
+      <header>
+        <h2 id="wiki-trash-title" data-sn-text="m.wiki_trash()"></h2>
+        <button type="button" commandfor="wiki-trash" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <template data-sn-if="trashError || $meta.trashed.error">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="trashError || m.wiki_trashLoadError()"></div>
+      </template>
+      <div data-tm-layout="stack" data-tm-gap="md">
+        <p data-tm-muted data-sn-text="m.wiki_trashHint()"></p>
+        <ul role="list" class="wiki-trash-list" data-sn-attr="{ 'aria-label': m.wiki_trash() }">
+          <template data-sn-for="t in trashed" data-sn-key="t.id">
+            <li>
+              <div class="wiki-trash-of">
+                <strong data-sn-text="wikiTitle(t)"></strong>
+                <small data-tm-muted data-sn-text="wikiTrashedWhen(t, date(t.deleted_at, 'medium', 'short'), !!space)"></small>
+                <template data-sn-if="t.ids.length > 1"><small data-tm-muted data-sn-text="wikiTrashedBelow(t)"></small></template>
+                <template data-sn-if="t.purge_at"><small data-tm-muted data-sn-text="m.wiki_trashUntil({ when: date(t.purge_at, 'medium') })"></small></template>
+                <template data-sn-if="t.parent_missing"><small data-tm-muted data-sn-text="m.wiki_trashToTop()"></small></template>
+              </div>
+              <template data-sn-if="sure !== t.id">
+                <div data-tm-layout="row" data-tm-gap="sm">
+                  <button type="button" data-tm-size="sm" data-tm-icon="undo-2"
+                          data-sn-attr="{ disabled: busy, 'aria-label': m.wiki_trashRestoreOf({ title: wikiTitle(t) }) }"
+                          data-sn-on-click="busy = true; trashError = ''"
+                          data-sn-call="wiki.untrash(t.ids, space)"
+                          data-sn-then="busy = false; closeDialog(); emit('wiki-trash-restored', $result.path ?? '')"
+                          data-sn-catch="busy = false; trashError = m.wiki_trashRestoreError(); refresh(trashed); emit('wiki-trash-changed', null)"
+                          data-sn-text="m.wiki_restore()"></button>
+                  <button type="button" data-tm-size="sm" data-tm-variant="ghost" data-tm-tone="danger"
+                          data-sn-attr="{ disabled: busy, 'aria-label': m.wiki_trashEraseOf({ title: wikiTitle(t) }) }"
+                          data-sn-on-click="sure = t.id; trashError = ''" data-sn-text="m.wiki_trashErase()"></button>
+                </div>
+              </template>
+              <template data-sn-else>
+                <div data-tm-callout data-tm-tone="warning" role="alert" data-tm-layout="stack" data-tm-gap="sm">
+                  <span data-sn-text="m.wiki_trashEraseSure()"></span>
+                  <div data-tm-layout="row" data-tm-gap="sm">
+                    <button type="button" data-tm-size="sm" data-tm-variant="ghost" autofocus data-sn-on-click="sure = ''" data-sn-text="m.tasks_cancel()"></button>
+                    <button type="button" data-tm-size="sm" data-tm-tone="danger" data-sn-attr="{ disabled: busy }"
+                            data-sn-on-click="busy = true"
+                            data-sn-call="wiki.erase(t.ids, space)"
+                            data-sn-then="busy = false; sure = ''; refresh(trashed)"
+                            data-sn-catch="busy = false; sure = ''; trashError = m.wiki_deleteError(); refresh(trashed)"
+                            data-sn-text="m.wiki_trashErase()"></button>
+                  </div>
+                </div>
+              </template>
+            </li>
+          </template>
+        </ul>
+        <div class="live-region" role="status"><template data-sn-if="!!$meta.trashed.loadedAt && !trashed.length"><p data-sn-text="m.wiki_trashEmpty()"></p></template></div>
+      </div>
+    </dialog>
+  </div>
+</template>

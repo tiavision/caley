@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <app-head data-sn-with="{ title: 'Caley - Mail' }"></app-head>
+  </head>
+  <!-- One message in its own window (?account_id=&mailbox=&uid=, from the reader's pop-out button and new-mail
+       notifications): the reader of /mail/ (<email-reader>) without the list, with the same dialogs around it
+       (<email-link-check>: a mail's link that asks before it opens). -->
+  <body data-tm-shell="fixed"
+        data-sn-state="{
+          reader: { ref: urlRef($url.account_id, $url.mailbox, $url.uid), shown: false },
+          wiped: '',
+          detail: /** @type {EventJson|null} */ (null),
+          threadRef: /** @type {ThreadRef|null} */ (null),
+        }"
+        data-sn-let="{ open: reader.ref }">
+    <sn-resource name="user" src="/user"></sn-resource>
+    <sn-resource name="mailboxes" src="/email/mailboxes?account_id={open.account_id}" when="open"></sn-resource>
+    <sn-resource name="identities" src="/email/identities"></sn-resource>
+    <email-reader-data data-sn-with="{ open, threadRef, wiped }"></email-reader-data>
+    <!-- sinter-mail's warm-up: parses a sample mail while the page waits for the message, so the parser is compiled
+         before the real body arrives. -->
+    <mail-warm></mail-warm>
+    <sn-sync src="/events/stream" heartbeat="30s">
+      <sn-event name="emails_refetch" resource="message" op="refresh" type="MailboxEvent"
+                when="open && $event.account_id === open.account_id && $event.mailbox === open.mailbox"></sn-event>
+      <sn-event name="emails_refetch" resource="body" op="refresh" type="MailboxEvent"
+                when="open && $event.account_id === open.account_id && $event.mailbox === open.mailbox"></sn-event>
+      <sn-event name="email_updated" resource="message" op="merge" type="EmailUpdatedEvent"
+                when="isRef(open, $event)"
+                value="{flags: $event.flags, is_read: $event.flags.includes('\\Seen'), is_flagged: $event.flags.includes('\\Flagged')}"></sn-event>
+      <sn-event name="email_removed" resource="message" op="remove" type="EmailRemovedEvent" when="isRef(open, $event)"
+                then="reader = noReader()"></sn-event>
+      <sn-event name="mailboxes_changed" resource="mailboxes" op="refresh" type="AccountEvent" when="open && $event.account_id === open.account_id"></sn-event>
+      <sn-event name="accounts_changed" resource="mailboxes" op="refresh"></sn-event>
+          <sn-event name="calendars_changed" resource="caldavAccounts" op="refresh"></sn-event>
+    </sn-sync>
+    <!-- Hidden or left: an encrypted message's body is dropped (wiped), and what was decrypted with it (#wipe). -->
+    <span hidden id="wipe" data-sn-call="mail.wipe()"></span>
+    <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>
+    <main data-tm-layout="stack" data-tm-gap="none"
+          data-sn-let="{
+             ownThread: !threadRef || threadRef.current,
+             threadNodes: ownThread ? (thread ?? []) : (otherThread ?? []),
+             threadEventGroups: ownThread ? (threadEvents ?? []) : (otherThreadEvents ?? []),
+             threadLoading: ownThread ? $meta.thread.loading || $meta.threadEvents.loading : $meta.otherThread.loading || $meta.otherThreadEvents.loading,
+             threadLinks: false,
+             eventThreads: true,
+           }"
+          data-sn-on-mail-removed="reader = noReader()"
+          data-sn-on-thread-open="threadRef = $event.detail; openDialog('thread-dialog')"
+          data-sn-on-decrypt="wiped = ''">
+      <!-- defaultCal: the calendar the import dialog preselects and remembers (shared with the calendar pages' event form). -->
+      <div class="mail-contents" data-sn-state="{ defaultCal: '' }" data-sn-persist="event-default-calendar"
+           data-sn-on-ics-imported="$event.detail.errors === 0 && (defaultCal = $event.detail.calendar)">
+      <!-- taskList: the list the last task made from a mail went to ("Make a task", remembered as on /mail/). -->
+      <div class="mail-contents" data-sn-state="{ taskList: '' }" data-sn-persist="mail-task-list">
+      <task-form data-sn-with="{ lists: writableLists(taskCalendars ?? []) }"
+                 data-sn-on-task-saved="taskList = $event.detail.mail_mid ? taskListKey($event.detail) : taskList; refresh(mailTasks)">
+      <wiki-note data-sn-on-wiki-noted="refresh(mailPages)">
+      <email-link-check>
+      <email-compose>
+      <email-origins>
+      <import-dialog>
+      <div class="mail-layout standalone" data-tm-density="compact" data-tm-grow>
+        <section class="message-detail standalone" data-tm-layout="stack" data-tm-gap="none" tabindex="-1" autofocus
+                 data-sn-attr="{'aria-label': m.nav_mail()}"
+                 data-sn-on-keydown="readerKey($event) && readerKey($event) !== 'Escape' && $event.preventDefault();
+                                     readerKey($event) && readerKey($event) !== 'Escape' && $el.scrollTo({top: scrollTopFor($event.key, $el)})">
+          <email-reader data-sn-with="{ open, defaultCal, taskList }" data-sn-early="off">
+            <p slot="idle" class="detail-status" data-tm-muted data-sn-text="m.mail_messageUnavailable()"></p>
+          </email-reader>
+        </section>
+      </div>
+      <thread-dialog data-sn-with="{ nodes: threadNodes, eventGroups: threadEventGroups, loading: threadLoading, current: threadRef, links: threadLinks }"
+                     data-sn-on-thread-message="reader = readerOn($event.detail)"
+                     data-sn-on-event-open="detail = $event.detail; openDialog('event-detail')"></thread-dialog>
+      <event-detail data-sn-with="{ event: detail, threads: eventThreads }"
+                    data-sn-on-event-threads="threadRef = threadOfEmail($event.detail.email, $event.detail.event); openDialog('thread-dialog')"></event-detail>
+      </import-dialog>
+      </email-origins>
+      </email-compose>
+      </email-link-check>
+      </wiki-note>
+      </task-form>
+      </div>
+      </div>
+    </main>
+    <script type="module" src="/src/main/mail-view.ts"></script>
+  </body>
+</html>

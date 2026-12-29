@@ -1,0 +1,7 @@
+{
+  "name": "vault-browser",
+  "private": true,
+  "type": "module",
+  "description": "The browser beside the phone in PhoneTest: makes the demo user's vault, an encrypted mail, and lets the phone in",
+  "dependencies": { "openpgp": "^6.4.0", "playwright-core": "^1.56.0" }
+}

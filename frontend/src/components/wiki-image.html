@@ -1,0 +1,11 @@
+<!-- An image of a page's text (in <md-doc>'s `image` slot, where a page is read or previewed): one uploaded to the wiki in
+     a size that fits the screen (hazel-cms's /img, wikiImage()), a tap opening the original in a tab of its own; any
+     other image as it is. Each size is at least as wide as the text (52rem at most), and /img never enlarges, so an
+     image takes the same place as its original would. An image that cannot be resized (over 16,384 pixels a side) shows
+     its original. `doc`: the text it stands in, where an image that is a link already leads where the link does. -->
+<template data-sn-props="{ node: { url: string; alt: string; title?: string | null }; doc: Root | null | undefined }">
+  <template data-sn-if="wikiImage(node.url, 960) && !wikiImageLinked(doc, node.url)">
+    <a class="wiki-image" target="_blank" rel="noopener" data-sn-attr="{ href: node.url, title: node.title || m.wiki_imageOriginal(), 'aria-label': node.alt ? null : m.wiki_imageOriginal() }"><wiki-picture data-sn-with="{ url: node.url, alt: node.alt, title: null }"></wiki-picture></a>
+  </template>
+  <template data-sn-else><wiki-picture data-sn-with="{ url: node.url, alt: node.alt, title: node.title ?? null }"></wiki-picture></template>
+</template>

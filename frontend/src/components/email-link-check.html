@@ -1,0 +1,57 @@
+<!-- The link check #email-link-check (/mail/, /mail/view/): wraps the part of the page where mails are shown (the
+     reader, compose's forwarded mail). A link of a mail the reader activates is a `mail-link` event (sinter-mail's
+     <mail-body>, and the reader's own links in a text body; detail: LinkInfo, mail.checkLink's check). An unremarkable
+     link opens as before; one with a flag other than `idn` alone (promptedLink) does not open: the dialog says where it
+     really goes (the host, in ASCII form, and the whole URL), what its text claims, and why it asks, one sentence per
+     flag. Cancel is the default; "Open link" is a real link to the href (a new tab, no opener or referrer), so the shells
+     route it as any link out of the app. State: held (the link asked about). -->
+<template data-sn-props="">
+  <div data-sn-state="{ held: /** @type {LinkInfo | null} */ (null) }"
+       data-sn-on-mail-link="held = promptedLink($event); held && $event.preventDefault(); held && openDialog('email-link-check')">
+    <slot></slot>
+    <dialog id="email-link-check" class="link-check" closedby="any" aria-labelledby="email-link-check-title">
+      <header>
+        <h2 id="email-link-check-title" data-sn-text="m.mail_linkCheckTitle()"></h2>
+        <button type="button" commandfor="email-link-check" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+      </header>
+      <template data-sn-if="held">
+        <div data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ facts: linkFacts(held) }">
+          <template data-sn-if="facts.shown">
+            <div data-tm-layout="stack" data-tm-gap="none">
+              <span data-tm-caption data-sn-text="m.mail_linkTextSays()"></span>
+              <span class="link-shown" data-sn-text="facts.shown"></span>
+            </div>
+          </template>
+          <div data-tm-layout="stack" data-tm-gap="xs">
+            <span data-tm-caption data-sn-text="facts.mailto ? m.mail_linkWritesTo() : m.mail_linkGoesTo()"></span>
+            <strong class="link-target" data-sn-text="facts.target"></strong>
+            <code class="link-url" data-sn-text="held.href"></code>
+          </div>
+          <template data-sn-if="facts.reasons.length > 0">
+            <div data-tm-callout data-tm-tone="warning">
+              <ul class="link-reasons" data-tm-layout="stack" data-tm-gap="xs">
+                <template data-sn-for="reason in facts.reasons" data-sn-key="reason">
+                  <li data-sn-text="reason"></li>
+                </template>
+              </ul>
+            </div>
+          </template>
+        </div>
+      </template>
+      <!-- outside the template, so Cancel is there to take the focus when the dialog opens -->
+      <footer>
+        <template data-sn-if="held">
+          <a role="button" data-tm-variant="ghost" data-tm-icon="external-link" target="_blank" rel="noopener noreferrer"
+             data-sn-attr="{ href: held.href }" data-sn-on-click="closeDialog('email-link-check')"
+             data-sn-text="m.mail_linkOpen()"></a>
+        </template>
+        <button type="button" autofocus commandfor="email-link-check" command="close" data-sn-text="m.mail_cancel()"></button>
+      </footer>
+    </dialog>
+  </div>
+</template>
+
+<!-- The root only holds the dialog's state and handler: it takes no part in the layout. -->
+<style>
+  :scope { display: contents; }
+</style>

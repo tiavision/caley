@@ -1,0 +1,70 @@
+<!-- What an AI agent may reach: the choice on the page where it is connected (connect/index.html) and in the settings.
+     Shows `access` over what the user has (`reach`) and emits `access-change` with the new one; it keeps nothing itself. -->
+<template data-sn-props="{ access: AgentAccess; reach: AgentReach }" data-sn-emits="{ 'access-change': AgentAccess }">
+  <div data-tm-layout="stack" data-tm-gap="lg">
+    <label>
+      <input type="checkbox" data-sn-attr="{ checked: readsEverything(access) }" data-sn-on-change="emit('access-change', withEverything(access, $el.checked))">
+      <span data-sn-text="m.agents_everything()"></span>
+    </label>
+    <template data-sn-for="a in accessAreas(access, reach)" data-sn-key="a.area">
+      <fieldset data-tm-layout="stack" data-tm-gap="sm">
+        <legend data-sn-text="a.name"></legend>
+        <label>
+          <input type="checkbox" data-sn-attr="{ checked: a.all }" data-sn-on-change="emit('access-change', withAll(access, a.area, $el.checked))">
+          <span data-sn-text="a.allLabel"></span>
+        </label>
+        <ul role="list" class="agent-wikis" data-tm-layout="stack" data-tm-gap="sm">
+          <template data-sn-for="r in a.rows" data-sn-key="r.key">
+            <li data-tm-layout="stack" data-tm-gap="xs">
+              <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+                <label data-tm-grow>
+                  <input type="checkbox" data-sn-attr="{ checked: r.read, disabled: a.all, 'aria-label': m.agents_mayRead({ name: r.name }) }"
+                         data-sn-on-change="emit('access-change', withRead(access, a.area, r.key, $el.checked))">
+                  <span data-sn-text="r.name"></span>
+                </label>
+                <template data-sn-if="r.addable">
+                  <label>
+                    <input type="checkbox" role="switch" data-sn-attr="{ checked: r.add, 'aria-label': m.agents_mayAddTo({ name: r.name }) }"
+                           data-sn-on-change="emit('access-change', withAdd(access, a.area, r.key, $el.checked))">
+                    <span aria-hidden="true" data-sn-text="a.addLabel"></span>
+                  </label>
+                </template>
+              </div>
+              <!-- why it cannot add, or who sees it when it does -->
+              <template data-sn-if="r.note && r.read"><small data-tm-muted data-sn-text="r.note"></small></template>
+              <template data-sn-if="r.warning"><p data-tm-callout data-tm-tone="warning" role="note" data-sn-text="r.warning"></p></template>
+            </li>
+          </template>
+        </ul>
+        <template data-sn-if="(a.area === 'calendars' || a.area === 'task_lists') && a.rows.some((r) => r.add)"><small data-tm-muted data-sn-text="m.agents_unknownShare()"></small></template>
+        <template data-sn-if="a.area === 'mail'">
+          <p><small data-tm-muted data-sn-text="m.agents_neverMail()"></small></p>
+        </template>
+        <template data-sn-if="a.area === 'mail' && readsMail(access)">
+          <div data-tm-layout="stack" data-tm-gap="sm">
+            <label>
+              <span data-sn-text="m.agents_howFarBack()"></span>
+              <select data-sn-on-change="emit('access-change', { ...access, mail_days: Number($el.value) || null })">
+                <template data-sn-for="p in mailPeriods(access.mail_days)" data-sn-key="p.days">
+                  <option data-sn-attr="{ value: p.days, selected: p.chosen }" data-sn-text="p.name"></option>
+                </template>
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" data-sn-attr="{ checked: !!access.mail_contacts_only }" data-sn-on-change="emit('access-change', { ...access, mail_contacts_only: $el.checked })">
+              <span data-sn-text="m.agents_contactsOnly()"></span>
+            </label>
+            <p data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.agents_mailWarning()"></p>
+          </div>
+        </template>
+      </fieldset>
+    </template>
+    <fieldset data-tm-layout="stack" data-tm-gap="sm">
+      <legend data-sn-text="m.agents_contacts()"></legend>
+      <label>
+        <input type="checkbox" data-sn-attr="{ checked: !!access.contacts }" data-sn-on-change="emit('access-change', withContacts(access, $el.checked))">
+        <span data-sn-text="m.agents_allContacts()"></span>
+      </label>
+    </fieldset>
+  </div>
+</template>

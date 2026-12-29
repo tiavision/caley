@@ -1,0 +1,28 @@
+<!-- The wiki's page tree (`items`, GET …/pages/tree): links to the pages, a fold per page with pages below it (kept in
+     the browser, `wiki-tree`), the page shown (`path`) marked and its parents unfolded. A page is reordered among its
+     siblings by its handle (pointer or keyboard: <wiki-tree-group>'s sortable), or its title is dragged onto another
+     page or onto "Top level" (shown while dragging); by keyboard that is the page menu's Move. Each move is one request; after it `wiki-moved` bubbles to the page as
+     <wiki-manage>'s own moves do, a refusal is `wiki-failed` (a text). Without `writable` nothing moves. A public page has a globe. -->
+<template data-sn-props="{ items: WikiNode[]; path: string; space: string; writable: boolean }" data-sn-emits="{ 'wiki-moved': WikiMoved; 'wiki-failed': string }">
+  <nav class="wiki-tree" data-sn-attr="{ 'aria-label': m.wiki_pages() }"
+       data-sn-state="{ closed: /** @type {string[]} */ ([]) }" data-sn-persist="wiki-tree">
+    <div data-sn-state="{ dragged: '', op: /** @type {WikiMove|null} */ (null) }"
+         data-sn-on-wiki-fold="closed = wikiFlipped(closed, $event.detail)"
+         data-sn-on-wiki-reorder="op = $event.detail; run('wiki-tree-move')">
+      <alloy-drop data-sn-with="{ ghost: dragged ? wikiTitle(wikiNode(items, dragged)) : '' }"
+                  data-sn-on-lift="dragged = $event.detail"
+                  data-sn-on-move="op = wikiLastIn(items, $event.detail.key, $event.detail.target); dragged = ''; run('wiki-tree-move')"
+                  data-sn-on-cancel="dragged = ''">
+        <wiki-tree-group data-sn-with="{ items, parent: '', path, space, writable, closed, dragged }"></wiki-tree-group>
+        <template data-sn-if="dragged">
+          <div class="wiki-tree-top" data-al-drop="" data-sn-attr="{ 'aria-disabled': wikiDropRefused(items, dragged, '') ? 'true' : null }"
+               data-sn-text="m.wiki_topLevel()"></div>
+        </template>
+      </alloy-drop>
+      <span hidden id="wiki-tree-move" data-sn-when="op"
+            data-sn-call="wiki.move(op, wikiNode(items, op?.id ?? '')?.path ?? '', space)"
+            data-sn-then="op = null; emit('wiki-moved', $result)"
+            data-sn-catch="op = null; emit('wiki-failed', m.wiki_moveError())"></span>
+    </div>
+  </nav>
+</template>
