@@ -299,7 +299,26 @@ To build it yourself, see the requirements and commands in `native/` (`npm run d
 
 ## The Android App
 
-`android/` is a native app for Android 8 and later: mail, calendar, tasks, the wiki and people, with swipes, an offline copy and light and dark. Every push that changes it builds an APK (Actions → App, the artifact `caley-app`). On the server, set up [the phone app's sign-in](#phone-app-sign-in). To build it yourself: a JDK (17 or later) and the Android SDK, then `./gradlew :app:assembleDebug` in `android/`.
+`android/` is a native app for Android 8 and later: mail, calendar, tasks, the wiki and people, with swipes, an offline copy and light and dark. On the server, set up [the phone app's sign-in](#phone-app-sign-in).
+
+**Install it with updates:** in [Obtainium](https://github.com/ImranR98/Obtainium), add the app `https://github.com/tiavision/caley` and filter its APKs (a regular expression) by `caley-app`. It installs the newest [release](https://github.com/tiavision/caley/releases) and offers the later ones. By hand: `caley-app-<version>.apk` of the release. (The other APK there, `…-android-arm64.apk`, is the older app that shows the web pages.)
+
+**Test builds:** every push that changes `android/` builds an APK (Actions → App, the artifact `caley-app`). To build it yourself: a JDK (17 or later) and the Android SDK, then `./gradlew :app:assembleDebug` in `android/`.
+
+### The Signing Key
+
+Android installs an update only when it is signed with the same key as the app on the phone, so the repository needs a key that never changes. Without one, releases carry no `caley-app` APK, and test builds are signed with a stand-in key that changes now and then.
+
+1. **Make the key** on your own computer (`keytool` comes with Java). It asks for a password; one without backslashes:
+
+   ```bash
+   keytool -genkeypair -keystore caley.jks -alias caley -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Caley"
+   ```
+
+2. **Back it up**: `caley.jks` and its password, somewhere safe and outside the repository. Once it is lost, the app on the phones can never be updated again, only uninstalled and installed anew.
+3. **Give it to GitHub** as secrets of the repository (Settings → Secrets and variables → Actions): `ANDROID_KEYSTORE` (what `base64 -w0 caley.jks` prints), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` (`caley`).
+
+An app installed before, signed with the stand-in key or under the earlier ID `app.caley.android`, has to be uninstalled first: two of them would both answer the sign-in. What was only on the phone goes with it (mails not sent, changes not synced, the phone's access to the vault); the rest is on the server.
 
 ## Authentication Modes
 

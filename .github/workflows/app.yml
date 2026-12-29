@@ -1,7 +1,9 @@
 name: App
 
 # The native Android app (android/): its tests, and the APK ready to install as an artifact of the run ("caley-app"), on
-# every push that changes android/ and from Actions → App → Run workflow. The web view shell (native/) has its own
+# every push that changes android/ and from Actions → App → Run workflow. The Release workflow calls it too and attaches
+# the APK (artifact "app-caley") to the release, but only one signed with the release key: whoever installed a release
+# with the stand-in key could not update to the next. The web view shell (native/) has its own
 # workflow, android.yml, whose signing this one shares: the release key when the repository has it (the secrets are
 # described there), else the stand-in key kept in the Actions cache. A build signed with another key does not install over
 # the one before: uninstall the app first (nothing is lost, it is all on the server, except changes not sent yet).
@@ -12,6 +14,16 @@ on:
       - 'android/**'
       - '.github/workflows/app.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to build (the pushed one when empty)
+        type: string
+        default: ''
+      version:
+        description: the version being released (empty for a test build)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,6 +39,7 @@ jobs:
         with:
           # the version code is the number of commits, so that a later build installs over an earlier one
           fetch-depth: 0
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -68,8 +81,10 @@ jobs:
           printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$store" "$PASSWORD" "$ALIAS" > keystore.properties
       - env:
           RELEASE: ${{ steps.signing.outputs.release }}
+          VERSION: ${{ inputs.version }}
         run: |
-          version="0.1.0-$(git rev-parse --short HEAD)"
+          # a test build: the last release's version and the commit
+          version="${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' ../backend/Cargo.toml | head -n1)-$(git rev-parse --short HEAD)}"
           ./gradlew :app:assembleRelease "-Pcaley.version=$version" "-Pcaley.versionCode=$(git rev-list --count HEAD)"
           suffix=""
           if [ "$RELEASE" != true ]; then suffix="-stand-in-key"; fi
@@ -77,13 +92,16 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/caley-app-$version$suffix.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: caley-app
+          # the Release workflow attaches what is called app-*
+          name: ${{ inputs.version != '' && steps.signing.outputs.release == 'true' && 'app-caley' || 'caley-app' }}
           path: ${{ runner.temp }}/out/*
           if-no-files-found: error
 
   # what only a phone has: Android's web view (HtmlViewTest), and the whole app against the demo server (PhoneTest), with
   # pictures, a film of the way back, and how long opening takes
   phone:
+    # (a release's commit is main's, which had this)
+    if: ${{ inputs.version == '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
