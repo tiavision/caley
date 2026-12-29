@@ -283,6 +283,23 @@
   bottom: var(--rt-dock, 0px);
 }
 
+.wiki-editor-back {
+  margin-inline-end: auto;
+  &:not([hidden]) { display: flex; }
+}
+@media (max-width: 47.99rem) {
+  // one row at the top: the way back is beside Save, the title's field says what it is by itself
+  .wiki-article:has(.wiki-editor) > .wiki-toolbar { display: none; }
+  .wiki-editor-title::after, .wiki-editor-title > span::after { content: none; }
+  .wiki-editor-title > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .wiki-editor-actions {
   position: sticky;
   inset-block-end: 0;
@@ -295,6 +312,7 @@
     z-index: 2;
     // (over the padding of what scrolls, where the text would show)
     inset-block: calc(-1 * var(--tm-space-md)) auto;
+    margin-block: calc(-1 * var(--tm-space-md)) calc(-1 * var(--tm-space-sm));
     background: var(--tm-bg);
   }
 }

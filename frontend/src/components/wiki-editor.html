@@ -1,6 +1,6 @@
 <!-- A wiki page being edited, in the page's place: its title and its text in sinter-richtext's <rt-visual> (the text as it
      will look, or its Markdown with a preview: "Markdown" switches, and the browser keeps the choice), with Caley's
-     own toolbar, which on a phone is above its keyboard; Save is at the top there. "Link to…" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor;
+     own toolbar, which on a phone is above its keyboard; Save is at the top there, in one row with the way back (slot `back`). "Link to…" and "Insert file" open <wiki-insert>'s dialogs, whose choice goes in at the cursor;
      a picture or PDF pasted or dropped is uploaded (wiki.place) and stands where it was put, and saving waits for it. `pages` name the pages links lead to.
      People who edit the page at the same time write in one text and see each other's cursors (wiki-editor.ts, the
      `live` state); a save makes it a version for everyone, with what everybody typed. Without that connection the draft is
@@ -46,9 +46,9 @@
     <template data-sn-if="live.status === 'ended' && space && !shut">
       <small data-tm-muted data-sn-text="m.wiki_liveNone()"></small>
     </template>
-    <label>
+    <label class="wiki-editor-title">
       <span data-sn-text="m.wiki_title()"></span>
-      <input type="text" required maxlength="200" pattern=".*\S.*" data-sn-model="name">
+      <input type="text" required maxlength="200" pattern=".*\S.*" data-sn-model="name" data-sn-attr="{ placeholder: m.wiki_title() }">
     </label>
     <div data-tm-layout="stack" data-tm-gap="xs" id="wiki-editor" data-sn-state="{ mode: /** @type {'visual'|'markdown'} */ ('visual') }" data-sn-persist="wiki-editor">
       <!-- (a `change` without a text is a native one from a field in the editor) -->
@@ -106,6 +106,7 @@
       <small data-tm-muted><span data-tm-icon="globe" aria-hidden="true"></span> <span data-sn-text="m.wiki_publicSave()"></span></small>
     </template>
     <div class="wiki-editor-actions" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
+      <span class="wiki-editor-back" data-sn-attr="{ hidden: discarding }"><slot name="back"></slot></span>
       <template data-sn-if="discarding">
         <!-- the second step of Cancel while there are changes -->
         <span data-sn-text="live.people.length ? m.wiki_leaveOthers() : m.wiki_discard()"></span>
