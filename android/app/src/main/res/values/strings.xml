@@ -320,6 +320,8 @@
     <string name="diagram_mistake">This diagram cannot be drawn: %1$s</string>
     <string name="diagram_mistake_at">This diagram cannot be drawn. Line %1$d: %2$s</string>
     <string name="diagram_error">The diagram could not be loaded.</string>
+    <string name="formula_mistake">This formula cannot be drawn: %1$s</string>
+    <string name="formula_error">The formula could not be drawn.</string>
     <string name="encryption">Encryption</string>
     <string name="encryption_text">Encrypted mail with your vault from the web</string>
     <string name="encrypted_text">This message is encrypted. Set up this phone once to read it here, with the keys you already have.</string>

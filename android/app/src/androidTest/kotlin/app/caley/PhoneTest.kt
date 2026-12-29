@@ -177,11 +177,12 @@ class PhoneTest {
         tap("Garden"); await("pot"); time("wiki-picture", magenta); Thread.sleep(500); picture("wiki-page")
 
         tap(text(R.string.edit)); val field = wait("the text") { node { it.isEditable && "pot" in it.text?.toString().orEmpty() } }
-        val written = "Moved on the phone, under the fifth pot.\n\n" + field.text
+        val written = "Moved on the phone, under the fifth pot.\n\nWater a day:\n\n```math\n#box(fill: rgb(\"#00ff00\"), inset: 1em)[\$v_\"watering\"/2\$]\n```\n\n" + field.text
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, written) })
         // (long enough for the text under way to be kept)
         Thread.sleep(1500); tap(text(R.string.save)); wait("the page again") { (has("fifth pot") && node { it.isEditable } == null).takeIf { it } }
-        Thread.sleep(1000); picture("wiki-saved")
+        time("wiki-formula") { Color.red(it) < 40 && Color.green(it) > 230 && Color.blue(it) < 40 }
+        Thread.sleep(500); picture("wiki-saved")
         back()
         val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }
         shell("input tap ${search.centerX()} ${search.centerY()}")
@@ -193,7 +194,7 @@ class PhoneTest {
         assertTrue(!has("Seeds"))
         for (f in instrument.targetContext.dataDir.walk().filter { it.isFile && it.length() < 50_000_000 }) {
             val bytes = String(f.readBytes(), Charsets.ISO_8859_1)
-            for (word in listOf("fifth pot", "third pot", "Poppies")) assertTrue("$f has “$word”", word !in bytes)
+            for (word in listOf("fifth pot", "third pot", "Poppies", "watering")) assertTrue("$f has “$word”", word !in bytes)
         }
     }
 
@@ -237,6 +238,15 @@ class PhoneTest {
         await("After mermaid")
         time("mermaid") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
         Thread.sleep(500); picture("mermaid")
+    }
+
+    /** Formulas as the phone's web view lays them out and the app draws them; the last one's text only a browser has letters for. */
+    @Test fun formulas_are_drawn() {
+        val page = runBlocking { app.repo.addPage("", null, "Formula test", "Before it: \$`integral_0^oo e^(-x^2) dif x = sqrt(pi)/2`$, in a line\n\n```math\n#box(fill: rgb(\"#ff00ff\"), inset: 1em)[\$sum_(i=1)^n i = (n(n+1))/2\$]\n```\n\n```math\n\"скорость\" = v/t\n```\n\nAfter formulas") }
+        app.openings.trySend(Opening.To(Target.WikiPage("", page.id, null)))
+        await("After formulas")
+        time("formulas") { Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(500); picture("formulas")
     }
 
     /** The way back by the system's gesture and by its button, filmed: no assertion sees what looks wrong. */

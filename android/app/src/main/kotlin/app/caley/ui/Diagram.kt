@@ -113,7 +113,7 @@ internal val DIAGRAMS = setOf("d2", "mermaid")
     }
 }
 
-@Composable private fun Problem(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+@Composable internal fun Problem(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 
 /**
  * The drawing in a web view, since only a browser draws all they write (fonts of their own, styles, HTML in labels). As an

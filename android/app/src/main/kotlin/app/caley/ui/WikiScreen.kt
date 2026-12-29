@@ -219,7 +219,7 @@ import java.time.ZoneId
                 tick = if (!writable) null else { index, done -> ask(caley, caley.scope) { tick(caley, space, id, index, done) } },
                 // (the server makes them smaller; images of other addresses are not asked for)
                 image = { src -> if (sealed) SealedImage(space, src).takeIf { isSealedFile(src) } else if (src.startsWith("/wiki-api/media/")) caley.repo.wikiImageUrl(src, if (wide <= 960) 960 else if (wide <= 1440) 1440 else 1920).toString() else null },
-                secret = sealed,
+                secret = sealed, formulas = true,
             )
         }
         val below = tree?.below(id).orEmpty()

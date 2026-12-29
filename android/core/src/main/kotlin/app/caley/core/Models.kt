@@ -271,6 +271,30 @@ val json = Json {
     val id: String, val space: String = "", val wiki: String = "", val title: String = "", val path: String = "",
 )
 
+/** A formula of a page, in Typst's notation; `block`: on a line of its own. */
+@Serializable data class FormulaText(val text: String, val block: Boolean)
+
+/**
+ * A formula laid out (frontend/app-formula: marks.ts, mathml.ts): the pieces it is drawn from, between which a line may
+ * break, or a picture of it, or what is wrong with it; none of them: it could not be laid out. Lengths are in em, y counts
+ * downwards from the baseline, no colour is that of the text around it.
+ */
+@Serializable data class Formula(val pieces: List<Piece>? = null, val picture: Picture? = null, val mistake: String? = null) {
+    @Serializable data class Piece(val w: Float, val up: Float, val down: Float, val space: Float = 0f, val glyphs: List<Glyphs> = emptyList(), val lines: List<Line> = emptyList(), val boxes: List<Box> = emptyList())
+
+    /** `font`: the file of the page's fonts that has them, null for the phone's own; without `x` they go on where the ones before ended */
+    @Serializable data class Glyphs(val text: String, val x: Float? = null, val y: Float, val size: Float = 1f, val font: String? = null, val bold: Boolean = false, val color: String? = null)
+
+    /** `angle`: turned by it about the middle of its left edge */
+    @Serializable data class Line(val x: Float, val y: Float, val w: Float, val h: Float, val angle: Float = 0f, val dash: List<Float>? = null, val phase: Float = 0f, val color: String? = null)
+
+    /** `radii`: from the top left round; `fill`: a colour, or "text" for the text's */
+    @Serializable data class Box(val x: Float, val y: Float, val w: Float, val h: Float, val radii: List<Float>? = null, val stroke: Float = 0f, val dashed: Boolean = false, val color: String? = null, val fill: String? = null)
+
+    /** `png`: base64, black on nothing, of which only the shape counts unless it is `colored` */
+    @Serializable data class Picture(val w: Float, val up: Float, val down: Float, val png: String, val colored: Boolean = false)
+}
+
 /** A diagram as the server drew it, or what is wrong with its text (in D2's words) and in which line (0: in no one line). */
 @Serializable data class Drawing(val svg: String? = null, val mistake: String? = null, val line: Int = 0) {
     /** width and height of the picture */

@@ -22,10 +22,40 @@ object Markdown {
 
     fun children(n: Node): List<Node> = generateSequence(n.firstChild) { it.next }.toList()
 
+    /** `code` between two dollar signs in a line ($`a^2`$, as on the web: wikiFormulas), without them. */
+    class InlineFormula(val text: String) : CustomNode()
+
+    /** A page's text, with the formulas in its lines as [InlineFormula]s. */
+    fun parsePage(source: String): Node = parse(source).also(::markFormulas)
+
+    private fun markFormulas(n: Node) {
+        for (c in children(n)) {
+            val before = c.previous as? Text
+            val after = c.next as? Text
+            if (c !is Code || before?.literal?.endsWith('$') != true || after?.literal?.startsWith('$') != true) { markFormulas(c); continue }
+            c.insertBefore(InlineFormula(c.literal))
+            c.unlink()
+            for ((text, literal) in listOf(before to before.literal.dropLast(1), after to after.literal.drop(1))) if (literal.isEmpty()) text.unlink() else text.literal = literal
+        }
+    }
+
+    fun isFormula(n: FencedCodeBlock) = language(n) == "math"
+    fun language(n: FencedCodeBlock) = n.info.orEmpty().trim().substringBefore(' ').lowercase()
+
+    /** The formulas of a page ([parsePage]), each once. */
+    fun formulas(n: Node): List<FormulaText> = buildSet {
+        fun walk(n: Node) {
+            if (n is InlineFormula) add(FormulaText(n.text, false)) else if (n is FencedCodeBlock && isFormula(n)) add(FormulaText(n.literal.trimEnd('\n'), true))
+            children(n).forEach(::walk)
+        }
+        walk(n)
+    }.toList()
+
     /** what a node says, without its formatting */
     fun plain(n: Node): String = when (n) {
         is Text -> n.literal
         is Code -> n.literal
+        is InlineFormula -> n.text
         is SoftLineBreak -> " "
         is HardLineBreak -> "\n"
         is FencedCodeBlock -> n.literal
