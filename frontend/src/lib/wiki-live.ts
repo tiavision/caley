@@ -7,7 +7,8 @@ export interface WikiLive {
   /** Whether there is a shared text to save, also while the connection is lost. */
   readonly joined: boolean;
   save(title: string, body: string, ctx: Pick<CallContext, 'request'>): Promise<WikiSaved>;
-  discard(ctx: Pick<CallContext, 'request'>): Promise<void>;
+  /** Takes back what was typed in this editor, or `all` that anybody typed since the last version. Whether unsaved text of others is left. */
+  discard(ctx: Pick<CallContext, 'request'>, all: boolean): Promise<boolean>;
 }
 
 let open: WikiLive | null = null;

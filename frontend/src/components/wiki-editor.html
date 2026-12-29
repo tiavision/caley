@@ -14,7 +14,7 @@
 <template data-sn-props="{ page: WikiSaved; space: string; rev: number; open: boolean; pages: WikiNode[] }"
           data-sn-emits="{ 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }">
   <form class="wiki-editor" data-tm-layout="stack" data-tm-gap="md"
-        data-sn-state="{ name: page.data.title, draft: page.data.body ?? '', base: page, saving: false, done: false, discarding: false, putting: 0, fileError: '', merged: false, found: false, editError: '',
+        data-sn-state="{ name: page.data.title, draft: page.data.body ?? '', base: page, saving: false, done: false, discarding: false, mine: true, putting: 0, fileError: '', merged: false, found: false, editError: '',
                          live: /** @type {LiveState} */ ({ status: 'connecting', people: [] }), cursors: /** @type {LiveCursor[]} */ ([]) }"
         data-sn-let="{ edited: !done && (name !== base.data.title || draft !== (base.data.body ?? '')), shut: live.reason === 'gone' || live.reason === 'forbidden' }"
         data-sn-call="wiki.save(base, name, draft, space)"
@@ -107,17 +107,20 @@
     </template>
     <div class="wiki-editor-actions" data-tm-layout="row" data-tm-gap="sm" data-tm-justify="end">
       <template data-sn-if="discarding">
-        <!-- the second step of Cancel while there are changes -->
-        <span data-sn-text="live.people.length ? m.wiki_leaveOthers() : m.wiki_discard()"></span>
-        <template data-sn-if="live.people.length">
+        <!-- the second step of Cancel while there are changes: it takes back what was typed here (`mine`). What others typed
+             stays; with none of them there now, it can go too, but only when that is said -->
+        <span data-sn-text="!mine ? m.wiki_leftOthers() : live.people.length ? m.wiki_leaveOthers() : m.wiki_discard()"></span>
+        <template data-sn-if="live.people.length || !mine">
           <button type="button" data-tm-variant="outline" data-sn-on-click="done = true; emit('wiki-cancel', null)" data-sn-text="m.wiki_leaveButton()"></button>
         </template>
-        <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-call="wiki.discard()"
-                data-sn-then="done = true; emit('wiki-cancel', null)"
+        <!-- (hidden, not taken out: it turns so while its own request is under way) -->
+        <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-sn-attr="{ hidden: !mine && live.people.length > 0 }"
+                data-sn-call="wiki.discard(!mine)"
+                data-sn-then="(!$result || live.people.length) && (done = true, emit('wiki-cancel', null))"
                 data-sn-catch="editError = m.wiki_discardError()"
-                data-sn-text="live.people.length ? m.wiki_discardAll() : m.wiki_discardButton()"></button>
+                data-sn-text="!mine ? m.wiki_discardAll() : live.people.length ? m.wiki_discardMine() : m.wiki_discardButton()"></button>
       </template>
-      <button type="button" data-tm-variant="ghost" data-sn-attr="{ hidden: discarding }" data-sn-on-click="edited && !shut ? (discarding = true) : emit('wiki-cancel', null)" data-sn-text="m.tasks_cancel()"></button>
+      <button type="button" data-tm-variant="ghost" data-sn-attr="{ hidden: discarding }" data-sn-on-click="edited && !shut && (mine || !live.people.length) ? (discarding = true) : (done = true, emit('wiki-cancel', null))" data-sn-text="m.tasks_cancel()"></button>
       <button type="submit" data-sn-attr="{ disabled: saving || shut || putting > 0 }" data-sn-text="m.tasks_save()"></button>
     </div>
   </form>

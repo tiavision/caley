@@ -79,6 +79,7 @@ export class WikiEditor extends WikiEditorComponent {
           this.state.found = !live.people.length && this.state.draft !== (this.state.base.data.body ?? '');
         }
         this.state.live = live;
+        this.#own();
       },
       onCursors: (all) => {
         this.#cursors = all;
@@ -90,7 +91,16 @@ export class WikiEditor extends WikiEditorComponent {
     setLiveEditor({
       get joined() { return session.joined; },
       save: (title, body, ctx) => session.save<WikiSaved>(this.#with(title, body), { request: by(ctx) }),
-      discard: (ctx) => session.discard(by(ctx)),
+      discard: async (ctx, all) => {
+        if (all) await session.discard(by(ctx));
+        else {
+          this.#says = this.#now();
+          session.edit(this.#says);
+          session.withdraw();
+        }
+        this.#own();
+        return !all && this.#differs(this.#says.data, this.state.base.data);
+      },
     });
   }
 
@@ -103,11 +113,29 @@ export class WikiEditor extends WikiEditorComponent {
     return this.#with(this.state.name, this.state.draft);
   }
 
+  /** Whether Cancel has something of this editor's to take back; without a shared text all of it is. */
+  #own(): void {
+    this.state.mine = !this.#session?.joined || this.#session.wrote;
+  }
+
+  #differs(a: LiveContent['data'], b: LiveContent['data']): boolean {
+    return a.title !== b.title || (a.body ?? '') !== (b.body ?? '');
+  }
+
+  /** The page as saved by someone else; its text is a version now, unless only something beside it changed. */
+  #saved(page: WikiSaved): void {
+    if (this.#differs(page.data, this.state.base.data)) this.#session?.saved(this.#content(page));
+    this.state.base = page;
+    this.state.found = false;
+    this.#own();
+  }
+
   #typed = () => {
     this.#timer ??= setTimeout(() => {
       this.#timer = undefined;
       this.#says = this.#now();
       this.#session?.edit(this.#says);
+      this.#own();
       this.#mark();
     });
   };
@@ -127,13 +155,11 @@ export class WikiEditor extends WikiEditorComponent {
     if (this.#sealed) {
       const now = await this.#sealed.stored().catch(() => null);
       if (!now || this.#closed) return;
-      this.state.base = now;
-      this.state.found = false;
+      this.#saved(now);
       return this.#sealed.take(now);
     }
     const answer = await fetch(`${API}/collections/pages/entries/${encodeURIComponent(page.id)}${space ? `?space=${encodeURIComponent(space)}` : ''}`).catch(() => null);
     if (!answer?.ok || this.#closed) return;
-    this.state.base = (await answer.json()) as WikiSaved;
-    this.state.found = false;
+    this.#saved((await answer.json()) as WikiSaved);
   }
 }

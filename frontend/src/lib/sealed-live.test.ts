@@ -194,6 +194,20 @@ test('a page saved elsewhere joins the text once, whoever puts it in', async () 
   b.session.close();
 });
 
+test('one takes back what they typed, and the other\'s text stays', async () => {
+  const [a, b] = await Promise.all([person(), person()]);
+  a.type('One secret. Mine.');
+  await until(() => b.body() === 'One secret. Mine.');
+  b.type('Theirs. One secret. Mine.');
+  await until(() => a.body() === 'Theirs. One secret. Mine.');
+  a.session.withdraw();
+  // (as Cancel does: it closes at once)
+  a.session.close();
+  await until(() => b.body() === 'Theirs. One secret.');
+  expect((await b.save()).data.body).toBe('Theirs. One secret.');
+  b.session.close();
+});
+
 test('discarding takes everyone back to the last version', async () => {
   const [a, b] = await Promise.all([person(), person()]);
   a.type('Nonsense.');

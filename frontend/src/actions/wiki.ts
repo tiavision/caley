@@ -142,11 +142,10 @@ export async function board(space: string, ctx: CallContext): Promise<WikiCard[]
   return cards.sort((a, b) => b.changed.localeCompare(a.changed));
 }
 
-/** Drops what was typed since the last save; edited live, for everyone who writes there. */
-export async function discard(ctx: CallContext): Promise<null> {
+/** Drops what was typed in this editor since the last save, or `all` that anybody typed. Whether unsaved text is left in the page. */
+export async function discard(all: boolean, ctx: CallContext): Promise<boolean> {
   const live = liveEditor();
-  if (live?.joined) await live.discard(ctx);
-  return null;
+  return live?.joined ? live.discard(ctx, all) : false;
 }
 
 /** Moves a page, with the pages below it; its path before (`from`) and after. */

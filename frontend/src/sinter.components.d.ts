@@ -93,7 +93,7 @@ declare module '*/wiki-editor.html' {
   type WikiSaved = import('./sinter.types').WikiSaved;
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;
   /** the base of `src/components/wiki-editor.ts`: props, events, refs and state as `wiki-editor.html` declares them */
-  export class WikiEditorComponent extends Base<{ page: WikiSaved; space: string; rev: number; open: boolean; pages: WikiNode[] }, { 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }, {  }, { name: any; draft: any; base: any; saving: boolean; done: boolean; discarding: boolean; putting: number; fileError: string; merged: boolean; found: boolean; editError: string; live: any; cursors: any[] }> {}
+  export class WikiEditorComponent extends Base<{ page: WikiSaved; space: string; rev: number; open: boolean; pages: WikiNode[] }, { 'wiki-saved': WikiSaved; 'wiki-cancel': null; 'wiki-pick-page': null; 'wiki-pick-file': null; 'wiki-merged': NonNullable<WikiOutcome['merged']> }, {  }, { name: any; draft: any; base: any; saving: boolean; done: boolean; discarding: boolean; mine: boolean; putting: number; fileError: string; merged: boolean; found: boolean; editError: string; live: any; cursors: any[] }> {}
 }
 declare module '*/wiki-files.html' {
   const Base: typeof import('@tiaforge-ui/sinter/runtime/components').Component;

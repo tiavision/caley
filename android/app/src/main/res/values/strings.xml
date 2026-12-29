@@ -372,6 +372,7 @@
     <string name="live_away">The connection is lost. Keep writing: your text is sent once it is back.</string>
     <string name="live_discard_all">Discard for everyone</string>
     <string name="live_discard_failed">The changes could not be discarded</string>
+    <string name="live_discard_mine">Discard mine</string>
     <string name="live_forbidden">You can no longer edit this page. Copy your text if you still need it.</string>
     <string name="live_found">Changes that were typed here before and never saved are in the text again.</string>
     <string name="live_gone">This page was deleted. Copy your text if you still need it.</string>
@@ -379,6 +380,8 @@
     <string name="live_leave_text">Others are still writing. If you leave, what you typed stays in the text for them.</string>
     <string name="live_many">%1$s are writing here too</string>
     <string name="live_one">%1$s is writing here too</string>
+    <string name="live_rest_text">The text has unsaved changes that were typed earlier or on another device.</string>
+    <string name="live_rest_title">More unsaved changes</string>
     <string name="live_somebody">Somebody</string>
     <string name="only_words">Keep “%1$s” in the title</string>
     <string name="photo">Photo</string>

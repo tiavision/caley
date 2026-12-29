@@ -37,11 +37,14 @@ class Together {
   #ready = false;
   #kept: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
+  /** The page as last saved, as far as is known here. */
+  #last: WikiSaved | null = null;
 
-  constructor(o: Opening, ctx: CallContext) {
+  /** @param before the same page's text before the app was left for a while */
+  constructor(o: Opening, ctx: CallContext, before: Together | null) {
     [this.name, this.#space, this.#page] = [o.live, o.space, o.page];
     this.#says = { title: o.title, body: o.body };
-    this.#open(o.base, ctx).catch((e: unknown) => {
+    this.#open(o.base, ctx, before).catch((e: unknown) => {
       console.error('[wiki] no live editing', e);
       if (!this.#closed) this.#tell('state', { status: 'ended', reason: 'unavailable', people: [] });
     });
@@ -55,7 +58,7 @@ class Together {
     window.app.live(this.name, JSON.stringify({ type, ...what }));
   }
 
-  async #open(base: Text, ctx: CallContext): Promise<void> {
+  async #open(base: Text, ctx: CallContext, before: Together | null): Promise<void> {
     const url = `${API}/collections/pages/entries/${encodeURIComponent(this.#page)}${this.#space ? `?space=${encodeURIComponent(this.#space)}` : ''}`;
     if (this.isSealed) {
       const { stored } = await import('../../src/lib/sealed-wiki.ts');
@@ -71,7 +74,10 @@ class Together {
     }
     if (this.#closed) return;
     const sealed = this.#sealed;
+    // (saved since, what was typed then is not to be taken back)
+    const resume = before?.#session && !differs(before.#last!, this.#last!) ? before.#session : null;
     this.#session = new LiveSession({
+      ...(resume ? { resume } : {}),
       url: sealed?.url() ?? liveUrl(API, { collection: 'pages', id: this.#page, space: this.#space }),
       socket: (to) => this.#watched(sealed ? sealed.socket() : (new WebSocket(to) as LiveSocket)),
       base: this.#content(base),
@@ -99,6 +105,8 @@ class Together {
   stored: (ctx: CallContext) => Promise<WikiSaved> = () => Promise.reject(new Error('not open'));
 
   #saved(page: WikiSaved): void {
+    if (this.#last && page.rev > this.#last.rev && differs(page, this.#last)) this.#session?.saved(this.#content({ title: page.data.title, body: page.data.body ?? '' }));
+    if (page.rev >= (this.#last?.rev ?? 0)) this.#last = page;
     this.#tell('page', { page: { id: page.id, rev: page.rev, parent_id: page.parent_id, data: { title: page.data.title, body: page.data.body ?? '' } } });
   }
 
@@ -193,8 +201,21 @@ class Together {
     }
   }
 
-  async discard(ctx: CallContext): Promise<void> {
-    if (this.#session?.joined) await this.#session.discard(this.#request(ctx));
+  /** Takes back what was typed on this phone, or `all` that anybody typed since the last version. `left`: unsaved text of others is still there. */
+  async discard(edit: Edit & { all: boolean }, ctx: CallContext): Promise<{ again?: boolean; left?: boolean }> {
+    if (!this.#session?.joined) return {};
+    if (!this.edit(edit)) return { again: true };
+    if (edit.all) {
+      await this.#session.discard(this.#request(ctx));
+      return {};
+    }
+    this.#session.withdraw();
+    const { title, body } = this.#last!.data;
+    return { left: this.#says.title !== title || this.#says.body !== (body ?? '') };
+  }
+
+  isOf(what: Opening): boolean {
+    return this.#page === what.page && this.#space === what.space;
   }
 
   close(): void {
@@ -204,30 +225,34 @@ class Together {
   }
 }
 
+const differs = (a: WikiSaved, b: WikiSaved) => a.data.title !== b.data.title || (a.data.body ?? '') !== (b.data.body ?? '');
+
 /** One page is written at a time. */
 let now: Together | null = null;
+/** The one closed last: the app closes it whenever it is left, and goes on with it after. */
+let before: Together | null = null;
 
 export function open(what: Opening, ctx: CallContext): void {
-  now?.close();
-  now = new Together(what, ctx);
+  close();
+  now = new Together(what, ctx, before?.isOf(what) ? before : null);
+  before = null;
 }
 
 export function close(name?: string): void {
   if (name && now?.name !== name) return;
-  now?.close();
-  now = null;
+  if (!now) return;
+  now.close();
+  [before, now] = [now, null];
 }
 
 /** The vault locks: nothing of an encrypted page stays. */
 export function locked(): void {
   if (now?.isSealed) close();
+  if (before?.isSealed) before = null;
 }
 
 export const edit = (what: Edit): void => void now?.edit(what);
 export const point = (what: { no: number; seen: number; at: Place }): void => now?.point(what);
 export const look = async (ctx: CallContext): Promise<void> => now?.look(ctx);
 export const save = async (what: Edit, ctx: CallContext) => (now ? now.save(what, ctx) : { alone: true });
-export const discard = async (ctx: CallContext): Promise<null> => {
-  await now?.discard(ctx);
-  return null;
-};
+export const discard = async (what: Edit & { all: boolean }, ctx: CallContext) => (now ? now.discard(what, ctx) : {});
