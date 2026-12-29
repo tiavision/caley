@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,11 +45,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -57,10 +64,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.caley.R
@@ -68,15 +82,18 @@ import app.caley.Topic
 import app.caley.core.Event
 import app.caley.core.MonthGrid
 import app.caley.core.Task
+import app.caley.core.WeekItem
 import app.caley.core.end
+import app.caley.core.fitWeek
 import app.caley.core.start
-import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.ceil
+import kotlinx.coroutines.launch
 
 private val EPOCH_MONTH = YearMonth.of(1970, 1)
 private const val DAYS = 60_000
@@ -108,7 +125,9 @@ class Days(private val events: Map<String, List<Event>>, private val tasks: Map<
     var picking by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Column {
-            TopBar(formatDay(shown, if (shown.year == today.year) "MMMM" else "MMMy"), titleTap = { picking = true }) {
+            // (large type on a small phone: the short name, whole)
+            val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 330
+            TopBar(formatDay(shown, if (shown.year != today.year) "MMMy" else if (narrow) "MMM" else "MMMM"), titleTap = { picking = true }) {
                 if (shown != today) Act(Icons.Today, stringResource(R.string.today)) { day = today.toEpochDay() }
                 Segments(month) { month = it }
                 Act(Icons.Search, stringResource(R.string.search)) { nav.controller.navigate(SearchRoute) }
@@ -232,53 +251,106 @@ class Days(private val events: Map<String, List<Event>>, private val tasks: Map<
     }
 }
 
-private val LINE = 15.dp
+/** An event or a task as a month shows it. */
+private class Chip(val title: String, val color: String, val task: Boolean, val key: String, val began: Boolean = false, val goesOn: Boolean = false)
 
 @Composable private fun Month(month: YearMonth, days: Days, open: (LocalDate) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val weeks = MonthGrid(month).weeks
-    val height = maxHeight / weeks.size
-    // under the day's number, as many lines as the height has room for at the user's text size
-    val line = LINE * LocalDensity.current.fontScale.coerceAtMost(1.6f)
-    val fits = ((height - 21.dp) / line).toInt().coerceAtLeast(0)
+    val density = LocalDensity.current
+    // (larger type as the user has it, up to where a title would be a few letters)
+    val scale = density.fontScale.coerceAtMost(1.6f)
+    val head = 18.dp * scale.coerceAtMost(1.3f)
+    // (whole pixels, as text is laid out: else the last line would not fit)
+    val line = with(density) { ceil((12.dp * scale).toPx()).toDp() }
+    val style = with(density) {
+        MaterialTheme.typography.bodySmall.copy(
+            fontSize = (10.dp * scale).toSp(), lineHeight = line.toSp(), letterSpacing = 0.sp, fontWeight = FontWeight.Medium, hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph,
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None), platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+    val width = maxWidth / 7
+    val room = maxHeight / weeks.size - head - 1.dp
+    val measurer = rememberTextMeasurer(0)
     Column {
         for (week in weeks) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.weight(1f)) { for (d in week) Cell(d, YearMonth.from(d) == month, days, fits, line, Modifier.weight(1f)) { open(d) } }
+            val fit = remember(week, days, room, width, style) {
+                val textWidth = with(density) { (width - CHIP_START - CHIP_END - CHIP_GAP * 2).roundToPx().coerceAtLeast(1) }
+                fitWeek(weekItems(week, days), room.value, line.value, CHIP_PAD.value) { measurer.measure(it.title, style, constraints = Constraints(maxWidth = textWidth)).lineCount }
+            }
+            Box(Modifier.weight(1f).clipToBounds()) {
+                Row { for ((i, d) in week.withIndex()) Cell(d, YearMonth.from(d) == month, days, fit.more[i], head, style, Modifier.weight(1f)) { open(d) } }
+                // (what a day shows is said by its cell, and a tap goes to it)
+                for (c in fit.chips) key(c.what.key, c.first) {
+                    val inside = (c.first..c.last).any { YearMonth.from(week[it]) == month }
+                    Box(
+                        Modifier.offset(width * c.first + CHIP_GAP, head + c.top.dp).size(width * (c.last - c.first + 1) - CHIP_GAP * 2, line * c.lines + CHIP_PAD - 1.dp)
+                            .clearAndSetSemantics { }.alpha(if (inside) 1f else .55f),
+                    ) { ChipView(c.what, c.lines, style) }
+                }
+            }
         }
     }
 }
 
-@Composable private fun Cell(day: LocalDate, inside: Boolean, days: Days, fits: Int, line: androidx.compose.ui.unit.Dp, modifier: Modifier, open: () -> Unit) {
+private val CHIP_GAP = 1.5.dp
+private val CHIP_START = 4.dp
+private val CHIP_END = 1.dp
+/** above and below the text, and the gap to the next */
+private val CHIP_PAD = 3.dp
+
+/** What lies on a week, in the order it is shown: an event of several days once. */
+private fun weekItems(week: List<LocalDate>, days: Days): List<WeekItem<Chip>> {
+    val (monday, sunday) = week.first() to week.last()
+    fun date(text: String, or: LocalDate) = runCatching { LocalDate.parse(text) }.getOrDefault(or)
+    val seen = mutableSetOf<String>()
+    return week.flatMapIndexed { i, day ->
+        days.events(day).mapNotNull { e ->
+            val key = "${e.key}|${e.startDate}"
+            if (!seen.add(key)) return@mapNotNull null
+            val end = date(e.endDate, day)
+            val last = end.coerceIn(day, maxOf(day, sunday))
+            WeekItem(Chip(e.summary, e.color, false, key, began = date(e.startDate, day) < day, goesOn = end > sunday), i, ChronoUnit.DAYS.between(monday, last).toInt())
+        } + days.tasks(day).map { WeekItem(Chip(it.summary, it.color, true, it.key), i) }
+    }
+}
+
+@Composable private fun ChipView(chip: Chip, lines: Int, style: TextStyle) {
+    val color = calendarColor(chip.color)
+    // one line is cut at the edge, where it shows a letter or two more than with an ellipsis
+    val text = @Composable { modifier: Modifier -> Text(chip.title, modifier, style = style, maxLines = lines, softWrap = lines > 1, overflow = if (lines > 1) TextOverflow.Ellipsis else TextOverflow.Clip) }
+    if (chip.task) Box(Modifier.fillMaxSize().padding(top = 1.dp, end = CHIP_END)) {
+        Box(Modifier.padding(top = 2.5.dp).size(7.dp).border(BorderStroke(1.5.dp, color), CircleShape))
+        text(Modifier.padding(start = 9.dp))
+    } else Box(
+        // as on the web: what began in an earlier week has a dashed bar, what goes on in the next is square at its end
+        Modifier.fillMaxSize().clip(if (chip.goesOn) RectangleShape else RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)).background(color.asGround()).drawBehind {
+            val bar = 2.dp.toPx()
+            if (chip.began) drawLine(color, Offset(bar / 2, 0f), Offset(bar / 2, size.height), bar, pathEffect = PathEffect.dashPathEffect(floatArrayOf(size.height / 5, size.height / 5)))
+            else drawRect(color, size = Size(bar, size.height))
+        }.padding(start = CHIP_START, top = 1.dp, end = CHIP_END),
+    ) { text(Modifier) }
+}
+
+@Composable private fun Cell(day: LocalDate, inside: Boolean, days: Days, more: Int, head: Dp, style: TextStyle, modifier: Modifier, open: () -> Unit) {
     val events = days.events(day)
-    val tasks = days.tasks(day)
-    val count = events.size + tasks.size
-    val shown = if (count <= fits) count else (fits - 1).coerceAtLeast(0)
     val rule = MaterialTheme.colorScheme.outlineVariant
     val weekend = day.dayOfWeek >= DayOfWeek.SATURDAY
+    val isToday = day == LocalDate.now()
     val label = formatDay(day, "EEEEdMMMM") + if (events.isEmpty()) "" else ", " + pluralStringResource(R.plurals.events, events.size, events.size)
-    Column(
+    Row(
         modifier.fillMaxHeight().background(if (weekend) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f) else Color.Transparent).clickable(onClick = open)
-            .drawBehind { drawRect(rule, size = Size(1f, size.height)) }.clearAndSetSemantics { contentDescription = label; onClick { open(); true } }.clipToBounds().padding(horizontal = 1.5.dp),
+            .drawBehind { drawRect(rule, size = Size(1f, size.height)) }.clearAndSetSemantics { contentDescription = label; onClick { open(); true } }.padding(start = 4.dp, end = 2.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        val isToday = day == LocalDate.now()
-        Box(Modifier.fillMaxWidth().height(21.dp).padding(end = 2.dp, top = 1.dp), Alignment.CenterEnd) {
+        // what had no room, beside the number: a line of its own would cost one more
+        Box(Modifier.weight(1f).height(head), Alignment.CenterStart) { if (more > 0) Text("+$more", style = style, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Box(Modifier.height(head), Alignment.Center) {
             Text(
-                "${day.dayOfMonth}", (if (isToday) Modifier.background(MaterialTheme.colorScheme.primary, CircleShape) else Modifier).padding(horizontal = 5.dp), fontSize = 12.sp, lineHeight = 18.sp,
+                "${day.dayOfMonth}", (if (isToday) Modifier.background(MaterialTheme.colorScheme.primary, CircleShape) else Modifier).padding(horizontal = 4.dp), fontSize = style.fontSize * 1.15f, lineHeight = style.fontSize * 1.6f, maxLines = 1,
                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                 color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = if (inside) 1f else .45f),
             )
         }
-        val style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (inside) 1f else .55f))
-        for (e in events.take(shown)) {
-            val color = calendarColor(e.color)
-            Box(Modifier.fillMaxWidth().height(line).padding(bottom = 1.dp).clip(RoundedCornerShape(3.dp)).background(color.asGround()).drawBehind { drawRect(color, size = Size(2.dp.toPx(), size.height)) }.padding(start = 4.dp), Alignment.CenterStart) {
-                Text(e.summary, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-            }
-        }
-        for (t in tasks.take((shown - events.size).coerceAtLeast(0))) Row(Modifier.fillMaxWidth().height(line).padding(start = 2.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).border(BorderStroke(1.5.dp, calendarColor(t.color)), CircleShape))
-            Text(t.summary, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-        }
-        if (count > shown) Text("+${count - shown}", Modifier.padding(start = 4.dp), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
