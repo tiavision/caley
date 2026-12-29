@@ -85,7 +85,7 @@
         <template data-sn-if="!uploading">
         <label>
           <span data-sn-text="m.wiki_upload()"></span>
-          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf"
+          <input type="file" data-sn-attr="{ accept: wikiFileTypes() }"
                  data-sn-on-change="chosen = $el.files?.[0] ?? null; fileError = ''; uploading = !!chosen; run('wiki-upload')">
           <small data-tm-muted data-sn-text="m.wiki_uploadHint()"></small>
         </label>

@@ -837,6 +837,25 @@ test('files dropped on the compose dialog are attached', async () => {
   expect(chip.querySelector('[data-tm-icon="paperclip"]')!.getAttribute('aria-hidden')).toBe('true');
 });
 
+test('a picture pasted into a mail is attached, cells of a spreadsheet are not', async () => {
+  const { root, settle } = await show();
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const paste = async (text: string) => {
+    const e = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { files: [new File(['x'], 'image.png', { type: 'image/png' })], getData: () => text } });
+    root.querySelector('#email-compose .compose-text')!.dispatchEvent(e);
+    await settle();
+    return e.defaultPrevented;
+  };
+  expect(await paste('a\tb')).toBe(false);
+  expect(root.querySelector('#email-compose .compose-attachments li')).toBeNull();
+  expect(await paste('')).toBe(true);
+  expect(root.querySelectorAll('#email-compose .compose-attachments li')).toHaveLength(1);
+});
+
 test('the forward preview loads no remote image of a decrypted message (the consent given in the reader is not carried over); those of a plain message go through the proxy', async () => {
   htmlBody = '<p>Secret</p><img src="https://img.example/a.png" alt="logo">';
   for (const enc of [true, false]) {

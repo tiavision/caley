@@ -11,6 +11,12 @@ export function droppedFiles(e: DragEvent): File[] {
   return [...(e.dataTransfer?.files ?? [])];
 }
 
+/** The files of a paste; none when it is a text too (a spreadsheet's cells come with a picture of them). */
+export function pastedFiles(e: ClipboardEvent): File[] {
+  const data = e.clipboardData;
+  return !data || e.defaultPrevented || data.getData('text/plain').trim() ? [] : [...data.files];
+}
+
 /** The first calendar file a drop brought (`.ics`, `.ical`, or typed text/calendar), else null. */
 export function droppedIcs(e: DragEvent): File | null {
   return droppedFiles(e).find((f) => /\.ic(s|al)$/i.test(f.name) || f.type === 'text/calendar') ?? null;
