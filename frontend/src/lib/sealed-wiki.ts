@@ -11,7 +11,7 @@ import { parse, text as plainText, type Root } from '@tiaforge-ui/sinter-markdow
 import { getKeys, isUnlocked, onLock } from './pgp/session.ts';
 import { unlockVault } from './pgp/unlock.ts';
 import { localActiveDevice, readVault } from './pgp/vault.ts';
-import { lockWikiKey, openWikiKey, type EncryptedWiki } from './pgp/wiki-key.ts';
+import { isLockedTheOldWay, lockWikiKey, openWikiKey, type EncryptedWiki } from './pgp/wiki-key.ts';
 import * as people from './sealed-people.ts';
 import { importWikiKey, newSlug, newWikiKey, seal, sealHead, searchWords, snippet, unseal, unsealHead, type SealedHead, type WikiKeys } from './sealed.ts';
 import { sealedFileIds, sealedSpace, wikiConflict, wikiLockText, wikiSpaceId, wikiStage, wikiTrashed, type KeyAsk, type WikiCard, type WikiChange, type WikiHit, type WikiLock, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
@@ -70,7 +70,11 @@ async function keep(space: string, raws: Uint8Array[], generation: number, ctx: 
 async function look(wiki: EncryptedWiki, ctx: Request, confirmed = ''): Promise<{ lock: WikiLock; asked?: KeyAsk; raws?: Uint8Array[] }> {
   const own = wiki.key ? await openWikiKey(wiki.space, wiki.key, getKeys()).catch((e) => e as Error) : null;
   if ((own as { stale?: boolean } | null)?.stale) throw own as Error;
-  if (own && !(own instanceof Error) && wiki.key_generation === wiki.generation) return { lock: 'open', raws: own };
+  if (own && !(own instanceof Error) && wiki.key_generation === wiki.generation) {
+    // (a key of the user's was made safe against quantum computers since: what fails is tried again the next time)
+    if (await isLockedTheOldWay(wiki.key!, getKeys())) await keep(wiki.space, own, wiki.generation, ctx).catch((e) => console.warn('[wiki] a key stays locked as it was', e));
+    return { lock: 'open', raws: own };
+  }
   if (wiki.offer) {
     try {
       const { raws, asked } = await people.openOffer(wiki, ctx, confirmed);

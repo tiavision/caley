@@ -2,7 +2,8 @@
 // The server stores ciphertext and public device material, but cannot author valid manifests.
 
 import type * as openpgp from 'openpgp';
-import { aesDecrypt, aesEncrypt, b64uDecode, b64uEncode, deriveKek, deriveSharedKek, importAesKey, randomBytes } from './kek.ts';
+import { aesDecrypt, aesEncrypt, b64uDecode, b64uEncode, deriveKek, importAesKey, randomBytes } from './kek.ts';
+import { newPair, readPrivate, receive, sendTo, type HybridPrivate, type HybridPublic, type HybridSender } from './hybrid.ts';
 import { apiFetch } from '../api.ts';
 import { getFingerprint, importPrivateKey } from './keyring.ts';
 
@@ -15,17 +16,15 @@ export interface VaultKeyRecord extends EncryptedBlob {
   fingerprint: string;
 }
 
-export interface VaultWrap extends EncryptedBlob {
+export interface VaultWrap extends EncryptedBlob, HybridSender {
   cred_id: string;
-  ephemeral_public_jwk: JsonWebKey;
   hkdf_salt: string;
 }
 
-export interface DeviceRecord {
+export interface DeviceRecord extends HybridPublic {
   cred_id: string;
   device_label: string | null;
   status: 'pending' | 'active';
-  public_jwk: JsonWebKey;
   encrypted_private_jwk: string;
   private_iv: string;
   prf_salt: string;
@@ -34,9 +33,8 @@ export interface DeviceRecord {
   wrap: VaultWrap | null;
 }
 
-export interface DeviceBundle {
+export interface DeviceBundle extends HybridPublic {
   cred_id: string;
-  public_jwk: JsonWebKey;
   encrypted_private_jwk: string;
   private_iv: string;
   prf_salt: string;
@@ -45,8 +43,7 @@ export interface DeviceBundle {
 }
 
 /** The key pair of the vault's recovery key (recovery.ts): its private half opens with the printed secret. */
-export interface RecoveryBundle {
-  public_jwk: JsonWebKey;
+export interface RecoveryBundle extends HybridPublic {
   encrypted_private_jwk: string;
   private_iv: string;
   hkdf_salt: string;
@@ -71,10 +68,9 @@ export interface ManifestKey {
   commitment: string;
 }
 
-export interface ManifestDevice {
+export interface ManifestDevice extends HybridPublic {
   cred_id: string;
   device_label: string;
-  public_jwk: JsonWebKey;
   bundle_commitment: string;
   wrap_commitment: string;
 }
@@ -233,6 +229,9 @@ function canonicalPublicJwk(key: JsonWebKey): string {
   return JSON.stringify({ crv: key.crv, kty: key.kty, x: key.x, y: key.y });
 }
 
+/** The post-quantum half in a commitment: named only where there is one, so that those of older pairs stay as they are. */
+const named = (name: 'mlkem_public' | 'mlkem_ciphertext', value: string | null | undefined) => (value ? { [name]: value } : {});
+
 function canonicalDeviceBundle(device: DeviceBundle | DeviceRecord): string {
   return JSON.stringify({
     cred_id: device.cred_id,
@@ -242,6 +241,7 @@ function canonicalDeviceBundle(device: DeviceBundle | DeviceRecord): string {
     prf_salt: device.prf_salt,
     hkdf_salt: device.hkdf_salt,
     pairing_nonce: device.pairing_nonce,
+    ...named('mlkem_public', device.mlkem_public),
   });
 }
 
@@ -252,6 +252,7 @@ function canonicalWrap(wrap: VaultWrap): string {
     hkdf_salt: wrap.hkdf_salt,
     iv: wrap.iv,
     ciphertext: wrap.ciphertext,
+    ...named('mlkem_ciphertext', wrap.mlkem_ciphertext),
   });
 }
 
@@ -286,6 +287,7 @@ export async function recoveryCommitment(recovery: VaultRecovery): Promise<strin
     hkdf_salt: recovery.hkdf_salt,
     created_at: recovery.created_at,
     wrap: canonicalWrap(recovery.wrap),
+    ...named('mlkem_public', recovery.mlkem_public),
   }));
 }
 
@@ -298,6 +300,7 @@ export async function manifestDevice(
     cred_id: device.cred_id,
     device_label: label,
     public_jwk: device.public_jwk,
+    ...named('mlkem_public', device.mlkem_public),
     bundle_commitment: await deviceBundleCommitment(device),
     wrap_commitment: await wrapCommitment(wrap),
   };
@@ -421,21 +424,25 @@ export async function validateVault(
   return manifest;
 }
 
+/** Whether the server keeps the post-quantum half of a pair: the phone's app brings this code itself and may talk to a
+ *  Caley from before, which would drop that half unsaid, and nobody could open the vault with the pair again. */
+export function keepsHybrid(vault: VaultData | null): boolean {
+  return !vault || vault.devices.every(device => device.mlkem_public !== undefined);
+}
+
 export async function createDeviceBundle(
   credentialId: string,
   prfSalt: string,
   prfOutput: ArrayBuffer,
+  hybrid = true,
 ): Promise<DeviceBundle> {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
-  const publicJwk = await crypto.subtle.exportKey('jwk', keys.publicKey);
-  const privateJwk = await crypto.subtle.exportKey('jwk', keys.privateKey);
+  const { pair, privateBytes } = await newPair(hybrid);
   const hkdfSalt = randomBytes(32);
   const privateIv = randomBytes(12);
   const deviceKek = await deriveKek(prfOutput, hkdfSalt);
-  const privateBytes = new TextEncoder().encode(JSON.stringify(privateJwk));
   return {
     cred_id: credentialId,
-    public_jwk: publicJwk,
+    ...pair,
     encrypted_private_jwk: b64uEncode(await aesEncrypt(deviceKek, privateIv, privateBytes)),
     private_iv: b64uEncode(privateIv),
     prf_salt: prfSalt,
@@ -444,46 +451,33 @@ export async function createDeviceBundle(
   };
 }
 
-async function decryptDevicePrivateKey(device: DeviceRecord, prfOutput: ArrayBuffer): Promise<CryptoKey> {
+async function decryptDevicePrivateKey(device: DeviceRecord, prfOutput: ArrayBuffer): Promise<HybridPrivate> {
   const deviceKek = await deriveKek(prfOutput, b64uDecode(device.hkdf_salt));
-  const plaintext = await aesDecrypt(deviceKek, b64uDecode(device.private_iv), b64uDecode(device.encrypted_private_jwk));
-  const jwk = JSON.parse(new TextDecoder().decode(plaintext)) as JsonWebKey;
-  return crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  return readPrivate(await aesDecrypt(deviceKek, b64uDecode(device.private_iv), b64uDecode(device.encrypted_private_jwk)));
 }
 
-export async function wrapVaultKey(rawVaultKey: Uint8Array, device: Pick<DeviceRecord | ManifestDevice, 'cred_id' | 'public_jwk'>): Promise<VaultWrap> {
-  const recipient = await crypto.subtle.importKey('jwk', device.public_jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-  const ephemeral = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
-  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: recipient }, ephemeral.privateKey, 256);
+export async function wrapVaultKey(rawVaultKey: Uint8Array, device: HybridPublic & { cred_id: string }): Promise<VaultWrap> {
   const salt = randomBytes(32);
   const iv = randomBytes(12);
-  const wrappingKey = await deriveSharedKek(shared, salt);
+  const { sender, key } = await sendTo(device, salt);
   return {
     cred_id: device.cred_id,
-    ephemeral_public_jwk: await crypto.subtle.exportKey('jwk', ephemeral.publicKey),
+    ...sender,
     hkdf_salt: b64uEncode(salt),
     iv: b64uEncode(iv),
-    ciphertext: b64uEncode(await aesEncrypt(wrappingKey, iv, rawVaultKey)),
+    ciphertext: b64uEncode(await aesEncrypt(key, iv, rawVaultKey)),
   };
 }
 
 export async function unwrapVaultKey(device: DeviceRecord, prfOutput: ArrayBuffer): Promise<{ raw: Uint8Array; key: CryptoKey }> {
   if (!device.wrap) throw new Error('device is not approved');
-  return unwrapWith(await decryptDevicePrivateKey(device, prfOutput), device.wrap);
+  return unwrapWith(await decryptDevicePrivateKey(device, prfOutput), device, device.wrap);
 }
 
-/** The vault key out of a wrap, with the private key it was wrapped for. */
-export async function unwrapWith(privateKey: CryptoKey, wrap: VaultWrap): Promise<{ raw: Uint8Array; key: CryptoKey }> {
-  const ephemeral = await crypto.subtle.importKey(
-    'jwk',
-    wrap.ephemeral_public_jwk,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    [],
-  );
-  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: ephemeral }, privateKey, 256);
-  const wrappingKey = await deriveSharedKek(shared, b64uDecode(wrap.hkdf_salt));
-  const raw = new Uint8Array(await aesDecrypt(wrappingKey, b64uDecode(wrap.iv), b64uDecode(wrap.ciphertext)));
+/** The vault key out of a wrap, with the private half of the pair it was wrapped for. */
+export async function unwrapWith(mine: HybridPrivate, pair: HybridPublic, wrap: VaultWrap): Promise<{ raw: Uint8Array; key: CryptoKey }> {
+  const key = await receive(mine, pair, wrap, b64uDecode(wrap.hkdf_salt));
+  const raw = new Uint8Array(await aesDecrypt(key, b64uDecode(wrap.iv), b64uDecode(wrap.ciphertext)));
   return { raw, key: await importAesKey(raw) };
 }
 
@@ -535,6 +529,8 @@ export interface VaultUpdate {
   delete_keys?: string[];
   approve_device?: { cred_id: string; wrap: VaultWrap };
   remove_device?: string;
+  /** an active device's new key pair, under its same passkey (with `replace_wraps`: the old one opens nothing more) */
+  replace_device?: DeviceBundle;
   replace_wraps?: VaultWrap[];
   /** the recovery key, new or wrapped anew: a new vault key (`replace_wraps`) needs it, or its removal */
   recovery?: VaultRecovery;

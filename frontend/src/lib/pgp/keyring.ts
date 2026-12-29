@@ -11,10 +11,43 @@ export async function importPrivateKey(armored: string, passphrase: string): Pro
   return decrypted;
 }
 
-/** Generate a new private key (Ed25519 signing, Curve25519 encryption subkey, no expiry) for one User ID. */
+/**
+ * Generate a new private key (no expiry) for one User ID: Ed25519 signing, and two encryption subkeys, Curve25519 for
+ * programs that know no other and ML-KEM-768+X25519 (RFC 9980, safe against quantum computers), which those that know
+ * it use. Signatures stay Ed25519: post-quantum ones need a v6 key, which most programs refuse whole.
+ */
 export async function generatePrivateKey(identity: openpgp.UserID): Promise<openpgp.PrivateKey> {
-  const { privateKey } = await openpgp.generateKey({ type: 'ecc', curve: 'curve25519Legacy', userIDs: [identity], format: 'object' });
+  const { privateKey } = await openpgp.generateKey({ type: 'ecc', curve: 'curve25519Legacy', userIDs: [identity], format: 'object',
+    subkeys: [{ type: 'ecc', curve: 'curve25519Legacy' }, { type: 'pqc' }] });
   return privateKey;
+}
+
+/** Whether what is encrypted to the key now is safe against quantum computers (its subkey for that is ML-KEM). */
+export async function isQuantumSafe(key: openpgp.Key): Promise<boolean> {
+  const to = await key.getEncryptionKey().catch(() => null);
+  return to?.getAlgorithmInfo().algorithm === 'mlkem768X25519';
+}
+
+/** The key with a post-quantum encryption subkey besides its own ones: its fingerprint stays, and so does what the
+ *  others open. */
+export async function addQuantumSubkey(privateKey: openpgp.PrivateKey): Promise<openpgp.PrivateKey> {
+  return await privateKey.addSubkey({ type: 'pqc' });
+}
+
+/**
+ * The stored key `known` with what a newer copy of it (`found`, in a mail) adds: encryption and signing subkeys, and
+ * newer signatures on its own user IDs. null when that is nothing. The key itself must have signed what is added, so
+ * the copy need not be trusted; new user IDs are left out.
+ */
+export async function withNewerCopy(known: openpgp.PublicKey, found: openpgp.PublicKey): Promise<openpgp.PublicKey | null> {
+  if (known.getFingerprint() !== found.getFingerprint()) return null;
+  const copy = await openpgp.readKey({ binaryKey: found.write() });
+  const ids = new Set(known.users.map((u) => u.userID?.userID));
+  copy.users = copy.users.filter((u) => u.userID && ids.has(u.userID.userID));
+  const signed = await Promise.all(copy.subkeys.map((s) => s.verify().then(() => true, () => false)));
+  copy.subkeys = copy.subkeys.filter((_, i) => signed[i]);
+  const merged = await known.update(copy);
+  return merged.write().length > known.write().length ? merged : null;
 }
 
 /** The first key of a binary (unarmored) key file, ASCII-armored; a protected private key stays protected. */

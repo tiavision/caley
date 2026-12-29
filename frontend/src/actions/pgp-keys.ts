@@ -1,9 +1,10 @@
 // `pgpKeys` actions: senders' public keys on the settings page (src/components/pgp-settings.html).
 // keyFile() reads a key file for the import dialogs' textareas. Parsing a key needs openpgp (a lazy package, loaded by
 // sinter on the first call); listing, storing, accepting and deleting are plain requests in the markup.
-import { armorBinaryKey } from '../lib/pgp/keyring.ts';
+import { armorBinaryKey, isQuantumSafe } from '../lib/pgp/keyring.ts';
 import { keyFacts, parsePublicKey, publicKeyBody, type StoredPublicKey } from '../lib/pgp/public-keys.ts';
 import { keyChanges, type KeyCandidate, type KeyFacts } from '../lib/pgp-keys.ts';
+import { SinterError } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 
 /**
@@ -24,6 +25,12 @@ export async function storedKeyFacts(record: StoredPublicKey): Promise<KeyFacts>
   const facts = keyFacts(await parsePublicKey(record.armored));
   if (facts.fingerprint !== record.fingerprint.toUpperCase()) throw new Error(m.pgp_storedKeyMismatch());
   return facts;
+}
+
+/** The fingerprints of the stored keys that are safe to encrypt to against quantum computers. */
+export async function quantumSafe(records: StoredPublicKey[]): Promise<string[]> {
+  const safe = await Promise.all(records.map((r) => parsePublicKey(r.armored).then(isQuantumSafe).catch((e) => { if (e instanceof SinterError) throw e; return false; })));
+  return records.filter((_, i) => safe[i]).map((r) => r.fingerprint);
 }
 
 /**

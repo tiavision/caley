@@ -3,6 +3,6 @@
 // page renders without it, and the first step that calls it loads it.
 export type { VaultDeviceView, VaultKeyView, VaultView } from '../lib/pgp/vault-steps.ts';
 export {
-  status, unlock, lock, reset, readKey, generateKey, forgetKey, store, addIdentity, updatePublic, exportPublic, register,
+  status, unlock, lock, reset, readKey, generateKey, forgetKey, store, addIdentity, makeQuantumSafe, updatePublic, exportPublic, register,
   approve, rotate, removeKey, removeDevice, newRecovery, storeRecovery, removeRecovery, restore, saveRecoveryFile, printRecovery,
 } from '../lib/pgp/vault-steps.ts';
