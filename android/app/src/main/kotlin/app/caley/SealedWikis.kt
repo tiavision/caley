@@ -64,7 +64,8 @@ class SealedWikis(private val caley: Caley) : Sealed {
 
     private fun args(space: String, more: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject { put("space", space); more() }
 
-    private suspend fun ask(name: String, space: String, more: JsonObjectBuilder.() -> Unit = {}): Pair<String, ByteArray> = try {
+    /** Has the page do something in a wiki; what it is refused is thrown as [app.caley.core.Client] does. */
+    internal suspend fun ask(name: String, space: String, more: JsonObjectBuilder.() -> Unit = {}): Pair<String, ByteArray> = try {
         caley.encryption.ask(name, args(space, more))
     } catch (e: EncryptionError) {
         throw HttpError(e.message.orEmpty().removePrefix("http ").toIntOrNull() ?: CLOSED, e.message.orEmpty())

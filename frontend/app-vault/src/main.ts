@@ -1,6 +1,7 @@
 // The vault, encrypted mail, signatures and encrypted wikis for the Android app: the web's steps (src/lib/pgp,
 // src/actions/mail.ts, src/lib/sealed-wiki.ts), each asked for by name (`run`) with JSON in and out. Nothing here is shown and nothing decrypted is kept past lock().
 import { give } from './bridge.ts';
+import * as live from './live.ts';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import * as mail from '../../src/actions/mail.ts';
 import type { ReaderBody } from '../../src/actions/mail.ts';
@@ -92,7 +93,7 @@ const calls = {
     if (device && !v.unlocked) await steps.unlock(device.cred_id);
     return status();
   },
-  async lock() { last = null; mail.wipe(); await steps.lock(); return null; },
+  async lock() { last = null; live.locked(); mail.wipe(); await steps.lock(); return null; },
   async read(ref: Asked) { return shown(await read(ref)); },
   /** a decrypted file's bytes: chunk()s under the call's id */
   async file({ ref, name }: { ref: Asked; name: string }, id: string) {
@@ -150,6 +151,15 @@ const calls = {
     give(id, bytes);
     return { name, type };
   },
+  /** a page written together with others (live.ts): what happens comes as app.live() */
+  async wikiLiveOpen(what: live.Opening) { live.open(what, ctx()); },
+  async wikiLiveEdit(edit: live.Edit) { live.edit(edit); },
+  async wikiLivePoint(at: { no: number; seen: number; at: live.Place }) { live.point(at); },
+  /** somebody may have saved the page: it comes as an event */
+  async wikiLivePage() { await live.look(ctx()); },
+  async wikiLiveSave(edit: live.Edit) { return live.save(edit, ctx()); },
+  async wikiLiveDiscard() { return live.discard(ctx()); },
+  async wikiLiveClose({ live: id }: { live: string }) { live.close(id); },
 };
 
 /** What went wrong, for the app: a wiki's refused request by its status, the rest in words. */

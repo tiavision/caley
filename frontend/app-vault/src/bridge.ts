@@ -12,11 +12,17 @@ interface App {
   store(key: string, value: string | null): void;
   stored(): string;
   done(id: string, error: string | null, result: string): void;
+  /** a WebSocket to the app's server, which heard() then tells about; what goes out is text or bytes */
+  socket(id: string, path: string): void;
+  send(id: string, text: string | null, base64: string | null): void;
+  close(id: string): void;
+  /** what happens to the page being written together (live.ts) */
+  live(id: string, event: string): void;
   ready(): void;
 }
 
 declare global {
-  interface Window { app: App; answer: typeof answer }
+  interface Window { app: App; answer: typeof answer; heard: typeof heard }
 }
 
 interface Answer { status?: number; body?: string; error?: string; name?: string; [key: string]: unknown }
@@ -77,6 +83,54 @@ window.fetch = async (input, init) => {
   if (res.status === 401) throw new Error('signed_out');
   return res;
 };
+
+// ── WebSockets: the app's, with its sign-in ──────────────────────────────────────────────────────────────────────
+
+const base64 = (bytes: Uint8Array): string => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+const sockets = new Map<string, AppSocket>();
+
+/** As much of a WebSocket as editing together uses. */
+class AppSocket {
+  static readonly OPEN = 1;
+  binaryType: BinaryType = 'arraybuffer';
+  readyState = 0;
+  onmessage: ((message: { data: string | ArrayBuffer }) => void) | null = null;
+  onclose: ((why: { code: number }) => void) | null = null;
+  readonly #id = `s${++count}`;
+  constructor(url: string | URL) {
+    const { pathname, search } = new URL(url);
+    sockets.set(this.#id, this);
+    window.app.socket(this.#id, pathname + search);
+  }
+  send(data: string | Uint8Array): void {
+    if (this.readyState !== 1) return;
+    if (typeof data === 'string') window.app.send(this.#id, data, null);
+    else window.app.send(this.#id, null, base64(data));
+  }
+  close(): void {
+    if (this.readyState > 1) return;
+    this.readyState = 2;
+    window.app.close(this.#id);
+  }
+}
+Object.defineProperty(window, 'WebSocket', { value: AppSocket });
+
+function heard(id: string, what: 'open' | 'text' | 'bytes' | 'close', data: string | number): void {
+  const socket = sockets.get(id);
+  if (!socket) return;
+  if (what === 'open') { if (socket.readyState === 0) socket.readyState = 1; }
+  else if (what === 'close') {
+    sockets.delete(id);
+    socket.readyState = 3;
+    socket.onclose?.({ code: Number(data) });
+  } else socket.onmessage?.({ data: what === 'text' ? String(data) : Uint8Array.from(atob(String(data)), (c) => c.charCodeAt(0)).buffer });
+}
+window.heard = heard;
 
 // ── The passkey: the phone's (Passkey.kt), for the server the app is signed in to ────────────────────────────────
 

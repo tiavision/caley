@@ -165,14 +165,15 @@ import java.time.ZoneId
     if (!isOpen(space)) return Column(Modifier.fillMaxSize()) { TopBar(stringResource(R.string.wiki_page), back = nav::back); Closed(space) }
     val sealed = isSealed(space)
     if (sealed) Unseen()
-    val tree = load(caley.repo.tree(space)).value
+    FollowWiki(space)
+    val tree = load(caley.repo.tree(space), Topic.WIKI).value
     // the pages beside it; swiping goes through them
     val beside = remember(tree == null) { tree?.let { t -> t.below(t.items.firstOrNull { it.id == id }?.parent).map { it.id } }?.takeIf { id in it } ?: listOf(id) }
     val pager = rememberPagerState(beside.indexOf(id)) { beside.size }
     // (the tree came after the page)
     LaunchedEffect(beside) { val at = beside.indexOf(id); if (pager.currentPage != at) pager.scrollToPage(at) }
     val now = beside.getOrElse(pager.settledPage) { id }
-    val page = load(caley.repo.page(space, now)).value
+    val page = load(caley.repo.page(space, now), Topic.WIKI).value
     val spaces = load(caley.repo.spaces).value?.items.orEmpty() + load(if (sealed) caley.repo.sealedSpaces else null).value.orEmpty().map { it.asSpace() }
     val writable = space.isEmpty() || spaces.firstOrNull { it.param == space }?.writable == true
     val mine = stringResource(R.string.my_wiki)
@@ -199,7 +200,7 @@ import java.time.ZoneId
     val context = LocalContext.current
     val sealed = isSealed(space)
     val q = caley.repo.page(space, id)
-    val loaded = load(q)
+    val loaded = load(q, Topic.WIKI)
     val page = loaded.value
     val density = LocalDensity.current
     val wide = with(density) { LocalWindowInfo.current.containerSize.width }
@@ -246,105 +247,4 @@ private suspend fun tick(caley: Caley, space: String, id: String, index: Int, do
         caley.offline.refresh(q)
         throw e
     }
-}
-
-/** An edit under way, kept on the phone. */
-@Serializable private data class Edit(val title: String, val body: String, val page: Page)
-
-@Composable fun EditScreen(space: String, id: String) {
-    val caley = LocalCaley.current
-    val nav = LocalNav.current
-    // (a text under way is kept, and comes back once the wiki is open again)
-    if (!isOpen(space)) return Column(Modifier.fillMaxSize()) { TopBar(stringResource(R.string.edit), back = nav::back, closes = true); Closed(space) }
-    if (isSealed(space)) Unseen()
-    val key = "edit:$space:$id"
-    val q = caley.repo.page(space, id)
-    val start by produceState<Edit?>(null) {
-        value = caley.offline.note(key)?.let { if (isSealed(space)) caley.keys.open(it) else it }?.let { runCatching { json.decodeFromString<Edit>(it) }.getOrNull() } ?: run {
-            // what is edited is the page as it is now, when it can be read
-            caley.note(caley.offline.refresh(q))
-            caley.offline.kept(q)?.let { Edit(it.data.title, it.data.body, it) }
-        }
-        if (value == null) { caley.say(R.string.needs_connection); nav.back() }
-    }
-    start?.let { PageEditor(space, id, key, it) } ?: Column { TopBar("", back = nav::back); Busy() }
-}
-
-@Composable private fun PageEditor(space: String, id: String, key: String, start: Edit) {
-    val caley = LocalCaley.current
-    val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
-    val q = caley.repo.page(space, id)
-    var base by remember { mutableStateOf(start.page) }
-    var title by remember { mutableStateOf(start.title) }
-    var body by remember { mutableStateOf(TextFieldValue(start.body)) }
-    var other by remember { mutableStateOf<Page?>(null) }
-    var leaving by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    val edited = title != base.data.title || body.text != base.data.body
-    LaunchedEffect(title, body.text) { delay(500); caley.offline.note(key, if (edited) json.encodeToString(Edit(title, body.text, base)).let { if (isSealed(space)) caley.keys.seal(it) else it } else null) }
-    val done = { caley.scope.launch { caley.offline.note(key, null) }; nav.back() }
-    val save = { over: Page ->
-        saving = true
-        scope.launch {
-            try {
-                caley.repo.savePage(space, over, title.trim().ifEmpty { over.data.title }, body.text)
-                caley.offline.note(key, null)
-                caley.offline.refresh(q)
-                caley.offline.refresh(caley.repo.tree(space))
-                nav.back()
-            } catch (_: IOException) {
-                // the text stays here, and on the phone
-                caley.say(R.string.needs_connection)
-            } catch (e: HttpError) {
-                if (e.status == 409) { caley.offline.refresh(q); other = caley.offline.kept(q) } else caley.say(R.string.server_trouble)
-            } catch (_: SignedOut) {
-                caley.signedIn.value = SignedIn.AGAIN
-            }
-            saving = false
-        }
-        Unit
-    }
-    BackHandler(edited) { leaving = true }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(stringResource(R.string.edit), back = { if (edited) leaving = true else done() }, closes = true) { TextButton({ save(base) }, enabled = edited && !saving) { Text(stringResource(R.string.save)) } }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            val titleHint = stringResource(R.string.title)
-            BasicTextField(
-                title, { title = it.replace('\n', ' ') }, Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics { contentDescription = titleHint },
-                textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-            )
-            val hint = stringResource(R.string.start_writing)
-            BasicTextField(
-                body, { body = continued(body, it) }, Modifier.fillMaxWidth().heightIn(min = 300.dp).padding(vertical = 8.dp).semantics { contentDescription = hint },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                decorationBox = { inner -> Box { if (body.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } },
-            )
-        }
-        FormatBar(body, { body = it }, page = true)
-    }
-    if (leaving) AlertDialog(
-        { leaving = false }, title = { Text(stringResource(R.string.leave_title)) }, text = { Text(stringResource(R.string.leave_text)) },
-        confirmButton = { TextButton({ leaving = false; save(base) }) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton({ leaving = false; done() }) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
-    )
-    other?.let { theirs ->
-        AlertDialog(
-            { other = null }, title = { Text(stringResource(R.string.conflict_title)) }, text = { Text(stringResource(R.string.conflict_text)) },
-            confirmButton = { TextButton({ other = null; base = theirs; save(theirs) }) { Text(stringResource(R.string.conflict_mine)) } },
-            dismissButton = { TextButton({ other = null; done() }) { Text(stringResource(R.string.conflict_theirs)) } },
-        )
-    }
-}
-
-/** Return in a list begins the next item; on an empty one it ends the list. */
-fun continued(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
-    val at = new.selection.start
-    if (!new.selection.collapsed || new.text.length != old.text.length + 1 || at == 0 || new.text[at - 1] != '\n' || !old.selection.collapsed || old.selection.start != at - 1) return new
-    val from = new.text.lastIndexOf('\n', at - 2) + 1
-    val line = new.text.substring(from, at - 1)
-    val m = Regex("^(\\s*)([-*+] \\[[ xX]] |[-*+] |(\\d{1,9})([.)]) |> )").find(line) ?: return new
-    if (m.value.length == line.length) return TextFieldValue(new.text.removeRange(from, at), androidx.compose.ui.text.TextRange(from))
-    val mark = m.groupValues[3].toLongOrNull()?.let { "${m.groupValues[1]}${it + 1}${m.groupValues[4]} " } ?: m.value.replace(Regex("\\[[xX]]"), "[ ]")
-    return TextFieldValue(new.text.substring(0, at) + mark + new.text.substring(at), androidx.compose.ui.text.TextRange(at + mark.length))
 }

@@ -369,4 +369,15 @@
     <string name="sealed_renew">Jemand hat dieses Wiki verlassen. Gib ihm im Browser einen neuen Schlüssel, damit die Person nicht lesen kann, was ab jetzt geschrieben wird.</string>
     <string name="search_in">In %s suchen</string>
     <string name="task_unencrypted">Diese Seite ist verschlüsselt. Die Aufgabe wird mit ihrem Titel unverschlüsselt in deinem Kalender gespeichert.</string>
+    <string name="live_away">Die Verbindung ist weg. Schreib ruhig weiter: Dein Text wird gesendet, sobald sie wieder da ist.</string>
+    <string name="live_discard_all">Für alle verwerfen</string>
+    <string name="live_discard_failed">Die Änderungen konnten nicht verworfen werden</string>
+    <string name="live_forbidden">Du kannst diese Seite nicht mehr bearbeiten. Kopiere deinen Text, falls du ihn noch brauchst.</string>
+    <string name="live_found">Früher getippte, nie gespeicherte Änderungen stehen wieder im Text.</string>
+    <string name="live_gone">Diese Seite wurde gelöscht. Kopiere deinen Text, falls du ihn noch brauchst.</string>
+    <string name="live_leave">Verlassen</string>
+    <string name="live_leave_text">Andere schreiben noch. Wenn du die Seite verlässt, bleibt für sie im Text, was du getippt hast.</string>
+    <string name="live_many">%1$s schreiben hier auch</string>
+    <string name="live_one">%1$s schreibt hier auch</string>
+    <string name="live_somebody">Jemand</string>
 </resources>

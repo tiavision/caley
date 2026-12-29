@@ -26,6 +26,7 @@ import app.caley.ui.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -50,12 +51,18 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.decodeBase64
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The user's vault of private keys, as this phone stands to it. */
@@ -137,9 +144,26 @@ class Encryption(private val context: Context, private val caley: Caley) {
     /** this phone has been made a device of a vault, whether let in or not yet */
     val joined get() = kept.isNotEmpty()
 
+    // what goes to the page in order, however many send: a page written together, and its connection
+    private val outbox = Channel<Pair<String?, String>>(Channel.UNLIMITED)
+    private val sockets = ConcurrentHashMap<String, WebSocket>()
+    private val lives = ConcurrentHashMap<String, Channel<String>>()
+
+    init {
+        caley.scope.launch {
+            for ((socket, script) in outbox) {
+                // (a page that has ended is not made anew for what was meant for it)
+                if (socket != null && !sockets.containsKey(socket)) continue
+                try { page.run(script) } catch (_: IOException) { lives.values.forEach { it.trySend(LOST) } }
+            }
+        }
+    }
+
     private val page: HiddenPage = HiddenPage(context, "vault", Bridge(), { "?lang=${if (Locale.getDefault().language == "de") "de" else "en"}" }, ::serve) {
         asked.values.forEach { it.done.completeExceptionally(IOException("the page ended")) }
         asked.clear(); pieces.clear(); opened.evictAll()
+        sockets.values.forEach(WebSocket::cancel); sockets.clear()
+        lives.values.forEach { it.trySend(LOST) }
         state.value = state.value?.copy(unlocked = false)
     }
 
@@ -192,7 +216,46 @@ class Encryption(private val context: Context, private val caley: Caley) {
                 else -> a.done.completeExceptionally(EncryptionError(error))
             }
         }
+        @JavascriptInterface fun socket(id: String, path: String) {
+            fun heard(what: String, data: String, last: Boolean = false) = synchronized(sockets) {
+                // (its last word is for the page there is, not for a new one)
+                if (sockets.containsKey(id)) outbox.trySend((if (last) null else id) to "window.heard?.('$id', '$what', $data)")
+                if (last) sockets.remove(id)
+            }
+            val request = try {
+                if (!ours(path)) throw SignedOut()
+                // (the server takes WebSockets only from its own pages, or who says it is one)
+                Request.Builder().url(caley.client.server + path).header("Origin", caley.client.server).build()
+            } catch (_: SignedOut) {
+                outbox.trySend(null to "window.heard('$id', 'close', 1006)")
+                return
+            }
+            val listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) = heard("open", "''")
+                override fun onMessage(webSocket: WebSocket, text: String) = heard("text", JSONObject.quote(text))
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) = heard("bytes", "'${bytes.base64()}'")
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); heard("close", "$code", last = true) }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = heard("close", "1006", last = true)
+            }
+            synchronized(sockets) { sockets[id] = live.newWebSocket(request, listener) }
+        }
+        @JavascriptInterface fun send(id: String, text: String?, base64: String?) {
+            val socket = sockets[id] ?: return
+            if (text != null) socket.send(text) else base64?.decodeBase64()?.let(socket::send)
+        }
+        @JavascriptInterface fun close(id: String) { sockets[id]?.close(1000, null) }
+        @JavascriptInterface fun live(id: String, event: String) { lives[id]?.trySend(event) }
     }
+
+    // (a connection that has gone away silently is found out)
+    private val live by lazy { caley.client.http.newBuilder().pingInterval(20, TimeUnit.SECONDS).build() }
+
+    /** Has the page do something it does not answer, after what it was told before. */
+    internal fun tell(name: String, args: JsonElement) { outbox.trySend(null to "run('', '$name', ${JSONObject.quote(args.toString())})") }
+
+    /** What happens to the page written together that goes by this name (live.ts); [LOST] when nothing more will. */
+    internal fun follow(live: String): Channel<String> = Channel<String>(Channel.UNLIMITED).also { lives[live] = it }
+    internal fun unfollow(live: String) { lives.remove(live) }
 
     private suspend fun answer(id: String, what: JsonObject) = try { page.run("answer(${JSONObject.quote(id)}, $what)") } catch (_: IOException) { }
 
@@ -389,5 +452,5 @@ class Encryption(private val context: Context, private val caley: Caley) {
         }
     }
 
-    private companion object { const val MINUTES = 5; /** the headers of the wiki's writes */ val SENT = listOf("x-cms-request", "if-match", "x-wiki-key") }
+    internal companion object { const val LOST = ""; private const val MINUTES = 5; /** the headers of the wiki's writes */ private val SENT = listOf("x-cms-request", "if-match", "x-wiki-key") }
 }
