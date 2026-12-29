@@ -90,7 +90,8 @@ test('pages are written, read, found and linked, and the server sees none of it'
   await wiki.change(trip.id, 3, { body: 'Take the bus' }, space, ctx);
   expect(await wiki.search('tram', space, ctx)).toEqual([]);
 
-  expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|tram|bus|open"/i);
+  // (whole phrases: a short word alone turns up in ciphertext by chance)
+  expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|take the|open"/i);
 });
 
 test('a page saved elsewhere meanwhile is put together with the draft here', async () => {
