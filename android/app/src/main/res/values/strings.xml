@@ -94,7 +94,15 @@
     <string name="has_task">Has a task</string>
     <string name="heading">Heading</string>
     <string name="hide_done">Hide completed</string>
+    <string name="ignore_source">Ignore %1$s</string>
+    <string name="image_sources">Image sources</string>
+    <string name="image_sources_settings">Whose images are loaded in mails</string>
+    <string name="image_sources_text">Loading an image tells its sender that you opened the mail. What you choose here holds for every mail, on the web too.</string>
     <string name="images_blocked">Images from %1$d other sites are not loaded</string>
+    <string name="images_blocked_one">Images from %1$s are not loaded</string>
+    <string name="images_ignored">Ignored</string>
+    <string name="images_loaded">Loaded</string>
+    <string name="images_not_loaded">Not loaded</string>
     <string name="in_browser">In the browser</string>
     <string name="in_minutes">In %1$d min</string>
     <string name="inbox">Inbox</string>
@@ -114,6 +122,7 @@
     <string name="linked_to">Linked to %1$s</string>
     <string name="list">List</string>
     <string name="list_label">List</string>
+    <string name="load_all">Load all</string>
     <string name="load_images">Load</string>
     <string name="mail">Mail</string>
     <string name="mailboxes">Mailboxes</string>
@@ -153,6 +162,7 @@
     <string name="no_subject">(No subject)</string>
     <string name="no_tasks">Nothing to do</string>
     <string name="no_templates">Pages below a wiki page named “mail-templates” show up here.</string>
+    <string name="none_yet">None yet</string>
     <string name="not_a_contact">Not in your contacts yet</string>
     <string name="not_here">This is no longer here</string>
     <string name="not_sent">The server did not send it. It is still here.</string>
@@ -197,6 +207,7 @@
     <string name="remind">Remind</string>
     <string name="remind_me">Remind me</string>
     <string name="remove">Remove %1$s</string>
+    <string name="remove_source">Remove %1$s</string>
     <string name="repeats">Repeats</string>
     <string name="reply">Reply</string>
     <string name="reply_all">Reply all</string>

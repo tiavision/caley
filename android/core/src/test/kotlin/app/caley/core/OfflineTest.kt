@@ -22,6 +22,7 @@ class OfflineTest {
     private val seen = CopyOnWriteArrayList<String>()
     /** what the server answers to a write */
     private var write = 200
+    private var answer = ""
     private var read = false
     private val store = MemoryStore()
     private val view = MailView("a", "INBOX")
@@ -32,7 +33,7 @@ class OfflineTest {
                 seen += "${request.method} ${request.url.encodedPath}"
                 if (request.method != "GET") {
                     if (write == 200) read = true
-                    return MockResponse(code = write)
+                    return MockResponse.Builder().code(write).body(answer).build()
                 }
                 if (request.headers["If-None-Match"] == "\"$read\"") return MockResponse(code = 304)
                 return MockResponse.Builder().addHeader("ETag", "\"$read\"")
@@ -68,6 +69,16 @@ class OfflineTest {
         assertTrue(later.kept(repo.mails(view))!!.messages.single().isRead)
         assertEquals(emptyList(), later.waiting.value)
         back.close()
+    }
+
+    @Test fun `a mail the server could not delete is shown again, and said so`() = runBlocking {
+        answer = """{"failed":[{"account_id":"a","mailbox":"INBOX","uid":2}]}"""
+        repo.delete(listOf(mail.ref, MailRef("a", "INBOX", 2)))
+        val said = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { offline.refused.first() }
+        clock += 10_000
+        offline.send()
+        assertEquals(setOf("a|INBOX|1"), offline.hidden.first())
+        said.join()
     }
 
     @Test fun `a deletion waits until it can no longer be undone`() = runBlocking {

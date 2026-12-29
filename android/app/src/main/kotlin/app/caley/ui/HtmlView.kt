@@ -43,8 +43,10 @@ import app.caley.imageType
 import app.caley.nothing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** where the mail page seems to be: `.invalid` names no host, every request there is answered below */
 private const val MAIL_PAGE = "https://mail.invalid"
@@ -78,7 +80,7 @@ private const val LINK_HOST = "link.invalid"
         AndroidView(
             { context ->
                 val page = caley.mailPages.take(context, dark, html, allowed)
-                page.show(MailShown(html, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { told = true }, { end() }))
+                page.show(MailShown(html, allowed, height > 0, { image(caley, ref, it, allowed) }, { url, says -> go(url, says) }, { told = true }, { end() }))
                 page.view
             },
             Modifier.fillMaxWidth().heightIn(min = room).onSizeChanged { if (told) { height = it.height; drawn = true; there() } },
@@ -87,8 +89,11 @@ private const val LINK_HOST = "link.invalid"
     }
 }
 
-/** A mail for the page: its images by the address the page asks for, and what the page reports. */
-internal class MailShown(val html: String, val image: (Uri) -> WebResourceResponse, val open: (url: String, says: String?) -> Unit, val drawn: () -> Unit, val lost: () -> Unit)
+/**
+ * A mail for the page: the origins it may ask images of ([again]: it was shown before and is to be as high at once, not its
+ * beginning first), its images by the address the page asks for, and what the page reports.
+ */
+internal class MailShown(val html: String, val allowed: Set<String>, val again: Boolean, val image: (Uri) -> WebResourceResponse, val open: (url: String, says: String?) -> Unit, val drawn: () -> Unit, val lost: () -> Unit)
 
 /**
  * The mail page in a web view of its own, which shows one mail. Loaded before there is one: starting a web view and the
@@ -142,7 +147,7 @@ internal class MailPage(app: Context, val dark: Boolean) {
                 if (url.scheme != "https" || url.authority != MAIL_PAGE.removePrefix("https://")) return nothing()
                 return when (val path = url.path.orEmpty()) {
                     "/" -> asset(view.context.assets, "mail", "/index.html", POLICY)
-                    "/message" -> answer("application/json", buildJsonObject { put("html", shown?.html.orEmpty()) }.toString().encodeToByteArray(), POLICY)
+                    "/message" -> answer("application/json", buildJsonObject { put("html", shown?.html.orEmpty()); putJsonArray("images") { shown?.allowed?.forEach { add(it) } }; put("again", shown?.again == true) }.toString().encodeToByteArray(), POLICY)
                     "/image" -> shown?.image?.invoke(url) ?: nothing()
                     "/drawn" -> { view.post { drawn = true; shown?.drawn?.invoke() }; answer("text/plain", ByteArray(0), POLICY) }
                     else -> if (path.startsWith("/assets/") && ".." !in path) asset(view.context.assets, "mail", path, POLICY) else nothing()
@@ -189,7 +194,7 @@ class MailPages(private val app: Context) {
         next = null
         expected?.page?.view?.destroy()
         expected = Expected(page, html, allowed)
-        page.show(MailShown(html, { image(caley, ref, it, allowed) }, { _, _ -> }, {}, {}))
+        page.show(MailShown(html, allowed, false, { image(caley, ref, it, allowed) }, { _, _ -> }, {}, {}))
         prepare(dark)
     }
 

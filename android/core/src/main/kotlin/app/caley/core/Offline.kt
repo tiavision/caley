@@ -160,8 +160,11 @@ class Offline(private val client: Client, private val store: Store, private val 
         for (c in io { store.changes() }) {
             if (c.after > now()) continue
             try {
-                client.send(c.method, url(c.path, c.params), c.body, c.headers)
-                gone.value += c.hides
+                val answer = client.send(c.method, url(c.path, c.params), c.body, c.headers)
+                // (of several mails the server says which it could not move or delete: they are shown again)
+                val failed = if (c.hides.isEmpty()) emptyList() else runCatching { json.decodeFromString<BulkResult>(answer).failed }.getOrDefault(emptyList())
+                gone.value += c.hides - failed.mapTo(HashSet()) { it.key }
+                if (failed.isNotEmpty()) refused.emit(Refused(c, HttpError(502, "failed")))
             } catch (e: HttpError) {
                 if (e.passing && c.tries < MAX_TRIES) {
                     io { store.replace(c.copy(tries = c.tries + 1)) }

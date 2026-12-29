@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- A mail's HTML in the Android app (HtmlView.kt), shown by what the web's reader shows it with
      (sinter-mail). The app serves this page and answers its requests itself: /message is the mail, /image its images. It
-     loads the page before there is a mail and tells it with a `mail` event when there is. -->
+     loads the page before there is a mail and tells it with a `mail` event when there is. Of a long mail the beginning is shown first, all of it once that is painted (`whole`). -->
 <html lang="en">
   <head>
     <meta charset="utf-8">
@@ -10,12 +10,12 @@
     <title>Mail</title>
     <script type="module" src="/src/main.ts"></script>
   </head>
-  <body data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), here: false }" data-sn-on-mail="here = true">
+  <body data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), here: false, whole: false }" data-sn-on-mail="here = true" data-sn-on-whole="whole = true">
     <sn-resource name="message" src="/message" type="AppMessage" when="here"></sn-resource>
     <main>
       <mail-width data-sn-early="off" data-sn-on-media="media = $event.detail"></mail-width>
       <template data-sn-if="media && message">
-        <div class="mail-html mail-scroll" data-sn-let="{ tree: email.parse(unclaimed(message.html), appOptions(media)) }" data-sn-class="{ 'mail-edge': ownLayout(tree) }">
+        <div class="mail-html mail-scroll" data-sn-let="{ tree: onlyAllowed(email.parse(unclaimed(whole || message.again ? message.html : beginning(message.html)), appOptions(media)), message.images) }" data-sn-class="{ 'mail-edge': ownLayout(tree) }">
           <mail-body data-sn-early="off" data-sn-with="{ body: tree, fit: true }"></mail-body>
         </div>
       </template>

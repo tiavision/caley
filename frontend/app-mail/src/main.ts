@@ -17,5 +17,7 @@ const drawn = new MutationObserver(() => {
   if (!document.querySelector('.mail-box')?.firstChild) return;
   drawn.disconnect();
   void fetch('/drawn');
+  // (once this is painted, and the screen has had a moment for the way in)
+  requestAnimationFrame(() => setTimeout(() => document.body.dispatchEvent(new CustomEvent('whole')), 60));
 });
 drawn.observe(document, { childList: true, subtree: true });

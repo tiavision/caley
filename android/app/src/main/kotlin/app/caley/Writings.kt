@@ -101,7 +101,7 @@ class Writings(private val context: Context, private val caley: Caley) {
         store(id, it.filename, it.contentType, caley.client.get(caley.repo.attachmentUrl(mail.ref, it.filename))!!.first)
     }
 
-    private suspend fun inline(id: String, mail: Mail, html: String?) = html?.let { Html.contentIds(it) }.orEmpty().mapNotNull { cid ->
+    private suspend fun inline(id: String, mail: Mail, html: String?) = html?.let { Html.images(it).contentIds }.orEmpty().mapNotNull { cid ->
         val bytes = runCatching { caley.repo.mailImage(mail.ref, cid) }.getOrNull() ?: return@mapNotNull null
         val type = imageType(bytes) ?: return@mapNotNull null
         store(id, cid, type, bytes, cid)

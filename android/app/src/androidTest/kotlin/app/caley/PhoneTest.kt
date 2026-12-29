@@ -108,6 +108,29 @@ class PhoneTest {
         back()
     }
 
+    /** Its beginning stands there as fast as a short mail does, the rest follows. */
+    @Test fun a_long_newsletter_opens_quickly() {
+        val mail = runBlocking { Newsletter.put(app.client) }
+        val magenta = { it: Int -> Color.red(it) > 230 && Color.green(it) < 40 && Color.blue(it) > 230 }
+        Thread.sleep(3000)
+        repeat(3) { i ->
+            openMail(mail)
+            time("newsletter-$i", magenta)
+            if (i == 0) { Thread.sleep(3000); picture("newsletter") }
+            back()
+        }
+    }
+
+    @Test fun an_open_mail_can_be_deleted() {
+        val mail = runBlocking { app.repo.searchMail("digest") }.first { it.mailbox == "INBOX" }
+        openMail(mail.ref); await(mail.subject!!); Thread.sleep(1000)
+        val bin = Rect().also { wait("the delete button") { node { it.contentDescription?.toString() == text(R.string.delete) } }.getBoundsInScreen(it) }
+        assertTrue("$bin", bin.width() >= 48 * instrument.targetContext.resources.displayMetrics.density - 1 && bin.right <= screen().width)
+        shell("input tap ${bin.centerX()} ${bin.centerY()}")
+        await(text(R.string.undo))
+        wait("the mail to be gone from the server") { runBlocking { app.repo.searchMail("digest") }.none { it.ref == mail.ref }.takeIf { it } }
+    }
+
     /** From the list, as a person does it, filmed: whether it comes in one piece. */
     @Test fun a_mail_comes_in_one_piece() {
         runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }

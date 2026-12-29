@@ -13,6 +13,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.unit.dp
+import app.caley.core.Target
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
 import org.junit.Before
 import org.junit.Rule
@@ -97,7 +105,10 @@ class LiveScreensTest {
         tap("Tasks"); await("Overdue"); tapLabel("New task"); await("Add task"); shot("new-task"); back()
         tap("Renew the conference badge"); shot("task"); back()
         tap("Calendar"); tapLabel("New event"); await("Add event"); shot("new-event"); back()
-        tap("Morning Standup"); shot("event"); back()
+        // (what there is depends on the weekday)
+        val today = java.time.LocalDate.now()
+        val caley = (rule.activity.application as CaleyApp).caley
+        runBlocking { caley.repo.events(today, today.plusDays(1)).let { caley.offline.refresh(it); caley.offline.kept(it) } }?.firstOrNull { it.date == "$today" }?.events?.firstOrNull()?.let { tap(it.summary); shot("event"); back() }
         tap("Wiki"); await("Travel"); rule.onAllNodesWithContentDescription("Show the pages below", substring = true).onFirst().performClick(); shot("unfolded")
     }
 
@@ -112,6 +123,39 @@ class LiveScreensTest {
             rule.onAllNodesWithText(to).onFirst().assertExists()
             shot("$to-half"); rule.mainClock.advanceTimeBy(1000); shot("$to-there")
         }
+    }
+
+    /** A narrow phone, long words, large type: every action of an open mail is there whole, and deleting it takes it out of the list. */
+    @Test @Config(qualifiers = "+de-w360dp-h780dp", fontScale = 1.3f) fun deleting_what_is_open() {
+        prefix = "narrow-"
+        tap("Bob Chen"); await("Antworten"); shot("read")
+        val screen = rule.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
+        for (label in listOf("Archivieren", "Löschen")) {
+            val at = rule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            assertTrue("$label: $at", at.right - at.left >= 48.dp && at.right <= screen.right && at.left >= screen.left)
+        }
+        tapLabel("Löschen"); await("Rückgängig"); shot("deleted")
+        rule.onAllNodesWithText("Bob Chen").assertCountEquals(0)
+        tap("Rückgängig"); await("Bob Chen")
+    }
+
+    @Test @Config(qualifiers = "+night") fun image_sources() {
+        prefix = "images-"
+        val app = (rule.activity.application as CaleyApp).caley
+        runBlocking { for (o in Newsletter.sources) app.repo.forgetImages(o) }
+        val mail = runBlocking { Newsletter.put(app.client) }
+        app.openings.trySend(Opening.To(Target.of("/mail/?account_id=${mail.account}&mailbox=${mail.mailbox}&uid=${mail.uid}", server!!)!!))
+        await("Images from 3 other sites"); shot("read")
+        tap("Choose"); await("Not loaded"); shot("sources")
+        tapLabel("Ignore img0.shop.example"); await("Ignored")
+        rule.onAllNodesWithText("Load").onFirst().performClick(); await("Loaded"); shot("chosen")
+        assertEquals(listOf(Newsletter.sources[1]), runBlocking { app.offline.kept(app.repo.origins) }!!.origins)
+        assertEquals(listOf(Newsletter.sources[0]), runBlocking { app.offline.kept(app.repo.ignoredOrigins) }!!.origins)
+        // one is left to ask about
+        back(); await("Images from img2.shop.example"); shot("left")
+        back(); tap("Today"); tapLabel("Settings"); await("Image sources"); shot("settings"); tap("Image sources"); await("img1.shop.example"); shot("all")
+        tapLabel("Remove img0.shop.example"); tapLabel("Remove img1.shop.example")
+        rule.waitUntil(15_000) { app.offline.kept(app.repo.origins)!!.origins.isEmpty() && app.offline.kept(app.repo.ignoredOrigins)!!.origins.isEmpty() }
     }
 
     @Test fun more() { prefix = "more-"; sheets() }

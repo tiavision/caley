@@ -165,7 +165,7 @@ object Mime {
 
     private fun body(out: Out, mail: OutgoingMail, text: String, html: String?) {
         if (html == null) return part(out, "text/plain", text)
-        val used = Html.contentIds(html)
+        val used = Html.images(html).contentIds
         val images = mail.inline.filter { it.contentId in used }
         multi(out, "alternative") { next ->
             next(); part(out, "text/plain", text)
