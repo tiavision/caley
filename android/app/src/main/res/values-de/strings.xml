@@ -319,6 +319,8 @@
     <string name="diagram_mistake">Dieses Diagramm kann nicht gezeichnet werden: %1$s</string>
     <string name="diagram_mistake_at">Dieses Diagramm kann nicht gezeichnet werden. Zeile %1$d: %2$s</string>
     <string name="diagram_error">Das Diagramm konnte nicht geladen werden.</string>
+    <string name="formula_mistake">Diese Formel kann nicht gezeichnet werden: %1$s</string>
+    <string name="formula_error">Die Formel konnte nicht gezeichnet werden.</string>
     <string name="encryption">Verschlüsselung</string>
     <string name="encryption_text">Verschlüsselte Mails mit deinem Tresor aus dem Web</string>
     <string name="encrypted_text">Diese Nachricht ist verschlüsselt. Richte dieses Handy einmal ein, um sie hier zu lesen, mit den Schlüsseln, die du schon hast.</string>

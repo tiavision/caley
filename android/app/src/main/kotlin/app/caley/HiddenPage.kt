@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.AssetManager
 import android.view.View
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -13,8 +14,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A page of the app's own assets (`folder`, built from the frontend) that runs the web's code without being shown. It has
@@ -83,6 +87,32 @@ class HiddenPage(
     private companion object { const val POLICY = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'" }
 }
 
+/** A hidden page that draws: each call of its `draw(id, …)` is answered with `app.drawn(id, answer)`. `reads`: whether it may read its own files. */
+class DrawingPage(context: Context, folder: String, reads: Boolean = false) {
+    private val asked = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private val count = AtomicInteger()
+
+    private val page: HiddenPage = HiddenPage(context, folder, object {
+        @JavascriptInterface fun ready() = page().ready()
+        @JavascriptInterface fun drawn(id: String, answer: String?) { asked.remove(id)?.complete(answer) }
+    }, serve = if (reads) { _ -> null } else null) { asked.values.forEach { it.complete(null) }; asked.clear() }
+
+    private fun page() = page
+
+    /** Its answer to `draw(id, args…)`, `args` as JavaScript; an [IOException] when it has none. */
+    suspend fun draw(vararg args: String): String {
+        val id = "${count.incrementAndGet()}"
+        val answer = CompletableDeferred<String?>()
+        asked[id] = answer
+        try {
+            page.run("draw('$id', ${args.joinToString()})")
+            return withTimeoutOrNull(20_000) { answer.await() } ?: throw IOException("not drawn")
+        } finally {
+            asked.remove(id)
+        }
+    }
+}
+
 internal fun nothing() = WebResourceResponse("text/plain", null, 404, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
 internal fun answer(type: String, bytes: ByteArray, policy: String) =
@@ -90,6 +120,6 @@ internal fun answer(type: String, bytes: ByteArray, policy: String) =
 
 /** A file of a page in the app's assets. */
 internal fun asset(assets: AssetManager, folder: String, path: String, policy: String): WebResourceResponse {
-    val type = when (path.substringAfterLast('.')) { "html" -> "text/html"; "js" -> "text/javascript"; "css" -> "text/css"; else -> return nothing() }
+    val type = when (path.substringAfterLast('.')) { "html" -> "text/html"; "js" -> "text/javascript"; "css" -> "text/css"; "ttf" -> "font/ttf"; else -> return nothing() }
     return try { answer(type, assets.open(folder + path).use { it.readBytes() }, policy) } catch (_: IOException) { nothing() }
 }

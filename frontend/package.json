@@ -16,6 +16,7 @@
     "build:app-mail": "vite build --config app-mail/vite.config.ts",
     "build:app-diagram": "vite build --config app-diagram/vite.config.ts",
     "build:app-vault": "vite build --config app-vault/vite.config.ts",
+    "build:app-formula": "vite build --config app-formula/vite.config.ts",
     "preview": "vite preview",
     "test": "vitest run --environment jsdom --test-timeout=60000",
     "inspect": "vite build && node scripts/inspect.mjs"
@@ -41,6 +42,7 @@
     "sass-embedded": "^1.109.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wawoff2": "^2.0.1"
   }
 }

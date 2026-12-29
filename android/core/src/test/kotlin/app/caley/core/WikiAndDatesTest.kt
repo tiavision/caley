@@ -24,6 +24,17 @@ class WikiAndDatesTest {
         assertEquals(emptyList(), Tree(listOf(TreeNode("a", "b"), TreeNode("b", "a"))).rows(setOf("a", "b")))
     }
 
+    @Test fun `code between dollar signs is a formula, as on the web, and nothing else is`() {
+        fun line(source: String) = Markdown.children(Markdown.parsePage(source).firstChild).map { if (it is Markdown.InlineFormula) "[${it.text}]" else Markdown.plain(it) }
+        assertEquals(listOf("Area ", "[a_1 * b_2 \\ c]", ", and ", "[x]", "."), line("Area \$`a_1 * b_2 \\ c`$, and \$`x`$."))
+        assertEquals(listOf("[x]"), line("\$`x`$"))
+        assertEquals(listOf("$5 and $10, ", "\$HOME", ", $", "x", " and ", "y", "$"), line("$5 and $10, `\$HOME`, \$`x` and `y`$"))
+        assertEquals(
+            listOf(FormulaText("x", false), FormulaText("a/b", true), FormulaText("x", true)),
+            Markdown.formulas(Markdown.parsePage("- **b \$`x`$** and \$`x`$\n\n```math\na/b\n```\n\n```Math\nx\n```\n\n```js\ny\n```")),
+        )
+    }
+
     @Test fun `links lead to the app's own screens`() {
         val home = "https://caley.example"
         fun of(link: String) = Target.of(link, home, "fam")
