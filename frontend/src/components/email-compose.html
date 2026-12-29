@@ -55,10 +55,12 @@
     <sn-resource name="storages" src="/storages" when="!!compose"></sn-resource>
     <sn-resource name="links" src="/storage/links" when="!!compose && storages.some((s) => s.link_folder)"></sn-resource>
     <slot></slot>
-    <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are -->
+    <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are,
+         and so is a picture pasted (a screenshot) -->
     <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
             data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
             data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
+            data-sn-on-paste="compose && pastedFiles($event).length && (compose.files = [...compose.files, ...pastedFiles($event)]); compose && pastedFiles($event).length && (edited = true); compose && pastedFiles($event).length && $event.preventDefault()"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
             data-sn-on-drop="compose && hasFiles($event) && $event.preventDefault(); compose && hasFiles($event) && (edited = true); compose && (compose.files = [...compose.files, ...droppedFiles($event)])">
       <template data-sn-if="compose">
@@ -168,21 +170,21 @@
               <rt-visual data-sn-with="{ label: m.mail_text(), value: compose.body, fixed: true, complete: true, levels: [1, 2, 3], allow: mailFormats(), text: wikiEditorText() }"
                          data-sn-on-change="typeof $event.detail === 'string' && (compose.body = $event.detail); edited = true">
                 <div slot="toolbar" class="compose-tools">
+                  <text-steps></text-steps>
                   <select data-rt-command="style" data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_style() }">
                     <option value="p" data-sn-text="m.wiki_styleText()"></option>
                     <option value="1" data-sn-text="m.wiki_styleHeading({ level: 1 })"></option>
                     <option value="2" data-sn-text="m.wiki_styleHeading({ level: 2 })"></option>
                     <option value="3" data-sn-text="m.wiki_styleHeading({ level: 3 })"></option>
                   </select>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: m.wiki_bold() + ' (Ctrl+B)' }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="italic" data-tm-icon="italic" data-sn-attr="{ 'aria-label': m.wiki_italic(), title: m.wiki_italic() + ' (Ctrl+I)' }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="strikethrough" data-tm-icon="strikethrough" data-sn-attr="{ 'aria-label': m.wiki_strike(), title: m.wiki_strike() }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: m.wiki_webLink() + ' (Ctrl+K)' }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: m.wiki_bullets() }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: m.wiki_numbers() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: rtKey(m.wiki_bold(), 'B') }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="italic" data-tm-icon="italic" data-sn-attr="{ 'aria-label': m.wiki_italic(), title: rtKey(m.wiki_italic(), 'I') }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="strikethrough" data-tm-icon="strikethrough" data-sn-attr="{ 'aria-label': m.wiki_strike(), title: rtKey(m.wiki_strike(), 'X', true) }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: rtKey(m.wiki_webLink(), 'K') }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: rtKey(m.wiki_bullets(), '8', true) }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: rtKey(m.wiki_numbers(), '7', true) }"></button>
                   <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="quote" data-tm-icon="quote" data-sn-attr="{ 'aria-label': m.wiki_quote(), title: m.wiki_quote() }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="codeBlock" data-tm-icon="square-code" data-sn-attr="{ 'aria-label': m.wiki_styleCode(), title: m.wiki_styleCode() }"></button>
-                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="table" aria-haspopup="dialog" data-tm-icon="table" data-sn-attr="{ 'aria-label': m.wiki_rtTable(), title: m.wiki_rtTable() }"></button>
+                  <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="insert" aria-haspopup="menu" data-tm-icon="plus" data-sn-attr="{ 'aria-label': m.wiki_rtInsert(), title: m.wiki_rtInsert() }"></button>
                 </div>
               </rt-visual>
               <template data-sn-if="compose.originalText !== null">

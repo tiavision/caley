@@ -250,17 +250,12 @@
   --rt-accent: var(--tm-accent);
   --rt-surface: var(--tm-surface);
 
-  // "Markdown" and "Show as text", the two ways of one switch, at the same place: the end of the bar's first line
-  // (sinter-richtext puts the second one above its Markdown editor)
-  [data-rt-editor]:has(> .field) { position: relative; }
-  [data-rt-mode] {
-    position: absolute;
-    z-index: 1;
-    inset: 5px 7px auto auto;
-    border-color: var(--rt-line);
+  // a finger: the buttons are above the keyboard, the switch to Markdown their last, so nothing is left of the bar over the text
+  .md .wiki-tools [data-rt-mode] { display: none; }
+  @media (pointer: coarse) {
+    .field:not(.md) > .bar { padding: 0; border: 0; }
+    .field:not(.md) > .bar > .switch { display: none; }
   }
-  .field > .bar { padding-inline-end: 6.375rem; }
-  .source .bar { padding-inline-end: 10rem; }
 }
 
 .wiki-others { color: var(--tm-text-muted); font-size: var(--tm-text-sm); }
@@ -272,20 +267,39 @@
   align-items: center;
   gap: 1px;
   select { inline-size: auto; }
-  // one line beside the pages from 1200px on; a finger gets the whole width
+  // one line beside the pages from 1200px on
   @media (pointer: fine) { button { inline-size: 1.75rem; padding-inline: 0; } }
+  // a finger: one row above the keyboard (sinter-richtext)
+  @media (pointer: coarse) { flex-wrap: nowrap; }
 }
 
 // in reach below a long text
+// (a file that did not go in: said in sight, however long the text is)
+.wiki-file-error {
+  position: sticky;
+  bottom: var(--rt-dock, 0px);
+}
+
 .wiki-editor-actions {
   position: sticky;
   inset-block-end: 0;
-  // above the bar a phone has while one writes in a table
-  .wiki-editor:has([data-rt-editor] .cells:popover-open) & { inset-block-end: calc(3.6rem + env(safe-area-inset-bottom, 0px)); }
   padding-block: var(--tm-space-sm);
   background: var(--tm-surface);
-  // (phones: the page is on the ground, not on a card)
-  @media (max-width: 47.99rem) { background: var(--tm-bg); }
+  // phones: at the top, as the buttons for the text and the keyboard take the bottom (and the page is on the ground, not
+  // on a card)
+  @media (max-width: 47.99rem) {
+    order: -1;
+    z-index: 2;
+    // (over the padding of what scrolls, where the text would show)
+    inset-block: calc(-1 * var(--tm-space-md)) auto;
+    background: var(--tm-bg);
+  }
+}
+
+// the line one writes in stays clear of them (sinter-richtext scrolls by this)
+.wiki-content:has(.wiki-editor) {
+  scroll-padding-block-end: 4rem;
+  @media (max-width: 47.99rem) { scroll-padding-block: 4rem 0; }
 }
 
 .wiki-files {

@@ -5,7 +5,7 @@
 // shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
 import { m } from '@tiaforge-ui/sinter/messages';
 import { text as plainText, type Root } from '@tiaforge-ui/sinter-markdown';
-import type { RtText } from '@tiavision/sinter-richtext';
+import type { RtLanguage, RtText } from '@tiavision/sinter-richtext';
 import { pagePath } from './locale-path.ts';
 
 /** A page in the tree (GET …/pages/tree: parents before their children, siblings in their order). */
@@ -590,10 +590,14 @@ export function wikiPageLink(n: WikiNode): string {
   return `[${linkText(wikiTitle(n))}](entry:${n.id})`;
 }
 
-/** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. */
+/** The files the wiki takes, as a file field's `accept`. */
+export const wikiFileTypes = (): string => 'image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf';
+
+/** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. The
+ *  name stands for an image's description, but not the `image.png` a browser calls a pasted screenshot. */
 export function wikiFileInsert(file: { url: string; filename: string; alt: string; mime_type: string }): { text: string; block: boolean } {
   return file.mime_type.startsWith('image/')
-    ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, ''))}](${file.url})`, block: true }
+    ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, '').replace(/^image$/i, ''))}](${file.url})`, block: true }
     : { text: `[${linkText(file.filename)}](${file.url})`, block: false };
 }
 
@@ -639,6 +643,25 @@ export function wikiConflict(error: { status: number | null; body: unknown } | n
   return typeof body?.current?.rev === 'number' ? body.current : null;
 }
 
+// (the words src/lib/code-colors.ts knows: refractor's, a test compares them)
+const CODE: ReadonlyArray<[value: string, label: string, ...also: string[]]> = [
+  ['bash', 'Bash', 'sh', 'shell'], ['c', 'C'], ['csharp', 'C#', 'cs', 'dotnet'], ['cpp', 'C++'], ['css', 'CSS'], ['diff', 'Diff'], ['dockerfile', 'Dockerfile', 'docker'],
+  ['go', 'Go'], ['html', 'HTML, XML', 'xml', 'svg', 'markup'], ['ini', 'INI'], ['java', 'Java'], ['javascript', 'JavaScript', 'js'], ['json', 'JSON'], ['kotlin', 'Kotlin', 'kt'],
+  ['markdown', 'Markdown', 'md'], ['nginx', 'nginx'], ['nix', 'Nix'], ['php', 'PHP'], ['powershell', 'PowerShell'], ['python', 'Python', 'py'], ['ruby', 'Ruby', 'rb'],
+  ['rust', 'Rust'], ['scss', 'SCSS'], ['sql', 'SQL'], ['swift', 'Swift'], ['toml', 'TOML'], ['typescript', 'TypeScript', 'ts'], ['yaml', 'YAML', 'yml'],
+];
+
+/** What a code block of a page can be: a drawing (an encrypted wiki has no D2), a formula, or code in a language that is coloured. */
+export const wikiCodeLanguages = (space: string): RtLanguage[] => [
+  { value: 'mermaid', label: m.wiki_codeDiagram({ kind: 'Mermaid' }) },
+  ...(wikiSealed(space) ? [] : [{ value: 'd2', label: m.wiki_codeDiagram({ kind: 'D2' }) }]),
+  { value: 'math', label: m.wiki_codeFormula() },
+  ...CODE.map(([value, label, ...also]) => ({ value, label, also })),
+];
+
+/** The tooltip of a button of the editors: its name and its key, "Bold (Ctrl+B)". */
+export const rtKey = (name: string, key: string, shift = false): string => `${name} (${m.wiki_rtCtrl()}+${shift ? m.wiki_rtShift() + '+' : ''}${key})`;
+
 /** sinter-richtext's words in the page's language, where the toolbar is not the app's own (its English ones stay without). */
 export function wikiEditorText(): Partial<RtText> {
   return {
@@ -660,10 +683,14 @@ export function wikiEditorText(): Partial<RtText> {
     taskList: m.wiki_checklist(),
     divider: m.wiki_divider(),
     ctrl: m.wiki_rtCtrl(),
+    shift: m.wiki_rtShift(),
+    insert: m.wiki_rtInsert(),
     kind: m.wiki_style(),
     paragraph: m.wiki_styleText(),
     headingOf: (level) => m.wiki_styleHeading({ level }),
     codeBlock: m.wiki_styleCode(),
+    language: m.wiki_rtLanguage(),
+    noLanguage: m.wiki_rtNoLanguage(),
     markdown: m.wiki_rtMarkdown(),
     visual: m.wiki_rtVisual(),
     address: m.wiki_address(),
@@ -697,6 +724,26 @@ export function wikiEditorText(): Partial<RtText> {
     addRow: m.wiki_rtAddRow(),
     previousCell: m.wiki_rtPreviousCell(),
     nextCell: m.wiki_rtNextCell(),
+    undo: m.wiki_rtUndo(),
+    redo: m.wiki_rtRedo(),
+    indent: m.wiki_rtIndent(),
+    outdent: m.wiki_rtOutdent(),
+    moveUp: m.wiki_rtMoveUp(),
+    moveDown: m.wiki_rtMoveDown(),
+    linkText: m.wiki_rtLinkText(),
+    open: m.wiki_rtOpen(),
+    edit: m.wiki_rtEdit(),
+    remove: m.wiki_rtRemove(),
+    picture: m.wiki_rtPicture(),
+    noDescription: m.wiki_rtNoDescription(),
+    describe: m.wiki_rtDescribe(),
+    replace: m.wiki_rtReplace(),
+    description: m.wiki_rtDescription(),
+    descriptionHint: m.wiki_rtDescriptionHint(),
+    saveDescription: m.wiki_rtSaveDescription(),
+    file: m.wiki_rtFile(),
+    uploading: (name) => m.wiki_rtUploading({ name }),
+    noFile: (name) => m.wiki_rtNoFile({ name }),
     writingInColumn: (name) => m.wiki_rtWritingInColumn({ name }),
     writingInRow: (name) => m.wiki_rtWritingInRow({ name }),
     writingInTable: (name) => m.wiki_rtWritingInTable({ name }),

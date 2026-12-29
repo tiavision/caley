@@ -1,10 +1,11 @@
 <!-- The head every page shares: charset, viewport, color scheme, icons, web app manifest and the tab title
-     (`title`, `Caley` without one). Used by src/layouts/app-layout.html and the pages with their own document
+     (`title`, `Caley` without one). A phone's keyboard makes the page smaller (Chrome lays it over the page else, as Safari
+     does): what is at the end of a dialog stays in sight. Used by src/layouts/app-layout.html and the pages with their own document
      (the login page, /mail/view/). -->
 <template data-sn-props="{ title?: string }">
   <meta charset="UTF-8">
   <meta name="color-scheme" content="light dark">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png">

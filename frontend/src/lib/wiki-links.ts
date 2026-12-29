@@ -5,6 +5,7 @@
 // mailbox it is in: it goes on working when the thing moves, says nothing of the user's accounts to those who read a
 // shared page, and opens for each of them who has the thing too. The page it leads to finds it (`/mail/?mid=`,
 // `/calendar/?uid=`, `/contacts/?uid=`, `/tasks/?uid=`) or says that it is not there.
+import type { RtLead } from '@tiavision/sinter-richtext';
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { CalendarJson, ContactJson, EventJson } from '../types/calendar.ts';
 import { eventDateLong, eventDay, shiftIso } from './events.ts';
@@ -15,7 +16,7 @@ import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
 import { newTaskDraft, type Task, type TaskDraft } from './tasks.ts';
 import { pagePath } from './locale-path.ts';
-import { wikiAmongTemplates, wikiHref, wikiMatches, wikiMailTemplates, wikiSealed, wikiSpace, wikiTemplates, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
+import { sealedFileUrl, wikiAmongTemplates, wikiHref, wikiLinkHref, wikiMatches, wikiMailTemplates, wikiSealed, wikiSpace, wikiTemplates, wikiTitle, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
   .replace(/[\\`*_[\]<>~|]|&(?=#?\w+;)/g, '\\$&')
@@ -358,3 +359,24 @@ export function noteTemplate(pages: readonly WikiNode[], template: string | unde
 export function wikiEditHref(path: string, space: string): string {
   return `${wikiHref(path, space)}&edit=1`;
 }
+
+/** What the editor's card at a link says of an address of the wiki's: the page's title, the file's name, or which part of
+ *  the app it leads to; null for any other, which speaks for itself. */
+export function wikiLead(pages: readonly WikiNode[], space: string): (url: string) => RtLead | null {
+  return (url) => {
+    if (url.startsWith('entry:')) {
+      // (hazel-cms writes the page's address behind the id, for people)
+      const id = url.slice('entry:'.length).split('~')[0], page = pages.find((n) => n.id === id);
+      return page ? { name: wikiTitle(page), href: wikiHref(page.path, space) } : { name: m.wiki_rtPageGone() };
+    }
+    if (sealedFileUrl(url)) return { name: m.wiki_rtFile(), href: url };
+    const file = /^\/wiki-api\/media\/[^/]+\/([^/?#]+)$/.exec(url)?.[1];
+    if (file) return { name: decoded(file), href: url };
+    const kind = wikiLinkKind(url);
+    return kind ? { name: { mail: m.nav_mail(), calendar: m.nav_calendar(), contacts: m.nav_contacts(), tasks: m.nav_tasks() }[kind], href: wikiLinkHref(url) } : null;
+  };
+}
+
+const decoded = (text: string): string => {
+  try { return decodeURIComponent(text); } catch { return text; }
+};
