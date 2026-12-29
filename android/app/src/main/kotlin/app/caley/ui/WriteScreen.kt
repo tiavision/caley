@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -63,6 +65,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.caley.Attached
+import app.caley.EncryptionError
+import app.caley.NotUnlocked
+import app.caley.Sealing
 import app.caley.R
 import app.caley.Writing
 import app.caley.core.ComposeMode
@@ -102,6 +107,18 @@ import java.io.IOException
     val typed = remember { mutableStateOf(emptyMap<String, String>()) }
     val identity = identities.firstOrNull { it.id == mail.identity } ?: identities.firstOrNull { it.isDefault } ?: identities.firstOrNull()
 
+    // what the vault can do for it: only where this phone is a device of one
+    val vault by caley.encryption.state.collectAsState()
+    var can by remember { mutableStateOf<Sealing?>(null) }
+    LaunchedEffect(Unit) { if (vault == null) caley.encryption.look() }
+    LaunchedEffect(mail.to, mail.cc, mail.bcc, identity, w.encrypt, w.sign, vault) {
+        if (vault?.member != true || identity == null) { can = null; return@LaunchedEffect }
+        delay(300)
+        try { can = caley.encryption.check(w, identity, identities) } catch (_: IOException) { } catch (_: HttpError) { } catch (_: SignedOut) { } catch (_: EncryptionError) { } catch (_: NotUnlocked) { }
+    }
+    val attempt = rememberAttempt()
+    if (w.secret) Unseen()
+
     LaunchedEffect(w) { delay(500); if (!sending) caley.writings.put(w) }
 
     // an address still being typed counts too
@@ -125,7 +142,10 @@ import java.io.IOException
         caley.scope.launch {
             caley.writings.put(out)
             try {
-                caley.repo.send(out.outgoing(), identity)
+                // (asked for this mail as it goes out: what was last heard may be from before its last recipient)
+                val sign = if (vault?.member != true) false else try { caley.encryption.check(out, identity, identities).signs } catch (_: EncryptionError) { can?.signs == true }
+                if (out.encrypt || sign) attempt { caley.encryption.send(out, identity, identities, sign) }?.let { caley.say(R.string.not_sent_because, it); sending = false; return@launch }
+                else caley.repo.send(out.outgoing(), identity)
                 caley.writings.remove(out.id)
                 caley.say(R.string.sent_done)
                 caley.topics.emit(app.caley.Topic.MAIL)
@@ -150,6 +170,8 @@ import java.io.IOException
             if (out.isEmpty || (out.mail == start.mail && out.files == start.files && start.mail.mode != ComposeMode.NEW)) { caley.writings.remove(out.id); return@launch }
             val named = out.copy(mail = out.mail.named())
             caley.writings.put(named)
+            // (the server would keep it as it reads)
+            if (named.secret) { caley.say(R.string.draft_secret); return@launch }
             if (identity == null) return@launch
             try {
                 caley.repo.saveDraft(named.outgoing(), identity)
@@ -194,6 +216,7 @@ import java.io.IOException
             Line(stringResource(R.string.subject)) {
                 Field(mail.subject, { set { copy(subject = it.replace('\n', ' ')) } }, stringResource(R.string.subject), Modifier.weight(1f), KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Next))
             }
+            if (vault?.member == true || w.encrypt) Protection(w, can, { w = w.copy(encrypt = it) }, { w = w.copy(sign = it) }) { scope.launch { attempt { caley.encryption.unlock() }?.let { caley.say(R.string.said, it) } } }
             val files = w.files.filter { it.contentId == null }
             if (files.isNotEmpty()) FlowRow(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) { for (f in files) FileChip(f) { w = w.copy(files = w.files - f) } }
             val focus = remember { FocusRequester() }
@@ -226,6 +249,19 @@ import java.io.IOException
         body = TextFieldValue(new, TextRange(at + text.length))
         set { copy(body = new) }
     }
+}
+
+/** Encrypted, signed: what is on, and why it cannot be. */
+@Composable private fun Protection(w: Writing, can: Sealing?, encrypt: (Boolean) -> Unit, sign: (Boolean) -> Unit, unlock: () -> Unit) = Column {
+    val signs = w.sign ?: (can?.signs == true)
+    Row(Modifier.padding(horizontal = 18.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+        FilterChip(w.encrypt, { encrypt(!w.encrypt) }, { Text(stringResource(R.string.encrypt)) }, enabled = w.encrypt || can?.encrypt == true, leadingIcon = { Icon(if (w.encrypt) Icons.Lock else Icons.Unlock, null, Modifier.size(16.dp)) })
+        FilterChip(signs && can?.sign == true, { sign(!signs) }, { Text(stringResource(R.string.sign)) }, enabled = can?.sign == true, leadingIcon = { Icon(Icons.Sign, null, Modifier.size(16.dp)) })
+    }
+    if (w.decrypted && !w.encrypt) Note(Icons.Warn, stringResource(R.string.not_encrypted_warning), warn = true)
+    if (w.encrypt && can != null && can.missing.isNotEmpty()) Note(Icons.Warn, stringResource(R.string.no_key_for, can.missing.joinToString(", ")), warn = true)
+    if (can != null && can.waiting.isNotEmpty()) Note(Icons.Shield, stringResource(R.string.key_waits, can.waiting.joinToString(", ")))
+    if (can != null && can.note.isNotEmpty()) Note(Icons.Lock, can.note, action = stringResource(R.string.vault_unlock_button) to unlock)
 }
 
 @Composable private fun Line(label: String, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {

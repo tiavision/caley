@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
             LinkRow(Icons.Image, stringResource(R.string.image_sources), stringResource(R.string.image_sources_settings)) { sources = true }
             Head(stringResource(R.string.account))
             LinkRow(Icons.Person, user?.displayName.orEmpty(), caley.settings.server) {}
+            LinkRow(Icons.Lock, stringResource(R.string.encryption), stringResource(R.string.encryption_text)) { nav.encryption() }
             LinkRow(Icons.Open, stringResource(R.string.web_settings), stringResource(R.string.web_settings_text)) { nav.browse(caley.settings.server + "/settings/") }
             if (signedIn == SignedIn.AGAIN) Note(Icons.Warn, stringResource(R.string.again_title), warn = true)
             LinkRow(Icons.Out, stringResource(R.string.sign_out)) { leaving = true }

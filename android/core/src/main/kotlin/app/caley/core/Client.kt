@@ -34,6 +34,10 @@ interface Vault {
     var session: String?
     /** a sign-in the browser is busy with: Android may end the app meanwhile */
     var pending: Pending?
+
+    /** Text made unreadable outside this app on this phone, and back; null when it can no longer be opened. */
+    fun seal(text: String): String = text
+    fun open(sealed: String): String? = sealed
 }
 
 class MemoryVault(override var tokens: Tokens? = null, override var session: String? = null, override var pending: Pending? = null) : Vault

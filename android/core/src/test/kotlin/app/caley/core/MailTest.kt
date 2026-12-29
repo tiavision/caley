@@ -76,6 +76,16 @@ class MailTest {
         for (good in listOf("https://ok.example", "cid:logo", "kept")) assertContains(page, good)
     }
 
+    @Test fun `what the vault is needed for is told by the mail's shape`() {
+        fun kind(source: String) = eml(source).let { it.pgp to it.closed }
+        assertEquals(MailContent.Pgp.NONE to false, kind("Content-Type: text/plain\n\nHi"))
+        assertEquals(MailContent.Pgp.ENCRYPTED to true, kind("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=x\n\n--x\nContent-Type: application/pgp-encrypted\n\nVersion: 1\n--x--"))
+        assertEquals(MailContent.Pgp.FOREIGN to true, kind("Content-Type: application/pkcs7-mime; smime-type=enveloped-data\n\nabc"))
+        assertEquals(MailContent.Pgp.SIGNED to false, kind("Content-Type: multipart/signed; protocol=\"application/pgp-signature\"; boundary=x\n\n--x\nContent-Type: text/plain\n\nHi\n--x\nContent-Type: application/pgp-signature\n\nabc\n--x--"))
+        assertEquals(MailContent.Pgp.ENCRYPTED to true, kind("Content-Type: text/plain\n\n-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----"))
+        assertEquals(MailContent.Pgp.INLINE to true, kind("Content-Type: text/plain\n\n-----BEGIN PGP SIGNED MESSAGE-----\n\nabc\n-----BEGIN PGP SIGNATURE-----"))
+    }
+
     @Test fun `the images a mail loads are known, not its fonts and counting pixels`() {
         val images = Html.images(
             """<style>@import url(https://css.example/x.css); @font-face { src: url(https://font.example/x.woff) } .a { background: url('https://s.example/a.png') }</style>

@@ -18,11 +18,18 @@ import java.io.IOException
 
 /**
  * A page of the app's own assets (`folder`, built from the frontend) that runs the web's code without being shown. It has
- * no network: it gets its own files, and `app` is all it can call. Made at the first use; one whose process ended is made
+ * no network: it gets its own files, what `serve` answers, and `app` is all it can call. Made at the first use; one whose process ended is made
  * anew at the next.
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-class HiddenPage(private val context: Context, private val folder: String, private val bridge: Any, private val lost: () -> Unit) {
+class HiddenPage(
+    private val context: Context, private val folder: String, private val bridge: Any,
+    /** what it is loaded with (`?…`) */
+    private val query: () -> String = { "" },
+    /** answers requests of its own beside its files; without it, it makes none */
+    private val serve: ((WebResourceRequest) -> WebResourceResponse?)? = null,
+    private val lost: () -> Unit,
+) {
     private var page: WebView? = null
     private var ready = CompletableDeferred<Unit>()
 
@@ -41,7 +48,8 @@ class HiddenPage(private val context: Context, private val folder: String, priva
         view.evaluateJavascript(script, null)
     }
 
-    private fun drop() {
+    /** ends it, with all it has in memory (on the main thread) */
+    fun drop() {
         page?.destroy()
         page = null
         ready = CompletableDeferred()
@@ -65,10 +73,11 @@ class HiddenPage(private val context: Context, private val folder: String, priva
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { drop(); return true }
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 val url = request.url
-                return if (url.scheme == "https" && url.authority == "$folder.invalid") asset(context.assets, folder, url.path.orEmpty().let { if (it == "/") "/index.html" else it }, POLICY) else nothing()
+                if (url.scheme != "https" || url.authority != "$folder.invalid") return nothing()
+                return serve?.invoke(request) ?: asset(context.assets, folder, url.path.orEmpty().let { if (it == "/") "/index.html" else it }, if (serve == null) POLICY else "$POLICY; connect-src 'self'")
             }
         }
-        loadUrl("https://$folder.invalid/")
+        loadUrl("https://$folder.invalid/${query()}")
     }
 
     private companion object { const val POLICY = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'" }

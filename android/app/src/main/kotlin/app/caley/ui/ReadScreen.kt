@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,6 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.caley.Caley
+import app.caley.Encryption
+import app.caley.OpenedMail
 import app.caley.R
 import app.caley.Topic
 import app.caley.core.ComposeMode
@@ -103,6 +106,7 @@ import java.io.IOException
     val now = among[pager.settledPage]
     val mail = mailOf(now, load(caley.repo.mail(now), Topic.MAIL))
     val content = remember { androidx.compose.runtime.mutableStateMapOf<MailRef, MailContent>() }
+    val opened = remember { androidx.compose.runtime.mutableStateMapOf<MailRef, OpenedMail>() }
     var moving by remember { mutableStateOf(false) }
     var sources by remember { mutableStateOf<Set<String>?>(null) }
     val answer = rememberAnswer()
@@ -127,13 +131,13 @@ import java.io.IOException
                     DropdownMenu(more, { more = false }) {
                         @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, act: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { more = false; act() }, leadingIcon = { Icon(icon, null, Modifier.size(20.dp)) })
                         val c = content[now] ?: caley.contentRead(now)
-                        if (c != null && !c.encrypted) {
-                            item(Icons.ReplyAll, R.string.reply_all) { answer(ComposeMode.REPLY_ALL, mail, c) }
-                            item(Icons.Forward, R.string.forward) { answer(ComposeMode.FORWARD, mail, c) }
+                        if (c != null && (!c.closed || opened[now] != null)) {
+                            item(Icons.ReplyAll, R.string.reply_all) { answer(ComposeMode.REPLY_ALL, mail, c, opened[now]) }
+                            item(Icons.Forward, R.string.forward) { answer(ComposeMode.FORWARD, mail, c, opened[now]) }
                         }
                         item(Icons.Star, if (mail.isFlagged) R.string.unstar else R.string.star) { actions.star(mail) }
                         item(Icons.Folder, R.string.move) { moving = true }
-                        if (c != null && c.imageOrigins.isNotEmpty()) item(Icons.Image, R.string.image_sources) { sources = c.imageOrigins }
+                        (opened[now]?.content ?: c)?.imageOrigins?.ifEmpty { null }?.let { from -> item(Icons.Image, R.string.image_sources) { sources = from } }
                         val junk = folderKind(mail.mailbox) == FolderKind.JUNK
                         item(Icons.Spam, if (junk) R.string.no_spam else R.string.spam) { nav.back(); actions.spam(listOf(now), !junk) }
                         item(Icons.Open, R.string.open_in_browser) { nav.browse(webUrl(caley, now)) }
@@ -142,13 +146,14 @@ import java.io.IOException
             }
         }
         Box(Modifier.weight(1f)) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = if (beside) 1 else 0, key = { among[it].key }, verticalAlignment = Alignment.Top) { i -> MailPage(among[i], near = kotlin.math.abs(i - pager.settledPage) <= (if (beside) 1 else 0), { sources = it }) { content[among[i]] = it } }
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = if (beside) 1 else 0, key = { among[it].key }, verticalAlignment = Alignment.Top) { i ->
+                MailPage(among[i], near = kotlin.math.abs(i - pager.settledPage) <= (if (beside) 1 else 0), current = i == pager.settledPage, { sources = it }, opened = { if (it == null) opened.remove(among[i]) else opened[among[i]] = it }) { content[among[i]] = it }
+            }
             if (mail != null) ActionBar(Modifier.align(Alignment.BottomCenter)) {
                 val c = content[now] ?: caley.contentRead(now)
-                if (mail.isDraft()) BarButton(Icons.Compose, stringResource(R.string.edit_draft), main = true, text = true, enabled = c != null) { c?.let { answer(null, mail, it) } }
-                else if (c?.encrypted == true) BarButton(Icons.Open, stringResource(R.string.open_in_browser), main = true, text = true) { nav.browse(webUrl(caley, now)) }
-                else BarButton(Icons.Reply, stringResource(R.string.reply), main = true, text = true, enabled = c != null) { c?.let { answer(ComposeMode.REPLY, mail, it) } }
-                if (!mail.isDraft()) BarButton(Icons.Turn, stringResource(R.string.turn_into), text = c?.encrypted != true) { nav.over = Over.TurnInto(mail, c?.takeIf { !it.encrypted }) }
+                if (mail.isDraft()) BarButton(Icons.Compose, stringResource(R.string.edit_draft), main = true, text = true, enabled = c != null && !c.closed) { c?.let { answer(null, mail, it, null) } }
+                else BarButton(Icons.Reply, stringResource(R.string.reply), main = true, text = true, enabled = c != null && (!c.closed || opened[now] != null)) { c?.let { answer(ComposeMode.REPLY, mail, it, opened[now]) } }
+                if (!mail.isDraft()) BarButton(Icons.Turn, stringResource(R.string.turn_into), text = true) { nav.over = Over.TurnInto(mail, c?.takeIf { !it.closed }) }
                 if (!mail.isDraft()) BarButton(Icons.Archive, stringResource(R.string.archive)) { nav.back(); actions.archive(listOf(now)) }
                 BarButton(Icons.Trash, stringResource(R.string.delete)) { nav.back(); actions.delete(listOf(now)) }
             }
@@ -161,17 +166,18 @@ import java.io.IOException
 private fun webUrl(caley: Caley, ref: MailRef) = caley.client.url("/mail/", "account_id" to ref.account, "mailbox" to ref.mailbox, "uid" to ref.uid).toString()
 
 /** Opens the reply screen for a mail; with no mode, a draft to go on with. */
-@Composable private fun rememberAnswer(): (ComposeMode?, Mail, MailContent) -> Unit {
+@Composable private fun rememberAnswer(): (ComposeMode?, Mail, MailContent, OpenedMail?) -> Unit {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
-    return { mode, mail, content ->
+    val attempt = rememberAttempt()
+    return { mode, mail, content, opened ->
         if (!busy) scope.launch {
             busy = true
-            try {
-                val identities = caley.offline.kept(caley.repo.identities)?.identities.orEmpty()
+            val identities = caley.offline.kept(caley.repo.identities)?.identities.orEmpty()
+            if (opened != null && mode != null) attempt { nav.write(caley.encryption.answer(mode, mail.ref, identities)) }?.let { caley.say(R.string.said, it) } else try {
                 val date = mail.sentAt?.let { android.text.format.DateUtils.formatDateTime(context, it * 1000, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_YEAR or android.text.format.DateUtils.FORMAT_SHOW_TIME) }.orEmpty()
                 nav.write(if (mode == null) caley.writings.draft(mail, content, identities) else caley.writings.answer(mode, mail, content, identities, date))
             } catch (e: CancellationException) {
@@ -194,7 +200,7 @@ private sealed interface Reading {
     data class Failed(val offline: Boolean) : Reading
 }
 
-@Composable private fun MailPage(ref: MailRef, near: Boolean, sources: (Set<String>) -> Unit, read: (MailContent) -> Unit) {
+@Composable private fun MailPage(ref: MailRef, near: Boolean, current: Boolean, sources: (Set<String>) -> Unit, opened: (OpenedMail?) -> Unit, read: (MailContent) -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val repo = caley.repo
@@ -215,22 +221,27 @@ private sealed interface Reading {
     }
     val contacts = load(repo.contacts, Topic.CONTACTS).value?.contacts.orEmpty()
     var stands by rememberSaveable { mutableStateOf(false) }
+    var secret by remember { mutableStateOf<OpenedMail?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         if (mail == null) {
             if (loaded.looked) Empty(stringResource(if (loaded.problem == app.caley.core.Fetched.Offline) R.string.needs_connection else R.string.not_here)) else Patience()
             return@Column
         }
-        Text(mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Text(secret?.subject?.ifBlank { null } ?: mail.subject?.ifBlank { null } ?: stringResource(R.string.no_subject), Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Header(mail, contacts.byAddress(mail.fromAddress))
         SenderNotes(mail)
         when (val c = content) {
             Reading.Busy -> Patience()
             is Reading.Failed -> Note(Icons.Offline, stringResource(if (c.offline) R.string.needs_connection else R.string.server_trouble), action = stringResource(R.string.try_again) to { again++ })
-            is Reading.Here -> if (c.content.encrypted) Note(Icons.Lock, stringResource(R.string.encrypted_text)) else Body(ref, c.content, near, sources) { stands = true }
+            is Reading.Here -> {
+                if (c.content.closed) Closed(ref, c.content, near, current, sources, { secret = it; opened(it) }) { stands = true }
+                else { if (c.content.pgp == MailContent.Pgp.SIGNED && near) Signed(ref); Body(ref, c.content, near, sources) { stands = true } }
+            }
         }
         // what is below the text comes once that stands there, instead of being pushed down by it
-        if (stands || content is Reading.Failed || (content as? Reading.Here)?.content?.encrypted == true) {
-            if (mail.attachments.isNotEmpty()) Attachments(mail, (content as? Reading.Here)?.content)
+        if (stands || content is Reading.Failed || (content as? Reading.Here)?.content?.closed == true) {
+            val c = (content as? Reading.Here)?.content
+            if (mail.attachments.isNotEmpty() || secret != null) Attachments(if (c?.closed != true) mail else mail.copy(attachments = mail.attachments.filter { a -> secret.let { if (it == null) !c.encrypted else a.filename in it.attachments } }), secret?.content ?: c, secret)
             ConnectedToMail(mail)
         }
         Spacer(Modifier.height(120.dp))
@@ -268,6 +279,70 @@ private sealed interface Reading {
     }
 }
 
+/** What the web's code says of a mail's encryption and signature. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable private fun Badges(mail: OpenedMail, whole: () -> Unit) {
+    if (mail.badges.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(14.dp)) {
+        for (b in mail.badges) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val tint = if (b.good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            Icon(if (b.id == "encrypted") Icons.Lock else if (b.good) Icons.Shield else Icons.Warn, null, Modifier.size(15.dp), tint)
+            Text(b.text, style = MaterialTheme.typography.labelMedium, color = tint)
+        }
+    }
+    if (mail.sender.isNotEmpty()) Note(Icons.Sign, stringResource(R.string.signed_by, mail.sender), warn = true)
+    if (mail.pending) Note(Icons.Sign, stringResource(R.string.signature_pending, android.text.format.Formatter.formatShortFileSize(LocalContext.current, mail.wholeSize ?: 0)), action = stringResource(R.string.verify) to whole)
+}
+
+/** A signature beside a mail's text, which stands there already. */
+@Composable private fun Signed(ref: MailRef) {
+    val caley = LocalCaley.current
+    var asking by remember { mutableStateOf(Encryption.Asking()) }
+    val attempt = rememberAttempt()
+    val mail by produceState(caley.encryption.known(ref), asking) { attempt { value = caley.encryption.read(ref, asking) } }
+    mail?.let { Badges(it) { asking = Encryption.Asking(whole = true) } }
+}
+
+/** A mail whose text has to be opened: with the vault, or out of its signature. */
+@Composable private fun Closed(ref: MailRef, content: MailContent, near: Boolean, current: Boolean, sources: (Set<String>) -> Unit, opened: (OpenedMail?) -> Unit, stands: () -> Unit) {
+    val e = LocalCaley.current.encryption
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    if (content.pgp == MailContent.Pgp.FOREIGN) return Note(Icons.Lock, stringResource(R.string.encrypted_foreign))
+    val vault by e.state.collectAsState()
+    val inline = content.pgp == MailContent.Pgp.INLINE
+    val ready = inline || vault?.unlocked == true
+    val attempt = rememberAttempt()
+    var asking by remember { mutableStateOf(Encryption.Asking()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    val mail by produceState(if (ready) e.known(ref, asking) else null, ready, asking, again, near) {
+        // (gone the moment the vault is locked; still there while a part of it is opened)
+        if (!ready) value = null
+        if (near) problem = attempt { if (ready) value = e.read(ref, asking) else if (e.state.value == null || again > 0) e.refresh() }
+    }
+    LaunchedEffect(mail) { opened(mail?.takeIf { !it.locked && it.content.parts.isNotEmpty() }) }
+    val unlock = { scope.launch { problem = attempt { e.unlock() } }; Unit }
+    // asked for once when it is opened, not again after it was refused
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val locked = !ready && vault?.member == true
+    LaunchedEffect(locked, current) { if (locked && current && !asked) { asked = true; unlock() } }
+    val m = mail
+    if (m?.decrypted == true) Unseen()
+    problem?.let { Note(Icons.Warn, it, warn = true, action = if (locked) null else stringResource(R.string.try_again) to { again++ }) }
+    when {
+        m != null -> {
+            Badges(m) { asking = asking.copy(whole = true) }
+            if (m.error.isNotEmpty()) Note(Icons.Warn, m.error, warn = true)
+            if (m.content.parts.isNotEmpty() || m.error.isEmpty()) Body(ref, m.content, near, sources, secret = m.decrypted, openPart = { asking = asking.copy(open = asking.open + it) }, stands = stands)
+        }
+        ready || vault == null -> if (problem == null) Patience()
+        !e.supported -> Ask(Icons.Lock, stringResource(R.string.vault_old_phone))
+        locked -> Ask(Icons.Lock, stringResource(R.string.encrypted_locked), stringResource(R.string.vault_unlock_button), act = unlock)
+        vault?.waiting?.isNotEmpty() == true -> Ask(Icons.Lock, stringResource(R.string.encrypted_waiting), stringResource(R.string.show), act = nav::encryption)
+        else -> Ask(Icons.Lock, stringResource(R.string.encrypted_text), stringResource(R.string.set_up), act = nav::encryption)
+    }
+}
+
 private fun domain(address: String?) = address?.substringAfterLast('@')?.lowercase()
 
 /** What is odd about the sender, by what the server found (its email/sender.rs); nothing when nothing is. */
@@ -287,7 +362,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     else if (s?.known == "new") Text(stringResource(R.string.first_message, address), Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable private fun Body(ref: MailRef, content: MailContent, near: Boolean, sources: (Set<String>) -> Unit, stands: () -> Unit) {
+@Composable private fun Body(ref: MailRef, content: MailContent, near: Boolean, sources: (Set<String>) -> Unit, secret: Boolean = false, openPart: (String) -> Unit = {}, stands: () -> Unit) {
     val caley = LocalCaley.current
     val nav = LocalNav.current
     val origins = load(caley.repo.origins)
@@ -296,21 +371,29 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     // (a moment: the mail would be drawn twice otherwise)
     if (wanted.isNotEmpty() && origins.value == null && !origins.looked) return Patience()
     // only those of this mail: another one allowed changes nothing here
-    val allowed = wanted intersect origins.value?.origins.orEmpty().toSet()
+    // (an image of a decrypted mail tells its sender that it was read: only when asked for, for this mail alone)
+    var consent by rememberSaveable(ref.key) { mutableStateOf(!secret) }
+    val known = origins.value?.origins.orEmpty().toSet()
+    val allowed = if (consent) wanted intersect known else emptySet()
     var asked by remember { mutableStateOf<Pair<String, String>?>(null) }
     val open = { url: String, says: String? -> if (says != null) asked = url to says else nav.link(url) }
     // (none is offered before the ignored ones are known, which are left out without a word)
-    val blocked = if (ignored.value == null && !ignored.looked) emptySet() else wanted - allowed - ignored.value?.origins.orEmpty().toSet()
-    if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { caley.images { allowImages(blocked) } })
-    else if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.choose) to { sources(wanted) })
+    val asking = if (ignored.value == null && !ignored.looked) emptySet() else wanted - ignored.value?.origins.orEmpty().toSet()
+    val blocked = asking - known
+    if (!consent && asking.any { it in known }) Note(Icons.Image, stringResource(R.string.images_secret), action = stringResource(R.string.load_images) to { consent = true })
+    else if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { consent = true; caley.images { allowImages(blocked) } })
+    else if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.choose) to { consent = true; sources(wanted) })
     content.parts.forEachIndexed { i, part ->
         if (i > 0) HorizontalDivider(Modifier.padding(20.dp))
+        part.label?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        part.step?.let { Note(Icons.Lock, stringResource(R.string.encrypted_part), action = stringResource(R.string.open_part) to { openPart(it) }) }
+        if (part.html == null && part.text == null) { LaunchedEffect(Unit) { stands() }; return@forEachIndexed }
         val html = part.html
         // (the page's process ended, by a fault in it or for want of memory: the mail's text then)
         var gone by remember(html) { mutableStateOf(false) }
         if (html == null || gone) LaunchedEffect(Unit) { stands() }
         if (html == null || gone) SelectionContainer(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { LinkedText(part.text ?: Html.toText(html.orEmpty())) { open(it, null) } }
-        else if (near) HtmlView(ref, html, allowed, open, stands) { gone = true }
+        else if (near) HtmlView(ref, html, allowed, part.cids, open, stands) { gone = true }
         else Spacer(Modifier.height(400.dp))
     }
     if (content.parts.isEmpty()) { Empty(stringResource(R.string.empty_mail)); LaunchedEffect(Unit) { stands() } }
@@ -324,7 +407,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     }
 }
 
-@Composable private fun Attachments(mail: Mail, content: MailContent?) {
+@Composable private fun Attachments(mail: Mail, content: MailContent?, secret: OpenedMail?) {
     val caley = LocalCaley.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -333,17 +416,20 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val files = mail.attachments.filter { it.contentId?.trim('<', '>') !in shown }
     var busy by remember { mutableStateOf<String?>(null) }
     var risky by remember { mutableStateOf<app.caley.core.Attachment?>(null) }
+    // (the decrypted ones are named beside the server's: opened from where they are)
+    val own = secret?.files.orEmpty().map { app.caley.core.Attachment(filename = it.name, contentType = it.type, size = it.size) }
+    val attempt = rememberAttempt()
     val open = { a: app.caley.core.Attachment ->
         if (busy == null) scope.launch {
             busy = a.filename
-            try { Files.open(context, caley, mail.ref, a) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } catch (_: SignedOut) { caley.say(R.string.needs_connection) }
+            if (own.any { it === a }) attempt { Files.open(context, caley, a.filename, a.contentType, secret = true) { it.writeBytes(caley.encryption.file(mail.ref, a.filename)) } }?.let { caley.say(R.string.said, it) } else try { Files.open(context, caley, mail.ref, a) } catch (_: IOException) { caley.say(R.string.needs_connection) } catch (_: HttpError) { caley.say(R.string.server_trouble) } catch (_: SignedOut) { caley.say(R.string.needs_connection) }
             busy = null
         }
         Unit
     }
-    if (files.isEmpty()) return
-    Head(stringResource(R.string.attachments), "${files.size}")
-    for (a in files) LinkRow(
+    if (files.isEmpty() && own.isEmpty()) return
+    Head(stringResource(R.string.attachments), "${files.size + own.size}")
+    for (a in files + own) LinkRow(
         if (a.contentType.startsWith("image/")) Icons.Image else Icons.File, a.filename, android.text.format.Formatter.formatShortFileSize(context, a.size),
         trailing = { if (busy == a.filename) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
     ) { if (Files.isRisky(a.filename)) risky = a else open(a) }

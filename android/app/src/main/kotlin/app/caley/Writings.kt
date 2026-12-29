@@ -3,6 +3,7 @@ package app.caley
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import app.caley.core.ComposeMode
 import app.caley.core.Html
 import app.caley.core.Identity
@@ -22,15 +23,31 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.IOException
+import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.CipherOutputStream
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /** A file of a mail being written, copied into the app's storage: what it was picked from may be gone when it is sent. */
-@Serializable data class Attached(val name: String, val type: String, val size: Long, val path: String, val contentId: String? = null) {
-    fun outgoing() = OutgoingFile(name, type, size, contentId) { File(path).readBytes() }
+@Serializable data class Attached(val name: String, val type: String, val size: Long, val path: String, val contentId: String? = null, /** opens it: what is written is unreadable on the phone until it is sent */ val key: String? = null) {
+    fun outgoing() = OutgoingFile(name, type, size, contentId) { File(path).readBytes().let { b -> key?.let { cipher(Cipher.DECRYPT_MODE, it).doFinal(b) } ?: b } }
+
+    companion object {
+        /** (each file has a key of its own, used once) */
+        fun newKey(): String = Base64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
+        fun cipher(mode: Int, key: String): Cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, SecretKeySpec(Base64.decode(key, Base64.NO_WRAP), "AES"), GCMParameterSpec(128, ByteArray(12))) }
+    }
 }
 
 /** A mail being written, kept on the phone from the first letter until it is sent or a draft on the server. */
-@Serializable data class Writing(val mail: OutgoingMail, val files: List<Attached> = emptyList(), val id: String = UUID.randomUUID().toString()) {
+@Serializable data class Writing(val mail: OutgoingMail, val files: List<Attached> = emptyList(), val id: String = UUID.randomUUID().toString(),
+    /** `decrypted`: it holds what was decrypted; `sign`: null as the vault allows, else as chosen */
+    val encrypt: Boolean = false, val decrypted: Boolean = false, val sign: Boolean? = null,
+) {
+    /** not for the server's drafts, where it would be kept as it reads */
+    val secret get() = encrypt || decrypted
     val isEmpty get() = mail.isEmpty && files.none { it.contentId == null }
     fun outgoing() = mail.copy(files = files.filter { it.contentId == null }.map { it.outgoing() }, inline = files.filter { it.contentId != null }.map { it.outgoing() })
 }
@@ -44,7 +61,7 @@ class Writings(private val context: Context, private val caley: Caley) {
 
     init { caley.scope.launch { all() } }
 
-    private suspend fun read() = list.value ?: (caley.offline.note(KEY)?.let { runCatching { json.decodeFromString<List<Writing>>(it) }.getOrNull() }.orEmpty()).also { list.value = it }
+    private suspend fun read() = list.value ?: (caley.offline.note(KEY)?.let { kept -> (if (kept.startsWith("[")) kept else caley.keys.open(kept))?.let { runCatching { json.decodeFromString<List<Writing>>(it) }.getOrNull() } }.orEmpty()).also { list.value = it }
     suspend fun all() = lock.withLock { read() }
     suspend fun get(id: String) = all().firstOrNull { it.id == id }
 
@@ -59,7 +76,7 @@ class Writings(private val context: Context, private val caley: Caley) {
 
     private suspend fun save(new: List<Writing>) {
         list.value = new
-        caley.offline.note(KEY, json.encodeToString(new))
+        caley.offline.note(KEY, caley.keys.seal(json.encodeToString(new)))
     }
 
     /** Copies what was picked; an [IOException] when it cannot be read. */
@@ -68,18 +85,21 @@ class Writings(private val context: Context, private val caley: Caley) {
         if (uri.scheme != "content" || uri.authority?.startsWith(context.packageName) == true) throw IOException("not a shared file")
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
         val file = new(id)
+        val key = Attached.newKey()
+        var size = 0L
         try {
-            context.contentResolver.openInputStream(uri)?.use { from -> file.outputStream().use { to -> from.copyTo(to) } } ?: throw IOException("no content")
+            context.contentResolver.openInputStream(uri)?.use { from -> CipherOutputStream(file.outputStream(), Attached.cipher(Cipher.ENCRYPT_MODE, key)).use { to -> size = from.copyTo(to) } } ?: throw IOException("no content")
         } catch (e: SecurityException) {
             throw IOException(e)
         }
-        Attached(name, context.contentResolver.getType(uri) ?: "application/octet-stream", file.length(), file.path)
+        Attached(name, context.contentResolver.getType(uri) ?: "application/octet-stream", size, file.path, key = key)
     }
 
-    private suspend fun store(id: String, name: String, type: String, bytes: ByteArray, contentId: String? = null): Attached = withContext(Dispatchers.IO) {
+    suspend fun store(id: String, name: String, type: String, bytes: ByteArray, contentId: String? = null): Attached = withContext(Dispatchers.IO) {
         val file = new(id)
-        file.writeBytes(bytes)
-        Attached(name, type, bytes.size.toLong(), file.path, contentId)
+        val key = Attached.newKey()
+        file.writeBytes(Attached.cipher(Cipher.ENCRYPT_MODE, key).doFinal(bytes))
+        Attached(name, type, bytes.size.toLong(), file.path, contentId, key)
     }
 
     private fun new(id: String) = File(File(folder, id).apply { mkdirs() }, UUID.randomUUID().toString())
