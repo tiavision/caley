@@ -177,11 +177,12 @@ class PhoneTest {
         tap("Garden"); await("pot"); time("wiki-picture", magenta); Thread.sleep(500); picture("wiki-page")
 
         tap(text(R.string.edit)); val field = wait("the text") { node { it.isEditable && "pot" in it.text?.toString().orEmpty() } }
-        val written = "Moved on the phone, under the fifth pot.\n\nWater: \$`v_\"watering\"/2`$ a day\n\n" + field.text
+        val written = "Moved on the phone, under the fifth pot.\n\nWater a day:\n\n```math\n#box(fill: rgb(\"#00ff00\"), inset: 1em)[\$v_\"watering\"/2\$]\n```\n\n" + field.text
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, written) })
         // (long enough for the text under way to be kept)
         Thread.sleep(1500); tap(text(R.string.save)); wait("the page again") { (has("fifth pot") && node { it.isEditable } == null).takeIf { it } }
-        Thread.sleep(1000); picture("wiki-saved")
+        time("wiki-formula") { Color.red(it) < 40 && Color.green(it) > 230 && Color.blue(it) < 40 }
+        Thread.sleep(500); picture("wiki-saved")
         back()
         val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }
         shell("input tap ${search.centerX()} ${search.centerY()}")
