@@ -1,5 +1,5 @@
 //! What a visitor who is not signed in can get out of the wiki, and make it do: these paths are open to anyone (also
-//! past a proxy that asks for a sign-in of its own, README), and hazel-cms decides which pages and files are public.
+//! past a proxy that asks for a sign-in of its own, docs/deployment.md), and hazel-cms decides which pages and files are public.
 //! Here is what Caley adds: a public page's answer says no more than the page shows, images are resized only as
 //! Caley's own pages ask for them, and downloads that are not read cannot fill the memory.
 
