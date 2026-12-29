@@ -115,6 +115,10 @@
     <string name="light">Light</string>
     <string name="like_phone">Like the phone</string>
     <string name="link">Link</string>
+    <string name="link_words">Text</string>
+    <string name="link_address">Address</string>
+    <string name="link_no_address">Not a web or email address</string>
+    <string name="link_off">Remove link</string>
     <string name="link_open">Open anyway</string>
     <string name="link_text">The text says “%1$s”, but the link goes to %2$s.\n\n%3$s</string>
     <string name="link_title">This link goes somewhere else</string>
