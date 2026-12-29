@@ -106,8 +106,9 @@ const writeAlong = async () => {
   if (!ask) return;
   written.add(ask.id);
   await page.goto(BASE + ask.title.slice('Write with me: '.length));
-  const edit = page.getByRole('button', { name: 'Edit', exact: true }), unlock = page.locator('main button', { hasText: /unlock/i }).first();
-  await edit.or(unlock).first().waitFor();
+  const edit = page.getByRole('button', { name: 'Edit', exact: true }), unlock = page.locator('main button', { hasText: /unlock/i }).filter({ visible: true }).first();
+  // (the page has a hidden one too, in a dialog)
+  await edit.or(unlock).filter({ visible: true }).first().waitFor();
   if (await unlock.isVisible()) await unlock.click();
   await edit.click();
   const field = page.locator('#wiki-editor textarea'), markdown = page.locator('[data-rt-mode=markdown]');

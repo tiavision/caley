@@ -205,8 +205,13 @@ class PhoneTest {
     private fun writeTogether(address: String, name: String) {
         runBlocking { app.repo.addPage("", null, "Write with me: $address", "") }
         tap(text(R.string.edit))
-        val field = { node { it.isEditable && it.contentDescription?.toString() == text(R.string.start_writing) } }
-        wait("what the browser writes") { field()?.takeIf { it.text.endsWith("and by the web") } }
+        // (Compose gives a field that holds a text no description)
+        val field = { node { it.isEditable && "by the web" in it.text?.toString().orEmpty() } }
+        try { wait("what the browser writes") { field()?.takeIf { it.text.endsWith("and by the web") } } } catch (e: AssertionError) {
+            picture("$name-failed")
+            node { n -> (n.text ?: n.contentDescription)?.let { Log.i("CaleyTest", "on the screen: $it") }; false }
+            throw e
+        }
         picture("$name-theirs")
         assertTrue(node { it.contentDescription?.toString().orEmpty().endsWith("is writing here too") } != null)
         // (typed as a keyboard does, at the beginning, while the other's cursor is at the end)
