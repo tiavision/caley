@@ -106,7 +106,7 @@
                        data-sn-attr="{placeholder: m.mail_composeToPlaceholder()}">
               </alloy-combobox>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="lock" data-tm-tooltip
-                      data-sn-attr="{disabled: (!canEnc && !compose.encrypt) || sending, 'aria-pressed': compose.encrypt ? 'true' : 'false', 'aria-label': m.pgp_composeEncrypt()}"
+                      data-sn-attr="{disabled: (!canEnc && !compose.encrypt) || sending, 'aria-pressed': compose.encrypt ? 'true' : 'false', 'aria-label': encryptLabel(compose, identities, composeKeys)}"
                       data-sn-on-click="compose.encrypt = !compose.encrypt"></button>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="signature" data-tm-tooltip
                       data-sn-attr="{disabled: !canSign(compose, identities, composeKeys) || sending, 'aria-pressed': signing ? 'true' : 'false', 'aria-label': m.pgp_composeSign()}"

@@ -9,6 +9,7 @@ import * as openpgp from 'openpgp';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { apiFetch } from '../api.ts';
 import { b64uDecode, b64uEncode } from './kek.ts';
+import { isQuantumSafe } from './keyring.ts';
 import { getKeys } from './session.ts';
 
 /** Someone with their public keys (armored), as the server gives them: whether they are theirs is not its to say. */
@@ -35,10 +36,28 @@ async function able<K extends openpgp.Key>(keys: readonly K[], can: (key: K) => 
   return found.filter((key) => key !== null);
 }
 
-/** `keys`, all of the wiki `space` and the newest first, for the holders of `readers` (without: of the user's own `mine`),
- *  signed with one of `mine`; an error when none of either can be used. */
+/** Whether the message with a wiki's key opens with a key that is not safe against quantum computers though the user has
+ *  one that is (`mine`): it is to be made anew. */
+export async function isLockedTheOldWay(armoredMessage: string, mine: readonly openpgp.PrivateKey[]): Promise<boolean> {
+  const safe = await filterSafe(mine);
+  if (!safe.length) return false;
+  const ids = await Promise.all(safe.map(async (k) => (await k.getEncryptionKey()).getKeyID().toHex()));
+  const message = await openpgp.readMessage({ armoredMessage });
+  return message.getEncryptionKeyIDs().some((id) => !ids.includes(id.toHex()));
+}
+
+async function filterSafe<K extends openpgp.Key>(keys: readonly K[]): Promise<K[]> {
+  const safe = await Promise.all(keys.map(isQuantumSafe));
+  return keys.filter((_, i) => safe[i]);
+}
+
+/** `keys`, all of the wiki `space` and the newest first, for the holder of `readers` (one person's; without: the user's own
+ *  `mine`), signed with one of `mine`; an error when none of either can be used. Where some of `readers` are safe against
+ *  quantum computers, for those alone: the others would open it too. */
 export async function lockWikiKey(space: string, keys: readonly Uint8Array[], mine: readonly openpgp.PrivateKey[], readers: readonly openpgp.Key[] = mine): Promise<string> {
-  const to = await able(readers, (k) => k.getEncryptionKey());
+  const usable = await able(readers, (k) => k.getEncryptionKey());
+  const safe = await filterSafe(usable);
+  const to = safe.length ? safe : usable;
   const [signer] = await able(mine, (k) => k.getSigningKey());
   if (!to.length || !signer) throw new Error(m.sealed_noUsableKey());
   const [key, ...older] = keys.map(b64uEncode);

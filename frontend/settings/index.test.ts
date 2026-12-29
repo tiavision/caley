@@ -47,16 +47,16 @@ beforeEach(() => { confirmAnswer = true; storage = memoryStorage(); configure({ 
 afterEach(() => configure({ confirm: null as never }));
 
 const lockedVault: VaultView = {
-  exists: true, unlocked: false, hasCredentials: true, pairingSas: '', recovery: null,
+  exists: true, unlocked: false, hasCredentials: true, pairingSas: '', recovery: null, recoveryQuantum: true,
   keys: [{ fingerprint: 'AAAA1111', identities: ['Ada <ada@example.com>'], exportable: true }],
-  active: [{ cred_id: 'c1', label: 'Laptop', status: 'active', local: true, sas: '' }],
+  active: [{ cred_id: 'c1', label: 'Laptop', status: 'active', local: true, sas: '', quantum: true }],
   pending: [{ cred_id: 'c2', label: 'Phone', status: 'pending', local: false, sas: '123 456' }],
 };
 
 /** A stand-in for src/actions/pgp-vault.ts: records calls, answers with `next` views. */
 function fakeVault(initial: VaultView | null, failUnlock = false) {
   const calls: Array<[string, unknown[]]> = [];
-  let current: VaultView = initial ?? { exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null };
+  let current: VaultView = initial ?? { exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null, recoveryQuantum: true };
   const step = (name: string, change: (v: VaultView, ...args: never[]) => VaultView) => async (...args: unknown[]) => {
     calls.push([name, args.slice(0, -1)]);
     current = change(current, ...(args as never[]));
@@ -69,7 +69,7 @@ function fakeVault(initial: VaultView | null, failUnlock = false) {
       unlock: failUnlock ? async () => { throw new Error('NotAllowedError'); } : step('unlock', (v) => ({ ...v, unlocked: true })),
       lock: step('lock', (v) => ({ ...v, unlocked: false })),
       rotate: step('rotate', (v) => v),
-      reset: step('reset', () => ({ exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null })),
+      reset: step('reset', () => ({ exists: false, unlocked: false, hasCredentials: false, keys: [], active: [], pending: [], pairingSas: '', recovery: null, recoveryQuantum: true })),
       readKey: async (armored: string, passphrase: string) => {
         calls.push(['readKey', [armored, passphrase]]);
         if (passphrase !== 'right') throw new Error('Incorrect key passphrase');
@@ -82,10 +82,11 @@ function fakeVault(initial: VaultView | null, failUnlock = false) {
       forgetKey: () => { calls.push(['forgetKey', []]); },
       store: step('store', (v) => ({
         ...v, exists: true, unlocked: true,
-        keys: [...v.keys, { fingerprint: 'BBBB2222', identities: [], exportable: true }],
-        active: v.active.length ? v.active : [{ cred_id: 'c9', label: 'New', status: 'active', local: true, sas: '' }],
+        keys: [...v.keys, { fingerprint: 'BBBB2222', identities: [], exportable: true, quantum: true }],
+        active: v.active.length ? v.active : [{ cred_id: 'c9', label: 'New', status: 'active', local: true, sas: '', quantum: true }],
       })),
       addIdentity: step('addIdentity', (v) => v),
+      makeQuantumSafe: step('makeQuantumSafe', (v) => ({ ...v, keys: v.keys.map((k) => ({ ...k, quantum: true })) })),
       updatePublic: step('updatePublic', (v) => v),
       exportPublic: async (...args: unknown[]) => { calls.push(['exportPublic', args.slice(0, -1)]); },
       register: step('register', (v) => v),
@@ -139,7 +140,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s, toEdit },
     ics,
     pgpVault: pgp.ns,
-    pgpKeys: { keyFile, publicKey, storedKeyFacts },
+    pgpKeys: { keyFile, publicKey, storedKeyFacts, quantumSafe: async (keys: StoredPublicKey[]) => keys.filter((k) => k.armored === 'quantum').map((k) => k.fingerprint) },
     share: { copy: async () => {} },
   };
   const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'], 'dialog-open': scripts['dialog-open'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
@@ -618,6 +619,22 @@ test('encryption tab: a recovery key whose dialog is closed while it is stored s
   stored();
   await settle();
   expect(root.querySelector('.settings-encryption')!.textContent).not.toContain(m.pgp_recoveryNone());
+});
+
+test('encryption tab: a key becomes post-quantum safe once every way into the vault is', async () => {
+  const open: VaultView = { ...lockedVault!, unlocked: true, recovery: '2026-12-28T10:00:00Z', recoveryQuantum: false };
+  const old = { ...open, keys: open.keys.map((k) => ({ ...k, quantum: false })), active: open.active.map((d, i) => ({ ...d, label: `Laptop ${i}`, quantum: i > 0 })) };
+  const before = await show({}, old, false, readKey, '/settings/?tab=encryption');
+  expect(button(before.root, 'Make post-quantum safe').disabled).toBe(true);
+  expect(before.root.textContent).toContain('Still missing: Laptop 0, Recovery key.');
+  const { root, pgp, settle } = await show({
+    'GET /api/pgp/keys': [{ fingerprint: 'CCCC', email: 'bob@example.com', armored: 'quantum', is_own: false, source: 'imported', trust: 'trusted' }],
+  }, { ...old, recoveryQuantum: true, active: old.active.map((d) => ({ ...d, quantum: true })) }, false, readKey, '/settings/?tab=encryption');
+  expect(root.querySelector('.sender-keys')!.textContent).toContain('Post-quantum');
+  button(root, 'Make post-quantum safe').click();
+  await settle();
+  expect(pgp.calls).toContainEqual(['makeQuantumSafe', [old.keys[0]!.fingerprint]]);
+  expect(button(root, 'Make post-quantum safe')).toBeUndefined();
 });
 
 test('encryption tab: a locked vault opens with the recovery key', async () => {

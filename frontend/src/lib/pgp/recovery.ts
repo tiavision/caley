@@ -3,6 +3,7 @@
 // only its private half is encrypted with the printed secret, not with a passkey's PRF output. The secret is shown once
 // and never sent anywhere.
 import { b64uDecode, b64uEncode, aesDecrypt, aesEncrypt, deriveKek, randomBytes } from './kek.ts';
+import { newPair, readPrivate, type HybridPrivate } from './hybrid.ts';
 import { unwrapWith, wrapVaultKey, type RecoveryBundle, type VaultRecovery } from './vault.ts';
 
 // Crockford's base 32: no I, L, O or U, which a reader takes for something else.
@@ -59,14 +60,13 @@ async function secretOf(text: string): Promise<Uint8Array> {
 
 /** The key pair for a recovery key, for the vault to keep (still without the vault key). */
 export async function createRecovery(text: string): Promise<RecoveryBundle> {
-  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const { pair, privateBytes } = await newPair();
   const salt = randomBytes(32);
   const iv = randomBytes(12);
   const kek = await deriveKek((await secretOf(text)).slice().buffer, salt, KEK);
-  const privateJwk = new TextEncoder().encode(JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)));
   return {
-    public_jwk: await crypto.subtle.exportKey('jwk', pair.publicKey),
-    encrypted_private_jwk: b64uEncode(await aesEncrypt(kek, iv, privateJwk)),
+    ...pair,
+    encrypted_private_jwk: b64uEncode(await aesEncrypt(kek, iv, privateBytes)),
     private_iv: b64uEncode(iv),
     hkdf_salt: b64uEncode(salt),
     created_at: Math.floor(Date.now() / 1000),
@@ -74,19 +74,17 @@ export async function createRecovery(text: string): Promise<RecoveryBundle> {
 }
 
 export async function wrapForRecovery(rawVaultKey: Uint8Array, { wrap: _, ...bundle }: RecoveryBundle & Partial<VaultRecovery>): Promise<VaultRecovery> {
-  return { ...bundle, wrap: await wrapVaultKey(rawVaultKey, { cred_id: 'recovery', public_jwk: bundle.public_jwk }) };
+  return { ...bundle, wrap: await wrapVaultKey(rawVaultKey, { ...bundle, cred_id: 'recovery' }) };
 }
 
 /** The vault key, opened with a typed recovery key; a RecoveryError when it is not the vault's. */
 export async function openWithRecovery(recovery: VaultRecovery, text: string): Promise<{ raw: Uint8Array; key: CryptoKey }> {
   const kek = await deriveKek((await secretOf(text)).slice().buffer, b64uDecode(recovery.hkdf_salt), KEK);
-  let privateJwk: JsonWebKey;
+  let mine: HybridPrivate;
   try {
-    const plain = await aesDecrypt(kek, b64uDecode(recovery.private_iv), b64uDecode(recovery.encrypted_private_jwk));
-    privateJwk = JSON.parse(new TextDecoder().decode(plain)) as JsonWebKey;
+    mine = await readPrivate(await aesDecrypt(kek, b64uDecode(recovery.private_iv), b64uDecode(recovery.encrypted_private_jwk)));
   } catch {
     throw new RecoveryError('wrong');
   }
-  const privateKey = await crypto.subtle.importKey('jwk', privateJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-  return unwrapWith(privateKey, recovery.wrap);
+  return unwrapWith(mine, recovery, recovery.wrap);
 }

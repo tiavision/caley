@@ -1022,10 +1022,11 @@ export function senderLabel(addr: string, contacts: AddressSuggestion[]): string
  * Public keys the compose dialog may encrypt to (mail.composeKeys): per trusted key the address it was stored for (an
  * own key: the addresses its user IDs name); `pending`: keys found in mail that wait to be accepted; `vault`: the
  * server's vault's key fingerprints when this browser is one of its devices; `unlocked`: the unlocked keys' emails;
+ * `quantum`: what is encrypted to the key is safe against quantum computers;
  * `unvouched`: the server lists own trusted keys, but nothing is unlocked and this browser kept no manifest's keys,
  * so none of them counts (mail.ownKeyFilter) until the vault is unlocked here.
  */
-export interface ComposeKey { fingerprint: string; emails: string[]; is_own: boolean }
+export interface ComposeKey { fingerprint: string; emails: string[]; is_own: boolean; quantum: boolean }
 export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[]; unvouched: boolean }
 
 const hasEmail = (k: ComposeKey, email: string) => k.emails.includes(email.trim().toLowerCase());
@@ -1068,6 +1069,18 @@ export function canEncrypt(draft: ComposeDraft, identities: Identity[], keys: Co
   return recipients.length > 0 &&
     recipients.every((r) => keys.keys.some((k) => hasEmail(k, r))) &&
     keys.keys.some((k) => k.is_own && hasEmail(k, identity.email));
+}
+
+/**
+ * What the encryption button says: while it is on, also whether the mail will be safe against quantum computers, which
+ * it is only when every key it is encrypted to is (mail.send takes all that fit a recipient or the identity), or whose is not.
+ */
+export function encryptLabel(draft: ComposeDraft, identities: Identity[], keys: ComposeKeys | null): string {
+  if (!draft.encrypt || !keys || !canEncrypt(draft, identities, keys)) return m.pgp_composeEncrypt();
+  const own = identities.find((i) => i.identity_id === draft.identity_id)!.email.toLowerCase();
+  const weak = (email: string, isOwn: boolean) => keys.keys.some((k) => k.is_own === isOwn && !k.quantum && hasEmail(k, email));
+  const emails = [...new Set([...draftRecipients(draft).filter((r) => weak(r, false)), ...(weak(own, true) ? [own] : [])])];
+  return emails.length ? m.pgp_composeEncryptedClassic({ emails: emails.join(', ') }) : m.pgp_composeEncryptedQuantum();
 }
 
 /** The draft's recipients (To, Cc, Bcc), lowercase, each once. */

@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import * as openpgp from 'openpgp';
 import { generateVaultKey } from './vault.ts';
 import { lock, openVault } from './session.ts';
-import { lockWikiKey, openWikiKey, rewrapWikiKeys, type EncryptedWiki } from './wiki-key.ts';
+import { addQuantumSubkey } from './keyring.ts';
+import { isLockedTheOldWay, lockWikiKey, openWikiKey, rewrapWikiKeys, type EncryptedWiki } from './wiki-key.ts';
 
 const make = async (date?: Date) => (await openpgp.generateKey({
   userIDs: [{ email: 'me@work.example' }], format: 'object', ...(date ? { date, keyExpirationTime: 86400 } : {}),
@@ -71,4 +72,16 @@ test('before a key leaves the vault, the wikis are encrypted to those that stay'
   // a server that does not keep them stops the removal
   vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => (init?.method === 'PUT' ? new Response(null, { status: 500 }) : Response.json(wikis)));
   await expect(rewrapWikiKeys([stays])).rejects.toThrow();
+});
+
+test('a wiki\'s key is locked to the post-quantum keys alone once there is one, and says when it is not yet', async () => {
+  const [a, b] = [await make(new Date(Date.now() - 1000)), await make()];
+  const before = await lockWikiKey('S', [raw], [a, b]);
+  expect(await isLockedTheOldWay(before, [a, b])).toBe(false);
+  const safe = await addQuantumSubkey(a);
+  expect(await isLockedTheOldWay(before, [safe, b])).toBe(true);
+  const now = await lockWikiKey('S', [raw], [safe, b]);
+  expect(await isLockedTheOldWay(now, [safe, b])).toBe(false);
+  expect(await openWikiKey('S', now, [safe, b])).toEqual([raw]);
+  await expect(openWikiKey('S', now, [b])).rejects.toThrow();
 });

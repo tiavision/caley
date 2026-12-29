@@ -39,9 +39,12 @@
        data-sn-let="{
          localActive: vault ? vault.active.filter(d => d.local) : [],
          localPending: vault ? vault.pending.filter(d => d.local) : [],
+         oldLocks: vault ? [...vault.active.filter(d => !d.quantum).map(d => d.label ?? m.pgp_defaultAccessMethod()), ...(vault.recoveryQuantum ? [] : [m.pgp_recoveryHeading()])] : [],
        }">
     <sn-resource name="vault" call="pgpVault.status()" when="seen || $url.tab === 'encryption'" type="VaultView"></sn-resource>
     <sn-resource name="publicKeys" src="/pgp/keys" when="seen || $url.tab === 'encryption'"></sn-resource>
+    <!-- the fingerprints of publicKeys that are safe against quantum computers -->
+    <sn-resource name="quantumKeys" call="pgpKeys.quantumSafe(publicKeys)" when="publicKeys.some(k => !k.is_own)" type="string[]"></sn-resource>
     <!-- another device changed the vault (approved this one waiting with its emoji, added a key): read it again -->
     <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="vault_changed" resource="vault" op="refresh"></sn-event>
@@ -148,6 +151,21 @@
                             </template>
                           </div>
                         </div>
+                        <template data-sn-if="key.quantum">
+                          <div><span data-tm-badge data-tm-tone="success"><span data-tm-icon="shield-check" aria-hidden="true"></span><span data-sn-text="m.pgp_quantumSafe()"></span></span></div>
+                        </template>
+                        <template data-sn-if="vault.unlocked && key.quantum === false">
+                          <div data-tm-layout="stack" data-tm-gap="xs">
+                            <small data-tm-muted data-sn-text="m.pgp_quantumHint()"></small>
+                            <template data-sn-if="oldLocks.length > 0">
+                              <small data-sn-text="m.pgp_quantumLocksFirst() + ' ' + m.pgp_quantumOldLocks({ names: oldLocks.join(', ') })"></small>
+                            </template>
+                            <button type="button" data-tm-variant="secondary" data-tm-size="sm" data-tm-self="start" data-tm-icon="shield-check" data-sn-concurrency="block"
+                                    data-sn-call="pgpVault.makeQuantumSafe(key.fingerprint)" data-sn-on-click="deviceError = ''"
+                                    data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                    data-sn-attr="{disabled: oldLocks.length > 0}" data-sn-text="m.pgp_quantumButton()"></button>
+                          </div>
+                        </template>
                         <template data-sn-if="key.fingerprint === justEnrolled">
                           <small data-tm-tone="success" data-sn-text="m.pgp_enrolled()"></small>
                         </template>
@@ -181,6 +199,9 @@
                           <span data-sn-text="device.label ?? m.pgp_defaultAccessMethod()"></span>
                           <template data-sn-if="device.local">
                             <span data-tm-badge data-tm-tone="accent" data-sn-text="m.pgp_thisBrowser()"></span>
+                          </template>
+                          <template data-sn-if="!device.quantum">
+                            <small data-tm-muted data-sn-text="m.pgp_quantumOldDevice()"></small>
                           </template>
                         </span>
                         <template data-sn-if="vault.unlocked">
@@ -233,6 +254,7 @@
                 <h4 data-sn-text="m.pgp_recoveryHeading()"></h4>
                 <template data-sn-if="vault.recovery">
                   <p data-tm-muted data-sn-text="m.pgp_recoveryExists({ date: recoveryDate(vault.recovery, $locale) })"></p>
+                  <template data-sn-if="!vault.recoveryQuantum"><p data-sn-text="m.pgp_quantumOldRecovery()"></p></template>
                 </template>
                 <template data-sn-else>
                   <div data-tm-callout data-tm-tone="warning" data-sn-text="vault.unlocked ? m.pgp_recoveryNone() : m.pgp_recoveryNone() + ' ' + m.pgp_recoveryUnlockFirst()"></div>
@@ -319,6 +341,7 @@
                           <span data-tm-truncate data-sn-text="key.email || m.pgp_noKeyEmail()"></span>
                           <span data-tm-badge data-sn-attr="{'data-tm-tone': state === 'trusted' ? 'success' : state === 'change' ? 'danger' : 'warning'}"
                                 data-sn-text="keyStateLabel(state)"></span>
+                          <template data-sn-if="quantumKeys && quantumKeys.includes(key.fingerprint)"><span data-tm-badge data-tm-tone="success"><span data-tm-icon="shield-check" aria-hidden="true"></span><span data-sn-text="m.pgp_quantumSafe()"></span></span></template>
                         </span>
                         <small><code class="key-fingerprint" data-sn-text="fingerprintText(key.fingerprint)"></code></small>
                         <template data-sn-if="key.source === 'harvested_autocrypt'">
