@@ -112,8 +112,8 @@ class PhoneTest {
     @Test fun a_mail_comes_in_one_piece() {
         runBlocking { app.offline.trim("raw:", 0); app.offline.trim("mail:", 0) }
         app.lately.evictAll()
-        tap(text(R.string.mail)); await("City Bank"); Thread.sleep(4000)
-        filmed("mail") { tap("Your May statement is ready"); Thread.sleep(3000) }
+        tap(text(R.string.mail)); await("Urgent: new bank"); Thread.sleep(4000)
+        filmed("mail") { tap("Urgent: new bank details for invoice #2405"); Thread.sleep(3000) }
     }
 
     private fun filmed(name: String, act: () -> Unit) {
