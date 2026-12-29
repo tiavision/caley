@@ -380,7 +380,7 @@
 
         <!-- Day events dialog (month view; was DayEventsDialog.svelte) -->
         <!-- the day the URL names: from the month shown, else (a reload in another month) its own request -->
-        <dialog-shown data-sn-with="{ dialog: 'day-events', open: !!$url.day }" data-sn-on-dialog-dismiss="$url.day = null"></dialog-shown>
+        <dialog-shown data-sn-with="{ dialog: 'day-events', param: 'day', shown: $url.day }" data-sn-on-dialog-dismiss="$url.day = null"></dialog-shown>
         <dialog id="day-events" closedby="any" data-tm-layout="stack"
                 data-sn-let="{ dayDate: $url.day ?? '', dayEvents: eventsOn(hasDay(monthShown, $url.day ?? '') ? monthShown : dayList, $url.day ?? '') }"
                 data-sn-on-toggle="$el.open && (focusDate = dayDate)">
@@ -412,7 +412,7 @@
         <event-reminders data-sn-with="{ days: weekDays }"></event-reminders>
 
         <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
-        <dialog-shown data-sn-with="{ dialog: 'event-detail', open: isOpenEvent(detail, $url.event) }"
+        <dialog-shown data-sn-with="{ dialog: 'event-detail', param: 'event', shown: isOpenEvent(detail, $url.event) ? $url.event : null, waiting: $meta.eventPages.loading || $meta.eventEmails.loading }"
                       data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
         <event-detail data-sn-with="{ event: detail, threads: true, deletable: true }"
                       data-sn-on-event-threads="threadRef = threadOfEmail($event.detail.email, $event.detail.event); openDialog('thread-dialog')"></event-detail>

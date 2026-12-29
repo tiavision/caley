@@ -133,7 +133,7 @@ test('a result opens the detail; edit this instance fills the form; saving posts
   const { root, settle, flush, requests } = await show({ 'POST /api/event': '' });
   await search(root, settle, 'standup');
   root.querySelectorAll<HTMLButtonElement>('.search-result')[1]!.click();
-  await flush();
+  await settle();
   const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
   expect(detail.open).toBe(true);
   expect(detail.querySelector('h2')!.textContent).toBe('Standup');
@@ -165,7 +165,7 @@ test('a refused save shows the server message in the form', async () => {
   const { root, settle, flush } = await show({ 'POST /api/event': { status: 400, body: 'Missing account_id' } });
   await search(root, settle, 'dinner');
   root.querySelector<HTMLButtonElement>('.search-result')!.click();
-  await flush();
+  await settle();
   root.querySelector<HTMLButtonElement>('#event-detail .event-edit')!.click();
   await flush();
   const form = root.querySelector<HTMLDialogElement>('#event-form')!;

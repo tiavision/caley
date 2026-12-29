@@ -380,7 +380,7 @@ test('leaving the page is refused while the open event form has been edited, wit
 test('a removed event closes its detail; server changes reload the week', async () => {
   const { root, settle, flush, stream, requests } = await show();
   root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
-  await flush();
+  await settle();
   const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
   expect(detail.open).toBe(true);
   const before = requests.calls.length;
@@ -393,7 +393,7 @@ test('a removed event closes its detail; server changes reload the week', async 
 test('the open event is in the URL: Back closes its detail, a reload opens it again, closing it clears the URL', async () => {
   const { root, flush, settle, url, history, back } = await show();
   root.querySelector<HTMLButtonElement>('.week .event-trigger')!.click();
-  await flush();
+  await settle();
   const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
   expect(detail.open).toBe(true);
   const param = new URL(url()).searchParams.get('event');
@@ -705,7 +705,7 @@ test('the detail deletes an event; a recurring one asks: this occurrence or the 
   const detail = root.querySelector<HTMLDialogElement>('#event-detail')!;
   const open = async (summary: string) => {
     [...root.querySelectorAll<HTMLElement>('.week .event-trigger')].find((t) => t.textContent!.includes(summary))!.click();
-    await flush();
+    await settle();
     expect(detail.open).toBe(true);
   };
   const deletes = () => requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url);

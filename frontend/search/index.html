@@ -101,7 +101,7 @@
       </div>
 
       <!-- the detail is open while the URL's `event` names its event: Back closes it, a reload opens it again -->
-      <dialog-shown data-sn-with="{ dialog: 'event-detail', open: isOpenEvent(detail, $url.event) }"
+      <dialog-shown data-sn-with="{ dialog: 'event-detail', param: 'event', shown: isOpenEvent(detail, $url.event) ? $url.event : null, waiting: $meta.eventPages.loading }"
                     data-sn-on-dialog-dismiss="$url.event = null"></dialog-shown>
       <event-detail data-sn-with="{ event: detail, deletable: true }"></event-detail>
     </event-form>

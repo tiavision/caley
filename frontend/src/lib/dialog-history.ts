@@ -13,6 +13,10 @@
 // form): that one takes the entry over (a URL dialog's parameter is cleared, in place), or the page has replaced the
 // entry with another URL meanwhile (a list deleted from its dialog, the page then showing another one): Back would
 // undo that.
+// Several dialogs can close faster than the history goes Back (two quick taps; one Back of a phone, which closes every
+// dialog opened without a tap in between, as after a reload), and after a reload two URL dialogs open at one entry. So a
+// dialog closed while its entry is not the current one is remembered (`owed`) and undone once the history has arrived
+// (`settle`), going by the URL: a parameter left there would keep its dialog "open", and nothing could open it again.
 // A form with unsaved edits refuses Back with its `sn-navigate` handler (sinter asks it before the traversal), as it
 // refuses leaving the page; closing a dialog above the form's does not ask it (`asked`).
 // Layers that are no dialog are handled as the first kind: an element that has `data-layer-open` while it is open (the
@@ -39,7 +43,8 @@ interface Tracked {
   url: string | null;
   /** closing it may go Back: the entry before is the page without it */
   back: boolean;
-  /** a URL dialog: clears its parameter (a replace) */
+  /** a URL dialog: its parameter, and what clears it (a replace) */
+  param?: string;
   dismiss?: () => void;
   /** a layer: its entry's id when it opened; replaced since (a navigation in place, such as a folder picked in the
    *  mail drawer, which closes it), closing it does not go Back */
@@ -47,23 +52,28 @@ interface Tracked {
 }
 
 /** What a closed dialog leaves to do once the task ends: go Back, unless a dialog opened meanwhile takes the entry. */
-interface Pending extends Tracked { timer: ReturnType<typeof setTimeout> }
+interface Pending extends Tracked { d: Element; timer: ReturnType<typeof setTimeout> }
 
-const urlDialogs = new Map<Element, () => void>();
+const urlDialogs = new Map<Element, { param: string; dismiss: () => void }>();
 const tracked = new Map<Element, Tracked>();
 /** URL dialogs <dialog-shown> closed because their parameter went: their close does nothing more */
 const byHistory = new WeakSet<Element>();
 let pending: Pending | null = null;
+/** dialogs closed while the history was elsewhere (another one's Back under way): settle() undoes their entries */
+const owed = new Map<Element, Tracked>();
+/** a Back of this module is under way */
+let going = false;
 
 const nav = (): Nav | undefined => (globalThis as { navigation?: Nav }).navigation;
 
-/** A dialog the page keeps in its URL (<dialog-shown>): `dismiss` clears its parameter in place. */
-export function urlDialog(d: HTMLDialogElement, dismiss: () => void): void {
-  urlDialogs.set(d, dismiss);
+/** A dialog the page keeps in its URL (<dialog-shown>) as `param`: `dismiss` clears the parameter in place. */
+export function urlDialog(d: HTMLDialogElement, param: string, dismiss: () => void): void {
+  urlDialogs.set(d, { param, dismiss });
 }
 
 export function forgetUrlDialog(d: HTMLDialogElement): void {
   urlDialogs.delete(d);
+  owed.delete(d);
 }
 
 /** <dialog-shown> closes its dialog because its parameter went (Back): nothing to do in the history. */
@@ -71,7 +81,10 @@ export function closedByUrl(d: HTMLDialogElement): void {
   byHistory.add(d);
 }
 
-/** Whether the entry before `cur` is this page without parameters `cur` has (the dialog was opened from there). */
+/** Whether `url` has the parameter. */
+const has = (url: string | null | undefined, param: string): boolean => !!url && new URL(url).searchParams.has(param);
+
+/** Whether the entry before `cur` is this page with less in its URL (a dialog was opened from there): going Back to it loses nothing. */
 function openedFrom(n: Nav, cur: Entry): boolean {
   const prev = cur.index > 0 ? n.entries()[cur.index - 1]?.url : null;
   if (!prev || !cur.url) return false;
@@ -81,9 +94,40 @@ function openedFrom(n: Nav, cur: Entry): boolean {
   return [...a.searchParams.keys()].some((k) => !b.searchParams.has(k));
 }
 
+/** Goes Back one entry, then sees to the dialogs closed meanwhile. */
+function goBack(n: Nav): void {
+  going = true;
+  const { committed, finished } = n.back();
+  // (another navigation that starts meanwhile takes over: its promises then reject, which is no error)
+  committed.catch(() => {});
+  const done = () => { going = false; settle(); };
+  finished.then(done, done);
+}
+
+/** The history has arrived: the entries of dialogs closed on the way go too, one Back at a time. */
+function settle(): void {
+  const n = nav();
+  if (!n || going || pending) return;
+  for (const [d, t] of owed) {
+    const cur = n.currentEntry;
+    // open again, gone from the page, or its parameter is gone: nothing to undo
+    if (!cur || !d.isConnected || (d as HTMLDialogElement).open || d.hasAttribute('data-layer-open')
+        || (t.param ? !has(cur.url, t.param) : cur.key !== t.key || cur.url !== t.url || (t.id && cur.id !== t.id))) {
+      owed.delete(d);
+      continue;
+    }
+    // (a URL dialog stays owed until its parameter is gone: another open dialog's entry may lie between)
+    if (!t.param) owed.delete(d);
+    if (n.canGoBack && (t.param ? openedFrom(n, cur) : t.back)) return goBack(n);
+    owed.delete(d);
+    t.dismiss?.();
+  }
+}
+
 function opened(d: Element): void {
-  const n = nav(), dismiss = urlDialogs.get(d);
+  const n = nav(), shown = urlDialogs.get(d), dismiss = shown?.dismiss;
   const cur = n?.currentEntry;
+  owed.delete(d);
   if (!n || !cur || tracked.has(d)) return;
   // a dialog closed in this task: this one takes its entry (it was not pushed for this one)
   const took = pending && pending.key === cur.key ? pending : null;
@@ -93,9 +137,9 @@ function opened(d: Element): void {
     if (took && !dismiss) took.dismiss?.();
     pending = null;
   }
-  if (took) tracked.set(d, { key: cur.key, url: cur.url, back: took.back, dismiss });
+  if (took) tracked.set(d, { key: cur.key, url: cur.url, back: took.back, ...shown });
   // a URL dialog: the page pushed its entry (or a reload opened it: then going Back would leave this page state)
-  else if (dismiss) tracked.set(d, { key: cur.key, url: cur.url, back: openedFrom(n, cur), dismiss });
+  else if (dismiss) tracked.set(d, { key: cur.key, url: cur.url, back: openedFrom(n, cur), ...shown });
   else {
     history.pushState(history.state, '', location.href);
     const e = n.currentEntry!;
@@ -109,22 +153,36 @@ function closed(d: Element): void {
   if (byHistory.delete(d)) return;
   if (!t || !n) {
     // without the Navigation API: a URL dialog's parameter goes in place
-    if (!n) urlDialogs.get(d)?.();
+    if (!n) urlDialogs.get(d)?.dismiss();
     return;
   }
-  // the history moved on since (a page pushed an entry): nothing to undo here
-  if (n.currentEntry?.key !== t.key) return;
-  if (pending) clearTimeout(pending.timer);
-  pending = { ...t, timer: setTimeout(() => {
+  // its entry is not the current one: another dialog's Back is under way, a reload opened two at one entry, or the
+  // history moved on (a page pushed an entry)
+  if (n.currentEntry?.key !== t.key || going) {
+    owed.set(d, t);
+    settle();
+    return;
+  }
+  if (pending) {
+    // (two dialogs of one entry, closed in one task)
+    clearTimeout(pending.timer);
+    owed.set(pending.d, pending);
+  }
+  pending = { ...t, d, timer: setTimeout(() => {
     const p = pending;
     pending = null;
-    if (!p || n.currentEntry?.key !== p.key || (p.id && n.currentEntry.id !== p.id) || n.currentEntry.url !== p.url) return;
-    if (p.back && n.canGoBack) {
-      // (another navigation that starts meanwhile takes over: its promises then reject, which is no error)
-      const { committed, finished } = n.back();
-      for (const done of [committed, finished]) done.catch(() => {});
+    const cur = n.currentEntry;
+    if (p && cur?.key === p.key && !(p.id && cur.id !== p.id) && cur.url === p.url) {
+      if (p.back && n.canGoBack) {
+        // (the entry before may be another dialog's with this one's parameter too: settle() sees)
+        if (p.param) owed.set(p.d, p);
+        return goBack(n);
+      }
+      p.dismiss?.();
     }
-    else p.dismiss?.();
+    // (the page went on meanwhile with the parameter still in its URL)
+    else if (p?.param) owed.set(p.d, p);
+    settle();
   }) };
 }
 
