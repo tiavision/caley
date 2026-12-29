@@ -1,11 +1,15 @@
 package app.caley
 
 import app.caley.core.HttpError
+import app.caley.core.Linking
 import app.caley.core.Page
 import app.caley.core.Repository
 import app.caley.core.Sealed
 import app.caley.core.Stage
+import app.caley.core.Trash
 import app.caley.core.Tree
+import app.caley.core.Version
+import app.caley.core.Versions
 import app.caley.core.WikiFile
 import app.caley.core.WikiFound
 import app.caley.core.json
@@ -24,6 +28,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.putJsonArray
 import okio.Buffer
 
 /** Whether an encrypted wiki opens with the open vault, or why not (the web's `WikiLock`, and its words for it). */
@@ -87,6 +93,16 @@ class SealedWikis(private val caley: Caley) : Sealed {
         read("wikiSave", space) { put("id", id); put("rev", rev); put("stage", stage?.id.orEmpty()) }
     override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile =
         caley.encryption.lending(bytes) { from -> read("wikiUpload", space) { put("name", name); put("type", type); put("from", from) } }
+
+    override suspend fun links(space: String, id: String): Linking = read("wikiLinks", space) { put("id", id) }
+    override suspend fun move(space: String, id: String, parent: String?, after: String?) { ask("wikiMove", space) { put("id", id); put("parent", parent.orEmpty()); put("after", after.orEmpty()) } }
+    override suspend fun delete(space: String, ids: List<String>) { ask("wikiDelete", space) { putJsonArray("ids") { ids.forEach { add(it) } } } }
+    override suspend fun versions(space: String, id: String): Versions = read("wikiVersions", space) { put("id", id) }
+    override suspend fun version(space: String, id: String, rev: Long): Version = read("wikiVersion", space) { put("id", id); put("rev", rev) }
+    override suspend fun restore(space: String, id: String, old: Long, rev: Long): Page = read("wikiRestore", space) { put("id", id); put("old", old); put("rev", rev) }
+    override suspend fun trash(space: String): Trash = read("wikiTrash", space)
+    override suspend fun untrash(space: String, item: String): Page = read("wikiUntrash", space) { put("item", item) }
+    override suspend fun erase(space: String, item: String) { ask("wikiErase", space) { put("item", item) } }
 
     @Serializable private data class Named(val name: String, val type: String)
     class File(val name: String, val type: String, val bytes: ByteArray)

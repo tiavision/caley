@@ -157,6 +157,15 @@ class OfflineTest {
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1, data = PageData("title $title", "body $body"))
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page = error("")
             override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = error("")
+            override suspend fun links(space: String, id: String) = Linking()
+            override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
+            override suspend fun delete(space: String, ids: List<String>) = Unit
+            override suspend fun versions(space: String, id: String) = Versions()
+            override suspend fun version(space: String, id: String, rev: Long) = Version(rev)
+            override suspend fun restore(space: String, id: String, old: Long, rev: Long) = Page(id, rev + 1)
+            override suspend fun trash(space: String) = Trash()
+            override suspend fun untrash(space: String, item: String) = Page(item)
+            override suspend fun erase(space: String, item: String) = Unit
         }
         val page = repo.page("e.1", "p")
         assertEquals(Fetched.Fresh, offline.refresh(page))

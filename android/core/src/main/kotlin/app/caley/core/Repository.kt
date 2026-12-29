@@ -375,6 +375,64 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         }
     }
 
+    /** The pages that link to one. */
+    fun links(space: String, id: String) = if (isSealed(space)) Query("${SECRET}links:$space:$id", Linking.serializer(), "") { sealed.links(space, id) } else Query("links:$space:$id", Linking.serializer(), "$WIKI/collections/pages/entries/$id/backlinks", space(space))
+
+    private suspend fun wiki(method: String, path: String, space: String, body: JsonElement? = null, headers: Map<String, String> = CMS, vararg params: Pair<String, String>) =
+        client.send(method, client.url("$WIKI/collections/pages/$path", *space(space).toTypedArray(), *params), body, headers)
+
+    /** Moves a page, with those below it, to under [parent] (null: the wiki's top), there after [after] (null: first). */
+    suspend fun movePage(space: String, id: String, parent: String?, after: String?) {
+        if (isSealed(space)) sealed.move(space, id, parent, after)
+        else wiki("POST", "entries/$id/move", space, buildJsonObject { put("parent_id", parent?.let { JsonPrimitive(it) } ?: JsonNull); put("after", after?.let { JsonPrimitive(it) } ?: JsonNull) })
+    }
+
+    /** Puts pages in the wiki's trash ([Tree.within]): the deepest go first, since one with pages below it is not deleted. */
+    suspend fun deletePages(space: String, ids: List<String>) {
+        if (isSealed(space)) sealed.delete(space, ids)
+        else for (id in ids.reversed()) unlessGone { wiki("DELETE", "entries/$id", space, null, CMS, "force" to "true") }
+    }
+
+    /** Somebody else has done it meanwhile. */
+    private suspend fun unlessGone(block: suspend () -> Unit) = try { block() } catch (e: HttpError) { if (e.status != 404) throw e else Unit }
+
+    /** A page's last 100 versions, the newest first. */
+    suspend fun versions(space: String, id: String): List<Version> =
+        (if (isSealed(space)) sealed.versions(space, id) else client.read<Versions>(client.url("$WIKI/collections/pages/entries/$id/revisions", *space(space).toTypedArray(), "limit" to 100))).items
+    suspend fun version(space: String, id: String, rev: Long): Version =
+        if (isSealed(space)) sealed.version(space, id, rev) else client.read(client.url("$WIKI/collections/pages/entries/$id/revisions/$rev", *space(space).toTypedArray()))
+    /** Makes a version the page again, as a new one over [rev]; a [HttpError] 409 when that is not the page's any more. */
+    suspend fun restoreVersion(space: String, id: String, old: Long, rev: Long): Page =
+        if (isSealed(space)) sealed.restore(space, id, old, rev) else json.decodeFromString(wiki("POST", "entries/$id/revisions/$old/restore", space, null, CMS + ("If-Match" to "\"$rev\"")))
+
+    /** The pages deleted in the last 30 days. */
+    suspend fun trash(space: String): List<Trashed> {
+        if (isSealed(space)) return sealed.trash(space).items
+        val all = mutableListOf<Trashed>()
+        var before: String? = null
+        do {
+            val some = client.read<Trash>(client.url("$WIKI/collections/pages/trash", *space(space).toTypedArray(), "limit" to 100, "before" to before))
+            all += some.items
+            before = some.next
+        } while (before != null)
+        return trashed(all)
+    }
+
+    /** Brings a page back with those that were deleted with it: those above first, so that each finds its place. */
+    suspend fun untrash(space: String, t: Trashed): Page {
+        var first: Page? = null
+        for (id in t.ids) try {
+            val page: Page = if (isSealed(space)) sealed.untrash(space, id) else json.decodeFromString(wiki("POST", "trash/$id/restore", space))
+            if (first == null) first = page
+        } catch (e: HttpError) { if (first == null || e.status != 404) throw e }
+        return first ?: throw HttpError(404, "gone")
+    }
+
+    /** Deletes them for good, those below first: what is left after a failure is still one deletion. */
+    suspend fun erase(space: String, t: Trashed) {
+        for (id in t.ids.reversed()) unlessGone { if (isSealed(space)) sealed.erase(space, id) else { wiki("DELETE", "trash/$id", space) } }
+    }
+
     /** Puts an image or a PDF into a wiki, for its pages to show. */
     suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = if (isSealed(space)) sealed.upload(space, name, type, bytes) else json.decodeFromString(client.send(
         "POST", client.url("$WIKI/media", *space(space).toTypedArray()),

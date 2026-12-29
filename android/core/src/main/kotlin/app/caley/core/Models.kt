@@ -307,6 +307,20 @@ val json = Json {
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+/** An earlier state of a page, or the one it has now ([current]); its text only when it is asked for by itself. */
+@Serializable data class Version(
+    val rev: Long, @SerialName("created_at") val at: String = "", @SerialName("by_name") val by: String = "", val current: Boolean = false, val data: PageData = PageData(),
+)
+@Serializable data class Versions(val items: List<Version> = emptyList())
+/** The pages that link to one. */
+@Serializable data class Linking(val items: List<Crumb> = emptyList())
+/** A deleted page. [ids]: what it and the pages that went with it are called in the trash, itself first, those above before those below. */
+@Serializable data class Trashed(
+    val id: String, val title: String = "", val path: String = "", @SerialName("parent_missing") val parentMissing: Boolean = false,
+    @SerialName("deleted_by") val by: String = "", @SerialName("deleted_by_name") val byName: String = "", @SerialName("deleted_at") val at: String = "",
+    @SerialName("purge_at") val until: String = "", val ids: List<String> = emptyList(),
+)
+@Serializable data class Trash(val items: List<Trashed> = emptyList(), val next: String? = null)
 /** An uploaded file as the wiki has it. */
 @Serializable data class WikiFile(val url: String, @SerialName("mime_type") val type: String = "")
 @Serializable data class Pages(val items: List<Page> = emptyList())
