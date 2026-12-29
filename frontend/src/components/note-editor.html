@@ -14,6 +14,7 @@
       <template data-sn-for="r in [round]" data-sn-key="r">
         <rt-visual data-sn-with="{ label, value: shown, fixed: true, complete: true, levels: [1, 2, 3], allow: noteFormats(), text: wikiEditorText() }">
           <div slot="toolbar" class="note-tools">
+            <text-steps></text-steps>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: m.wiki_bold() + ' (Ctrl+B)' }"></button>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: m.wiki_bullets() }"></button>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: m.wiki_numbers() }"></button>

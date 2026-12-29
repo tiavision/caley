@@ -168,6 +168,7 @@
               <rt-visual data-sn-with="{ label: m.mail_text(), value: compose.body, fixed: true, complete: true, levels: [1, 2, 3], allow: mailFormats(), text: wikiEditorText() }"
                          data-sn-on-change="typeof $event.detail === 'string' && (compose.body = $event.detail); edited = true">
                 <div slot="toolbar" class="compose-tools">
+                  <text-steps></text-steps>
                   <select data-rt-command="style" data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_style() }">
                     <option value="p" data-sn-text="m.wiki_styleText()"></option>
                     <option value="1" data-sn-text="m.wiki_styleHeading({ level: 1 })"></option>

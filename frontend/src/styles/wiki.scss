@@ -261,6 +261,12 @@
   }
   .field > .bar { padding-inline-end: 6.375rem; }
   .source .bar { padding-inline-end: 10rem; }
+  // a finger: the buttons are above the keyboard, so nothing is left of the bar; the switch to Markdown is at the end of the line
+  // above ("Link to…", "Insert a file")
+  @media (pointer: coarse) {
+    .field > .bar { padding: 0; border: 0; }
+    .field > .bar [data-rt-mode] { inset: -46px 0 auto auto; padding-inline: var(--tm-space-xs); border-color: transparent; }
+  }
 }
 
 .wiki-others { color: var(--tm-text-muted); font-size: var(--tm-text-sm); }
@@ -272,20 +278,33 @@
   align-items: center;
   gap: 1px;
   select { inline-size: auto; }
-  // one line beside the pages from 1200px on; a finger gets the whole width
+  // one line beside the pages from 1200px on
   @media (pointer: fine) { button { inline-size: 1.75rem; padding-inline: 0; } }
+  // a finger: one row above the keyboard (sinter-richtext)
+  @media (pointer: coarse) { flex-wrap: nowrap; }
 }
 
 // in reach below a long text
 .wiki-editor-actions {
   position: sticky;
   inset-block-end: 0;
-  // above the bar a phone has while one writes in a table
-  .wiki-editor:has([data-rt-editor] .cells:popover-open) & { inset-block-end: calc(3.6rem + env(safe-area-inset-bottom, 0px)); }
   padding-block: var(--tm-space-sm);
   background: var(--tm-surface);
-  // (phones: the page is on the ground, not on a card)
-  @media (max-width: 47.99rem) { background: var(--tm-bg); }
+  // phones: at the top, as the buttons for the text and the keyboard take the bottom (and the page is on the ground, not
+  // on a card)
+  @media (max-width: 47.99rem) {
+    order: -1;
+    z-index: 2;
+    // (over the padding of what scrolls, where the text would show)
+    inset-block: calc(-1 * var(--tm-space-md)) auto;
+    background: var(--tm-bg);
+  }
+}
+
+// the line one writes in stays clear of them (sinter-richtext scrolls by this)
+.wiki-content:has(.wiki-editor) {
+  scroll-padding-block-end: 4rem;
+  @media (max-width: 47.99rem) { scroll-padding-block: 4rem 0; }
 }
 
 .wiki-files {
