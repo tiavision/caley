@@ -50,6 +50,27 @@ class OfflineTest {
 
     @AfterTest fun stop() = web.close()
 
+    @Test fun `what somebody else left waiting is not sent once the phone forgot them`() = runBlocking {
+        val soon = clock + 1
+        repeat(2) { offline.change(Change(method = "PATCH", path = "/api/email/message/flags", after = soon)) }
+        clock = soon
+        // while the first is on its way another person signs in
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse { seen += request.method; store.clear(); return MockResponse(code = 200, body = "{}") }
+        }
+        offline.send()
+        assertEquals(listOf("PATCH"), seen.toList())
+    }
+
+    @Test fun `two people are told apart by their ID, not by their name`() {
+        assertTrue(User("a", "Ann").isSame(User("a", "Ann B.")))
+        assertFalse(User("a", "Ann").isSame(User("b", "Ann")))
+        // an answer from before the server said IDs
+        assertFalse(User("", "Ann").isSame(User("b", "Ann")))
+        assertTrue(User("", "Ann").isSame(User("", "Ann")))
+        assertFalse(User("", "").isSame(User("", "")))
+    }
+
     @Test fun `a change shows at once and survives being offline`() = runBlocking {
         assertEquals(Fetched.Fresh, offline.refresh(repo.mails(view)))
         val address = web.url("/")

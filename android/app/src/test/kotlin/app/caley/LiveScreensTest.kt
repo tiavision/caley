@@ -143,6 +143,28 @@ class LiveScreensTest {
     }
 
     /** Half way back: the page before is there already, whole, and covered by the one that goes. */
+    /** Signing in once more: as oneself everything stays, as somebody of the same name nothing of the one before does. */
+    @Test fun another_person_of_the_same_name() {
+        val caley = rule.activity.caley
+        val opened = File(rule.activity.cacheDir, "attachments/bill.pdf")
+        fun signIn() { caley.enterAt(server!!) { true }; rule.waitUntil(15_000) { shadowOf(android.os.Looper.getMainLooper()).idle(); caley.entering.value == Entering.Idle } }
+        // (one that waits for its time, as an undo has it)
+        runBlocking { caley.offline.change(app.caley.core.Change(method = "PATCH", path = "/api/nothing", after = Long.MAX_VALUE)) }
+        opened.apply { parentFile!!.mkdirs() }.writeText("x")
+        signIn()
+        assertEquals(1, caley.offline.waiting.value.size)
+        assertTrue(opened.exists())
+        // what the phone has is of another (said until the sign-in's own reading of everything is over)
+        runBlocking {
+            do { caley.offline.edit(caley.repo.user) { it.copy(id = "another") }; Thread.sleep(1500) } while (caley.offline.kept(caley.repo.user)?.id != "another")
+        }
+        signIn()
+        assertEquals(0, caley.offline.waiting.value.size)
+        assertFalse(opened.exists())
+        assertEquals(SignedIn.YES, caley.signedIn.value)
+        await("Bob Chen")
+    }
+
     @Test @Config(qualifiers = "+night") fun going_back() {
         prefix = "back-"
         tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough"); shot("0")

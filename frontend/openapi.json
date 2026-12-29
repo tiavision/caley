@@ -10900,6 +10900,7 @@
         "type": "object",
         "description": "The signed-in user (an OIDC or a demo session alike).",
         "required": [
+          "id",
           "display_name",
           "has_settings",
           "has_caldav",
@@ -10909,6 +10910,10 @@
           "logout_token"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "says whether two sign-ins are the same person's, which a name does not; a hash, nothing to show"
+          },
           "display_name": {
             "type": "string",
             "description": "the name to show; the user ID when there is none"

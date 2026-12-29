@@ -355,6 +355,7 @@ mod tests {
         let user = send(&app, "GET", "/api/user", Some(&signed_in)).await;
         assert_eq!(user.status, StatusCode::OK);
         let token: serde_json::Value = serde_json::from_str(&user.body).unwrap();
+        assert_eq!(token["id"].as_str().unwrap().len(), 22);
         let token = token["logout_token"].as_str().unwrap().to_owned();
         let [left] = expiries(&db).await[..] else {
             panic!("one session")
