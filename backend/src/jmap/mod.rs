@@ -744,12 +744,13 @@ impl Client {
         Some(self.resolve(&url))
     }
 
-    /// Opens the push stream; `on_change` runs for each StateChange that names this account. Returns when the
+    /// Opens the push stream; `on_open` runs once it is open, `on_change` runs for each StateChange that names this account. Returns when the
     /// server closes the stream, or with an error (a stream that stays silent for `3 × ping` is an error).
     pub async fn listen(
         &self,
         types: &str,
         ping_secs: u32,
+        on_open: impl FnOnce(),
         mut on_change: impl FnMut(&HashMap<String, String>),
     ) -> Result<()> {
         let url = self
@@ -773,6 +774,7 @@ impl Client {
         if !status.is_success() {
             return Err(anyhow!("JMAP event source answered {status}"));
         }
+        on_open();
         let mut stream = resp.bytes_stream();
         let mut parser = EventStreamParser::default();
         let silence = Duration::from_secs(u64::from(ping_secs.max(10)) * 3);

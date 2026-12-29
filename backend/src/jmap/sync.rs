@@ -19,7 +19,9 @@ use tokio::time::{Duration, sleep};
 
 use super::{Auth, Client, Email};
 use crate::email_db::{self, ImapAccountRow, MailAccountId, jmap_db};
-use crate::email_sync::{EmailSyncManager, EmailSyncTrigger, eml_path, mailbox_dir};
+use crate::email_sync::{
+    EmailSyncManager, EmailSyncTrigger, PUSH_PING_SECS, Reconnect, eml_path, mailbox_dir,
+};
 use crate::imap_client;
 use crate::sse::SseMessage;
 
@@ -522,11 +524,10 @@ impl EmailSyncManager {
         failure.map_or(Ok(()), Err)
     }
 
-    /// Listens to a JMAP account's push stream and syncs the account whenever its mail changes; reconnects after
-    /// errors (backing off), returns when the server offers no push (the periodic sync remains).
+    /// Listens to a JMAP account's push stream and syncs the account whenever its mail changes; opens the stream
+    /// again when it ends (`Reconnect`) and then syncs once for what came meanwhile, returns when the server offers no push (the periodic sync remains).
     pub(crate) async fn run_push_loop(self: &Arc<Self>, account_id: &str) {
-        let mut backoff = Duration::from_secs(5);
-        const MAX_BACKOFF: Duration = Duration::from_secs(300);
+        let mut reconnect = Reconnect::new();
         loop {
             let result = async {
                 let (account, user_id) = self.load_account(account_id).await?;
@@ -536,28 +537,34 @@ impl EmailSyncManager {
                 }
                 let mgr = Arc::clone(self);
                 client
-                    .listen("Email,Mailbox", 300, |changed| {
-                        if changed.contains_key("Email") || changed.contains_key("Mailbox") {
-                            mgr.trigger(account_id, EmailSyncTrigger::Full);
-                        }
-                    })
+                    .listen(
+                        "Email,Mailbox",
+                        PUSH_PING_SECS,
+                        || {
+                            if reconnect.opened() {
+                                mgr.trigger(account_id, EmailSyncTrigger::Full);
+                            }
+                        },
+                        |changed| {
+                            if changed.contains_key("Email") || changed.contains_key("Mailbox") {
+                                mgr.trigger(account_id, EmailSyncTrigger::Full);
+                            }
+                        },
+                    )
                     .await?;
                 Ok::<_, anyhow::Error>(true)
             }
             .await;
             match result {
-                Ok(true) => {
-                    backoff = Duration::from_secs(5);
-                    sleep(Duration::from_secs(1)).await;
-                }
+                Ok(true) => sleep(reconnect.ended()).await,
                 Ok(false) => {
                     eprintln!("[jmap] {account_id}: the server offers no push, polling");
                     return;
                 }
                 Err(e) => {
-                    eprintln!("[jmap] {account_id}: push: {e}, again in {backoff:?}");
-                    sleep(backoff).await;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                    let wait = reconnect.ended();
+                    eprintln!("[jmap] {account_id}: push: {e:#}, again in {wait:?}");
+                    sleep(wait).await;
                 }
             }
         }
