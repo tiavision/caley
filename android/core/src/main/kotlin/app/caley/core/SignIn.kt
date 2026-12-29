@@ -52,7 +52,7 @@ import java.util.Base64
 
 /** Why a sign-in did not work, for the sign-in screen to say. */
 class SignInError(val why: Why, detail: String? = null, cause: Throwable? = null) : Exception(detail ?: why.name, cause) {
-    enum class Why { ADDRESS, UNREACHABLE, NOT_CALEY, PROXY, NOT_SET_UP, PROVIDER, REFUSED, CANCELLED }
+    enum class Why { ADDRESS, UNREACHABLE, NOT_CALEY, PROXY, NOT_SET_UP, PROVIDER, REFUSED, CANCELLED, /** in the phone's own network, which Android keeps the app from */ HOME }
 }
 
 /**

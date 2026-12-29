@@ -37,6 +37,13 @@ class Settings(context: Context) {
     var people: String
         get() = prefs.getString("people", null).orEmpty()
         set(value) = prefs.edit { putString("people", value) }
+    /** Android was asked for the way to a server at home; the user put it off */
+    var askedHome: Boolean
+        get() = prefs.getBoolean("asked-home", false)
+        set(value) = prefs.edit { putBoolean("asked-home", value) }
+    var homeLater: Boolean
+        get() = prefs.getBoolean("home-later", false)
+        set(value) = prefs.edit { putBoolean("home-later", value) }
     var space: String
         get() = prefs.getString("space", null).orEmpty()
         set(value) = prefs.edit { putString("space", value) }
