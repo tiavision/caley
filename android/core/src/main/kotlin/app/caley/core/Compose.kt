@@ -38,6 +38,15 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     /** the Message-ID (bare) of the draft this is kept as */
     val draftId: String? = null,
 ) {
+    /** What another app says besides a link: whom to write to, and a subject and a text where there are none yet. */
+    fun with(to: List<String>, cc: List<String>, bcc: List<String>, subject: String, text: String): OutgoingMail {
+        fun more(now: List<String>, new: List<String>) = (now + new.flatMap { MailAddress.split(it) }).distinct()
+        return copy(
+            to = more(this.to, to), cc = more(this.cc, cc), bcc = more(this.bcc, bcc),
+            subject = this.subject.ifBlank { subject.replace(Regex("\\s+"), " ").trim() }, body = body.ifBlank { Markdown.bareLines(Markdown.ofText(text)) },
+        )
+    }
+
     val isEmpty get() = to.isEmpty() && cc.isEmpty() && bcc.isEmpty() && subject.isBlank() && body.isBlank() && files.isEmpty()
 
     /** What kept drafts are named by: the same one each time, so a newer copy replaces the older. */

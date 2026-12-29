@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -240,7 +241,7 @@ import java.io.IOException
     val go = { if (uploads.isNotEmpty()) staying = true else leave() }
     BackHandler(onBack = go)
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    fun attach(uris: List<Uri>) {
         scope.launch {
             for (uri in uris) try {
                 val (name, size) = caley.writings.look(uri)
@@ -251,6 +252,9 @@ import java.io.IOException
             }
         }
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach(it) }
+    // what another app shared
+    LaunchedEffect(Unit) { caley.arriving.remove(w.id)?.let { attach(it) } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         val title = when (mail.mode) { ComposeMode.NEW -> R.string.new_message; ComposeMode.FORWARD -> R.string.forward; else -> R.string.reply }
