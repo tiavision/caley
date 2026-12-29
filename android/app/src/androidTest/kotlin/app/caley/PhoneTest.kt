@@ -160,7 +160,11 @@ class PhoneTest {
             if (instrument.uiAutomation.rootInActiveWindow?.packageName == "com.android.systemui" && node { it.isEditable || it.isPassword } != null) { Log.i("CaleyTest", "PIN for $what"); shell("input text 1234"); shell("input keyevent 66"); Thread.sleep(2500) }
             true.takeIf { there() }
         }
-    } catch (e: AssertionError) { picture("failed-vault"); throw e }
+    } catch (e: AssertionError) {
+        picture("failed-vault")
+        node { n -> n.text?.let { Log.i("CaleyTest", "on the screen: $it") }; false }
+        throw e
+    }
 
     /** From the list, as a person does it, filmed: whether it comes in one piece. */
     @Test fun a_mail_comes_in_one_piece() {
