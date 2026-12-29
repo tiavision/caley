@@ -1,10 +1,16 @@
 name: App
 
 # The native Android app (android/): its tests, and the APK ready to install as an artifact of the run ("caley-app"), on
-# every push that changes android/ and from Actions → App → Run workflow. The web view shell (native/) has its own
-# workflow, android.yml, whose signing this one shares: the release key when the repository has it (the secrets are
-# described there), else the stand-in key kept in the Actions cache. A build signed with another key does not install over
-# the one before: uninstall the app first (nothing is lost, it is all on the server, except changes not sent yet).
+# every push that changes android/ and from Actions → App → Run workflow. It is signed with the
+# release key when the repository has it (the secrets below), else with a stand-in key the runs share through the Actions
+# cache (kept while a build uses it at least once a week). A build signed with another key does not install over the one
+# before: uninstall the app first (nothing is lost, it is all on the server, except changes not sent yet).
+#
+# Android signing (repository secrets):
+#   ANDROID_KEYSTORE           the keystore, base64 (`base64 -w0 caley.jks`)
+#   ANDROID_KEYSTORE_PASSWORD  its password (also the key's)
+#   ANDROID_KEY_ALIAS          the key's alias
+# Made once with: keytool -genkeypair -keystore caley.jks -alias caley -keyalg RSA -keysize 4096 -validity 10000
 
 on:
   push:
@@ -54,7 +60,7 @@ jobs:
             store="$RUNNER_TEMP/caley.jks"
             echo "$KEYSTORE" | base64 -d > "$store"
           else
-            echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a stand-in key (see .github/workflows/android.yml)"
+            echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a stand-in key (see .github/workflows/app.yml)"
             store="$RUNNER_TEMP/stand-in/caley.jks"
             PASSWORD=stand-in-key
             ALIAS=caley

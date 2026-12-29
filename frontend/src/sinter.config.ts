@@ -4,7 +4,6 @@ import { retryPolicies } from './lib/retry-policies.ts';
 import { loginUrl } from './lib/return-url.ts';
 import { withoutLocale } from './lib/locale-path.ts';
 import './islands/common.ts';
-import './islands/launch.ts';
 
 configure({
   request: [

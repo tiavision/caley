@@ -34,8 +34,7 @@ struct AuthConfig {
 }
 
 /// TLS for the probe as the backend does it (ring, the bundled webpki roots): no system store to load, no
-/// platform verifier to set up over JNI on Android. A server behind a private CA fails the probe; Android's
-/// WebView would not trust a user-installed CA either.
+/// platform verifier. A server behind a private CA fails the probe.
 fn tls_config() -> rustls::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -92,10 +91,8 @@ async fn probe_server(address: String) -> Result<Server, ProbeError> {
     })
 }
 
-/// Desktop: a menu with "Switch server" (back to the picker) and the edit commands, which macOS's
-/// shortcuts (copy, paste) need once the app has a menu of its own. Android goes back to the picker with
-/// its Back button (MainActivity.kt).
-#[cfg(desktop)]
+/// A menu with "Switch server" (back to the picker) and the edit commands, which macOS's
+/// shortcuts (copy, paste) need once the app has a menu of its own.
 fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::Manager;
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -136,10 +133,9 @@ fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Desktop: the window in Caley's page background (temper's `--tm-bg`, light or dark as the system is)
+/// The window in Caley's page background (temper's `--tm-bg`, light or dark as the system is)
 /// before the webview first paints, which takes WebView2 most of a second; then shown (it is made hidden,
 /// tauri.conf.json), so it never shows white.
-#[cfg(desktop)]
 fn show_window(app: &tauri::App) -> tauri::Result<()> {
     use tauri::Manager;
     use tauri::window::Color;
@@ -155,10 +151,9 @@ fn show_window(app: &tauri::App) -> tauri::Result<()> {
     window.show()
 }
 
-/// Desktop: notifications allowed for the server's pages. WebView2 denies them at once without a handler
+/// Notifications allowed for the server's pages. WebView2 denies them at once without a handler
 /// (no prompt), so Caley's notification switch could not be turned on; whether Caley notifies stays its
 /// own setting, as in a browser that allowed the site. Every other permission is the webview's default.
-#[cfg(desktop)]
 fn permission(
     webview: tauri::Webview,
     kind: tauri::webview::PermissionKind,
@@ -173,45 +168,39 @@ fn permission(
     }
 }
 
-/// The window, from its config (`create: false` there: made here, with what the config cannot give it). On
-/// desktop a window a server's page opens on another site (a link in a mail: `target="_blank"`) is the
-/// system's browser instead; one on the page's own origin (the standalone message view) is the webview's.
-/// The page's origin is the one the webview last navigated to. Android opens no windows (its links with a
-/// target go to the browser from res/raw/shell_bridge.js).
+/// The window, from its config (`create: false` there: made here, with what the config cannot give it). A
+/// window a server's page opens on another site (a link in a mail: `target="_blank"`) is the system's
+/// browser instead; one on the page's own origin (the standalone message view) is the webview's.
+/// The page's origin is the one the webview last navigated to.
 fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use tauri::webview::NewWindowResponse;
+
     let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
         return Ok(());
     };
-    let builder = tauri::WebviewWindowBuilder::from_config(app, &config)?;
-    #[cfg(desktop)]
-    let builder = {
-        use std::sync::{Arc, Mutex, PoisonError};
-        use tauri::webview::NewWindowResponse;
-
-        let page = Arc::new(Mutex::new(None::<url::Origin>));
-        let navigated = Arc::clone(&page);
-        builder
-            .on_navigation(move |url| {
-                *navigated.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.origin());
-                true
-            })
-            .on_new_window(move |url, _| {
-                let same_origin = page.lock().unwrap_or_else(PoisonError::into_inner).as_ref() == Some(&url.origin());
-                if matches!(url.scheme(), "http" | "https") && !same_origin {
-                    open_in_browser(&url);
-                    NewWindowResponse::Deny
-                } else {
-                    NewWindowResponse::Allow
-                }
-            })
-    };
-    builder.build()?;
+    let page = Arc::new(Mutex::new(None::<url::Origin>));
+    let navigated = Arc::clone(&page);
+    tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_navigation(move |url| {
+            *navigated.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.origin());
+            true
+        })
+        .on_new_window(move |url, _| {
+            let same_origin = page.lock().unwrap_or_else(PoisonError::into_inner).as_ref() == Some(&url.origin());
+            if matches!(url.scheme(), "http" | "https") && !same_origin {
+                open_in_browser(&url);
+                NewWindowResponse::Deny
+            } else {
+                NewWindowResponse::Allow
+            }
+        })
+        .build()?;
     Ok(())
 }
 
-/// Desktop: `url` in the system's browser, its own program per system given the URL as its one argument
+/// `url` in the system's browser, its own program per system given the URL as its one argument
 /// (no shell reads it).
-#[cfg(desktop)]
 fn open_in_browser(url: &url::Url) {
     use std::process::Command;
 
@@ -230,19 +219,13 @@ fn open_in_browser(url: &url::Url) {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
-    #[cfg(desktop)]
-    let builder = builder.on_permission_request(permission);
-    builder
+    tauri::Builder::default()
+        .on_permission_request(permission)
         .setup(|app| {
             main_window(app)?;
-            #[cfg(desktop)]
-            {
-                add_menu(app)?;
-                show_window(app)?;
-            }
+            add_menu(app)?;
+            show_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![probe_server])

@@ -1,6 +1,6 @@
 //! Notifications to the user's devices while no page of theirs is open: Web Push (RFC 8030) to the
 //! endpoints their devices registered, the payload encrypted for the device (RFC 8291, `aes128gcm`) and
-//! signed by this server (VAPID, RFC 8292). The app on Android (native/) registers one per server
+//! signed by this server (VAPID, RFC 8292). The app on Android (android/) registers one per server
 //! through UnifiedPush, whose distributor (e.g. ntfy) delivers it; any Web Push endpoint works.
 //!
 //! What is sent: every `NewEmail` the SSE broadcaster sends (sse.rs hands it over), calendar reminders
