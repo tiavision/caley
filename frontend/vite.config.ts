@@ -40,8 +40,8 @@ export default defineConfig({
     temper({ paths: ['src', 'index.html', 'calendar', 'tasks', 'wiki', 's', 'connect', 'contacts', 'mail', 'search', 'settings', 'node_modules/@tiavision/sinter-alloy/sinter/components'].map((p) => resolve(root, p)).filter(existsSync), icons: { lucide: true }, prune: true, inspect: true }),
   ],
   // one sinter and one temper for the app and its libraries (sinter-alloy's components find the page's app through
-  // sinter's instance())
-  resolve: { dedupe: ['@tiaforge-ui/sinter', '@tiaforge-ui/temper'] },
+  // sinter's instance()), and one Yjs, which knows its own objects only
+  resolve: { dedupe: ['@tiaforge-ui/sinter', '@tiaforge-ui/temper', 'yjs'] },
   css: {
     preprocessorOptions: {
       scss: {},

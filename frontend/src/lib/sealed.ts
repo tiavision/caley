@@ -93,6 +93,29 @@ export async function unsealFile(key: WikiKeys, space: string, slug: string, sea
   return { name: new TextDecoder().decode(plain.subarray(4, from)), bytes: plain.subarray(from) };
 }
 
+/** What goes to the others while a page is edited together (src/lib/sealed-live.ts), at the sizes `padded` gives: `doc` names
+ *  the shared text, as the server does. */
+export const sealLive = (key: WikiKeys, space: string, slug: string, doc: string, plain: Uint8Array): Promise<Uint8Array> =>
+  encrypt(key, boundLive(space, slug, doc), padded(plain));
+
+/** What `sealLive` was given; throws when it is of another page or text, or was changed. */
+export async function unsealLive(key: WikiKeys, space: string, slug: string, doc: string, sealed: Uint8Array): Promise<Uint8Array> {
+  const all = await decrypt(key, boundLive(space, slug, doc), sealed);
+  return all.subarray(4, 4 + new DataView(all.buffer, all.byteOffset).getUint32(0));
+}
+
+const boundLive = (space: string, slug: string, doc: string) => utf8(JSON.stringify(['caley-wiki', VERSION, space, slug, 'live', doc]));
+
+/** With its length before it, filled up to 512 bytes or a doubling of that: a letter, a word and a moved cursor are alike. */
+function padded(plain: Uint8Array): Uint8Array {
+  let size = 512;
+  while (size < plain.length + 4) size *= 2;
+  const all = new Uint8Array(size);
+  new DataView(all.buffer).setUint32(0, plain.length);
+  all.set(plain, 4);
+  return all;
+}
+
 export const sealHead = (key: WikiKeys, space: string, slug: string, head: SealedHead): Promise<string> =>
   seal(key, space, slug, 'head', JSON.stringify(head.stage ? head : { title: head.title }));
 

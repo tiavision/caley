@@ -113,6 +113,8 @@ pub struct AppState {
     pub wiki: hazel_cms::Cms,
     /// which wiki pages link to what else is in Caley (wiki/links.rs)
     pub wiki_links: Arc<crate::wiki::links::Links>,
+    /// the pages of encrypted wikis that people edit now (wiki/sealed/live.rs)
+    pub sealed_live: Arc<crate::wiki::sealed::live::Live>,
     /// draws the wiki's D2 diagrams (diagrams.rs)
     pub diagrams: Arc<crate::diagrams::Diagrams>,
     /// the AI agents connected over MCP (agents/)

@@ -32,7 +32,7 @@ interface Text { rev: number; title: string; body: string }
 type Node = WikiNode & { server: string; stage: string | null };
 
 /** A wiki's keys, the newest first, and the number of that one. */
-interface Ring { keys: WikiKeys; generation: number }
+export interface Ring { keys: WikiKeys; generation: number }
 /** What a list shows for a head that does not open. */
 type Lost = () => SealedHead;
 
@@ -115,6 +115,13 @@ async function outdated(space: string, ring: Ring, ctx: Request): Promise<boolea
   return true;
 }
 
+/** The wiki's keys as they are now, asked for anew when there is a new one. */
+export async function keysNow(space: string, ctx: Request): Promise<Ring> {
+  const known = rings.get(space);
+  if (known) await outdated(space, known, ctx);
+  return ringOf(space, ctx);
+}
+
 /** `work` with the wiki's keys; again with the new ones when something did not open (it threw, or took `lost`) or was
  *  refused because somebody was taken out meanwhile. */
 export async function withKeys<T>(space: string, ctx: Request, work: (ring: Ring, lost: Lost) => Promise<T>): Promise<T> {
@@ -186,7 +193,7 @@ export async function create(name: string, ctx: CallContext): Promise<WikiSpace>
 }
 
 /** The pages, parents before their children. One whose title does not open says so; the others show. */
-async function nodes(space: string, ctx: CallContext): Promise<Node[]> {
+async function nodes(space: string, ctx: Request): Promise<Node[]> {
   const { items } = (await ctx.request(url('tree', space))) as { items: WikiNode[] };
   const slugs = new Map(items.map((n) => [n.id, n.slug]));
   return withKeys(space, ctx, ({ keys }, lost) => Promise.all(items.map(async (n) => {
@@ -203,11 +210,11 @@ export async function tree(space: string, ctx: CallContext): Promise<WikiNode[]>
 }
 
 /** What hazel-cms calls the page `slug`, or that itself, which it answers with a 404. */
-async function serverId(slug: string, space: string, ctx: CallContext): Promise<string> {
+export async function serverId(slug: string, space: string, ctx: Request): Promise<string> {
   return (await nodes(space, ctx)).find((n) => n.id === slug)?.server ?? slug;
 }
 
-async function opened(entry: Entry, space: string, ctx: CallContext): Promise<{ title: string; body: string; stage: string | null }> {
+async function opened(entry: Entry, space: string, ctx: Request): Promise<{ title: string; body: string; stage: string | null }> {
   const { slug } = entry.data;
   return withKeys(space, ctx, async ({ keys }) => {
     const [head, body] = await Promise.all([
@@ -218,19 +225,19 @@ async function opened(entry: Entry, space: string, ctx: CallContext): Promise<{ 
   });
 }
 
-async function saved(entry: Entry, space: string, ctx: CallContext): Promise<WikiSaved> {
+async function saved(entry: Entry, space: string, ctx: Request): Promise<WikiSaved> {
   const { slug } = entry.data;
   return { id: slug, rev: entry.rev, path: slug, parent_id: entry.parent_id, data: { slug, ...(await opened(entry, space, ctx)) } };
 }
 
-async function entryOf(slug: string, space: string, ctx: CallContext): Promise<Entry> {
+async function entryOf(slug: string, space: string, ctx: Request): Promise<Entry> {
   const entry = (await ctx.request(entryUrl(await serverId(slug, space, ctx), space))) as Entry;
   if (entry.data.slug !== slug) throw new Error('another page than the one asked for');
   return entry;
 }
 
 /** The page as stored, to edit. */
-export async function stored(slug: string, space: string, ctx: CallContext): Promise<WikiSaved> {
+export async function stored(slug: string, space: string, ctx: Request): Promise<WikiSaved> {
   return saved(await entryOf(slug, space, ctx), space, ctx);
 }
 
@@ -297,7 +304,7 @@ export async function add(parent: string, data: { title: string; body?: string }
 }
 
 /** Saves what changed of a page over its revision `rev`. A page changed meanwhile is the same 409 as a readable one's. */
-export async function change(slug: string, rev: number, data: { title?: string; body?: string; stage?: string | null }, space: string, ctx: CallContext): Promise<WikiSaved> {
+export async function change(slug: string, rev: number, data: { title?: string; body?: string; stage?: string | null }, space: string, ctx: Request): Promise<WikiSaved> {
   const entry = await entryOf(slug, space, ctx);
   try {
     const after = await withKeys(space, ctx, async (ring) => {
@@ -363,7 +370,7 @@ export async function versions(slug: string, space: string, ctx: CallContext): P
   return (list as { items: WikiRevision[] }).items;
 }
 
-export async function version(slug: string, rev: number, space: string, ctx: CallContext): Promise<WikiRevisionShown> {
+export async function version(slug: string, rev: number, space: string, ctx: Request): Promise<WikiRevisionShown> {
   const at = `/revisions/${rev}`;
   const found = (await ctx.request(entryUrl(await serverId(slug, space, ctx), space, at))) as WikiRevision & { data: Data };
   const { title, body, stage } = await opened({ ...found, data: { ...found.data, slug } } as unknown as Entry, space, ctx);

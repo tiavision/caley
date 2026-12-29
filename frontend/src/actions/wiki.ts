@@ -75,7 +75,7 @@ export async function saveTemplate(id: string, parent: string, space: string, ct
  *  only an edit of the same words comes back unsaved, for the user to look at. */
 export async function save(base: WikiSaved, title: string, body: string, space: string, ctx: CallContext): Promise<WikiOutcome> {
   const live = liveEditor();
-  if (live?.joined) return { saved: await live.save(title.trim(), body, (url, init) => ctx.request(url, init)), merged: null };
+  if (live?.joined) return { saved: await live.save(title.trim(), body, ctx), merged: null };
   for (let i = 0; ; i++) {
     try {
       return { saved: await change(base.id, base.rev, { title: title.trim(), body }, space, ctx), merged: null };
@@ -145,7 +145,7 @@ export async function board(space: string, ctx: CallContext): Promise<WikiCard[]
 /** Drops what was typed since the last save; edited live, for everyone who writes there. */
 export async function discard(ctx: CallContext): Promise<null> {
   const live = liveEditor();
-  if (live?.joined) await live.discard((url, init) => ctx.request(url, init));
+  if (live?.joined) await live.discard(ctx);
   return null;
 }
 
