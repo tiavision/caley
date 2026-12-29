@@ -40,7 +40,13 @@ class Loaded<T : Any>(private val caley: Caley) {
     val all: List<T> get() = queries.mapNotNull { values[it.key] }
     operator fun get(q: Query<T>): T? = values[q.key]
 
-    internal fun put(q: Query<T>, value: T?) { if (value == null) values.remove(q.key) else values[q.key] = value }
+    internal fun put(q: Query<T>, value: T?) {
+        if (value == null) { values.remove(q.key); caley.lately.remove(q.key) } else { values[q.key] = value; caley.lately.put(q.key, value) }
+    }
+
+    /** What a screen showed of them lately. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun recall() { for (q in queries) if (q.key !in values) caley.lately.get(q.key)?.let { values[q.key] = it as T } }
 
     suspend fun refresh() {
         val list = queries
@@ -56,7 +62,7 @@ class Loaded<T : Any>(private val caley: Caley) {
     val caley = LocalCaley.current
     val loaded = remember { Loaded<T>(caley) }
     // (queries are made anew at each composition: writing equal ones would compose again without end)
-    if (loaded.queries.map { it.key to it.params } != queries.map { it.key to it.params }) loaded.queries = queries
+    if (loaded.queries.map { it.key to it.params } != queries.map { it.key to it.params }) { loaded.queries = queries; loaded.recall() }
     LaunchedEffect(queries.map { it.key to it.params }) {
         loaded.looked = false
         for (q in queries) launch { caley.offline.watch(q).collect { loaded.put(q, it) } }

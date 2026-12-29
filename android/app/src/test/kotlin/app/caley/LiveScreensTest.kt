@@ -101,6 +101,19 @@ class LiveScreensTest {
         tap("Wiki"); await("Travel"); rule.onAllNodesWithContentDescription("Show the pages below", substring = true).onFirst().performClick(); shot("unfolded")
     }
 
+    /** Half way back: the page before is there already, whole, and covered by the one that goes. */
+    @Test @Config(qualifiers = "+night") fun going_back() {
+        prefix = "back-"
+        tap("Wiki"); await("Work notes"); tap("Home"); await("Pages below"); tap("Recipes"); await("Sourdough"); shot("0")
+        rule.mainClock.autoAdvance = false
+        for (to in listOf("Pages below", "Work notes")) {
+            rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            rule.mainClock.advanceTimeByFrame(); rule.mainClock.advanceTimeBy(96)
+            rule.onAllNodesWithText(to).onFirst().assertExists()
+            shot("$to-half"); rule.mainClock.advanceTimeBy(1000); shot("$to-there")
+        }
+    }
+
     @Test fun more() { prefix = "more-"; sheets() }
     @Test @Config(qualifiers = "+de-night") fun german() { prefix = "de-"; shot("mail"); tap("Kalender"); tap("Monat"); shot("month"); tap("Heute"); shot("today") }
     @Test fun light() { prefix = "light-"; tour() }
