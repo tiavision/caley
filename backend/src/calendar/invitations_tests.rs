@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, Response as HttpResponse};
@@ -10,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::email::AccountAuth;
+use crate::email_db::jmap_db;
 use crate::jmap::api_tests::{USER, app_state, body, save, text, user};
 use crate::jmap::fake::FakeJmap;
 
@@ -98,6 +100,18 @@ pub(crate) async fn world(schedules: bool) -> World {
     let fake = FakeJmap::start().await;
     let (status, mail) = save(&state, body(&fake, AccountAuth::Password, "user", "secret")).await;
     assert_eq!(status, StatusCode::OK, "{mail}");
+    // the account's first sync, which saving starts, finds the mailboxes: nothing can be sent before
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while jmap_db::jmap_mailbox_by_role(&state.db, &mail, "sent")
+            .await
+            .unwrap()
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first sync");
     sqlx::query("UPDATE email_identities SET name = 'Me Müller', email = 'me@home.example'")
         .execute(&state.db)
         .await
