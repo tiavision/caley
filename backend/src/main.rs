@@ -401,6 +401,7 @@ async fn main() -> anyhow::Result<()> {
         wiki: wiki.clone(),
         wiki_links: Arc::default(),
         sealed_live: Arc::default(),
+        undos: Arc::default(),
         diagrams: Arc::new(diagrams::Diagrams::new(args.d2_path)),
         agents: Arc::new(agents::Agents::new()?),
     };
@@ -420,6 +421,7 @@ async fn main() -> anyhow::Result<()> {
     }
     storage::spawn_cleanup(&state);
     demo::sandboxes::spawn_cleanup(&state);
+    email::outgoing::resume(&state);
     let (sealed_live, live_db) = (Arc::clone(&state.sealed_live), state.db.clone());
     let app = app(state, session_store, &static_dir)?;
 
@@ -452,6 +454,7 @@ async fn main() -> anyhow::Result<()> {
     }
     shutdown.cancel();
     sealed_live.keep_all(&live_db).await;
+    email::outgoing::finish().await;
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, wiki_tasks).await;
 
     Ok(())

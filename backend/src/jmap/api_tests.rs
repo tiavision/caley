@@ -49,6 +49,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
     AppState {
         visitors: Arc::default(),
         wiki,
+        undos: Arc::default(),
         diagrams: Arc::new(crate::diagrams::Diagrams::new(None)),
         agents: Arc::new(crate::agents::Agents::new().unwrap()),
         wiki_links: Arc::default(),
@@ -532,7 +533,12 @@ async fn report(state: &AppState, id: &str, mailbox: &str, uid: u32, spam: bool)
     .into_response();
     let (status, body) = text(r).await;
     assert_eq!(status, StatusCode::OK);
-    body
+    let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    // (random; undo_tests.rs has what it does)
+    let answer = body.as_object_mut().unwrap();
+    answer.remove("undo");
+    answer.remove("moved");
+    body.to_string()
 }
 
 #[tokio::test]

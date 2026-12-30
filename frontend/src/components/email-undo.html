@@ -1,0 +1,30 @@
+<!-- The toasts of the mail pages, for what can be undone (src/lib/mail-undo.ts), around <email-compose>'s content:
+       `mail-moved` (MovedMail): messages were moved, deleted or reported (movedMail() of the answer): moved back by
+         POST /email/messages/undo;
+       `mail-held` (HeldMail): a mail was sent, which the server holds for some seconds: taken back by DELETE
+         /email/outgoing. `outgoing_sent` and `outgoing_failed` say what became of it.
+     It emits `mail-back` (MailBack) for a mail to be written on: taken back, or not sent.
+     The toasts themselves are <email-toasts>. -->
+<template data-sn-props="" data-sn-emits="{ 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack }">
+  <div data-sn-state="{ toasts: noToasts(), unsent: /** @type {MailBack|null} */ (null) }"
+       data-sn-on-mail-moved="toasts = withMoved(toasts, $event.detail)"
+       data-sn-on-mail-held="toasts = withHeld(toasts, $event.detail)">
+    <slot></slot>
+    <sn-sync src="/events/stream" heartbeat="30s">
+      <sn-event name="outgoing_sent" type="OutgoingSentEvent" then="toasts = toastEnds(toasts, $event.id, 'done', m.mail_sentNow())"></sn-event>
+      <sn-event name="outgoing_failed" type="OutgoingFailedEvent"
+                then="unsent = unsentMail(toasts, $event.id, $event.error); toasts = toastEnds(toasts, $event.id, 'failed', m.mail_unsentShort())"></sn-event>
+    </sn-sync>
+    <!-- (an event of the stream has no element to emit from) -->
+    <template data-sn-if="unsent">
+      <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="unsent && emit('mail-back', unsent); unsent = null"></after-time>
+    </template>
+    <!-- (nothing to show before the page works: not in the early script) -->
+    <email-toasts data-sn-early="off" data-sn-with="{ toasts }" data-sn-on-toasts-now="toasts = $event.detail"></email-toasts>
+  </div>
+</template>
+
+<!-- The root only holds the state and handlers: it takes no part in the layout. -->
+<style>
+  :scope { display: contents; }
+</style>

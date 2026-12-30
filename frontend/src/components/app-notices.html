@@ -30,11 +30,13 @@
                 <template data-sn-if="said"><small class="notice-detail" data-sn-text="n.detail"></small></template>
               </div>
               <div class="notice-actions">
-                <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
-                        data-sn-post="/notice/retry?kind={n.kind}&subject={n.subject}"
-                        data-sn-on-click="tried = n.last_at" data-sn-catch="tried = 0"
-                        data-sn-attr="{ disabled: tried === n.last_at }"
-                        data-sn-text="tried === n.last_at ? m.notice_trying() : m.notice_retry()"></button>
+                <template data-sn-if="noticeRetries(n)">
+                  <button type="button" data-tm-variant="outline" data-tm-tone="danger" data-tm-size="sm"
+                          data-sn-post="/notice/retry?kind={n.kind}&subject={n.subject}"
+                          data-sn-on-click="tried = n.last_at" data-sn-catch="tried = 0"
+                          data-sn-attr="{ disabled: tried === n.last_at }"
+                          data-sn-text="tried === n.last_at ? m.notice_trying() : m.notice_retry()"></button>
+                </template>
                 <template data-sn-if="noticeFix(n) === '/mail/'">
                   <a data-sn-href="/mail/?edit={n.subject}" data-sn-text="m.notice_editAccount()"></a>
                 </template>
@@ -43,6 +45,7 @@
                 </template>
                 <button type="button" data-tm-variant="ghost" data-tm-tone="danger" data-tm-size="sm" data-tm-icon="x"
                         data-sn-delete="/notice?kind={n.kind}&subject={n.subject}" data-sn-optimistic="remove(n)"
+                        data-sn-confirm="noticeHoldsMail(n) ? m.notice_unsentDelete() : null"
                         data-sn-attr="{ 'aria-label': m.notice_close() }"></button>
               </div>
             </li>

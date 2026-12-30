@@ -164,8 +164,11 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun locate(messageId: String): MailRef = client.read(client.url("/api/email/locate", "mid" to messageId))
     suspend fun knownAddresses(q: String): List<String> = client.read<Addresses>(client.url("/api/email/suggest-addrs", "q" to q)).addrs
 
-    /** Sends a mail. It is not put in line: the user is told when it did not go. */
-    suspend fun send(mail: OutgoingMail, identity: Identity) {
+    /**
+     * Sends a mail. It is not put in line: the user is told when it did not go. The server holds it for [HOLD_S], in which
+     * [takeBack] stops it; null when it is sent already (a server from before that).
+     */
+    suspend fun send(mail: OutgoingMail, identity: Identity): Held? {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("identity_id", identity.id)
             .addFormDataPart("envelope_to", addressArray(mail.to))
@@ -173,7 +176,17 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
             .addFormDataPart("envelope_bcc", addressArray(mail.bcc))
             .addFormDataPart("raw_mime", "message.eml", mail.mime(identity, draft = false).toRequestBody(RFC822))
         mail.draftId?.let { form.addFormDataPart("draft_message_id", it) }
-        client.send("POST", client.url("/api/email/send-raw"), form.build())
+        form.addFormDataPart("hold", "$HOLD_S")
+        return client.send("POST", client.url("/api/email/send-raw"), form.build()).ifBlank { null }?.let { json.decodeFromString<Held>(it) }
+    }
+
+    /** Stops a mail the server holds; false when it is too late. */
+    suspend fun takeBack(mail: Held): Boolean = try {
+        client.send("DELETE", client.url("/api/email/outgoing", "id" to mail.id), null as JsonElement?)
+        true
+    } catch (e: HttpError) {
+        if (e.status != 404) throw e
+        false
     }
 
     /** Keeps a mail in the account's drafts folder, in place of the copy kept before. */
@@ -522,6 +535,8 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         const val PAGE = 50
         const val KEPT_MAILS = 50
         const val UNDO_MS = 5000L
+        /** how long the server is asked to hold a mail before it sends it, in seconds */
+        const val HOLD_S = 10
         const val SEEN = "\\Seen"
         const val FLAGGED = "\\Flagged"
         /** how the keys of what is decrypted begin */

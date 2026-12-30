@@ -762,7 +762,7 @@ pub async fn delete_draft(
 
 /// The UIDs of the selected mailbox's messages whose Message-ID is `message_id` (bare, without `<>`): SEARCH HEADER
 /// matches substrings, so each hit's Message-ID is fetched and compared exactly.
-async fn search_message_id(session: &mut ImapSession, message_id: &str) -> Result<Vec<u32>> {
+pub async fn search_message_id(session: &mut ImapSession, message_id: &str) -> Result<Vec<u32>> {
     let id = quote_imap_string(message_id)?;
     let hits: Vec<u32> = session
         .uid_search(format!("HEADER Message-ID {id}"))
@@ -1431,11 +1431,11 @@ pub async fn send_raw_email(
             Ok(_) => return Ok(()),
             // the next address only when this one took no connection (nothing was sent)
             Err(e) if not_connected(&e) => last = Some(e),
-            Err(e) => return Err(anyhow!("SMTP send failed: {e}")),
+            Err(e) => return Err(anyhow::Error::new(e).context("SMTP send failed")),
         }
     }
     match last {
-        Some(e) => Err(anyhow!("SMTP send failed: {e}")),
+        Some(e) => Err(anyhow::Error::new(e).context("SMTP send failed")),
         None => Err(anyhow!("SMTP send failed: {smtp_host} has no address")),
     }
 }

@@ -20,8 +20,12 @@
      text (linksIn), so a saved draft has them too; removing one deletes the file. Uploads of a mail that is neither sent nor
      saved are deleted when the dialog closes (`uploaded`). In an encrypted mail the user is asked first (`asked`): the
      file is not encrypted for the recipients.
+     A sent mail is held by the server for some seconds: <email-undo>, around everything here, offers to take it back
+     (and undoes the moves of the page's content). `mail-back` opens a mail taken back or not sent as it was; one not
+     sent is kept by the server as well (drafts folder, a notice), which is let go of once it is open here (#compose-unsent).
+     With another draft open it is not opened: the notice says where it is.
      Resources: identities. -->
-<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft; 'link-files': File[] }">
+<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft; 'link-files': File[]; 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack }">
   <div data-sn-state="{
          compose: /** @type {ComposeDraft|null} */ (null),
          composeError: '',
@@ -36,7 +40,9 @@
          work: noLinkWork(),
          newLink: /** @type {SharedFile|null} */ (null),
          edits: /** @type {SharedFile|null} */ (null),
+         back: /** @type {MailBack|null} */ (null),
        }"
+       data-sn-on-mail-back="back = elementIn($el, '#email-compose[open]') ? null : $event.detail; compose = back ? structuredClone(draftBack(back)) : compose; work = back ? { ...noLinkWork(), uploaded: back.uploaded } : work; template = noMailTemplate()"
        data-sn-on-link-files="edited = true; composeError = ''; compose && (work = linksWanted(work, $event.detail, compose)); compose && (compose.files = withoutFiles(compose.files, work.linking))"
        data-sn-on-files-picked="compose && (compose.files = [...compose.files, ...$event.detail]); edited = true"
        data-sn-on-link-changed="compose && (compose.body = withLinkChanged(compose.body, edits, $event.detail)); upsert(links, $event.detail)"
@@ -54,6 +60,12 @@
     <sn-resource name="mailTexts" call="mailTemplates.list()" when="withTemplates"></sn-resource>
     <sn-resource name="storages" src="/storages" when="!!compose"></sn-resource>
     <sn-resource name="links" src="/storage/links" when="!!compose && storages.some((s) => s.link_folder)"></sn-resource>
+    <!-- `back` is in the form now: the dialog opens with it, once. -->
+    <template data-sn-for="b in back ? [back] : []" data-sn-key="b.id">
+      <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="edited = true; composeError = b.error; b.error && run('compose-unsent'); openDialog('email-compose')"></after-time>
+    </template>
+    <span hidden id="compose-unsent" data-sn-when="!!back" data-sn-delete="/email/outgoing?id={back?.id}" data-sn-catch="back = null"></span>
+    <email-undo>
     <slot></slot>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are,
          and so is a picture pasted (a screenshot) -->
@@ -82,7 +94,7 @@
           <form class="compose-form" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
                 data-sn-on-submit="sending = true; composeError = ''"
                 data-sn-call="mail.send(compose, identities, signing)"
-                data-sn-then="sending = false; work.uploaded = []; closeDialog('email-compose')"
+                data-sn-then="sending = false; $result && emit('mail-held', { ...$result, draft: compose, uploaded: work.uploaded }); work.uploaded = []; closeDialog('email-compose')"
                 data-sn-catch="sending = false; composeError = loadErrorOr($error, $error.detail ?? m.mail_sendError())">
             <template data-sn-if="identities.length > 1">
               <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
@@ -384,6 +396,7 @@
         </div>
       </template>
     </dialog>
+    </email-undo>
     <span hidden id="compose-link-in" data-sn-when="!!newLink" data-sn-call="files.insertLink(newLink)" data-sn-catch="composeError = loadErrorOr($error, m.storage_actionError())"></span>
     <span hidden id="compose-withdraw" data-sn-call="files.withdraw(work.uploaded)" data-sn-then="work.uploaded = []; refresh(links)"></span>
     <storage-files data-sn-with="{ from: browsed }"></storage-files>

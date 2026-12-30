@@ -11,6 +11,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.core.content.edit
 import app.caley.core.ComposeMode
+import app.caley.core.Held
 import app.caley.core.HttpError
 import app.caley.core.Identity
 import app.caley.core.MailAddress
@@ -439,15 +440,15 @@ class Encryption(private val context: Context, private val caley: Caley) {
     suspend fun check(w: Writing, identity: Identity, all: List<Identity>): Sealing =
         json.decodeFromString(ask("check", buildJsonObject { put("draft", draft(w, identity, w.sign == true)); put("identities", identities(all)) }).first)
 
-    /** Encrypts and signs a mail, and sends it. */
-    suspend fun send(w: Writing, identity: Identity, all: List<Identity>, sign: Boolean) {
+    /** Encrypts and signs a mail, and sends it, as [app.caley.core.Repository.send] does. */
+    suspend fun send(w: Writing, identity: Identity, all: List<Identity>, sign: Boolean): Held? {
         val going = w.files.filter { it.contentId == null }.map { f -> "${count.incrementAndGet()}" to f }
         for ((n, f) in going) files[n] = f.outgoing().bytes
         try {
-            ask("send", buildJsonObject {
+            return json.decodeFromString<Held?>(ask("send", buildJsonObject {
                 put("draft", draft(w, identity, sign)); put("identities", identities(all))
                 putJsonArray("files") { for ((n, f) in going) addJsonObject { put("name", f.name); put("type", f.type); put("url", "/file/$n") } }
-            })
+            }).first)
         } finally {
             for ((n, _) in going) files.remove(n)
         }

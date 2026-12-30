@@ -7,8 +7,8 @@ import { localDateIso } from './format.ts';
 
 /** GET /api/notices, a row. */
 export interface Notice {
-  kind: 'mail' | 'calendars' | 'contacts' | 'shared_files';
-  /** the account's or the storage's id */
+  kind: 'mail' | 'calendars' | 'contacts' | 'shared_files' | 'outgoing_mail';
+  /** the account's or the storage's id; an unsent mail's */
   subject: string;
   name: string;
   reason: 'sign_in' | 'sign_in_expired' | 'signed_out' | 'unreachable' | 'not_allowed' | 'failed';
@@ -27,6 +27,7 @@ export function noticeWhat(n: Notice): string {
     case 'calendars': return item ? m.notice_calendar({ item, name }) : m.notice_calendars({ name });
     case 'contacts': return item ? m.notice_addressbook({ item, name }) : m.notice_contacts({ name });
     case 'shared_files': return m.notice_sharedFile({ item, name });
+    case 'outgoing_mail': return item ? m.notice_unsentDraft({ name: n.name || m.mail_noSubject() }) : m.notice_unsent({ name: n.name || m.mail_noSubject() });
   }
 }
 
@@ -50,8 +51,19 @@ export function noticeTried(n: Notice, locale: string, now: Date): string {
   return m.notice_tried({ time });
 }
 
+/** Closing it deletes the only copy of a mail that was not sent. */
+export function noticeHoldsMail(n: Notice): boolean {
+  return n.kind === 'outgoing_mail' && !n.item;
+}
+
+/** Whether it can be tried again: not a mail that is in the drafts folder now. */
+export function noticeRetries(n: Notice): boolean {
+  return n.kind !== 'outgoing_mail' || !n.item;
+}
+
 /** The page that opens the dialog of the account or storage (`?edit=`), '' when changing it would not help. */
 export function noticeFix(n: Notice): string {
+  if (n.kind === 'outgoing_mail') return '';
   if (n.reason === 'signed_out' || (n.reason === 'failed' && n.kind !== 'shared_files')) return '';
   return n.kind === 'mail' ? '/mail/' : '/settings/';
 }

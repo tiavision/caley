@@ -1,0 +1,35 @@
+<!-- The toasts of <email-undo>: `toasts` (src/lib/mail-undo.ts), each with its Undo button while it can be undone. It emits
+     `toasts-now` (what they are after a click or once a time is over) and `mail-back` (a mail that was taken back).
+     `z` undoes the latest. Each toast goes after a while (<after-time>), not while its undo runs. -->
+<template data-sn-props="{ toasts: MailToast[] }" data-sn-emits="{ 'toasts-now': MailToast[]; 'mail-back': MailBack }">
+  <div data-tm-toasts role="status">
+    <!-- (a toast in another state is another one: its time starts again) -->
+    <template data-sn-for="t in toasts" data-sn-key="t.id + t.state">
+      <div data-tm-toast data-sn-state="{ busy: false }"
+           data-sn-attr="{ role: t.state === 'failed' ? 'alert' : null, 'data-tm-tone': t.state === 'failed' ? 'danger' : t.state === 'done' ? 'success' : null }">
+        <span data-tm-grow data-sn-text="t.text"></span>
+        <template data-sn-if="t.state === 'undo' && !t.held">
+          <button type="button" data-tm-variant="link" data-tm-size="sm"
+                  data-sn-attr="{ disabled: busy, 'data-shortcut': undoneByKey(toasts) === t.id ? 'z' : null, 'aria-keyshortcuts': undoneByKey(toasts) === t.id ? 'Z' : null }"
+                  data-sn-on-click="busy = true"
+                  data-sn-post="/email/messages/undo" data-sn-body="{ undo: t.id }"
+                  data-sn-then="emit('toasts-now', toastUndone(toasts, t.id, $result))"
+                  data-sn-catch="emit('toasts-now', toastEnds(toasts, t.id, 'failed', m.mail_undoFailed()))"
+                  data-sn-text="m.mail_undo()"></button>
+        </template>
+        <template data-sn-if="t.state === 'undo' && t.held">
+          <button type="button" data-tm-variant="link" data-tm-size="sm"
+                  data-sn-attr="{ disabled: busy, 'data-shortcut': undoneByKey(toasts) === t.id ? 'z' : null, 'aria-keyshortcuts': undoneByKey(toasts) === t.id ? 'Z' : null }"
+                  data-sn-on-click="busy = true"
+                  data-sn-delete="/email/outgoing?id={t.id}"
+                  data-sn-then="t.held && emit('mail-back', { ...t.held, error: '' }); emit('toasts-now', withoutToast(toasts, t.id))"
+                  data-sn-catch="emit('toasts-now', toastEnds(toasts, t.id, 'failed', $error.status === 404 ? m.mail_undoSendLate() : m.mail_undoFailed()))"
+                  data-sn-text="m.mail_undo()"></button>
+        </template>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-sn-attr="{ 'aria-label': m.mail_close() }"
+                data-sn-on-click="emit('toasts-now', withoutToast(toasts, t.id))"></button>
+        <after-time data-sn-with="{ ms: toastMs(t) }" data-sn-on-elapsed="!busy && emit('toasts-now', toastElapsed(toasts, t.id))"></after-time>
+      </div>
+    </template>
+  </div>
+</template>

@@ -11,6 +11,7 @@ import java.time.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -225,6 +226,11 @@ class LiveTest {
         val kept = repo.saveDraft(draft, identity)
         val back = now(repo.mails(MailView(identity.account, kept.mailbox))).messages.first { it.messageId?.trim('<', '>') == draft.draftId }
         assertEquals(draft.body, Drafts.read(now(repo.mail(back.ref)), repo.content(back.ref), listOf(identity), emptyList()).body)
-        repo.send(draft, identity)
+        // taken back while the server holds it: the kept draft is still there, and nothing was sent
+        val held = repo.send(draft, identity)!!
+        assertTrue(repo.takeBack(held))
+        assertFalse(repo.takeBack(held))
+        assertTrue(now(repo.mails(MailView(identity.account, kept.mailbox))).messages.any { it.messageId?.trim('<', '>') == draft.draftId })
+        assertTrue(repo.searchMail(MailQuery(place = MailView(identity.account, "Sent"), from = LocalDate.of(2000, 1, 1))).messages.none { it.messageId?.trim('<', '>') == draft.draftId })
     }
 }
