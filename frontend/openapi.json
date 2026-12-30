@@ -2768,6 +2768,83 @@
         }
       }
     },
+    "/email/messages/undo": {
+      "post": {
+        "summary": "Moves the messages of a move, a deletion or a spam report back to where they were (once, within ten minutes).\n`failed`: the ones that could not be found or moved, by where they were. `email_removed` and `emails_refetch` report\nthe others; they have new UIDs.",
+        "operationId": "undo_messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`too_late`: no such change, or not any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/outgoing": {
+      "delete": {
+        "summary": "Takes back a mail that is held, or one that could not be sent: it is deleted here and not sent.",
+        "operationId": "take_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "taken back"
+          },
+          "404": {
+            "description": "`too_late`: it is on its way or sent, or there is no such mail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/email/proxy-image": {
       "get": {
         "summary": "An image of a message: an inline part by Content-ID, or a remote image of a whitelisted origin.\nOnly PNG, JPEG, GIF, WebP, AVIF and SVG (sniffed from the bytes) are served, SVG in the attachments'\nsandbox (`Content-Security-Policy: sandbox …`); anything else, an origin not whitelisted, a non-public\naddress, a redirect, more than 10 MiB or a failed fetch is a 1×1 transparent GIF.",
@@ -3029,7 +3106,7 @@
     },
     "/email/send-raw": {
       "post": {
-        "summary": "Sends a MIME message the client built (signed, encrypted) through the identity's SMTP server to\nthe envelope's recipients (at most 100), then appends it to the Sent mailbox. A JMAP account\nsends it with EmailSubmission, its copy imported into the Sent mailbox.",
+        "summary": "Sends a MIME message the client built (signed, encrypted) through the identity's SMTP server to\nthe envelope's recipients (at most 100), then appends it to the Sent mailbox. A JMAP account\nsends it with EmailSubmission, its copy imported into the Sent mailbox. With `hold` it is checked and\nkept, and sent once that time is over, unless DELETE /email/outgoing takes it back before;\n`outgoing_sent` or `outgoing_failed` reports what became of it.",
         "operationId": "send_raw_email",
         "requestBody": {
           "content": {
@@ -3043,7 +3120,17 @@
         },
         "responses": {
           "200": {
-            "description": "sent (empty body)"
+            "description": "sent (empty body); also with `hold` when too many mails are held already"
+          },
+          "202": {
+            "description": "held, sent later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Held"
+                }
+              }
+            }
           },
           "400": {
             "description": "an invalid form, message or recipient, or a JMAP server with no identity for the address (plain text)"
@@ -7511,7 +7598,9 @@
         "type": "object",
         "description": "What a bulk change could not do: the messages whose account does not exist (the others were changed).",
         "required": [
-          "failed"
+          "failed",
+          "undo",
+          "moved"
         ],
         "properties": {
           "failed": {
@@ -7519,6 +7608,18 @@
             "items": {
               "$ref": "#/components/schemas/MessageRef"
             }
+          },
+          "undo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "names what was moved (also to the trash or the junk mailbox), for POST /email/messages/undo; `null` when nothing was"
+          },
+          "moved": {
+            "type": "integer",
+            "description": "how many messages that moves back",
+            "minimum": 0
           }
         }
       },
@@ -8692,6 +8793,33 @@
           }
         }
       },
+      "Held": {
+        "type": "object",
+        "description": "A mail that is held.",
+        "required": [
+          "id",
+          "send_at",
+          "message_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "for DELETE /email/outgoing, and in `outgoing_sent` and `outgoing_failed`"
+          },
+          "send_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "when it is sent, epoch milliseconds"
+          },
+          "message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "its Message-ID (bare); `null` without a usable one"
+          }
+        }
+      },
       "IcsFileForm": {
         "type": "object",
         "description": "An ICS file to preview, and optionally the calendar it would be imported into (`replaces` is then\nset for its events already there; without one, or for a new calendar, nothing replaces).",
@@ -9203,7 +9331,8 @@
           "mail",
           "calendars",
           "contacts",
-          "shared_files"
+          "shared_files",
+          "outgoing_mail"
         ]
       },
       "Known": {
@@ -10356,6 +10485,15 @@
               "null"
             ],
             "description": "the Message-ID (bare, without `<>`) of the draft this message was written as: once it is sent, the draft's\ncopies are deleted from the drafts mailbox"
+          },
+          "hold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "seconds (at most 60) in which it can still be taken back: it is kept and sent then, answered with 202",
+            "minimum": 0
           }
         }
       },
@@ -11426,6 +11564,19 @@
           "name": {
             "type": "string",
             "description": "a name of the user's own (\"Front desk\"), shown in place of the type (Apple's `X-ABLabel`); left out\nfor none"
+          }
+        }
+      },
+      "UndoBody": {
+        "type": "object",
+        "description": "Names a change to undo.",
+        "required": [
+          "undo"
+        ],
+        "properties": {
+          "undo": {
+            "type": "string",
+            "description": "`undo` of the change's answer"
           }
         }
       },

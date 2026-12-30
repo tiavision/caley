@@ -739,4 +739,9 @@
     <string name="invite_secret">Diese Mail ist verschlüsselt. Deine Antwort wird unverschlüsselt verschickt, und der Termin steht unverschlüsselt in deinem Kalender.</string>
     <string name="invite_not_told">Dein Kalender ist auf dem neuesten Stand, aber die Antwort an %1$s konnte nicht verschickt werden. Versuche es noch einmal.</string>
     <string name="invite_read_only">Der Termin steht in einem Kalender, den du nicht ändern kannst.</string>
+    <string name="being_sent">Wird gesendet …</string>
+    <string name="not_taken_back">Das Senden konnte nicht gestoppt werden</string>
+    <string name="problem_unsent">Die Mail „%1$s“ wurde nicht gesendet.</string>
+    <string name="problem_unsent_draft">Die Mail „%1$s“ wurde nicht gesendet. Sie liegt bei den Entwürfen.</string>
+    <string name="problem_delete_mail">Mail löschen</string>
 </resources>

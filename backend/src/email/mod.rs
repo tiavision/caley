@@ -20,9 +20,11 @@ pub(crate) mod attachments;
 pub(crate) mod cut;
 pub(crate) mod locate;
 pub(crate) mod messages;
+pub(crate) mod outgoing;
 pub(crate) mod send;
 pub(crate) mod sender;
 pub(crate) mod source;
+pub(crate) mod undo;
 pub(crate) mod visible;
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
@@ -1349,6 +1351,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(order_identities))
         .routes(routes!(save_identity, delete_identity))
         .merge(messages::routes())
+        .merge(outgoing::routes())
+        .merge(undo::routes())
         .merge(attachments::routes())
         .merge(send::routes())
         .merge(sender::routes())

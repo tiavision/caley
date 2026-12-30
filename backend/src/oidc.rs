@@ -117,6 +117,8 @@ pub struct AppState {
     pub sealed_live: Arc<crate::wiki::sealed::live::Live>,
     /// draws the wiki's D2 diagrams (diagrams.rs)
     pub diagrams: Arc<crate::diagrams::Diagrams>,
+    /// the moves of mails that can still be undone (email/undo.rs)
+    pub undos: Arc<crate::email::undo::Undos>,
     /// the AI agents connected over MCP (agents/)
     pub agents: Arc<crate::agents::Agents>,
     /// what visitors with a file's link have under way (storage.rs)

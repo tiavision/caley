@@ -63,13 +63,13 @@ import app.caley.core.Problem
             if (said[p.key] == true) Text(p.detail, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
             FlowRow {
                 val runs = tried[p.key] == p.lastAt
-                TextButton({
+                if (p.retries) TextButton({
                     tried[p.key] = p.lastAt
                     ask(caley, caley.scope) { try { caley.repo.retry(p) } catch (e: Exception) { tried.remove(p.key); if ((e as? HttpError)?.status == 404) caley.offline.refresh(caley.repo.problems) else throw e } }
                 }, enabled = !runs) { Text(stringResource(if (runs) R.string.problem_trying else R.string.try_again)) }
                 p.fix?.let { page -> TextButton({ nav.browse(caley.client.url(page, "edit" to p.subject).toString()) }) { Text(stringResource(if (p.kind == "shared_files") R.string.problem_storage else R.string.problem_account)) } }
                 if (p.detail.isNotBlank()) TextButton({ said[p.key] = said[p.key] != true }) { Text(stringResource(R.string.details)) }
-                TextButton({ if (all.size == 1) close(); ask(caley, caley.scope) { caley.repo.dismiss(p) } }) { Text(stringResource(R.string.problem_close)) }
+                TextButton({ if (all.size == 1) close(); ask(caley, caley.scope) { caley.repo.dismiss(p) } }) { Text(stringResource(if (p.holdsMail) R.string.problem_delete_mail else R.string.problem_close)) }
             }
         }
     }
@@ -82,6 +82,7 @@ import app.caley.core.Problem
         "calendars" -> if (item != null) stringResource(R.string.problem_calendar, item, name) else stringResource(R.string.problem_calendars, name)
         "contacts" -> if (item != null) stringResource(R.string.problem_addressbook, item, name) else stringResource(R.string.problem_contacts, name)
         "shared_files" -> stringResource(R.string.problem_file, item.orEmpty(), name)
+        Problem.UNSENT -> stringResource(if (item != null) R.string.problem_unsent_draft else R.string.problem_unsent, p.name.ifBlank { stringResource(R.string.no_subject) })
         else -> if (item != null) stringResource(R.string.problem_folder, item, name) else stringResource(R.string.problem_mail, name)
     }
 }

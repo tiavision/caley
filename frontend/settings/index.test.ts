@@ -25,9 +25,9 @@ import * as alloy from '@tiavision/sinter-alloy';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor, Blob.stream
 
 import { toEdit } from '../src/actions/notify.ts';
-import { noticeFix, noticeTried, noticeWhat, noticeWhy } from '../src/lib/notices.ts';
+import { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, noticeWhy } from '../src/lib/notices.ts';
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
-const helpers = { noticeFix, noticeTried, noticeWhat, noticeWhy, calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
+const helpers = { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, noticeWhy, calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };

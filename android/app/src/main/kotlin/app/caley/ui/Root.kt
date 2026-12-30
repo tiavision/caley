@@ -91,8 +91,8 @@ private val tabs = listOf(
         // the newest is the one that can still be undone: it takes the place of the one before
         caley.notices.receiveAsFlow().collectLatest { n ->
             val text = resources.getString(n.text, *n.args.toTypedArray())
-            val answer = snacks.showSnackbar(text, n.undo?.let { resources.getString(R.string.undo) }, duration = SnackbarDuration.Short)
-            if (answer == SnackbarResult.ActionPerformed && n.undo != null) caley.scope.launch { if (!caley.offline.undo(n.undo)) caley.say(R.string.too_late) }
+            val answer = snacks.showSnackbar(text, n.undo?.let { resources.getString(R.string.undo) }, duration = if (n.long) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (answer == SnackbarResult.ActionPerformed && n.undo != null) caley.scope.launch { n.undo() }
         }
     }
     LaunchedEffect(nav) {
@@ -101,6 +101,7 @@ private val tabs = listOf(
             is Opening.Write -> nav.write(o)
             is Opening.File -> nav.file(o.kind, o.bytes, shared = o.mail)
             is Opening.Go -> nav.go(o.to)
+            is Opening.Again -> nav.write(o.writing)
         }
     }
     // the first mail opens as fast as the ones after it

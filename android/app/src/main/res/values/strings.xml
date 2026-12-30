@@ -740,4 +740,9 @@
     <string name="invite_secret">This mail is encrypted. Your answer is sent unencrypted, and the event is stored unencrypted in your calendar.</string>
     <string name="invite_not_told">Your calendar is up to date, but the answer could not be sent to %1$s. Try again.</string>
     <string name="invite_read_only">The event is in a calendar you cannot change.</string>
+    <string name="being_sent">Sending…</string>
+    <string name="not_taken_back">It could not be stopped</string>
+    <string name="problem_unsent">The mail “%1$s” was not sent.</string>
+    <string name="problem_unsent_draft">The mail “%1$s” was not sent. It is in the drafts.</string>
+    <string name="problem_delete_mail">Delete the mail</string>
 </resources>

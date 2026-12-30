@@ -80,6 +80,7 @@ import app.caley.SizedBody
 import app.caley.Writing
 import app.caley.core.ComposeMode
 import app.caley.core.Contact
+import app.caley.core.Held
 import app.caley.core.HttpError
 import app.caley.core.Identity
 import app.caley.core.LinkText
@@ -198,12 +199,13 @@ import java.io.IOException
             try {
                 // (asked for this mail as it goes out: what was last heard may be from before its last recipient)
                 val sign = if (vault?.member != true) false else try { caley.encryption.check(out, identity, identities).signs } catch (_: EncryptionError) { can?.signs == true }
-                if (out.encrypt || sign) attempt { caley.encryption.send(out, identity, identities, sign) }?.let { caley.say(R.string.not_sent_because, it); sending = false; return@launch }
-                else caley.repo.send(out.outgoing(), identity)
-                caley.writings.remove(out.id)
-                caley.say(R.string.sent_done)
-                caley.topics.emit(app.caley.Topic.MAIL)
+                var held: Held? = null
+                if (out.encrypt || sign) attempt { held = caley.encryption.send(out, identity, identities, sign) }?.let { caley.say(R.string.not_sent_because, it); sending = false; return@launch }
+                else held = caley.repo.send(out.outgoing(), identity)
+                caley.sent(out, held)
                 scope.launch { nav.back() }
+                // (`sending` stays: nothing here keeps the mail again)
+                return@launch
             } catch (_: IOException) {
                 caley.say(R.string.not_sent_offline)
             } catch (_: HttpError) {

@@ -18,7 +18,7 @@ export {
 } from './lib/format.ts';
 
 // the notices at the top of the pages (src/components/app-notices.html)
-export { noticeWhat, noticeWhy, noticeTried, noticeFix } from './lib/notices.ts';
+export { noticeWhat, noticeWhy, noticeTried, noticeFix, noticeHoldsMail, noticeRetries } from './lib/notices.ts';
 
 export { contactShare, eventShare } from './lib/share.ts';
 
@@ -133,6 +133,7 @@ export { fingerprintText, keyState, keyStateLabel, keyChanges } from './lib/pgp-
 // the tree <mail-body> renders (no iframe, nothing to sanitize; built by its script builder).
 export * as email from '@tiavision/sinter-mail';
 // whether a parsed body brings its own page layout (the reader shows it edge to edge)
+export { movedMail, noToasts, withMoved, withHeld, withoutToast, toastEnds, toastUndone, toastMs, toastElapsed, undoneByKey, unsentMail, draftBack } from './lib/mail-undo.ts';
 export { ownLayout } from './lib/mail-html.ts';
 
 // An invitation in the mail shown (src/components/email-invitation.html).

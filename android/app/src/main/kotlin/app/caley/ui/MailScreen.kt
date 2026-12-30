@@ -180,7 +180,7 @@ private val viewSaver = listSaver<MailView?, String>({ v -> if (v == null) empty
             var pulled by remember { mutableStateOf(false) }
             PullToRefreshBox(pulled, { scope.launch { pulled = true; accountsLoad.refresh(); lists.refresh(); pulled = false } }, Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 96.dp)) {
-                    if (view == null) items(unfinished.orEmpty(), { "writing " + it.id }) { w ->
+                    if (view == null) items(unfinished.orEmpty().filter { !it.held }, { "writing " + it.id }) { w ->
                         SwipeRow(null, SwipeAction(Icons.Trash, stringResource(R.string.discard), Swipe.delete) { caley.scope.launch { caley.writings.remove(w.id) } }, Modifier.animateItem()) {
                             LinkRow(Icons.Compose, w.mail.subject.ifBlank { stringResource(R.string.no_subject) }, stringResource(R.string.not_sent_yet)) { nav.controller.navigate(WriteRoute(w.id)) }
                         }
