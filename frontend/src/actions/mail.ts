@@ -5,7 +5,7 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, signatureOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
 import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
@@ -698,8 +698,9 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
  * A copy to `keep` always has the HTML, marked so that editing it again finds the draft as it was (draftFromHtml).
  */
 async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[], keep = false) {
-  const { mailBody, textAsHtml } = await import('../lib/mail-format.ts');
-  const own = mailBody(draft.body);
+  const { signedBody, textAsHtml } = await import('../lib/mail-format.ts');
+  const signature = signatureOf(draft, [identity]);
+  const own = signedBody(draft.body, signature);
   const originalText = draft.originalText ?? '';
   let originalHtml = draft.originalHtml ?? (originalText ? textAsHtml(originalText) : '');
 
@@ -726,7 +727,7 @@ async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[
     identity, to, cc,
     subject: draft.subject,
     body: own.text + originalText,
-    bodyHtml: withHtml ? (keep ? draftHtml(draft, own.html, originalHtml) : `<div>${own.html}</div>${originalHtml}`) : undefined,
+    bodyHtml: withHtml ? (keep ? draftHtml({ ...draft, signature }, own.html, originalHtml) : `<div>${own.html}</div>${originalHtml}`) : undefined,
     inlineImages,
     inReplyTo: draft.in_reply_to,
     references: draft.references,
@@ -742,6 +743,11 @@ async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[
 export function draftId(id: string | null): string | null {
   const bare = id?.trim().replace(/^<(.*)>$/, '$1') ?? '';
   return bare.length <= 250 && bare.includes('@') && /^[\x21-\x7e]+$/.test(bare) && !/["\\<>]/.test(bare) ? bare : null;
+}
+
+/** A signature as the Markdown of the mail's text, to change it there (signatureInText). */
+export async function signatureText(signature: string): Promise<string> {
+  return (await import('../lib/note-text.ts')).noteForEditor(signature);
 }
 
 /** Where a draft was kept (POST /api/email/draft). */
@@ -774,8 +780,8 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
 
 /** What a draft saved here holds (draftFromHtml), the original's inline images written in: saving it again replaces the message they are in. */
 async function keptDraft(msg: Message, html: string) {
-  const { mailBody, textAsHtml } = await import('../lib/mail-format.ts');
-  const kept = draftFromHtml(html, (markdown) => mailBody(markdown).html, textAsHtml);
+  const { signedBody, textAsHtml } = await import('../lib/mail-format.ts');
+  const kept = draftFromHtml(html, (markdown, signature) => signedBody(markdown, signature).html, textAsHtml);
   if (!kept) return null;
   const images: Record<string, string> = {};
   for (const cid of cidReferencesFromHtml(kept.originalHtml ?? '')) {
@@ -808,6 +814,8 @@ export async function editDraft(msg: Message, b: { text: string; html?: string; 
     to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: textAsMarkdown(b?.text ?? ''), ccOpen: !!(cc || bcc),
     in_reply_to: msg.draft?.in_reply_to ?? null, references: msg.draft?.references ?? null,
     originalHtml: null, originalText: null, originalRef: null, ...kept, files,
+    // (the identity's own again, so that it goes with the sender chosen; another program's draft has it in its text)
+    signature: kept && kept.signature === identity?.signature ? null : kept?.signature ?? '',
     // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
     encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
     message_id: draftId(msg.message_id),

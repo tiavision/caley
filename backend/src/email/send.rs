@@ -1037,6 +1037,7 @@ pub(super) mod tests {
             "User",
             "user@example.com",
             true,
+            None,
         )
         .await
         .unwrap();

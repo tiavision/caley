@@ -71,7 +71,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     ] },
     'GET /api/email/folders': { folders: [] },
     'GET /api/email/unread-counts': { mailboxes: { work: { INBOX: 1 } }, folders: {} },
-    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@x', is_default: true, sort_order: 0 }] },
+    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@x', is_default: true, sort_order: 0, signature: '' }] },
     'GET /api/email/image-origins': { origins: [] },
     'GET /api/email/image-blacklist': { origins: [] },
     'GET /api/email/messages': { messages: inbox, total: 3 },
@@ -116,6 +116,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       wipe: () => {},
       // a message opened from the list: Back to it (src/lib/history-back.ts; the tests have no history to go back in)
       closeMessage: () => '?account_id=work&mailbox=INBOX',
+      signatureText: async (text: string) => text,
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
       send: async (draft: { encrypt: boolean }) => { sent.push(draft); return held; },
@@ -125,7 +126,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       },
       editDraft: async (x: Message, b: { text: string }) => {
         edited.push(x);
-        return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text,
+        return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text, signature: '',
                  ccOpen: false, in_reply_to: null, references: null, originalHtml: null, originalText: null, originalRef: null, files: [],
                  encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: x.message_id };
       },
@@ -799,6 +800,50 @@ test('a decrypted text is not saved as a template', async () => {
   expect(item(m.mail_templateSaveItem())!.disabled).toBe(true);
 });
 
+test('a reply has the signature of the address it is from, to leave out or to change in the text; a chosen sender brings its own', async () => {
+  const { root, settle, requests } = await show({ 'GET /api/email/identities': { identities: [
+    { identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@x', is_default: true, sort_order: 0, signature: 'Me\nHere' },
+    { identity_id: 'i2', account_id: 'work', name: 'Also me', email: 'also@x', is_default: false, sort_order: 1, signature: 'Also me' }] },
+    'POST /api/email/identity': { identity_id: 'i1' } });
+  rows(root)[2].click();
+  await settle();
+  const reply = async () => { rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true })); await settle(); };
+  const signature = () => root.querySelector<HTMLElement>('.compose-signature');
+  const send = async () => { root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit(); await settle(); };
+  await reply();
+  expect(signature()!.querySelector('.note-text')!.textContent!.trim()).toBe('Me\nHere');
+  expect(signature()!.compareDocumentPosition(root.querySelector('.compose-original')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  const from = root.querySelector<HTMLSelectElement>('#compose-from')!;
+  from.value = 'i2';
+  from.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(signature()!.querySelector('.note-text')!.textContent!.trim()).toBe('Also me');
+  signature()!.querySelectorAll('button')[0].click();
+  await settle();
+  expect(signature()).toBeNull();
+  await send();
+  expect(sent.at(-1)).toMatchObject({ body: 'Also me', signature: '' });
+  await reply();
+  signature()!.querySelectorAll('button')[1].click();
+  await settle();
+  expect(signature()).toBeNull();
+  await send();
+  expect(sent.at(-1)).toMatchObject({ body: '', signature: '' });
+  // the default identity stays the default when it is edited
+  root.querySelector<HTMLElement>('#email-identities')!.closest('div')!.dispatchEvent(new CustomEvent('identities-open', { detail: 'work', bubbles: true }));
+  await settle();
+  root.querySelector<HTMLButtonElement>('#email-identities [data-tm-icon="pencil"]')!.click();
+  await settle();
+  const field = root.querySelector<HTMLTextAreaElement>('#email-identities .note-editor textarea')!;
+  expect(field.value).toBe('Me\nHere');
+  field.value = 'Me';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  field.closest('form')!.requestSubmit();
+  await settle();
+  expect(requests.calls.find((r) => r.method === 'POST' && r.path.endsWith('/email/identity'))!.body).toMatchObject({ identity_id: 'i1', is_default: true, signature: 'Me' });
+});
+
 test('a reply shows the original mail as it is, to leave out or to answer in the text', async () => {
   htmlBody = '<p style="color:red">Hello <b>you</b></p>';
   const { root, settle } = await show();
@@ -1156,8 +1201,8 @@ test('recipients: the address being typed is looked up; a pick replaces it and k
 test('a draft shared from another page opens compose once, from the default identity, with its attachment', async () => {
   const card = new File(['BEGIN:VCARD'], 'followup-ada.vcf', { type: 'text/vcard' });
   const { root, settle, requests, pendingCalls } = await show({ 'GET /api/email/identities': { identities: [
-    { identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@x', is_default: false, sort_order: 0 },
-    { identity_id: 'i2', account_id: 'work', name: 'Also me', email: 'also@x', is_default: true, sort_order: 1 },
+    { identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@x', is_default: false, sort_order: 0, signature: '' },
+    { identity_id: 'i2', account_id: 'work', name: 'Also me', email: 'also@x', is_default: true, sort_order: 1, signature: '' },
   ] } }, { subject: 'followup-Ada', files: [card] });
   const dialog = root.querySelector<HTMLDialogElement>('#email-compose')!;
   expect(dialog.open).toBe(true);

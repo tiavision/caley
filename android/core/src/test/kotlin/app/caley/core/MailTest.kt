@@ -171,6 +171,22 @@ class MailTest {
         assertEquals("new" to null, foreign.body to foreign.originalText)
     }
 
+    @Test fun `the signature is that of the address a mail goes out from`() {
+        val signed = me.copy(signature = "**Jörg** \"M\"\nHere")
+        val out = OutgoingMail(identity = me.id, body = "Hi").named()
+        val sent = MailContent.read(out.mime(signed, false))
+        assertEquals("Hi\n\nJörg \"M\"\nHere", sent.text)
+        assertContains(sent.html!!, "<strong>Jörg</strong>")
+        assertEquals("Hi", MailContent.read(out.mime(me, false)).text)
+        assertEquals("Hi", MailContent.read(out.copy(signature = "").mime(signed, false)).text)
+        // a kept draft has it apart from the text
+        val kept = mail.copy(mailbox = "Drafts", messageId = "<${out.draftId}>", fromAddress = me.email)
+        fun back(draft: OutgoingMail, now: Identity) = Drafts.read(kept, MailContent.read(draft.mime(signed, true)), listOf(now), emptyList()).let { it.body to it.signature }
+        assertEquals("Hi" to null, back(out, signed))
+        assertEquals("Hi" to signed.signature, back(out, me))
+        assertEquals("Hi" to "", back(out.copy(signature = ""), signed))
+    }
+
     @Test fun `plain text as Markdown reads as that text`() {
         for (s in listOf("a *b* _c_ [d](e) <f> `g` #h", "- no list\n1. nor this\n\n# nor a heading", "> quoted\n>\n> > twice\n\nend", "a\nb\n\n\nc")) {
             val expected = s.replace(Regex("\n{3,}"), "\n\n")

@@ -53,7 +53,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
     'GET /api/user': { display_name: 'Me', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [] },
     'GET /api/storages': [],
-    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@work.example', is_default: true, sort_order: 0 }] },
+    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@work.example', is_default: true, sort_order: 0, signature: '' }] },
     'GET /api/email/image-origins': { origins: [] },
     'GET /api/email/image-blacklist': { origins: [] },
     'GET /api/email/thread': { messages: [] },
@@ -94,7 +94,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
         fromSuspicious: false, linkChecks: {}, files: [], importable: {}, cids: null, pending: false, wholeSize: 0, ...body,
       }),
       ...stubs('editDraft', 'original', 'forwardFiles', 'headers', 'icsFile', 'verify', 'openPart', 'unlock', 'importKey', 'copyText', 'send', 'saveDraft', 'popout'),
-      wipe: () => {}, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false }), pendingCompose: () => null,
+      wipe: () => {}, signatureText: async (text: string) => text, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false }), pendingCompose: () => null,
     },
   };
   const url = 'http://localhost/mail/view/?account_id=work&mailbox=INBOX&uid=16';

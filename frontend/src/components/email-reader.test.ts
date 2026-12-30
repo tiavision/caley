@@ -63,7 +63,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
     'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [{ account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true }] },
     'GET /api/storages': [],
-    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Demo User', email: 'me@work.example', is_default: true, sort_order: 0 }] },
+    'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Demo User', email: 'me@work.example', is_default: true, sort_order: 0, signature: '' }] },
     'GET /api/email/image-origins': { origins: [] },
     'GET /api/email/image-blacklist': { origins: [] },
     'GET /api/email/thread': { messages: [] },
@@ -95,7 +95,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
           forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
         };
       },
-      wipe: () => {}, headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
+      wipe: () => {}, headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, signatureText: async (text: string) => text, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
       original: async () => html || null, forwardFiles: async () => ({ files: [], html: null }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },

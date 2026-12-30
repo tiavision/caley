@@ -441,6 +441,20 @@ class LiveScreensTest {
         tapLabel(s(R.string.discard)); rule.waitUntil(15_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.isEmpty() } }
     }
 
+    /** The demo's address has a signature: below the text, left out or put into it. */
+    @Test fun signatures() {
+        prefix = "signature-"
+        fun s(id: Int) = rule.activity.getString(id)
+        fun gone() = rule.waitUntil(15_000) { rule.onAllNodesWithText(s(R.string.signature_change)).fetchSemanticsNodes().isEmpty() }
+        tap(s(R.string.mail)); await("GitHub")
+        tapLabel(s(R.string.new_message)); await(s(R.string.signature_change)); await("Work Example Ltd."); shot("new")
+        tap(s(R.string.signature_change)); gone(); await("**Demo User**"); shot("in-text")
+        tapLabel(s(R.string.discard)); tapLabel(s(R.string.new_message)); await(s(R.string.signature_change))
+        tap(s(R.string.signature_leave_out)); gone()
+        rule.onAllNodesWithText("Work Example Ltd.", substring = true).assertCountEquals(0)
+        tapLabel(s(R.string.discard))
+    }
+
     @Test fun problems_and_links() { prefix = "links-"; problemsAndLinks() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun problems_and_links_on_a_small_phone() { prefix = "links-de-"; problemsAndLinks() }
 

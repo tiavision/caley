@@ -3,6 +3,7 @@
 // `import()`, since the mail pages have no other use for the Markdown parser.
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { Body, Element, Node, Style } from '@tiavision/sinter-mail';
+import { noteForEditor } from './note-text.ts';
 
 /** a node of the Markdown's tree, as far as it is read here */
 interface Md {
@@ -106,6 +107,12 @@ const isPlain = (n: Md): boolean => ['root', 'paragraph', 'blockquote', 'text', 
 export function mailBody(markdown: string): { text: string; html: string; plain: boolean } {
   const doc = parse(markdown) as Md;
   return { text: textBlocks(kids(doc)), html: htmlBlocks(kids(doc)), plain: isPlain(doc) };
+}
+
+/** What the user wrote with the signature below it (each read by itself, so that nothing left open in the text reaches it). */
+export function signedBody(markdown: string, signature: string): { text: string; html: string; plain: boolean } {
+  const parts = [mailBody(markdown), mailBody(noteForEditor(signature))].filter((p) => p.html);
+  return { text: parts.map((p) => p.text).join('\n\n'), html: parts.map((p) => p.html).join('\n'), plain: parts.every((p) => p.plain) };
 }
 
 /** Plain text as HTML, line by line, its `>` quotes as quotes. */

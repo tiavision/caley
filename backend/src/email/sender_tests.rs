@@ -399,6 +399,7 @@ mod endpoint {
             "Pat Example",
             "pat@home.example",
             true,
+            None,
         )
         .await
         .unwrap();

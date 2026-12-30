@@ -53,6 +53,8 @@ val json = Json {
     val name: String = "",
     val email: String,
     @SerialName("is_default") val isDefault: Boolean = false,
+    /** goes below what is written as it: Markdown as the app writes it, a line's end being one */
+    val signature: String = "",
 )
 
 /** What names a mail: every request about one takes these three. */

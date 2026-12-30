@@ -38,26 +38,27 @@ export function withInlineImages(html: string, cids: Record<string, string>): st
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** A draft's HTML as it is kept in the Drafts folder: `own`, what the user wrote, with its Markdown, and `original` below it with its text. */
-export function draftHtml(draft: { body: string; originalHtml: string | null; originalText: string | null }, own: string, original: string): string {
-  return `<div data-caley-text="${attr(draft.body)}">${own}</div>`
+/** A draft's HTML as it is kept in the Drafts folder: `own`, what the user wrote and the signature, with their Markdown, and `original` below it with its text. */
+export function draftHtml(draft: { body: string; signature: string; originalHtml: string | null; originalText: string | null }, own: string, original: string): string {
+  return `<div data-caley-text="${attr(draft.body)}"${draft.signature ? ` data-caley-signature="${attr(draft.signature)}"` : ''}>${own}</div>`
     + (draft.originalText === null ? '' : `<div data-caley-original="${attr(draft.originalText)}"${draft.originalHtml === null ? ' data-caley-plain=""' : ''}>${original}</div>`);
 }
 
 /**
  * The draft that draftHtml kept; null for one that is not from here, or that another program changed since: what it shows is
- * not what its Markdown (`asHtml`) or the original's text (`plainAsHtml`) says any more.
+ * not what its Markdown (`asHtml`, of the text and the signature) or the original's text (`plainAsHtml`) says any more.
  */
-export function draftFromHtml(html: string, asHtml: (markdown: string) => string, plainAsHtml: (text: string) => string): { body: string; originalHtml: string | null; originalText: string | null } | null {
+export function draftFromHtml(html: string, asHtml: (markdown: string, signature: string) => string, plainAsHtml: (text: string) => string): { body: string; signature: string; originalHtml: string | null; originalText: string | null } | null {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const [own, original, ...more] = doc.body.children;
   const body = own?.getAttribute('data-caley-text'), originalText = original?.getAttribute('data-caley-original') ?? null;
   if (body == null || (original && originalText === null) || more.length) return null;
+  const signature = own!.getAttribute('data-caley-signature') ?? '';
   const says = (el: { textContent: string | null }) => (el.textContent ?? '').replace(/\s+/g, '');
   const same = (el: globalThis.Element, now: string) => says(el) === says(new DOMParser().parseFromString(now, 'text/html').body);
   const plain = !!original?.hasAttribute('data-caley-plain');
-  if (!same(own, asHtml(body)) || (plain && !same(original, plainAsHtml(originalText!)))) return null;
-  return { body, originalHtml: original && !plain ? original.innerHTML : null, originalText };
+  if (!same(own, asHtml(body, signature)) || (plain && !same(original, plainAsHtml(originalText!)))) return null;
+  return { body, signature, originalHtml: original && !plain ? original.innerHTML : null, originalText };
 }
 
 /** a background colour that paints nothing (as sinter-mail's cascade writes it) */

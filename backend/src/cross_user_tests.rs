@@ -1169,6 +1169,7 @@ async fn seed(state: &AppState) {
         &format!("{SECRET} name"),
         "alice@example.com",
         true,
+        None,
     )
     .await
     .unwrap();
@@ -1834,6 +1835,7 @@ async fn upserts_never_take_over_another_users_row() {
         "M",
         "m@x",
         true,
+        None,
     )
     .await
     .unwrap_err();
