@@ -116,7 +116,11 @@ val json = Json {
     @SerialName("content_type") val contentType: String = "application/octet-stream",
     val size: Long = 0,
     @SerialName("content_id") val contentId: String? = null,
-)
+) {
+    /** An OpenPGP signature beside a mail's text: checked and said over the mail, no file to open (the web's isPgpSignatureAttachment, src/lib/mailUtils.ts; change both). */
+    val isSignature get() = contentType.substringBefore(';').trim().equals("application/pgp-signature", ignoreCase = true) || SIGNATURE.matches(filename)
+}
+private val SIGNATURE = Regex("""signature\.(asc|sig|pgp|gpg)""", RegexOption.IGNORE_CASE)
 
 @Serializable data class Thread(val messages: List<ThreadNode> = emptyList())
 @Serializable data class ThreadNode(
