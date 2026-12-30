@@ -36,6 +36,9 @@ export interface TaskReminder {
   url: string;
 }
 
+// The search over everything (find/index.html).
+export type { FoundPages } from './lib/find.ts';
+
 // Event components, search and calendar pages.
 export type { MovingChip } from './lib/events.ts';
 export type { EventJson, CalendarJson, CalDavAccountJson, SourceEmailJson, MessageEventGroupJson } from './types/calendar.ts';

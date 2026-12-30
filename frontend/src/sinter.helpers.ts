@@ -22,6 +22,9 @@ export { noticeWhat, noticeWhy, noticeTried, noticeFix, noticeHoldsMail, noticeR
 
 export { contactShare, eventShare } from './lib/share.ts';
 
+// the search over everything (find/index.html)
+export { findWords, findIn, findHref, findGroups, findStep } from './lib/find.ts';
+
 // files dragged onto the page from the desktop (compose, the calendar)
 export { hasFiles, droppedFiles, pastedFiles, droppedIcs } from './lib/dropped-files.ts';
 
