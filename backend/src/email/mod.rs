@@ -438,6 +438,7 @@ pub async fn save_account(
                 &name,
                 &username,
                 true,
+                None,
             )
             .await
             {
@@ -771,6 +772,8 @@ pub struct Identity {
     pub email: String,
     pub is_default: bool,
     pub sort_order: i64,
+    /// put below the mails written as this identity: Markdown in which a line's end is one; empty: none
+    pub signature: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -804,6 +807,7 @@ pub async fn list_identities(
                     email: i.email,
                     is_default: i.is_default,
                     sort_order: i.sort_order,
+                    signature: i.signature,
                 })
                 .collect();
             Json(IdentitiesResponse { identities }).into_response()
@@ -861,7 +865,12 @@ pub struct IdentityBody {
     pub email: String,
     /// default false
     pub is_default: Option<bool>,
+    /// at most 16 KiB; left out, the identity keeps the one it has
+    pub signature: Option<String>,
 }
+
+/// The longest signature kept: it goes out with every mail.
+const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
 
 /// Adds (no `identity_id`) or updates a sender identity; PUT is the same.
 #[utoipa::path(
@@ -870,6 +879,7 @@ pub struct IdentityBody {
     request_body = IdentityBody,
     responses(
         (status = 200, body = IdentitySaved),
+        (status = 400, description = "a signature that is too long (plain text)"),
         (status = 404, description = "account not found (plain text)"),
         (status = 500, description = "database error")
     )
@@ -883,6 +893,11 @@ pub async fn save_identity(
         Ok(account) => account,
         Err(response) => return response,
     };
+
+    let signature = body.signature.as_deref().map(str::trim_end);
+    if signature.is_some_and(|s| s.len() > MAX_SIGNATURE_BYTES) {
+        return (StatusCode::BAD_REQUEST, "the signature is too long").into_response();
+    }
 
     // An identity_id names an identity of the user's to update, never one to create.
     let identity_id = match body.identity_id {
@@ -903,11 +918,15 @@ pub async fn save_identity(
         &body.name,
         &body.email,
         is_default,
+        signature,
     )
     .await
     {
         return save_error("save_identity", e);
     }
+    state
+        .sse_broadcaster
+        .send(&user.user_id, SseMessage::IdentitiesChanged);
 
     Json(IdentitySaved { identity_id }).into_response()
 }
@@ -1357,6 +1376,57 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .merge(send::routes())
         .merge(sender::routes())
         .merge(locate::routes())
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    use crate::jmap::api_tests::{USER, user};
+
+    async fn save(state: &AppState, body: serde_json::Value) -> StatusCode {
+        let body = serde_json::from_value(body).unwrap();
+        save_identity(State(state.clone()), user(), Json(body))
+            .await
+            .into_response()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn a_signature_stays_until_another_is_sent() {
+        let (_fake, state, account) = crate::email::send::tests::jmap_account().await;
+        let identity = |more: serde_json::Value| {
+            let mut body = serde_json::json!({ "account_id": account.account_id, "name": "Me", "email": "me@x.example" });
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            body
+        };
+        let kept = async || {
+            email_db::list_identities(&state.db, USER)
+                .await
+                .unwrap()
+                .remove(0)
+        };
+        assert_eq!(
+            save(&state, identity(serde_json::json!({}))).await,
+            StatusCode::OK
+        );
+        let id = kept().await.identity_id;
+        assert_eq!(kept().await.signature, "");
+        let body =
+            identity(serde_json::json!({ "identity_id": id, "signature": "**Me**\nHere\n" }));
+        assert_eq!(save(&state, body).await, StatusCode::OK);
+        // (a client that knows none)
+        let body = identity(serde_json::json!({ "identity_id": id, "is_default": true }));
+        assert_eq!(save(&state, body).await, StatusCode::OK);
+        assert_eq!(kept().await.signature, "**Me**\nHere");
+        let long = "x".repeat(MAX_SIGNATURE_BYTES + 1);
+        let body = identity(serde_json::json!({ "identity_id": id, "signature": long }));
+        assert_eq!(save(&state, body).await, StatusCode::BAD_REQUEST);
+        let body = identity(serde_json::json!({ "identity_id": id, "signature": "" }));
+        assert_eq!(save(&state, body).await, StatusCode::OK);
+        assert_eq!(kept().await.signature, "");
+    }
 }
 
 #[cfg(test)]

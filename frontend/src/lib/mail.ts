@@ -760,6 +760,8 @@ export interface ComposeDraft {
   bcc: string;
   subject: string;
   body: string;
+  /** what goes below the text, above the original: null the identity's (signatureOf), also when that changes; '' none */
+  signature: string | null;
   ccOpen: boolean;
   in_reply_to: string | null;
   references: string | null;
@@ -863,7 +865,7 @@ export function sharedDraft(shared: PendingCompose, identities: Identity[]): Com
 export function composeDraft(mode: ComposeMode, msg: Message | null, identities: Identity[], text = '', html: string | null = null, files: File[] = [], subject = ''): ComposeDraft {
   const draft: ComposeDraft = {
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
-    to: '', cc: '', bcc: '', subject, body: '', ccOpen: false, in_reply_to: null, references: null,
+    to: '', cc: '', bcc: '', subject, body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
     originalHtml: null, originalText: null, originalRef: null, files, encrypt: false, decrypted: false, sign: false, signOptOut: false,
     message_id: null,
   };
@@ -948,6 +950,16 @@ export function missingKeys(draft: ComposeDraft, identities: Identity[], keys: C
   const missing = draftRecipients(draft).filter((r) => !keys.keys.some((k) => hasEmail(k, r)));
   if (identity && !keys.unvouched && !keys.keys.some((k) => k.is_own && hasEmail(k, identity.email))) missing.push(identity.email.toLowerCase());
   return [...new Set(missing)];
+}
+
+/** The signature the draft goes out with; '' none. */
+export function signatureOf(draft: ComposeDraft, identities: Identity[]): string {
+  return draft.signature ?? identities.find((i) => i.identity_id === draft.identity_id)?.signature ?? '';
+}
+
+/** The draft with its signature among what the user writes, to change it for this mail; `text`: its Markdown (mail.signatureText). */
+export function signatureInText(draft: ComposeDraft, text: string): ComposeDraft {
+  return { ...draft, body: [draft.body.trim(), text].filter(Boolean).join('\n\n'), signature: '' };
 }
 
 /** The draft with the original mail's text among what the user writes, as a quote to answer line by line. */
@@ -1266,10 +1278,10 @@ export function accountBody(f: AccountForm) {
   };
 }
 
-export interface IdentityForm { identity_id: string | null; account_id: string; name: string; email: string }
+export type IdentityForm = Omit<Identity, 'identity_id' | 'sort_order'> & { identity_id: string | null };
 
 export function identityBody(f: IdentityForm | Identity, is_default: boolean) {
-  return { identity_id: f.identity_id, account_id: f.account_id, name: f.name, email: f.email, is_default };
+  return { identity_id: f.identity_id, account_id: f.account_id, name: f.name, email: f.email, is_default, signature: f.signature };
 }
 
 export interface FolderDraft { folder_id: string | null; name: string; boxes: string[]; only_flagged: boolean; only_attachments: boolean }

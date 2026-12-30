@@ -335,6 +335,8 @@
     <string name="encrypted_foreign">Diese Nachricht ist auf eine Weise verschlüsselt, die Caley nicht öffnen kann.</string>
     <string name="encrypted_part">Ein Teil dieser Nachricht ist verschlüsselt</string>
     <string name="open_part">Öffnen</string>
+    <string name="signature_change">Signatur ändern</string>
+    <string name="signature_leave_out">Weglassen</string>
     <string name="signed_by">Unterschrieben von %1$s, nicht vom Absender oben</string>
     <string name="signature_pending">Um die Unterschrift zu prüfen, wird die ganze Nachricht geladen (%1$s)</string>
     <string name="verify">Prüfen</string>

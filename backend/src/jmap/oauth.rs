@@ -456,6 +456,7 @@ pub async fn finish(app: &AppState, user_id: &str, p: &Pending, code: &str) -> R
             name,
             &username,
             true,
+            None,
         )
         .await?;
     }

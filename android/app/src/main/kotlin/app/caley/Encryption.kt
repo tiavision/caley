@@ -414,7 +414,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
             put("ref", said(ref, Asking())); put("mode", mode(mode)); put("identities", identities(identities))
         }).first)
         val writing = Writing(
-            OutgoingMail(mode, a.identity, MailAddress.split(a.to), MailAddress.split(a.cc), emptyList(), a.subject, "", a.inReplyTo, a.references, a.originalHtml, a.originalText, ref),
+            OutgoingMail(mode, a.identity, MailAddress.split(a.to), MailAddress.split(a.cc), emptyList(), a.subject, inReplyTo = a.inReplyTo, references = a.references, originalHtml = a.originalHtml, originalText = a.originalText, originalRef = ref),
             encrypt = a.encrypt, decrypted = a.decrypted,
         )
         return writing.copy(files = a.files.map { caley.writings.store(writing.id, it, "application/octet-stream", file(ref, it)) })
@@ -428,7 +428,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
         fun list(l: List<String>) = l.mapNotNull { MailAddress.bare(it) }.joinToString(", ")
         put("mode", mode(m.mode)); put("identity_id", identity.id)
         put("to", list(m.to)); put("cc", list(m.cc)); put("bcc", list(m.bcc))
-        put("subject", m.subject); put("body", app.caley.core.Markdown.hardLines(m.body))
+        put("subject", m.subject); put("body", app.caley.core.Markdown.hardLines(m.body)); put("signature", m.signature)
         put("in_reply_to", m.inReplyTo); put("references", m.references)
         put("originalHtml", m.originalHtml); put("originalText", m.originalText)
         m.originalRef?.let { r -> putJsonObject("originalRef") { ref(r) } }

@@ -29,6 +29,8 @@ export interface Identity {
   email: string;
   is_default: boolean;
   sort_order: number;
+  /** put below the mails written as it: Markdown in which a line's end is one, as a note's (src/lib/note-text.ts); '' none */
+  signature: string;
 }
 
 export interface Mailbox {

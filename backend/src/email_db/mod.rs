@@ -334,11 +334,12 @@ pub struct EmailIdentityRow {
     pub email: String,
     pub is_default: bool,
     pub sort_order: i64,
+    pub signature: String,
 }
 
 pub async fn list_identities(pool: &SqlitePool, user_id: &str) -> Result<Vec<EmailIdentityRow>> {
     let rows = sqlx::query(
-        "SELECT identity_id, account_id, name, email, is_default, sort_order
+        "SELECT identity_id, account_id, name, email, is_default, sort_order, signature
          FROM email_identities WHERE user_id = ? ORDER BY sort_order, name",
     )
     .bind(user_id)
@@ -354,6 +355,7 @@ pub async fn list_identities(pool: &SqlitePool, user_id: &str) -> Result<Vec<Ema
             email: r.get(3),
             is_default: r.get::<i64, _>(4) != 0,
             sort_order: r.get(5),
+            signature: r.get(6),
         })
         .collect())
 }
@@ -364,7 +366,7 @@ pub async fn get_identity(
     user_id: &str,
 ) -> Result<Option<EmailIdentityRow>> {
     let r = sqlx::query(
-        "SELECT identity_id, account_id, name, email, is_default, sort_order
+        "SELECT identity_id, account_id, name, email, is_default, sort_order, signature
          FROM email_identities WHERE identity_id = ? AND user_id = ?",
     )
     .bind(identity_id)
@@ -379,9 +381,12 @@ pub async fn get_identity(
         email: r.get(3),
         is_default: r.get::<i64, _>(4) != 0,
         sort_order: r.get(5),
+        signature: r.get(6),
     }))
 }
 
+/// Without a `signature` a new identity has none, and one that exists keeps its own.
+#[allow(clippy::too_many_arguments)]
 pub async fn upsert_identity(
     pool: &SqlitePool,
     identity_id: &str,
@@ -390,6 +395,7 @@ pub async fn upsert_identity(
     name: &str,
     email: &str,
     is_default: bool,
+    signature: Option<&str>,
 ) -> Result<()> {
     let account_id = account.as_str();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -403,13 +409,15 @@ pub async fn upsert_identity(
         .await?;
     }
     let result = sqlx::query(
-        "INSERT INTO email_identities (identity_id, account_id, user_id, name, email, is_default, sort_order)
+        "INSERT INTO email_identities (identity_id, account_id, user_id, name, email, is_default, sort_order, signature)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6,
-                 (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM email_identities WHERE user_id = ?3))
+                 (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM email_identities WHERE user_id = ?3),
+                 COALESCE(?7, ''))
          ON CONFLICT(identity_id) DO UPDATE SET
             name       = excluded.name,
             email      = excluded.email,
-            is_default = excluded.is_default
+            is_default = excluded.is_default,
+            signature  = COALESCE(?7, email_identities.signature)
          WHERE email_identities.user_id = excluded.user_id",
     )
     .bind(identity_id)
@@ -418,6 +426,7 @@ pub async fn upsert_identity(
     .bind(name)
     .bind(email)
     .bind(is_default as i64)
+    .bind(signature)
     .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
