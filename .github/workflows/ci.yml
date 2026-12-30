@@ -60,6 +60,8 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet .
       - run: go test .
+      # (the image takes them along; it fails for a module without one)
+      - run: ./licenses.sh "$RUNNER_TEMP/licenses"
 
   frontend:
     runs-on: ubuntu-latest

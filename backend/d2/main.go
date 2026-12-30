@@ -2,8 +2,9 @@
 // starts it once per drawing (src/diagrams.rs), so whatever a diagram's text does to it, the server only sees a program
 // that ended. It reads {"text", "dark"} from stdin and writes {"svg"} or {"mistake", "line"} (line 0: no one line).
 //
-// Only Dagre, D2's default layout engine, is in it: ELK would add 4 MB, TALA another 8. A text that asks for another
-// engine is laid out by Dagre. Nothing is read or fetched for a text (no imports, icons stay links).
+// All of D2's layout engines are in it: Dagre, its default, and ELK and TALA for a text that asks for one
+// (`vars: {d2-config: {layout-engine: elk}}`; `layout: cycle` and the like bring TALA by themselves). Nothing is read or
+// fetched for a text (no imports, icons stay links).
 package main
 
 import (
@@ -19,7 +20,10 @@ import (
 	"time"
 
 	"github.com/d2lang/d2/d2ast"
+	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
+	"github.com/d2lang/d2/d2layouts/d2elklayout"
+	"github.com/d2lang/d2/d2layouts/d2talalayout"
 	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
@@ -78,9 +82,9 @@ func draw(asked request) answer {
 		theme = d2themescatalog.DarkMauve.ID
 	}
 	// (the app's, whatever the text's own d2-config says: a theme of its own could not be read in the other scheme)
-	engine, pad, scale, still, bare := "dagre", int64(8), 1.0, false, true
+	pad, scale, still, bare := int64(8), 1.0, false, true
 	diagram, _, err := d2lib.Compile(ctx, asked.Text, &d2lib.CompileOptions{
-		LayoutFunc: d2dagrelayout.DefaultLayout, Layout: &engine,
+		LayoutResolver: layout, RouterResolver: router,
 		ThemeID: &theme, Pad: &pad, Scale: &scale, Background: "transparent", AnimateTweens: &still,
 	})
 	if err != nil {
@@ -101,6 +105,29 @@ func draw(asked request) answer {
 	return answer{SVG: string(svg)}
 }
 
+// The engine a text names. TALA tries several placements, here one after the other: a drawing takes one core.
+func layout(engine string) (d2graph.LayoutGraph, error) {
+	switch engine {
+	case "dagre":
+		return d2dagrelayout.DefaultLayout, nil
+	case "elk":
+		return d2elklayout.DefaultLayout, nil
+	case "tala":
+		return func(ctx context.Context, g *d2graph.Graph) error {
+			return d2talalayout.Layout(ctx, g, &d2talalayout.Options{MaxConcurrency: 1})
+		}, nil
+	}
+	return nil, fmt.Errorf("there is no layout engine %q, only dagre, elk and tala", engine)
+}
+
+// TALA draws the connections between separately laid out parts too; for the others D2 does.
+func router(engine string) (d2graph.RouteEdges, error) {
+	if engine == "tala" {
+		return d2talalayout.RouteEdges, nil
+	}
+	return nil, nil
+}
+
 // "3:5: " in front of D2's messages: the line is told apart.
 var place = regexp.MustCompile(`^(?:[^\s:]*:)?\d+:\d+: `)
 
@@ -108,9 +135,9 @@ func mistake(err error) answer {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return answer{Mistake: "it takes too long to draw"}
 	}
-	// (`layout: cycle` and the like; D2's own words would have the reader choose an engine that is not here)
-	if strings.Contains(err.Error(), "requires TALA") {
-		return answer{Mistake: "this layout needs D2's TALA engine, which Caley does not include"}
+	// (its own words name each attempt and the limit that ended it)
+	if strings.Contains(err.Error(), "TALA seed attempts failed") {
+		return answer{Mistake: "TALA cannot lay this out, elk or dagre may"}
 	}
 	var parsed *d2parser.ParseError
 	if errors.As(err, &parsed) && len(parsed.Errors) > 0 {
