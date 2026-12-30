@@ -317,7 +317,7 @@ Vite builds one HTML entry per page, each a sinter page (markup in the HTML file
 - `/mail/` — mail app.
 - `/mail/view/` — standalone mail message view (no nav rail).
 - `/search/` — calendar search page, opened from the calendar's toolbar (`/`) and not listed in the rail, which marks Calendar there (it searches only events).
-- `/find/` — one search over everything, first in the rail and with Ctrl+K / Cmd+K.
+- `/find/` — one search over everything, last of the areas in the rail and with Ctrl+K / Cmd+K.
 - `/settings/` — settings, encryption management and connected AI agents.
 - `/connect/` — where an AI agent sends the user to be connected (its own document, no nav rail; a sign-in comes back to it, but it is never the last page, `landing.rs`).
 
