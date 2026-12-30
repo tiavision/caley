@@ -58,7 +58,7 @@
                         data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_identitySetDefault()}"></button>
               </template>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="pencil" data-tm-tooltip
-                      data-sn-on-click="idForm = {identity_id: id.identity_id, account_id: id.account_id, name: id.name, email: id.email}; idError = ''"
+                      data-sn-on-click="idForm = {identity_id: id.identity_id, account_id: id.account_id, name: id.name, email: id.email, is_default: id.is_default, signature: id.signature}; idError = ''"
                       data-sn-attr="{disabled: !!idForm, 'aria-label': m.mail_update()}"></button>
               <template data-sn-if="!id.is_default">
                 <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-tm-tooltip
@@ -75,13 +75,13 @@
       <template data-sn-if="!idForm">
         <div data-tm-layout="row">
           <button type="button" data-tm-variant="link" data-tm-icon="plus"
-                  data-sn-on-click="idForm = {identity_id: null, account_id: idAccount, name: '', email: ''}; idError = ''"
+                  data-sn-on-click="idForm = {identity_id: null, account_id: idAccount, name: '', email: '', is_default: false, signature: ''}; idError = ''"
                   data-sn-text="m.mail_addIdentity()"></button>
         </div>
       </template>
       <template data-sn-else>
         <form data-tm-layout="stack" data-tm-gap="md"
-              data-sn-post="/email/identity" data-sn-body="identityBody(idForm, false)"
+              data-sn-post="/email/identity" data-sn-body="identityBody(idForm, idForm.is_default)"
               data-sn-then="refresh(identities); idForm = null"
               data-sn-catch="idError = $error.detail ?? m.mail_saveIdentityError()">
           <label>
@@ -92,6 +92,10 @@
             <span data-sn-text="m.mail_emailAddress()"></span>
             <input type="email" required data-sn-model="idForm.email" data-sn-attr="{placeholder: m.mail_aliasPlaceholder()}">
           </label>
+          <div data-tm-layout="stack" data-tm-gap="xs">
+            <note-editor data-sn-with="{ label: m.mail_signature(), value: idForm.signature }" data-sn-on-note="idForm && (idForm.signature = $event.detail)"></note-editor>
+            <small data-tm-muted data-sn-text="m.mail_signatureHint()"></small>
+          </div>
           <template data-sn-if="idError"><p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="idError"></p></template>
           <footer>
             <button type="button" data-tm-variant="secondary" data-sn-on-click="idForm = null; idError = ''" data-sn-text="m.mail_cancel()"></button>

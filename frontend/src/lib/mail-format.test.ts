@@ -1,6 +1,6 @@
 import { parse } from '@tiavision/sinter-mail';
 import { expect, test } from 'vitest';
-import { mailBody, originalHtml, textAsHtml } from './mail-format.ts';
+import { mailBody, originalHtml, textAsHtml, signedBody } from './mail-format.ts';
 import { draftFromHtml, draftHtml } from './mail-html.ts';
 import { mailTemplateName, pageForMail, textAsMarkdown } from './mail-text.ts';
 
@@ -48,17 +48,25 @@ test('the original mail keeps its look without its stylesheet, and its scripts a
 });
 
 test('a draft kept in the Drafts folder is found as it was, unless another program changed it', () => {
-  const asHtml = (md: string) => mailBody(md).html;
+  const asHtml = (md: string, signature = '') => signedBody(md, signature).html;
   const read = (html: string) => draftFromHtml(html, asHtml, textAsHtml);
-  const rich = { body: 'Say **"hi"**\n\n- <b>', originalHtml: '<blockquote><p>Hello</p></blockquote>', originalText: '\n\n> Hello' };
-  const kept = draftHtml(rich, asHtml(rich.body), rich.originalHtml);
+  const rich = { body: 'Say **"hi"**\n\n- <b>', signature: '**Tia** "x"\nHere', originalHtml: '<blockquote><p>Hello</p></blockquote>', originalText: '\n\n> Hello' };
+  const kept = draftHtml(rich, asHtml(rich.body, rich.signature), rich.originalHtml);
   expect(read(kept)).toEqual(rich);
   expect(read(kept.replace('<strong>', '<strong>oh '))).toBeNull();
-  const plain = { body: 'Hi', originalHtml: null, originalText: '\n\n> Hello' };
+  const plain = { body: 'Hi', signature: '', originalHtml: null, originalText: '\n\n> Hello' };
   expect(read(draftHtml(plain, asHtml('Hi'), textAsHtml(plain.originalText)))).toEqual(plain);
-  const none = { body: '', originalHtml: null, originalText: null };
+  const none = { body: '', signature: '', originalHtml: null, originalText: null };
   expect(read(draftHtml(none, '', ''))).toEqual(none);
   expect(read('<p>Hello</p>')).toBeNull();
+});
+
+test('the signature goes below the text, its lines as they are, whatever the text leaves open', () => {
+  expect(signedBody('Hi', 'Tia\nHere')).toEqual({ text: 'Hi\n\nTia\nHere', html: '<p style="margin:0 0 1em">Hi</p>\n<p style="margin:0 0 1em">Tia<br>\nHere</p>', plain: true });
+  expect(signedBody('Hi', '')).toEqual(mailBody('Hi'));
+  expect(signedBody('', 'Tia').text).toBe('Tia');
+  expect(signedBody('Hi', '**Tia**').plain).toBe(false);
+  expect(signedBody('```\ncode', '**Tia**').html).toContain('</pre>\n<p style="margin:0 0 1em"><strong>Tia</strong>');
 });
 
 test('a wiki page as a mail\'s text: no images, no links into Caley', () => {

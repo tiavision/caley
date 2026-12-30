@@ -229,6 +229,7 @@ async fn add_identity(state: &AppState, user: &str, account: &str, id: &str, nam
         name,
         "x@example.com",
         false,
+        None,
     )
     .await
     .unwrap();
