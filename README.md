@@ -79,3 +79,5 @@ There is also a desktop app: it opens your server in a window of its own. Each [
 ## License
 
 [PolyForm Strict 1.0.0](LICENSE.md): free for noncommercial use.
+
+The Docker image also holds `caley-d2`, built from [D2](https://github.com/d2lang/d2) (MPL 2.0) and [elk-go](https://github.com/d2lang/elk-go) (EPL 2.0), unchanged. Their licenses, and where their source code is, are in the image under `/licenses`.
