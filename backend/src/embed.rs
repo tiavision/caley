@@ -99,6 +99,10 @@ pub fn layer(static_dir: &str, api: Router) -> anyhow::Result<Option<EmbedLayer>
                 }
             });
         }
+        // The search over everything: a slow search is not to hold the page back, nor a failed one to fail it.
+        for resource in ["contacts", "tasks", "events", "fewMails", "allMails"] {
+            embed = embed.skip(format!("{dir}find/index.html:{resource}"));
+        }
         // Who asks to be connected: fetched from the agent's own site, and a refusal is the page's to show.
         embed = embed.skip(format!("{dir}connect/index.html:asking"));
         // A public wiki page: its 404 (not public any more) is its note too.

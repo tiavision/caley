@@ -23,6 +23,7 @@ Caley is a self-hosted groupware web app: calendars, tasks, contacts, encrypted 
 - **Mail safety:** warnings about phishing links, forged senders and risky attachments; remote images load only when you allow them.
 - **Wiki:** your own and shared wikis, edited together live, with tables, diagrams, formulas, templates and full history. Pages can be made public, and wikis can be [encrypted](docs/security.md#encrypted-wikis) so that the server cannot read their pages.
 - **Contacts:** CardDAV address books. A person's or company's page gathers your notes, tasks, events and mails with them.
+- **Search:** one search over mails, events, tasks, contacts and wiki pages (Ctrl+K).
 - **All connected:** make a task or a wiki page from a mail, write meeting notes from an event, and link pages to any of them.
 - **File storages:** attach files from Seafile, Nextcloud or any WebDAV storage, and [send large files as links](docs/file-storage.md).
 - **AI agents:** assistants such as Claude can [connect over MCP](docs/ai-agents.md) and read or add only what you allow. They never change, send or delete anything.

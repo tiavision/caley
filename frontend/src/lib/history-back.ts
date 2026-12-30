@@ -23,7 +23,7 @@ interface Nav {
 const nav = (): Nav | undefined => (globalThis as { navigation?: Nav }).navigation;
 
 /** A page of the app that a link leads on from (not the login page, which would only lead here again). */
-const APP_PAGE = /^(?:\/[a-z]{2}(?:-[a-z]+)?)?\/(?:calendar|tasks|wiki|contacts|mail|search|settings)\/$/i;
+const APP_PAGE = /^(?:\/[a-z]{2}(?:-[a-z]+)?)?\/(?:calendar|tasks|wiki|contacts|mail|search|find|settings)\/$/i;
 
 /** The entry to go back to from `entries[at]`, which shows `param`, or null; `leave`: also one of another page. */
 export function entryBefore(entries: { key: string; url: string | null }[], at: number, param: string, leave = false): string | null {

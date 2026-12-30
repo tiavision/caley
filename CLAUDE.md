@@ -317,6 +317,7 @@ Vite builds one HTML entry per page, each a sinter page (markup in the HTML file
 - `/mail/` — mail app.
 - `/mail/view/` — standalone mail message view (no nav rail).
 - `/search/` — calendar search page, opened from the calendar's toolbar (`/`) and not listed in the rail, which marks Calendar there (it searches only events).
+- `/find/` — one search over everything, first in the rail and with Ctrl+K / Cmd+K.
 - `/settings/` — settings, encryption management and connected AI agents.
 - `/connect/` — where an AI agent sends the user to be connected (its own document, no nav rail; a sign-in comes back to it, but it is never the last page, `landing.rs`).
 
@@ -383,6 +384,12 @@ Email:
 AI agents (MCP; Settings → AI agents, `?tab=agents`, in `settings/index.html` as `<pgp-settings>`'s slot `agents`):
 
 - The address to give to an agent, the connected ones with what each may do (`accessLines`), changed in `#agent-dialog` or ended. `<agent-access>` is the choice itself, there and on `/connect/`: per area (wikis, calendars, task lists, mail; `accessAreas`) all or some, and for each whether it may add to it, mail's period and "only from contacts", contacts, and "Read everything"; nothing is chosen at first (`src/lib/agents.ts`). For one wiki, also one made after the agent was connected, the wiki's menu has "AI agents…" (`<wiki-agents>`: can't see it, reads, adds, per agent).
+
+Search over everything (`/find/?q=&in=`, `src/lib/find.ts`, change it with the app's `SearchScreen.kt`):
+
+- Contacts, pages of all readable wikis (`find.pages`, `src/actions/find.ts`: one request per wiki, their hits taken in turn), tasks (done ones last), events and mails, five of each with "Show all" (`in=`; the calendar's leads to `/search/`). Rows are links, by things' own addresses. Typing replaces the history entry, so Back from a result shows the results and Back from them leaves. What fails is said, the rest shown; a part waits for those above it, so none is pushed down.
+- Encrypted wikis are left out and linked to: the words searched for in them must not reach the server.
+- `embed.rs` skips its searches (a slow one would hold the page back); `landing.rs` never remembers it as the last page.
 
 Encryption/settings:
 

@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- One search over everything: contacts, the wikis' pages, tasks, events and mails (src/lib/find.ts), opened from the rail
+     or with Ctrl+K. A few of each; "Show all" shows one part alone (`in`), the calendar's leads to its own search (/search/),
+     which has a period and calendars to choose.
+     The search is the URL, ?q=&in=: typing replaces the entry (no history entry per pause), so that Back from a result
+     finds the results again and Back from there leaves the search.
+     Mails, events and pages are searched by the server; contacts and tasks come whole, once something is searched for.
+     Encrypted wikis are left out, and said to be: only the browser can search them, and what is searched for there must
+     not reach the server.
+     The arrow keys go from the field through the results. -->
+<app-layout data-sn-with="{ here: '/find/', title: 'Caley - ' + m.find_title() }">
+  <sn-resource name="sealedSpaces" src="/wiki/encrypted" key="space"></sn-resource>
+  <sn-resource name="contacts" when="findWords($url.q)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
+  <sn-resource name="tasks" when="findWords($url.q)" src="/tasks?completed=true&tz={userTz()}"></sn-resource>
+  <sn-resource name="events" when="findWords($url.q) && !findIn($url.in)" src="/search?q={findWords($url.q)}"></sn-resource>
+  <sn-resource name="pages" when="findWords($url.q) && (!findIn($url.in) || findIn($url.in) === 'wiki')"
+               call="find.pages(findWords($url.q), findIn($url.in) ? 50 : 6)" type="FoundPages"></sn-resource>
+  <sn-resource name="fewMails" when="findWords($url.q) && !findIn($url.in)" src="/email/search?q={findWords($url.q)}&limit=6"></sn-resource>
+  <sn-resource name="allMails" when="findWords($url.q) && findIn($url.in) === 'mail'" src="/email/search?q={findWords($url.q)}"
+               paginate="{ append: { cursor_sent_at: $item.sent_at, cursor_rowid: $item.rowid }, size: 50, more: 'has_more' }"></sn-resource>
+  <main data-tm-gutter
+        data-sn-let="{ words: findWords($url.q), area: findIn($url.in),
+                       busy: $meta.contacts.loading || $meta.tasks.loading || $meta.events.loading || $meta.pages.loading || $meta.fewMails.loading || $meta.allMails.loading,
+                       failed: !!($meta.contacts.error || $meta.tasks.error || $meta.events.error || $meta.pages.error || $meta.fewMails.error || $meta.allMails.error) || pages?.whole === false,
+                       waiting: {
+                         contacts: !$meta.contacts.loadedAt && !$meta.contacts.error, wiki: !$meta.pages.loadedAt && !$meta.pages.error,
+                         tasks: !$meta.tasks.loadedAt && !$meta.tasks.error, calendar: !$meta.events.loadedAt && !$meta.events.error,
+                         mail: findIn($url.in) ? !$meta.allMails.loadedAt && !$meta.allMails.error : !$meta.fewMails.loadedAt && !$meta.fewMails.error,
+                       } }"
+        data-sn-on-keydown-arrowdown="findStep($event.target, 1)?.focus()"
+        data-sn-on-keydown-arrowup="findStep($event.target, -1)?.focus()">
+    <div data-tm-layout="stack" data-tm-gap="md" data-tm-pad="sm"
+         data-sn-let="{ groups: findGroups(words, area, { contacts, pages, tasks, events, mails: area ? allMails : fewMails }, waiting, todayIso($now), $locale) }">
+      <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+        <nav-toggle></nav-toggle>
+        <div data-tm-field data-tm-grow>
+          <!-- (a click on it, or its key, goes to the field) -->
+          <label for="find-field" data-tm-icon="search" data-shortcut="/" aria-hidden="true"></label>
+          <!-- (not focused on the way back to results: a phone's keyboard would cover them) -->
+          <input type="search" id="find-field" autocomplete="off"
+                 data-sn-attr="{ autofocus: $url.q ? null : '', value: $url.q ?? '', placeholder: m.find_placeholder(), 'aria-label': m.find_placeholder() }"
+                 data-sn-on-input="navigate(findHref($el.value, area), { replace: true })" data-sn-debounce-input="250"
+                 data-sn-on-keydown-arrowdown="findStep($el, 1)?.focus()">
+        </div>
+      </div>
+      <div class="find-progress">
+        <template data-sn-if="busy"><progress data-sn-attr="{ 'aria-label': m.search_loading() }"></progress></template>
+      </div>
+      <template data-sn-if="area">
+        <a data-tm-icon="arrow-left" data-sn-attr="{ href: findHref($url.q ?? '') }" data-sn-text="m.find_everywhere()"></a>
+      </template>
+      <div class="live-region" role="status">
+        <template data-sn-if="!words"><p data-tm-muted data-sn-text="m.find_hint()"></p></template>
+        <template data-sn-else data-sn-if="!groups.length && busy"><p data-tm-muted data-sn-text="m.search_loading()"></p></template>
+        <template data-sn-else data-sn-if="!groups.length && !failed"><p data-tm-muted data-sn-text="m.find_nothing()"></p></template>
+      </div>
+      <template data-sn-if="failed && !busy">
+        <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.find_failed()"></div>
+      </template>
+      <template data-sn-for="g in groups" data-sn-key="g.area">
+        <section data-tm-layout="stack" data-tm-gap="xs" data-sn-attr="{ 'aria-labelledby': 'find-' + g.area }">
+          <header data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between" data-tm-align="center">
+            <h2 data-tm-caption data-sn-attr="{ id: 'find-' + g.area }" data-sn-text="g.title"></h2>
+            <template data-sn-if="g.all"><a data-sn-attr="{ href: g.all, 'aria-label': m.find_allOf({ part: g.title }) }" data-sn-text="m.find_all()"></a></template>
+          </header>
+          <ul class="find-rows" role="list">
+            <template data-sn-for="r in g.rows" data-sn-key="r.id">
+              <li>
+                <a class="find-row" data-sn-class="{ done: r.done, unread: r.unread }" data-sn-attr="{ href: r.href }">
+                  <span class="find-sign" aria-hidden="true">
+                    <template data-sn-if="r.page != null"><page-mark data-sn-with="{ title: r.page ?? '' }"></page-mark></template>
+                    <template data-sn-else data-sn-if="r.hue != null">
+                      <span data-tm-avatar data-sn-attr="{ 'data-hue': r.hue }">
+                        <template data-sn-if="r.photo"><img alt="" loading="lazy" decoding="async" data-sn-attr="{ src: r.photo }"></template>
+                        <template data-sn-else data-sn-if="r.company"><span data-tm-icon="building-2"></span></template>
+                        <template data-sn-else><span data-sn-text="r.initial"></span></template>
+                      </span>
+                    </template>
+                    <template data-sn-else><span class="event-color-dot" data-sn-style="{ '--tm-tone': r.color || null }"></span></template>
+                  </span>
+                  <span class="find-lines">
+                    <strong data-tm-truncate data-sn-text="r.title"></strong>
+                    <template data-sn-if="r.detail"><small data-tm-muted data-sn-text="r.detail"></small></template>
+                    <template data-sn-if="r.parts">
+                      <small data-tm-muted><template data-sn-for="p in r.parts"><template data-sn-if="p.hit"><mark data-sn-text="p.text"></mark></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></small>
+                    </template>
+                  </span>
+                </a>
+              </li>
+            </template>
+          </ul>
+        </section>
+      </template>
+      <template data-sn-if="area === 'mail' && $meta.allMails.hasNext">
+        <button type="button" data-tm-variant="outline" data-sn-on-click="page(allMails, 'next')" data-sn-attr="{ disabled: $meta.allMails.loading }" data-sn-text="m.find_more()"></button>
+      </template>
+      <template data-sn-if="words && sealedSpaces.length && (!area || area === 'wiki')">
+        <p data-tm-muted>
+          <span data-sn-text="m.find_sealed()"></span>
+          <template data-sn-for="s in wikiSpaces([], sealedSpaces)" data-sn-key="s.id"><a class="find-sealed" data-sn-attr="{ href: wikiHref('', s.id) }" data-sn-text="s.name"></a> </template>
+        </p>
+      </template>
+    </div>
+  </main>
+  <script type="module" src="/src/main/find.ts"></script>
+</app-layout>
