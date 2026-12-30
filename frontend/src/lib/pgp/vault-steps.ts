@@ -44,7 +44,7 @@ import {
 } from './vault.ts';
 import { createRecovery, newRecoveryText, openWithRecovery, RecoveryError, wrapForRecovery } from './recovery.ts';
 import { enroll, unlock as webauthnUnlock, listCredentials } from './webauthn.ts';
-import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, addQuantumSubkey, extractPublicKey, isQuantumSafe } from './keyring.ts';
+import { importPrivateKey, generatePrivateKey, getFingerprint, getKeyIdentities, getPrimaryEmail, addKeyIdentity, revokeKeyIdentity, type KeyIdentity, addQuantumSubkey, extractPublicKey, isQuantumSafe } from './keyring.ts';
 import { parsePublicKey, listPublicKeys, type StoredPublicKey } from './public-keys.ts';
 import { openVault, addKey as sessionAddKey, removeKey as sessionRemoveKey, getWrappingKey, getKeys, lock as sessionLock, isUnlocked } from './session.ts';
 import { rewrapWikiKeys } from './wiki-key.ts';
@@ -69,7 +69,7 @@ export interface VaultDeviceView {
 /** A private key in the vault: its User IDs come from the unlocked key, else from its stored public copy. */
 export interface VaultKeyView {
   fingerprint: string;
-  identities: string[];
+  identities: KeyIdentity[];
   /** its public key can be downloaded (unlocked, or a public copy is stored) */
   exportable: boolean;
   /** what is encrypted to it is safe against quantum computers; null while neither it nor a public copy can be read */
@@ -98,7 +98,7 @@ let manifest: VaultManifest | null = null;          // decrypted while unlocked
 let openedBy: string | null = null;                  // the device (credential id) that unlocked it, while unlocked
 let imported: openpgp.PrivateKey | null = null;      // a key being imported, until it is added or the dialog closes
 let ownPublic = new Map<string, StoredPublicKey>();
-let storedIdentities = new Map<string, string[]>();
+let storedIdentities = new Map<string, KeyIdentity[]>();
 let storedQuantum = new Map<string, boolean>();
 let hasCredentials = false;
 let pairing = '';
@@ -114,7 +114,7 @@ async function cacheOwnPublicKeys(keys: StoredPublicKey[]) {
       const key = await parsePublicKey(record.armored);
       if (getFingerprint(key) !== record.fingerprint) continue;
       ownPublic.set(record.fingerprint, record);
-      storedIdentities.set(record.fingerprint, getKeyIdentities(key).map((i) => i.userID));
+      storedIdentities.set(record.fingerprint, await getKeyIdentities(key));
       storedQuantum.set(record.fingerprint, await isQuantumSafe(key));
     } catch {
       // A malformed public copy (or openpgp that could not be loaded) must not prevent the private vault from loading.
@@ -152,7 +152,7 @@ async function view(): Promise<VaultView> {
       const key = unlockedKey(fingerprint);
       return {
         fingerprint,
-        identities: key ? getKeyIdentities(key).map((i) => i.userID) : (storedIdentities.get(fingerprint) ?? []),
+        identities: key ? await getKeyIdentities(key) : (storedIdentities.get(fingerprint) ?? []),
         exportable: unlocked || ownPublic.has(fingerprint),
         quantum: key ? await isQuantumSafe(key) : (storedQuantum.get(fingerprint) ?? null),
       };
@@ -191,7 +191,7 @@ async function uploadPublicKey(key: openpgp.PrivateKey, fingerprint: string) {
   await apiFetch('/api/pgp/key', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fingerprint, email: getPrimaryEmail(key), armored: extractPublicKey(key), is_own: true, source: 'imported' }),
+    body: JSON.stringify({ fingerprint, email: await getPrimaryEmail(key), armored: extractPublicKey(key), is_own: true, source: 'imported' }),
   }).catch(() => {});
 }
 
@@ -382,6 +382,14 @@ export async function addIdentity(fingerprint: string, name: string, email: stri
   const key = unlockedKey(fingerprint);
   if (!key) throw new Error('vault is locked');
   await storeKey(await addKeyIdentity(key, { name: name.trim(), email: email.trim(), ...(comment.trim() ? { comment: comment.trim() } : {}) }));
+  return view();
+}
+
+/** Marks an identity of an unlocked key as no longer valid, for good (revokeKeyIdentity). */
+export async function revokeIdentity(fingerprint: string, userID: string): Promise<VaultView> {
+  const key = unlockedKey(fingerprint);
+  if (!key) throw new Error('vault is locked');
+  await storeKey(await revokeKeyIdentity(key, userID));
   return view();
 }
 
