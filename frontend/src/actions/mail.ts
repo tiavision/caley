@@ -11,7 +11,7 @@ import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { HOLD_SECS, type Held } from '../lib/mail-undo.ts';
 import { textAsMarkdown } from '../lib/mail-text.ts';
-import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
+import { htmlAddsValue, isPgpPublicKeyAttachment } from '../lib/mailUtils.ts';
 import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
 import {
   addressText, checkedSender, messageBadges, protectedSubject, headerText, quotable, readerParts, replyAddresses, replyAllAddresses, senderDiffers, type ReaderPart,
@@ -26,9 +26,10 @@ import { autocryptKeys } from '../lib/pgp/autocrypt.ts';
 import {
   keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, savePublicKey, trustedKeys, type PublicKeyBody, type StoredPublicKey,
 } from '../lib/pgp/public-keys.ts';
-import { isQuantumSafe, withNewerCopy } from '../lib/pgp/keyring.ts';
+import { currentEmails, hasLeft, isQuantumSafe, withNewerCopy } from '../lib/pgp/keyring.ts';
 import { attachedKey, harvestsAutocrypt, keyChanges, type KeyCandidate, type PendingKey } from '../lib/pgp-keys.ts';
-import { knownKeys, settle, type KnownKey, type Results } from '../lib/pgp/steps.ts';
+import { knownKeys, ownKeyFilter, type KnownKey } from '../lib/pgp/known-keys.ts';
+import { settle, type Results } from '../lib/pgp/steps.ts';
 import {
   localActiveDevice, readVault, vouchedOwnFingerprints, type VaultData,
 } from '../lib/pgp/vault.ts';
@@ -203,7 +204,7 @@ async function importableKeys(msg: Message, files: { filename: string; content_t
     try {
       const data = decryptedFiles.get(c.filename) ?? await bytes(attachmentUrl(msg, c.filename));
       const key = await parsePublicKey(new TextDecoder().decode(data));
-      if (!trusted.has(key.getFingerprint().toUpperCase())) out[c.filename] = attachedKey(publicKeyBody(key, 'message_attachment'), keyFacts(key), msg.from_address, stored);
+      if (!trusted.has(key.getFingerprint().toUpperCase())) out[c.filename] = attachedKey(await publicKeyBody(key, 'message_attachment'), await keyFacts(key), msg.from_address, stored);
     } catch (e) {
       if (e instanceof SinterError) throw e;
       /* only parsed public keys get an import button */
@@ -560,19 +561,22 @@ export async function composeKeys(): Promise<ComposeKeys> {
       const key = await parsePublicKey(record.armored);
       // a record whose armor is another key than its fingerprint says is no key; an own record the vault does not
       // vouch for counts for nothing (see ownKeyFilter)
-      if (keyFacts(key).fingerprint !== record.fingerprint.toUpperCase()) continue;
+      const facts = await keyFacts(key);
+      if (facts.fingerprint !== record.fingerprint.toUpperCase()) continue;
       if (record.trust === 'trusted' && (!record.is_own || own(record))) {
-        const emails = record.is_own ? keyFacts(key).emails : [record.email.trim().toLowerCase()].filter(Boolean);
+        const emails = record.is_own ? facts.emails : [record.email.trim().toLowerCase()].filter(Boolean);
+        // (a contact who revoked the address on their key does not want mail to it encrypted to that key any more)
+        if (!record.is_own && await hasLeft(key, record.email)) continue;
         keys.push({ fingerprint: record.fingerprint, emails, is_own: record.is_own, quantum: await isQuantumSafe(key) });
       } else if (!record.is_own && record.email) {
-        pending.push({ fingerprint: record.fingerprint, email: record.email.trim().toLowerCase(), userIds: keyFacts(key).userIds, change: keyChanges(record, records) });
+        pending.push({ fingerprint: record.fingerprint, email: record.email.trim().toLowerCase(), userIds: facts.userIds, change: keyChanges(record, records) });
       }
     } catch (e) {
       if (e instanceof SinterError) throw e;
       /* skip unreadable keys */
     }
   }
-  const unlockedEmails = getKeys().flatMap((k) => k.users.map((u) => u.userID?.email?.trim().toLowerCase() ?? '')).filter(Boolean);
+  const unlockedEmails = (await Promise.all(getKeys().map(currentEmails))).flat();
   return {
     keys,
     pending,
@@ -583,20 +587,6 @@ export async function composeKeys(): Promise<ComposeKeys> {
 }
 
 const unlockedFingerprints = () => getKeys().map((k) => k.getFingerprint().toUpperCase());
-
-/**
- * Which stored keys marked `is_own` are the user's own, for encrypting to them and for the addresses they sign for
- * (verificationKeys): `is_own` and the server's vault are what requests in the session wrote, so only the vault vouches for them: the unlocked keys (`unlocked`, opened with a
- * passkey), and the keys of the last manifest this browser validated or wrote (`vouched`, vouchedOwnFingerprints: kept
- * in this browser), of those the server's vault still holds. Without either (this browser never unlocked the vault
- * since the checkpoints kept its keys, or it is no device of the vault) no record is the user's own: nothing is
- * encrypted to keys the server alone names, and compose asks to unlock the vault first (ComposeKeys.unvouched).
- */
-export function ownKeyFilter(vault: Pick<VaultData, 'keys'> | null, unlocked: string[], vouched: string[] | null): (r: StoredPublicKey) => boolean {
-  const inVault = vault ? new Set(vault.keys.map((k) => k.fingerprint.toUpperCase())) : null;
-  const own = new Set([...unlocked, ...(vouched ?? []).filter((fp) => !inVault || inVault.has(fp.toUpperCase()))].map((fp) => fp.toUpperCase()));
-  return (r) => r.is_own && own.has(r.fingerprint.toUpperCase());
-}
 
 /**
  * The keys a message is encrypted to: for each recipient the trusted keys stored for exactly that address (never a
@@ -661,11 +651,12 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   const to = parseEnvelopeAddresses(draft.to);
   const cc = parseEnvelopeAddresses(draft.cc);
   const bcc = parseEnvelopeAddresses(draft.bcc);
-  const signingKeyFor = () => getKeys().find((k) => keyHasEmail(k, identity.email)) ?? null;
-  let signingKey = sign ? signingKeyFor() : null;
+  const isFrom = async (key: openpgp.Key) => (await currentEmails(key)).includes(identity.email.trim().toLowerCase());
+  const signingKeyFor = async () => { for (const k of getKeys()) if (await isFrom(k)) return k; return null; };
+  let signingKey = sign ? await signingKeyFor() : null;
   if (sign && !signingKey) {
     await tryUnlock();
-    signingKey = signingKeyFor();
+    signingKey = await signingKeyFor();
   }
   if (sign && !signingKey) throw new Error(isUnlocked() ? m.pgp_composeNoSigningKey() : m.pgp_composeUnlockSigningKey());
 
@@ -689,7 +680,9 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
       // a record whose armor is another key than its fingerprint says is no key at all
       if (key && key.getFingerprint().toUpperCase() === r.fingerprint.toUpperCase()) parsed.set(r.fingerprint, (r.is_own && mine.get(r.fingerprint.toUpperCase())?.toPublic()) || key);
     }
-    const ownMatches = (r: StoredPublicKey) => { const key = parsed.get(r.fingerprint); return own(r) && !!key && keyHasEmail(key, identity.email); };
+    const from = new Set<string>();
+    for (const [fp, key] of parsed) if (await isFrom(key)) from.add(fp);
+    const ownMatches = (r: StoredPublicKey) => own(r) && from.has(r.fingerprint);
     encryptionKeys = encryptionRecords(records, [...to, ...cc, ...bcc], ownMatches).flatMap((r) => parsed.get(r.fingerprint) ?? []);
   }
 

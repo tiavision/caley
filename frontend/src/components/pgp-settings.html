@@ -45,6 +45,8 @@
     <sn-resource name="publicKeys" src="/pgp/keys" when="seen || $url.tab === 'encryption'"></sn-resource>
     <!-- the fingerprints of publicKeys that are safe against quantum computers -->
     <sn-resource name="quantumKeys" call="pgpKeys.quantumSafe(publicKeys)" when="publicKeys.some(k => !k.is_own)" type="string[]"></sn-resource>
+    <!-- who signed the keys, by fingerprint; read again when the vault opens or an own key changes (`vault`) -->
+    <sn-resource name="signatures" call="pgpKeys.signatures(publicKeys, vault)" when="vault && publicKeys.length > 0" type="Record<string, KeySignatures>"></sn-resource>
     <!-- another device changed the vault (approved this one waiting with its emoji, added a key): read it again -->
     <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="vault_changed" resource="vault" op="refresh"></sn-event>
@@ -124,7 +126,7 @@
                 <template data-sn-if="vault.keys.length > 0">
                   <ul data-tm-list>
                     <template data-sn-for="key in vault.keys" data-sn-key="key.fingerprint">
-                      <li data-tm-layout="stack" data-tm-gap="xs">
+                      <li data-tm-layout="stack" data-tm-gap="xs" data-sn-let="{ signedBy: signatures?.[key.fingerprint] }">
                         <div data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                           <code data-tm-grow data-tm-truncate data-sn-attr="{title: key.fingerprint}" data-sn-text="key.fingerprint"></code>
                           <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
@@ -171,10 +173,21 @@
                         </template>
                         <template data-sn-if="key.identities.length > 0">
                           <small data-tm-caption data-sn-text="m.pgp_keyIdentities()"></small>
-                          <template data-sn-for="identity in key.identities" data-sn-key="identity">
-                            <span data-sn-text="identity"></span>
+                          <template data-sn-for="identity in key.identities" data-sn-key="identity.userID">
+                            <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+                              <span class="key-identity" data-tm-grow><span data-sn-text="identity.userID" data-sn-attr="{'data-tm-muted': identity.revoked}"></span>
+                                <template data-sn-if="identity.revoked"><span data-tm-badge data-sn-text="m.pgp_identityRevoked()"></span></template></span>
+                              <template data-sn-if="vault.unlocked && !identity.revoked && key.identities.filter(i => !i.revoked).length > 1">
+                                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-tone="danger" data-tm-icon="user-x" data-tm-tooltip data-sn-concurrency="block"
+                                        data-sn-call="pgpVault.revokeIdentity(key.fingerprint, identity.userID)" data-sn-confirm="m.pgp_confirmRevokeIdentity({ identity: identity.userID })"
+                                        data-sn-on-click="deviceError = ''"
+                                        data-sn-then="upsert(vault, $result)" data-sn-catch="deviceError = loadErrorOr($error, $error.detail ?? $error.message)"
+                                        data-sn-attr="{'aria-label': m.pgp_revokeIdentity({ identity: identity.userID })}"></button>
+                              </template>
+                            </div>
                           </template>
                         </template>
+                        <template data-sn-if="signedBy"><pgp-signatures data-sn-with="{ signatures: signedBy }"></pgp-signatures></template>
                       </li>
                     </template>
                   </ul>
@@ -335,7 +348,7 @@
                      (a key change when another key is trusted for its address), which only the accept dialog trusts. -->
                 <ul data-tm-list class="sender-keys">
                   <template data-sn-for="key in publicKeys.filter(k => !k.is_own)" data-sn-key="key.fingerprint">
-                    <li data-tm-layout="row" data-tm-justify="between" data-tm-wrap="none" data-sn-let="{ state: keyState(key, publicKeys) }">
+                    <li data-tm-layout="row" data-tm-justify="between" data-tm-wrap="none" data-sn-let="{ state: keyState(key, publicKeys), signedBy: signatures?.[key.fingerprint] }">
                       <div data-tm-grow data-tm-layout="stack" data-tm-gap="none">
                         <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                           <span data-tm-truncate data-sn-text="key.email || m.pgp_noKeyEmail()"></span>
@@ -350,6 +363,7 @@
                         <template data-sn-if="key.source === 'harvested_attachment'">
                           <small data-tm-muted data-sn-text="m.pgp_sourceSignedAttachment()"></small>
                         </template>
+                        <template data-sn-if="signedBy"><pgp-signatures data-sn-with="{ signatures: signedBy }"></pgp-signatures></template>
                       </div>
                       <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                         <template data-sn-if="state !== 'trusted'">

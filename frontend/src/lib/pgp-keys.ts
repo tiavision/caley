@@ -4,6 +4,7 @@
 // after seeing its full fingerprint and user IDs; and only for the address it was stored for.
 import { m } from '@tiaforge-ui/sinter/messages';
 import type { PublicKeyBody, StoredPublicKey } from './pgp/public-keys.ts';
+import type { KeySignature, KeySignatures } from './pgp/key-signatures.ts';
 import type { Message } from './MailTypes.ts';
 import { folderKind } from './mailUtils.ts';
 
@@ -71,4 +72,27 @@ export function keyStateLabel(state: 'own' | 'trusted' | 'waiting' | 'change'): 
     case 'change': return m.pgp_keyChanged();
     default: return '';
   }
+}
+
+/** Who made a signature on a key: "You", the addresses the signer's key is trusted for, else only the key ID it names. */
+export function signerName(s: KeySignature): string {
+  if (s.own) return m.pgp_signedByYou();
+  return s.signer.join(', ') || m.pgp_signerKeyId({ id: fingerprintText(s.keyId) });
+}
+
+export function signatureLabel(state: KeySignature['state']): string {
+  switch (state) {
+    case 'verified': return m.pgp_signatureVerified();
+    case 'withdrawn': return m.pgp_signatureWithdrawn();
+    case 'expired': return m.pgp_signatureExpired();
+    case 'failed': return m.pgp_signatureFailed();
+    default: return m.pgp_signatureUnknown();
+  }
+}
+
+/** The line that opens a key's signatures: how many there are, and how many of them are verified. */
+export function signaturesTitle(s: KeySignatures): string {
+  const verified = s.list.filter((x) => x.state === 'verified').length;
+  const count = String(s.list.length + s.more);
+  return verified ? m.pgp_signaturesVerified({ count, verified: String(verified) }) : m.pgp_signatures({ count });
 }
