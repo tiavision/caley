@@ -71,7 +71,7 @@ function shown(b: ReaderBody) {
 
 type Draft = Omit<ComposeDraft, 'files'>;
 const full = (d: Partial<Draft>): ComposeDraft => ({
-  mode: 'new', identity_id: '', to: '', cc: '', bcc: '', subject: '', body: '', ccOpen: false, in_reply_to: null, references: null,
+  mode: 'new', identity_id: '', to: '', cc: '', bcc: '', subject: '', body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
   originalHtml: null, originalText: null, originalRef: null, files: [], encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: null, ...d,
 });
 

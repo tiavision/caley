@@ -308,6 +308,13 @@ import java.io.IOException
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences), visualTransformation = linksShown(),
                 decorationBox = { inner -> Box { if (body.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } },
             )
+            (mail.signature ?: identity?.signature)?.ifEmpty { null }?.let { signature ->
+                Signature(signature, remove = { set { copy(signature = "") } }) {
+                    val text = body.text.trimEnd() + "\n\n" + signature // (with nothing written yet, room for it)
+                    body = TextFieldValue(text, TextRange(body.selection.min.coerceAtMost(text.length)))
+                    set { copy(body = text, signature = "") }
+                }
+            }
             mail.originalText?.let { original ->
                 Original(
                     original, remove = { w = w.copy(mail = w.mail.copy(originalText = null, originalHtml = null), files = w.files.filter { it.contentId == null }) },
@@ -453,6 +460,16 @@ private class Upload(val name: String, val size: Long, val file: Attached? = nul
     leadingIcon = { Icon(Icons.Clip, null, Modifier.size(16.dp)) },
     trailingIcon = { IconButton(remove, Modifier.size(20.dp)) { Icon(Icons.Close, stringResource(R.string.remove, f.name), Modifier.size(16.dp)) } },
 )
+
+/** What goes below the text; it is made on the web, where the addresses to write from are. */
+@Composable private fun Signature(text: String, remove: () -> Unit, intoText: () -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    MarkdownView(Markdown.hardLines(text), Modifier.padding(top = 12.dp), open = {})
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        TextButton(intoText) { Text(stringResource(R.string.signature_change)) }
+        TextButton(remove) { Text(stringResource(R.string.signature_leave_out)) }
+    }
+}
 
 @Composable private fun Original(text: String, remove: () -> Unit, intoText: (() -> Unit)?) = Surface(
     Modifier.fillMaxWidth().padding(14.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant,

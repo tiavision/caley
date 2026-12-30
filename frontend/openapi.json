@@ -1894,6 +1894,9 @@
               }
             }
           },
+          "400": {
+            "description": "a signature that is too long (plain text)"
+          },
           "404": {
             "description": "account not found (plain text)"
           },
@@ -1924,6 +1927,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "a signature that is too long (plain text)"
           },
           "404": {
             "description": "account not found (plain text)"
@@ -8871,7 +8877,8 @@
           "name",
           "email",
           "is_default",
-          "sort_order"
+          "sort_order",
+          "signature"
         ],
         "properties": {
           "identity_id": {
@@ -8892,6 +8899,10 @@
           "sort_order": {
             "type": "integer",
             "format": "int64"
+          },
+          "signature": {
+            "type": "string",
+            "description": "put below the mails written as this identity: Markdown in which a line's end is one; empty: none"
           }
         }
       },
@@ -8925,6 +8936,13 @@
               "null"
             ],
             "description": "default false"
+          },
+          "signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "at most 16 KiB; left out, the identity keeps the one it has"
           }
         }
       },

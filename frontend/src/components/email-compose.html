@@ -12,6 +12,8 @@
      The text is Markdown, written formatted in sinter-richtext's <rt-visual>; it is sent as plain text, and as HTML too when it is
      formatted or the original is (mail.send). A reply shows the mail it answers below the text, as it is (`original*`);
      "Answer in the text" puts it among the text as a quote instead.
+     The signature of the identity it is from (email-account.html) goes below the text, above the original, and is shown there,
+     not written into the text: another sender brings its own, and it can be left out or put into the text to change it.
      "Template" puts a page of the user's wikis (src/lib/mail-text.ts) in at the cursor; "Save text as template…" keeps the
      text as one (#email-template), never from an encrypted or decrypted draft, since the wiki is not encrypted.
      Attachments come from the computer or, when the user has connected file storages (WebDAV, the settings), from one of those
@@ -84,6 +86,7 @@
                waiting: waitingKeys(compose, composeKeys),
                missing: compose.encrypt ? missingKeys(compose, identities, composeKeys) : [],
                takesLinks: storages.some((s) => s.link_folder),
+               signature: signatureOf(compose, identities),
                linked: links.filter((l) => compose?.body.includes(l.url)),
                hits: recipientHits(rcpt.token, contactAddresses(composeContacts ?? []), recipientAddrs ?? []),
              }">
@@ -199,6 +202,24 @@
                   <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="insert" aria-haspopup="menu" data-tm-icon="plus" data-sn-attr="{ 'aria-label': m.wiki_rtInsert(), title: m.wiki_rtInsert() }"></button>
                 </div>
               </rt-visual>
+              <template data-sn-if="signature">
+                <section class="compose-signature" data-sn-attr="{ 'aria-label': m.mail_signature() }">
+                  <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">
+                    <span data-tm-caption data-sn-text="m.mail_signature()"></span>
+                    <div data-tm-layout="row" data-tm-gap="xs">
+                      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="pencil" data-tm-tooltip
+                              data-sn-attr="{ 'aria-label': m.mail_signatureInText() }"
+                              data-sn-call="mail.signatureText(signature)"
+                              data-sn-then="compose = signatureInText(compose, $result); edited = true"
+                              data-sn-catch="composeError = loadErrorOr($error, m.mail_sendError())"></button>
+                      <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" data-tm-tooltip
+                              data-sn-attr="{ 'aria-label': m.mail_signatureRemove() }"
+                              data-sn-on-click="compose.signature = ''; edited = true"></button>
+                    </div>
+                  </div>
+                  <note-text data-sn-with="{ text: signature }"></note-text>
+                </section>
+              </template>
               <template data-sn-if="compose.originalText !== null">
                 <section class="compose-original" data-sn-attr="{ 'aria-label': m.mail_original() }">
                   <div data-tm-layout="row" data-tm-gap="sm" data-tm-justify="between">

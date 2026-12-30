@@ -27,6 +27,8 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     val bcc: List<String> = emptyList(),
     val subject: String = "",
     val body: String = "",
+    /** below the text, above the original: null the identity's, whichever that is; empty: none */
+    val signature: String? = null,
     val inReplyTo: String? = null,
     val references: String? = null,
     val originalHtml: String? = null,
@@ -53,10 +55,11 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     fun named() = if (draftId != null) this else copy(draftId = "${UUID.randomUUID()}@caley.local")
 
     fun mime(from: Identity, draft: Boolean, at: Instant = Instant.now()): ByteArray {
-        val own = Markdown.mail(body)
+        val signature = signature ?: from.signature
+        val own = signed(body, signature)
         val text = own.text + originalText.orEmpty()
         val html = when {
-            draft -> Drafts.html(this, own.html)
+            draft -> Drafts.html(copy(signature = signature), own.html)
             own.plain && originalHtml == null -> null
             else -> "<div>${own.html}</div>${originalHtml ?: originalText?.let { Markdown.textAsHtml(it) }.orEmpty()}"
         }
@@ -64,6 +67,12 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     }
 
     companion object {
+        /** the text with the signature below it, each read by itself: nothing left open in the text reaches the signature */
+        internal fun signed(body: String, signature: String): Markdown.MailBody {
+            val parts = listOf(Markdown.mail(body), Markdown.mail(signature)).filter { it.html.isNotEmpty() }
+            return Markdown.MailBody(parts.joinToString("\n\n") { it.text }, parts.joinToString("\n") { it.html }, parts.all { it.plain })
+        }
+
         /** `lines` says who wrote the original and when, in the phone's language and time. */
         fun answer(mode: ComposeMode, mail: Mail, content: MailContent, identities: List<Identity>, date: String): OutgoingMail {
             val own = identities.filter { it.account == mail.account }
@@ -120,7 +129,8 @@ object Drafts {
         val original = mail.originalText?.let {
             "<div data-caley-original=\"${Html.escape(it)}\"${if (mail.originalHtml == null) " data-caley-plain=\"\"" else ""}>${mail.originalHtml ?: Markdown.textAsHtml(it)}</div>"
         }
-        return "<div data-caley-text=\"${Html.escape(Markdown.hardLines(mail.body))}\">$own</div>${original.orEmpty()}"
+        val signature = mail.signature?.ifEmpty { null }?.let { " data-caley-signature=\"${Html.escape(it)}\"" }.orEmpty()
+        return "<div data-caley-text=\"${Html.escape(Markdown.hardLines(mail.body))}\"$signature>$own</div>${original.orEmpty()}"
     }
 
     /** A message of the drafts folder to go on with; `files` its attachments. */
@@ -129,10 +139,11 @@ object Drafts {
         val from = own.firstOrNull { it.email.equals(mail.fromAddress, ignoreCase = true) } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull()
         val base = OutgoingMail(
             identity = from?.id.orEmpty(), to = mail.to, cc = mail.cc, bcc = mail.draft?.bcc.orEmpty(), subject = mail.subject.orEmpty(),
-            body = Markdown.bareLines(Markdown.ofText(content.text)), inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
+            body = Markdown.bareLines(Markdown.ofText(content.text)), signature = "", inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
             draftId = mail.messageId?.trim('<', '>', ' ')?.takeIf { '@' in it && it.length <= 250 && it.all { c -> c in '!'..'~' && c !in "\"\\<>" } },
         )
-        return content.html?.let { kept(it, base) }?.copy(originalRef = mail.ref) ?: base
+        // (the identity's own again, so that it goes with the sender chosen)
+        return content.html?.let { kept(it, base) }?.let { it.copy(originalRef = mail.ref, signature = it.signature.takeIf { s -> s != from?.signature }) } ?: base
     }
 
     /** null for a draft that is not from Caley, or that another program changed: what it shows is not what it says it holds */
@@ -142,11 +153,12 @@ object Drafts {
         val original = blocks.getOrNull(1)
         if (!own.hasAttr("data-caley-text") || blocks.size > 2 || (original != null && !original.hasAttr("data-caley-original"))) return null
         val body = own.attr("data-caley-text")
+        val signature = own.attr("data-caley-signature")
         val text = original?.attr("data-caley-original")
         val plain = original?.hasAttr("data-caley-plain") == true
         fun same(e: org.jsoup.nodes.Element, now: String) = Html.says(e.outerHtml()) == Html.says(now)
-        if (!same(own, Markdown.mail(body).html) || (plain && !same(original, Markdown.textAsHtml(text!!)))) return null
-        return base.copy(body = Markdown.bareLines(body), originalText = text, originalHtml = if (original != null && !plain) original.html() else null)
+        if (!same(own, OutgoingMail.signed(body, signature).html) || (plain && !same(original, Markdown.textAsHtml(text!!)))) return null
+        return base.copy(body = Markdown.bareLines(body), signature = signature, originalText = text, originalHtml = if (original != null && !plain) original.html() else null)
     }
 }
 

@@ -60,18 +60,23 @@ pub(super) async fn seed_imap_accounts(pool: &SqlitePool, key: &[u8; 32]) -> any
     .await?;
 
     // to send and to answer invitations as (none is made anew once the user has one of the account)
-    for (account, email) in [
-        (DEMO_WORK_ACCOUNT, "demo@work.example"),
-        (DEMO_PERSONAL_ACCOUNT, "me@personal.example"),
+    for (account, email, signature) in [
+        (
+            DEMO_WORK_ACCOUNT,
+            "demo@work.example",
+            "**Demo User**\nWork Example Ltd.\n[work.example](https://work.example)",
+        ),
+        (DEMO_PERSONAL_ACCOUNT, "me@personal.example", ""),
     ] {
         sqlx::query(
-            "INSERT OR IGNORE INTO email_identities (identity_id, user_id, account_id, name, email, is_default)
-             SELECT 'identity-' || ?1, ?2, ?1, 'Demo User', ?3, 1
+            "INSERT OR IGNORE INTO email_identities (identity_id, user_id, account_id, name, email, is_default, signature)
+             SELECT 'identity-' || ?1, ?2, ?1, 'Demo User', ?3, 1, ?4
               WHERE NOT EXISTS (SELECT 1 FROM email_identities WHERE account_id = ?1)",
         )
         .bind(account)
         .bind(DEMO_USER_ID)
         .bind(email)
+        .bind(signature)
         .execute(pool)
         .await?;
     }

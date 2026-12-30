@@ -336,6 +336,8 @@
     <string name="encrypted_foreign">This message is encrypted in a way Caley cannot open.</string>
     <string name="encrypted_part">A part of this message is encrypted</string>
     <string name="open_part">Open</string>
+    <string name="signature_change">Change signature</string>
+    <string name="signature_leave_out">Leave it out</string>
     <string name="signed_by">Signed by %1$s, not by the sender shown above</string>
     <string name="signature_pending">To check the signature, the whole message is loaded (%1$s)</string>
     <string name="verify">Check</string>

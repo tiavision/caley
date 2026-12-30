@@ -907,6 +907,7 @@ a[role='menuitem'] {
   }
 }
 
+.compose-signature,
 .compose-original {
   border-block-start: 1px solid var(--tm-border);
   padding: var(--tm-space-sm) var(--tm-space-md);
@@ -1121,4 +1122,9 @@ a[role='menuitem'] {
   .message-list-scroll {
     padding-block-end: calc(var(--tm-control-h) * 1.4 + 2 * var(--tm-space-lg));
   }
+}
+
+// the identities' dialog has no end of its own that stays in sight, as the forms with a note have (notes.scss)
+#email-identities:has(.note-editor) {
+  padding-block-end: calc(var(--tm-space-lg) + var(--rt-dock, 0px));
 }
