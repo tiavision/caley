@@ -79,7 +79,10 @@ import java.util.concurrent.atomic.AtomicInteger
 /** A mail as the web's code reads it. */
 @Serializable data class OpenedMail(
     val parts: List<Part> = emptyList(), val encrypted: Boolean = false, val decrypted: Boolean = false, val signed: Boolean = false, val locked: Boolean = false,
-    val badges: List<Badge> = emptyList(), val sender: String = "", val subject: String = "", val error: String = "",
+    val badges: List<Badge> = emptyList(),
+    /** signed with a key only the server calls the user's own: "unlock" the vault to know, or "add" the phone to it first */
+    val ownKey: String = "",
+    val sender: String = "", val subject: String = "", val error: String = "",
     /** its signature covers an attachment that has not been loaded, of a mail this large */
     val pending: Boolean = false, val wholeSize: Long? = null,
     val files: List<File> = emptyList(), val attachments: List<String> = emptyList(),
@@ -395,7 +398,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
             // the page has locked by itself (the vault's key was changed elsewhere)
             if (it.locked && state.value?.unlocked == true) look()
             // (one that failed or stayed closed is read again the next time)
-            else if (key == key(ref, asking) && it.error.isEmpty() && !it.locked) opened.put(key, it)
+            else if (key == key(ref, asking) && it.error.isEmpty() && !it.locked && it.ownKey.isEmpty()) opened.put(key, it)
         }
     }
 

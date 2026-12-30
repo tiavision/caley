@@ -602,6 +602,8 @@
   "pgp_badgeSignatureRevoked": "Signaturschlüssel widerrufen",
   "pgp_badgeFromDiffers": "Der Absender in der Nachricht weicht von ihrem From-Header ab",
   "pgp_badgeFromUnknown": "Absender nicht bestätigt",
+  "pgp_ownKeyUnlock": "Mit einem Schlüssel signiert, der als deiner gespeichert ist. Entsperre deinen Schlüsseltresor einmal in diesem Browser, um das zu bestätigen.",
+  "pgp_ownKeyAdd": "Mit einem Schlüssel signiert, der als deiner gespeichert ist. Dieser Browser kann das bestätigen, sobald er zu deinem Schlüsseltresor hinzugefügt ist und ihn entsperrt hat.",
   "pgp_openedPart": "Aus dieser Nachricht geöffnet: nicht vom Absender geschrieben",
   "pgp_encryptedPart": "Diese Nachricht enthält einen verschlüsselten Teil aus einer anderen Nachricht.",
   "pgp_openPart": "Öffnen",

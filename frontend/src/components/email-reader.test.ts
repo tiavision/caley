@@ -90,7 +90,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
         const textParts = [{ ...part, kind: 'text', text }];
         return {
           key: `${msg.account_id} ${msg.mailbox} ${msg.uid}`, message: msg, parts: html ? [{ ...part, kind: 'html', html }] : textParts, textParts,
-          html, text, quotable: true, mode: html ? 'html' : 'text', encrypted: false, decrypted: false, signed: false, locked: false, badges: [],
+          html, text, quotable: true, mode: html ? 'html' : 'text', encrypted: false, decrypted: false, signed: false, locked: false, badges: [], ownKey: null,
           sender: '', subject: '', fromSuspicious: false, reply: null, replyCc: null, error: '', linkChecks: {}, files: [], importable: {}, cids: null,
           forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
         };
@@ -383,6 +383,20 @@ test('a tick of a task from this mail that fails is said, and the tick undone', 
 test('a mail without tasks shows no task line', async () => {
   const { root } = await show(message());
   expect(root.querySelector('.mail-tasks')).toBeNull();
+});
+
+test('signed with a key only the server calls the user\'s own: the vault is unlocked from the mail; a browser that is no device of it is sent to Settings', async () => {
+  bodyExtra = { signed: true, ownKey: 'unlock' };
+  const { root, settle } = await show(message({ is_signed: true }));
+  const note = () => [...root.querySelectorAll('.detail-body [data-tm-callout]')].find((x) => x.textContent!.includes(m.pgp_ownKeyUnlock()));
+  bodyExtra = { signed: true, badges: ['verified'] };
+  click(note()!.querySelector('button')!);
+  await settle();
+  expect(unlocks).toBe(1);
+  expect(note()).toBeUndefined();
+  bodyExtra = { signed: true, ownKey: 'add' };
+  const other = await show(message({ is_signed: true }));
+  expect(other.root.querySelector('.detail-body [data-tm-callout] a')!.getAttribute('href')).toContain('/settings/?tab=encryption');
 });
 
 // ── Compose in a browser that cannot yet tell the user's own keys (mail.composeKeys().unvouched) ──────────────────

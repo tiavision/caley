@@ -340,6 +340,8 @@
     <string name="signature_leave_out">Leave it out</string>
     <string name="signed_by">Signed by %1$s, not by the sender shown above</string>
     <string name="signature_pending">To check the signature, the whole message is loaded (%1$s)</string>
+    <string name="own_key_unlock">Signed with a key stored as yours. Unlock your keys once on this phone to confirm that it is your key.</string>
+    <string name="own_key_add">Signed with a key stored as yours. This phone can confirm that once it is set up for encrypted mail.</string>
     <string name="verify">Check</string>
     <string name="set_up">Set up</string>
     <string name="show">Show</string>
