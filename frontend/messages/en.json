@@ -602,6 +602,8 @@
   "pgp_badgeSignatureRevoked": "Signature key revoked",
   "pgp_badgeFromDiffers": "The sender inside the message differs from its From header",
   "pgp_badgeFromUnknown": "Sender not verified",
+  "pgp_ownKeyUnlock": "Signed with a key stored as yours. Unlock your key vault once in this browser to confirm that it is your key.",
+  "pgp_ownKeyAdd": "Signed with a key stored as yours. This browser can confirm that once it is added to your key vault and has unlocked it.",
   "pgp_openedPart": "Opened from inside this message: not written by its sender",
   "pgp_encryptedPart": "This message contains an encrypted part from someone else's message.",
   "pgp_openPart": "Open",
