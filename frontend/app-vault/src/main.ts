@@ -79,7 +79,7 @@ const local = (v: steps.VaultView) => v.active.find((d) => d.local);
 
 async function status() {
   const v = await steps.status();
-  return { exists: v.exists, unlocked: v.unlocked, member: !!local(v), waiting: v.pairingSas, keys: v.keys.map((k) => k.identities[0] ?? k.fingerprint), devices: v.active.length };
+  return { exists: v.exists, unlocked: v.unlocked, member: !!local(v), waiting: v.pairingSas, keys: v.keys.map((k) => k.identities[0]?.userID ?? k.fingerprint), devices: v.active.length };
 }
 
 const calls = {
