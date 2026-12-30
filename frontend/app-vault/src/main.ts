@@ -51,8 +51,8 @@ async function read(ref: Asked): Promise<ReaderBody> {
     if (ref.whole) mail.verify(ref);
     body = await mail.body(ref, ctx());
   }
-  // (one that failed is read again the next time)
-  if (!body.error) last = { key, body };
+  // (one that failed, or waits for the vault to say whose key it is, is read again the next time)
+  if (!body.error && !body.ownKey) last = { key, body };
   return body;
 }
 
@@ -61,7 +61,7 @@ const badges = (all: string[]) => all.map((id) => ({ id, text: pgpBadgeLabel(id)
 function shown(b: ReaderBody) {
   return {
     parts: (b.mode === 'html' ? b.parts : b.textParts).map((p) => ({ ...p, mark: p.mark && pgpBadgeLabel(p.mark), cids: b.cids?.[p.id] ?? {} })),
-    encrypted: b.encrypted, decrypted: b.decrypted, signed: b.signed, locked: b.locked, badges: badges(b.badges), sender: b.sender, subject: b.subject,
+    encrypted: b.encrypted, decrypted: b.decrypted, signed: b.signed, locked: b.locked, badges: badges(b.badges), ownKey: b.ownKey ?? '', sender: b.sender, subject: b.subject,
     text: b.text, error: b.error, pending: b.pending, wholeSize: b.wholeSize,
     files: b.files.map((f) => ({ name: f.filename, type: f.content_type, size: f.size, risky: !!f.risk })),
     /** the server's list without what only carries the encryption */
@@ -79,7 +79,7 @@ const local = (v: steps.VaultView) => v.active.find((d) => d.local);
 
 async function status() {
   const v = await steps.status();
-  return { exists: v.exists, unlocked: v.unlocked, member: !!local(v), waiting: v.pairingSas, keys: v.keys.map((k) => k.identities[0] ?? k.fingerprint), devices: v.active.length };
+  return { exists: v.exists, unlocked: v.unlocked, member: !!local(v), waiting: v.pairingSas, keys: v.keys.map((k) => k.identities[0]?.userID ?? k.fingerprint), devices: v.active.length };
 }
 
 const calls = {

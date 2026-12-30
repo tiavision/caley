@@ -90,7 +90,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
     mail: {
       open: async () => msg,
       body: async () => ({
-        key, message: msg, parts: [], textParts: [], html: '', text: '', quotable: true, mode: 'text', encrypted: false, badges: [], sender: '', subject: '',
+        key, message: msg, parts: [], textParts: [], html: '', text: '', quotable: true, mode: 'text', encrypted: false, badges: [], ownKey: null, sender: '', subject: '',
         fromSuspicious: false, linkChecks: {}, files: [], importable: {}, cids: null, pending: false, wholeSize: 0, ...body,
       }),
       ...stubs('editDraft', 'original', 'forwardFiles', 'headers', 'icsFile', 'verify', 'openPart', 'unlock', 'importKey', 'copyText', 'send', 'saveDraft', 'popout'),

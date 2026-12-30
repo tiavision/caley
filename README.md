@@ -23,6 +23,7 @@ Caley is a self-hosted groupware web app: calendars, tasks, contacts, encrypted 
 - **Mail safety:** warnings about phishing links, forged senders and risky attachments; remote images load only when you allow them.
 - **Wiki:** your own and shared wikis, edited together live, with tables, diagrams, formulas, templates and full history. Pages can be made public, and wikis can be [encrypted](docs/security.md#encrypted-wikis) so that the server cannot read their pages.
 - **Contacts:** CardDAV address books. A person's or company's page gathers your notes, tasks, events and mails with them.
+- **Search:** one search over mails, events, tasks, contacts and wiki pages (Ctrl+K).
 - **All connected:** make a task or a wiki page from a mail, write meeting notes from an event, and link pages to any of them.
 - **File storages:** attach files from Seafile, Nextcloud or any WebDAV storage, and [send large files as links](docs/file-storage.md).
 - **AI agents:** assistants such as Claude can [connect over MCP](docs/ai-agents.md) and read or add only what you allow. They never change, send or delete anything.
@@ -78,3 +79,5 @@ There is also a desktop app: it opens your server in a window of its own. Each [
 ## License
 
 [PolyForm Strict 1.0.0](LICENSE.md): free for noncommercial use.
+
+The Docker image also holds `caley-d2`, built from [D2](https://github.com/d2lang/d2) (MPL 2.0) and [elk-go](https://github.com/d2lang/elk-go) (EPL 2.0), unchanged. Their licenses, and where their source code is, are in the image under `/licenses`.

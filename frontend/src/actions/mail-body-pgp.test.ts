@@ -50,6 +50,7 @@ let cutOptions: { rootCiphertext?: boolean } = {};   // the stand-in server's ma
 let serverFrom = 'Alice <alice@example.com>';        // the From the stand-in server reports (Message.from)
 let serverSender: string | null = 'alice@example.com';   // and its sender's address (Message.from_address)
 let posted: { email: string; source: string }[] = [];    // the keys POSTed to /api/pgp/key
+let vault: object | null;
 let serverMailbox = 'INBOX';                              // the message's own mailbox (Message.mailbox)
 let serverFacts: object | null = null;                    // what the server says of the sender (Message.sender)
 let attachments: { filename: string; content_type: string; size: number; content_id: null; bytes: string }[] = [];   // the server's list
@@ -61,6 +62,7 @@ beforeEach(() => {
   serverFrom = 'Alice <alice@example.com>';
   serverSender = 'alice@example.com';
   posted = [];
+  vault = null;
   serverMailbox = 'INBOX';
   serverFacts = null;
   attachments = [];
@@ -75,6 +77,7 @@ beforeEach(() => {
         attachments: attachments.map(({ bytes: _, ...a }) => a), ...flags,
       });
     }
+    if (url === '/api/pgp/vault' && vault) return Response.json(vault);
     if (url === '/api/pgp/keys') return Response.json(trusted);
     if (url === '/api/pgp/key' && init?.method === 'POST') { posted.push(JSON.parse(String(init.body))); return Response.json({}); }
     if (url.startsWith('/api/email/attachment?')) return new Response(attachments.find((a) => url.endsWith(`filename=${encodeURIComponent(a.filename)}`))?.bytes ?? '', { status: 200 });
@@ -190,7 +193,32 @@ test('sent mail signed with the own key for an address other than the key\'s fir
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage[k] ?? null, setItem: () => {}, removeItem: () => {} });
   expect((await read()).badges).toEqual(['verified']);
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
-  expect((await read()).badges).toEqual(['from_unknown']);              // only the server says the key is the user's own
+  // only the server says the key is the user's own: neither verified nor "not verified", the vault settles it
+  expect((await read())).toMatchObject({ badges: ['from_unknown'], ownKey: null });   // (no vault to ask)
+  vault = { revision: 1, manifest: { iv: '', ciphertext: '' }, keys: [{ fingerprint }], devices: [{ cred_id: 'cred', status: 'active', wrap: {} }], recovery: null };
+  expect((await read())).toMatchObject({ badges: [], ownKey: 'add' });                // a browser that is no device of the vault
+  const device = (keys?: string[]): Record<string, string> => ({
+    'caley-pgp-local-device-credential-ids': JSON.stringify(['cred']),
+    'caley-pgp-vault-checkpoints-v2': JSON.stringify({ 'v|cred': { epoch: 1, commitment: '', keys } }),
+  });
+  vi.stubGlobal('localStorage', { getItem: (k: string) => device()[k] ?? null, setItem: () => {}, removeItem: () => {} });
+  expect((await read())).toMatchObject({ badges: [], ownKey: 'unlock' });
+  await unlockAs(me.privateKey);
+  expect((await again())).toMatchObject({ badges: ['verified'], ownKey: null });
+});
+
+test('a key the server calls the user\'s own, but the vault does not vouch for: not verified once the vault is open', async () => {
+  const me = await keys('me@example.com');
+  const planted = await keys('alice@example.com');
+  whole = await buildProtectedMime(draft({ encrypt: false, sign: true, signingKey: planted.privateKey, attachments: [] }));
+  flags = { is_encrypted: false, is_signed: true };
+  trusted = [{ fingerprint: planted.publicKey.getFingerprint(), email: 'other@example.com', armored: planted.publicKey.armor(), is_own: true, source: 'imported', trust: 'trusted' }];
+  vault = { revision: 1, manifest: { iv: '', ciphertext: '' }, keys: [], devices: [], recovery: null };
+  expect((await read())).toMatchObject({ badges: ['from_unknown'], ownKey: null });
+  vault = { ...vault, keys: [{ fingerprint: planted.publicKey.getFingerprint().toUpperCase() }] };   // (the server names it there too)
+  expect((await read())).toMatchObject({ badges: [], ownKey: 'add' });
+  await unlockAs(me.privateKey);
+  expect((await again())).toMatchObject({ badges: ['from_unknown'], ownKey: null });
 });
 
 test('someone else\'s key speaks only for the address it was stored for, whatever its user IDs name', async () => {

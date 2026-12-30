@@ -6,6 +6,7 @@ import type { CallContext } from '@tiaforge-ui/sinter';
 import * as openpgp from 'openpgp';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { keyChanges } from './pgp-keys.ts';
+import { getFingerprint } from './pgp/keyring.ts';
 import { keyFacts, listPublicKeys, parsePublicKey, publicKeyBody, trustedKeys, type StoredPublicKey } from './pgp/public-keys.ts';
 import { getKeys } from './pgp/session.ts';
 import { lockWikiKey, openWikiKey, type EncryptedWiki, type WikiPerson } from './pgp/wiki-key.ts';
@@ -23,13 +24,13 @@ async function read(armored: readonly string[]): Promise<openpgp.PublicKey[]> {
 
 const address = (person: WikiPerson) => person.email?.trim().toLowerCase() ?? '';
 const trusts = (key: openpgp.PublicKey, stored: StoredPublicKey[], email?: string) => trustedKeys(stored).some((r) =>
-  !r.is_own && r.fingerprint.toUpperCase() === keyFacts(key).fingerprint.toUpperCase() && (email === undefined || r.email.trim().toLowerCase() === email));
+  !r.is_own && r.fingerprint.toUpperCase() === getFingerprint(key) && (email === undefined || r.email.trim().toLowerCase() === email));
 
 /** What the user is asked before `key` counts as this person's; null when they trust it for the address already. */
-function ask(person: WikiPerson, key: openpgp.PublicKey, stored: StoredPublicKey[]): KeyAsk | null {
+async function ask(person: WikiPerson, key: openpgp.PublicKey, stored: StoredPublicKey[]): Promise<KeyAsk | null> {
   const email = address(person);
   if (email && trusts(key, stored, email)) return null;
-  const { fingerprint, userIds } = keyFacts(key);
+  const { fingerprint, userIds } = await keyFacts(key);
   return { id: person.id, name: person.name || email || m.wiki_somebody(), email, fingerprint, userIds, change: keyChanges({ fingerprint, email }, stored) };
 }
 
@@ -37,7 +38,7 @@ function ask(person: WikiPerson, key: openpgp.PublicKey, stored: StoredPublicKey
 async function trust(asked: KeyAsk, key: openpgp.PublicKey, stored: StoredPublicKey[], ctx: Request): Promise<void> {
   // (a key is kept for one address: one that is trusted for another keeps that)
   if (!asked.email || trusts(key, stored)) return;
-  await ctx.request('/api/pgp/key', { method: 'POST', body: { ...publicKeyBody(key, 'imported', asked.email), replace: asked.change } });
+  await ctx.request('/api/pgp/key', { method: 'POST', body: { ...await publicKeyBody(key, 'imported', asked.email), replace: asked.change } });
 }
 
 /** The person's key to encrypt to: the one the user trusts, else the first that can be used. */
@@ -54,7 +55,7 @@ export async function openOffer(wiki: EncryptedWiki, ctx: Request, confirmed = '
   for (const key of await read(from.keys)) {
     const raws = await openWikiKey(wiki.space, message, getKeys(), [key]).catch(() => null);
     if (!raws) continue;
-    const stored = await listPublicKeys(), asked = ask(from, key, stored);
+    const stored = await listPublicKeys(), asked = await ask(from, key, stored);
     if (!asked || asked.fingerprint !== confirmed) return { raws, asked };
     await trust(asked, key, stored, ctx);
     return { raws, asked: null };
@@ -83,7 +84,7 @@ export async function change(wiki: EncryptedWiki, raws: Uint8Array[], what: Wiki
   const readers: { person: WikiPerson; key: openpgp.PublicKey; asked: KeyAsk | null }[] = [];
   for (const person of people) {
     const key = await readerOf(person, stored);
-    if (key) readers.push({ person, key, asked: ask(person, key, stored) });
+    if (key) readers.push({ person, key, asked: await ask(person, key, stored) });
     // (one who has no key any more cannot read on; an owner adds them again once they have one)
     else if (what.do === 'add' || person.keys.length) throw new Error(m.sealed_personNoKey({ name: person.name || address(person) || m.wiki_somebody() }));
   }

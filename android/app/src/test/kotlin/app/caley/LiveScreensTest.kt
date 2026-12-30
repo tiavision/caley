@@ -746,6 +746,27 @@ class LiveScreensTest {
         go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
 
+    /** A mail opened lately opens again once it is archived, wherever that has put it. */
+    @Test fun an_archived_mail_opened_again() {
+        prefix = "archived-"
+        val app = rule.activity.caley
+        fun s(id: Int) = rule.activity.getString(id)
+        val subject = "Contract renewal"
+        fun mail() = runBlocking { app.repo.searchMail(subject) }.first { it.subject!!.startsWith(subject) }
+        val before = mail()
+        tapLabel(s(R.string.search)); tap(s(R.string.search_all)); await(s(R.string.all_people))
+        rule.onNode(hasSetTextAction()).performTextInput(subject); await("action required")
+        tap("action required", true); await(s(R.string.reply)); tapLabel(s(R.string.archive))
+        try {
+            // (sent when it can no longer be undone)
+            rule.waitUntil(20_000) { mail().mailbox == "Archive" }
+            rule.onNode(hasSetTextAction()).performTextReplacement(""); await(s(R.string.opened_last)); shot("list")
+            tap("action required", true); await(s(R.string.reply)); shot("mail")
+        } finally {
+            runBlocking { app.repo.move(listOf(mail().ref), before.mailbox); kotlinx.coroutines.delay(5_100); app.offline.send() }
+        }
+    }
+
     /** A mail just sent is taken back and written on, as it was; one left alone goes out and is forgotten here. */
     @Test fun a_sent_mail_taken_back() {
         prefix = "unsend-"

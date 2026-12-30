@@ -339,6 +339,8 @@
     <string name="signature_leave_out">Weglassen</string>
     <string name="signed_by">Unterschrieben von %1$s, nicht vom Absender oben</string>
     <string name="signature_pending">Um die Unterschrift zu prüfen, wird die ganze Nachricht geladen (%1$s)</string>
+    <string name="own_key_unlock">Mit einem Schlüssel signiert, der als deiner gespeichert ist. Entsperre deine Schlüssel einmal auf diesem Handy, um das zu bestätigen.</string>
+    <string name="own_key_add">Mit einem Schlüssel signiert, der als deiner gespeichert ist. Dieses Handy kann das bestätigen, sobald es für verschlüsselte Mails eingerichtet ist.</string>
     <string name="verify">Prüfen</string>
     <string name="set_up">Einrichten</string>
     <string name="show">Anzeigen</string>

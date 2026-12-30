@@ -35,8 +35,12 @@ const PAGES: &[&str] = &[
     "/mail/",
     "/contacts/",
     "/search/",
+    FIND,
     "/settings/",
 ];
+
+/// The search over everything: a page to come back to with its words, but not one to open the app with.
+const FIND: &str = "/find/";
 
 /// Where an AI agent sends the user to be connected (agents/oauth.rs): a page to come back to after a sign-in, but not one
 /// to remember as the last page.
@@ -113,9 +117,10 @@ pub fn valid_next(next: &str) -> bool {
 }
 
 /// The page to remember as the last one: an app page itself, not the standalone message view (a
-/// window of its own, without the rail).
+/// window of its own, without the rail), nor the search over everything, which would open empty.
 fn is_landing_page(path: &str) -> bool {
-    PAGES.contains(&without_locale(path))
+    let path = without_locale(path);
+    path != FIND && PAGES.contains(&path)
 }
 
 /// The browser loading a page: not a speculation-rules or link prefetch, which only maybe becomes one, and not
@@ -278,6 +283,7 @@ mod tests {
         assert!(!is_landing_page("/de/mail/view/"));
         assert!(!is_landing_page("/mail/view/"));
         assert!(!is_landing_page("/api/user"));
+        assert!(!is_landing_page("/de/find/") && valid_next("/de/find/?q=trip"));
     }
 
     #[test]

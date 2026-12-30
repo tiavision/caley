@@ -21,6 +21,7 @@ Caley is a personal groupware app, not just a calendar viewer:
 - Tasks: CalDAV tasks (VTODO) on `/tasks/`: smart lists (Today, Scheduled, Important, From mail, Completed) and task lists, list view in manual order and board view by status, due/start dates, priority, progress, tags, repeat rules, subtasks, moves between lists. Tasks also show in the calendar on their due day.
 - Contacts: CardDAV addressbooks, contact list/search/filtering, create/edit/delete contacts, contact photos, address map links.
 - Email: IMAP/SMTP accounts with autodiscovery and JMAP accounts (password, API token, OAuth at the mail server, or the user's OIDC sign-in), multiple identities, mailboxes, unread counts, threads, flags/read state, move/delete, spam/not spam, drafts, attachments, export, virtual folders, full-text mail search, remote image privacy controls, phishing hints, new-mail notifications, tasks made from mail.
+- Search over everything on `/find/` (Ctrl+K): contacts, wiki pages, tasks, events, mails.
 - Notifications: Web Push to the Android app's UnifiedPush registrations (new mail, calendar reminders).
 - Encryption: WebAuthn/passkey enrollment, OpenPGP public key storage, synced encrypted private-key vault, device approval flow, key import, own-key identity management, trusted sender keys, PGP-aware mail display and compose paths.
 

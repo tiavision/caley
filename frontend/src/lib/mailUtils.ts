@@ -79,9 +79,6 @@ export function bareMailbox(value: string | null): string {
   return (match?.[1] ?? value ?? '').trim().toLowerCase();
 }
 
-export function keyHasEmail(key: { users: { userID?: { email?: string } }[] }, email: string): boolean {
-  return key.users.some(user => user.userID?.email?.trim().toLowerCase() === email.toLowerCase());
-}
 
 // ── Message key helpers ───────────────────────────────────────────────────────
 

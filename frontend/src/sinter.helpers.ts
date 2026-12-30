@@ -22,6 +22,9 @@ export { noticeWhat, noticeWhy, noticeTried, noticeFix, noticeHoldsMail, noticeR
 
 export { contactShare, eventShare } from './lib/share.ts';
 
+// the search over everything (find/index.html)
+export { findWords, findIn, findHref, findGroups, findStep } from './lib/find.ts';
+
 // files dragged onto the page from the desktop (compose, the calendar)
 export { hasFiles, droppedFiles, pastedFiles, droppedIcs } from './lib/dropped-files.ts';
 
@@ -127,7 +130,7 @@ export {
 // Errors of calls that may load openpgp: "reload the page" for a stale one (encryption tab, mail reader, compose).
 export { loadErrorOr } from './lib/errors.ts';
 // Public keys before they are trusted (src/components/pgp-key-facts.html, the settings' key list, the reader, compose).
-export { fingerprintText, keyState, keyStateLabel, keyChanges } from './lib/pgp-keys.ts';
+export { fingerprintText, keyState, keyStateLabel, keyChanges, signerName, signatureLabel, signaturesTitle } from './lib/pgp-keys.ts';
 
 // Mail bodies (src/components/email-reader.html, email-compose.html): sinter-mail's email.parse turns an HTML body into
 // the tree <mail-body> renders (no iframe, nothing to sanitize; built by its script builder).

@@ -1036,7 +1036,7 @@ export function senderLabel(addr: string, contacts: AddressSuggestion[]): string
  * server's vault's key fingerprints when this browser is one of its devices; `unlocked`: the unlocked keys' emails;
  * `quantum`: what is encrypted to the key is safe against quantum computers;
  * `unvouched`: the server lists own trusted keys, but nothing is unlocked and this browser kept no manifest's keys,
- * so none of them counts (mail.ownKeyFilter) until the vault is unlocked here.
+ * so none of them counts (ownKeyFilter, src/lib/pgp/known-keys.ts) until the vault is unlocked here.
  */
 export interface ComposeKey { fingerprint: string; emails: string[]; is_own: boolean; quantum: boolean }
 export interface ComposeKeys { keys: ComposeKey[]; pending: PendingKey[]; vault: string[]; unlocked: string[]; unvouched: boolean }

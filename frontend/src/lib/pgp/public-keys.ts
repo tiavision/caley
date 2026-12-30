@@ -1,5 +1,5 @@
 import * as openpgp from 'openpgp';
-import { getFingerprint, getPrimaryEmail } from './keyring.ts';
+import { currentUsers, getFingerprint, getPrimaryEmail } from './keyring.ts';
 import { apiFetch } from '../api.ts';
 import type { KeyFacts } from '../pgp-keys.ts';
 
@@ -20,18 +20,19 @@ export async function parsePublicKey(armored: string): Promise<openpgp.PublicKey
   return openpgp.readKey({ armoredKey: armored });
 }
 
-export function describePublicKey(key: openpgp.PublicKey): Pick<StoredPublicKey, 'fingerprint' | 'email' | 'armored'> {
+export async function describePublicKey(key: openpgp.PublicKey): Promise<Pick<StoredPublicKey, 'fingerprint' | 'email' | 'armored'>> {
   return {
     fingerprint: getFingerprint(key),
-    email: getPrimaryEmail(key),
+    email: await getPrimaryEmail(key),
     armored: key.armor(),
   };
 }
 
-/** The key's fingerprint, its user IDs as text, and the addresses among them (lowercase, each once). */
-export function keyFacts(key: openpgp.PublicKey): KeyFacts {
-  const userIds = key.users.map((u) => u.userID?.userID ?? '').filter(Boolean);
-  const emails = [...new Set(key.users.map((u) => u.userID?.email?.trim().toLowerCase() ?? '').filter(Boolean))];
+/** The key's fingerprint, its user IDs as text (not those its owner revoked), and the addresses among them (lowercase, each once). */
+export async function keyFacts(key: openpgp.PublicKey): Promise<KeyFacts> {
+  const users = await currentUsers(key);
+  const userIds = users.map((u) => u.userID?.userID ?? '').filter(Boolean);
+  const emails = [...new Set(users.map((u) => u.userID?.email?.trim().toLowerCase() ?? '').filter(Boolean))];
   return { fingerprint: getFingerprint(key), userIds, emails };
 }
 
@@ -67,8 +68,8 @@ export type PublicKeySource = 'imported' | 'message_attachment' | 'harvested_att
 /** The body of POST /api/pgp/key for a sender's key. */
 export interface PublicKeyBody { fingerprint: string; email: string; armored: string; is_own: false; source: PublicKeySource }
 
-export function publicKeyBody(key: openpgp.PublicKey, source: PublicKeySource, associatedEmail?: string): PublicKeyBody {
-  return { ...describePublicKey(key), ...(associatedEmail ? { email: associatedEmail } : {}), is_own: false, source };
+export async function publicKeyBody(key: openpgp.PublicKey, source: PublicKeySource, associatedEmail?: string): Promise<PublicKeyBody> {
+  return { ...await describePublicKey(key), ...(associatedEmail ? { email: associatedEmail } : {}), is_own: false, source };
 }
 
 /**
@@ -79,7 +80,7 @@ export async function savePublicKey(key: openpgp.PublicKey, source: PublicKeySou
   const res = await apiFetch('/api/pgp/key', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(publicKeyBody(key, source, associatedEmail)),
+    body: JSON.stringify(await publicKeyBody(key, source, associatedEmail)),
   });
   if (!res.ok) throw new Error('save public key failed');
 }

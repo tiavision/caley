@@ -423,6 +423,20 @@
                         data-sn-attr="{'aria-busy': $meta.body.loading ? 'true' : null}" data-sn-text="m.pgp_verifyButton()"></button>
               </div>
             </template>
+            <!-- Signed with a key that is the user's own as far as the server says: the vault settles it (`ownKey`). -->
+            <template data-sn-if="b && b.ownKey">
+              <div data-tm-callout data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+                <span data-tm-icon="signature" aria-hidden="true"></span>
+                <span data-tm-grow data-sn-text="b.ownKey === 'unlock' ? m.pgp_ownKeyUnlock() : m.pgp_ownKeyAdd()"></span>
+                <template data-sn-if="b.ownKey === 'unlock'">
+                  <button type="button" data-tm-variant="outline" data-tm-size="sm" data-sn-call="mail.unlock()"
+                          data-sn-then="unlockError = ''; refresh(body)" data-sn-catch="unlockError = loadErrorOr($error, $error.detail ?? m.pgp_unlockError())"
+                          data-sn-text="m.pgp_unlockVaultButton()"></button>
+                </template>
+                <template data-sn-else><a href="/settings/?tab=encryption" data-sn-text="m.sealed_toSettings()"></a></template>
+              </div>
+              <template data-sn-if="unlockError"><p data-tm-tone="danger" role="alert" data-sn-text="unlockError"></p></template>
+            </template>
             <template data-sn-if="(b && b.badges.some(x => !isIconBadge(x))) || keyError || keyImported === messageKey(msg)">
               <div data-tm-layout="stack" data-tm-gap="xs" data-tm-pad="sm">
                 <template data-sn-if="b && b.badges.some(x => !isIconBadge(x))">

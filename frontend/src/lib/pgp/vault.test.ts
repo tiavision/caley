@@ -1,6 +1,6 @@
 // @vitest-environment node
 // What this browser keeps of the vault it validated: the checkpoint holds the manifest's key fingerprints, which say
-// which stored keys are the user's own (mail.ownKeyFilter) while the vault is locked.
+// which stored keys are the user's own (ownKeyFilter, src/lib/pgp/known-keys.ts) while the vault is locked.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   createDeviceBundle, encryptManifest, generateVaultKey, manifestDevice, rememberLocalDevice, rememberVaultCheckpoint, unwrapVaultKey, validateVault, vouchedOwnFingerprints, wrapVaultKey,

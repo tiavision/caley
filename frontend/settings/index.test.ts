@@ -5,7 +5,7 @@ import { render, mockRequests, mockStream, memoryStorage, type RouteResponse } f
 import { calendarValue, importEventDate, importDraft, importSummary } from '../src/lib/import.ts';
 import { caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate } from '../src/lib/settings.ts';
 import { loadErrorOr } from '../src/lib/errors.ts';
-import { fingerprintText, keyChanges, keyState, keyStateLabel } from '../src/lib/pgp-keys.ts';
+import { fingerprintText, keyChanges, keyState, keyStateLabel, signaturesTitle, signatureLabel, signerName } from '../src/lib/pgp-keys.ts';
 import { localeUrl, pagePath } from '../src/lib/locale-path.ts';
 import { SinterError } from '@tiaforge-ui/sinter';
 import { eventCalendars, newCalendarDraft, newCalendarBody } from '../src/lib/events.ts';
@@ -19,6 +19,7 @@ import { userTz } from '../src/lib/date-format.ts';
 import page from './index.html?raw';
 import { app, scripts } from '../src/test-components.ts';
 import type { VaultView } from '../src/actions/pgp-vault.ts';
+import type { KeySignatures } from '../src/lib/pgp/key-signatures.ts';
 import type { StoredPublicKey } from '../src/lib/pgp/public-keys.ts';
 import { sortableText } from '../src/lib/alloy-text.ts';
 import * as alloy from '@tiavision/sinter-alloy';
@@ -28,7 +29,7 @@ import { toEdit } from '../src/actions/notify.ts';
 import { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, noticeWhy } from '../src/lib/notices.ts';
 // The helpers the page and its components use (not the whole helpers module: other pages' helpers load more).
 const helpers = { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, noticeWhy, calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
-  fingerprintText, keyChanges, keyState, keyStateLabel, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
+  fingerprintText, keyChanges, keyState, keyStateLabel, signerName, signatureLabel, signaturesTitle, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });
@@ -41,14 +42,16 @@ const account = (extra: object = {}) => ({
 
 
 let confirmAnswer = true;
+// what pgpKeys.signatures finds on the stored keys
+let signatures: Record<string, KeySignatures> = {};
 // localStorage of each render: `sn:event-default-calendar` is the default calendar shared with the event form.
 let storage = memoryStorage();
-beforeEach(() => { confirmAnswer = true; storage = memoryStorage(); configure({ confirm: () => confirmAnswer }); });
+beforeEach(() => { confirmAnswer = true; signatures = {}; storage = memoryStorage(); configure({ confirm: () => confirmAnswer }); });
 afterEach(() => configure({ confirm: null as never }));
 
 const lockedVault: VaultView = {
   exists: true, unlocked: false, hasCredentials: true, pairingSas: '', recovery: null, recoveryQuantum: true,
-  keys: [{ fingerprint: 'AAAA1111', identities: ['Ada <ada@example.com>'], exportable: true }],
+  keys: [{ fingerprint: 'AAAA1111', identities: [{ userID: 'Ada <ada@example.com>', revoked: false }], exportable: true }],
   active: [{ cred_id: 'c1', label: 'Laptop', status: 'active', local: true, sas: '', quantum: true }],
   pending: [{ cred_id: 'c2', label: 'Phone', status: 'pending', local: false, sas: '123 456' }],
 };
@@ -86,6 +89,7 @@ function fakeVault(initial: VaultView | null, failUnlock = false) {
         active: v.active.length ? v.active : [{ cred_id: 'c9', label: 'New', status: 'active', local: true, sas: '', quantum: true }],
       })),
       addIdentity: step('addIdentity', (v) => v),
+      revokeIdentity: step('revokeIdentity', (v, _fp: string, userID: string) => ({ ...v, keys: v.keys.map((k) => ({ ...k, identities: k.identities.map((i) => (i.userID === userID ? { ...i, revoked: true } : i)) })) })),
       makeQuantumSafe: step('makeQuantumSafe', (v) => ({ ...v, keys: v.keys.map((k) => ({ ...k, quantum: true })) })),
       updatePublic: step('updatePublic', (v) => v),
       exportPublic: async (...args: unknown[]) => { calls.push(['exportPublic', args.slice(0, -1)]); },
@@ -140,7 +144,7 @@ async function show(routes: Record<string, RouteResponse> = {}, vault: VaultView
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s, toEdit },
     ics,
     pgpVault: pgp.ns,
-    pgpKeys: { keyFile, publicKey, storedKeyFacts, quantumSafe: async (keys: StoredPublicKey[]) => keys.filter((k) => k.armored === 'quantum').map((k) => k.fingerprint) },
+    pgpKeys: { keyFile, publicKey, storedKeyFacts, signatures: async () => signatures, quantumSafe: async (keys: StoredPublicKey[]) => keys.filter((k) => k.armored === 'quantum').map((k) => k.fingerprint) },
     share: { copy: async () => {} },
   };
   const r = await render(page, { ...app, scripts: { ...app.scripts, 'close-after': scripts['close-after'], 'dialog-open': scripts['dialog-open'] }, messages, requests, actions, helpers, storage, url, streams: { '/api/events/stream': stream } });
@@ -502,7 +506,7 @@ test('encryption tab: a locked vault, unlocked with this browser\'s passkey, the
   expect(panel.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(false);
   expect(panel.querySelector('[data-tm-badge]')!.textContent).toBe(m.pgp_vaultLocked());
   expect(panel.querySelector('code')!.textContent).toBe('AAAA1111');
-  expect([...panel.querySelectorAll('li span[data-tm-grow]')].map((s) => s.textContent!.replace(/\s+/g, ''))).toEqual(['Laptop' + m.pgp_thisBrowser().replace(/\s+/g, ''), 'Phone']);
+  expect([...panel.querySelectorAll('li span[data-tm-grow]:not(.key-identity)')].map((s) => s.textContent!.replace(/\s+/g, ''))).toEqual(['Laptop' + m.pgp_thisBrowser().replace(/\s+/g, ''), 'Phone']);
   expect(button(root, m.pgp_approveDevice())).toBeUndefined();         // only while unlocked
   expect(button(root, m.pgp_importUnlockFirst()).disabled).toBe(true);
 
@@ -619,6 +623,43 @@ test('encryption tab: a recovery key whose dialog is closed while it is stored s
   stored();
   await settle();
   expect(root.querySelector('.settings-encryption')!.textContent).not.toContain(m.pgp_recoveryNone());
+});
+
+test('encryption tab: under each key who signed it, trusted signers by address, others by key ID only', async () => {
+  signatures = {
+    AAAA1111: { list: [
+      { keyId: '0123456789ABCDEF', identity: 'Ada <ada@example.com>', state: 'verified', signer: ['bob@example.com'], own: false },
+      { keyId: 'FEDCBA9876543210', identity: 'Ada <ada@example.com>', state: 'unknown', signer: [], own: false },
+    ], more: 3 },
+    CCCC3333DDDD4444EEEE: { list: [{ keyId: '1111222233334444', identity: 'Bob <bob@example.com>', state: 'verified', signer: ['ada@example.com'], own: true }], more: 0 },
+  };
+  const { root } = await encryptionTab({ ...lockedVault, unlocked: true });
+  const [mine, bobs] = [...root.querySelectorAll('.key-signatures')].map((d) => d.textContent!.replace(/\s+/g, ' '));
+  expect(mine).toContain('Signatures by others: 5 (1 verified)');
+  expect(mine).toContain('bob@example.com Verified');
+  expect(mine).toContain('Key ID FEDC BA98 7654 3210 No trusted key');
+  expect(mine).toContain('And 3 more');
+  expect(bobs).toContain('You Verified');
+  expect(bobs).toContain('confirms Bob <bob@example.com>');
+});
+
+test('encryption tab: an identity is revoked after a question, never the last one', async () => {
+  const identities = [{ userID: 'Ada <ada@example.com>', revoked: false }, { userID: 'Ada <ada@old.example>', revoked: false }];
+  const locked = await encryptionTab({ ...lockedVault, keys: [{ ...lockedVault.keys[0]!, identities }] });
+  const label = m.pgp_revokeIdentity({ identity: 'Ada <ada@old.example>' });
+  expect(button(locked.root, label)).toBeUndefined();
+  const { root, settle, pgp } = await encryptionTab({ ...lockedVault, unlocked: true, keys: [{ ...lockedVault.keys[0]!, identities }] });
+  confirmAnswer = false;
+  button(root, label).click();
+  await settle();
+  expect(pgp.calls.map(([name]) => name)).not.toContain('revokeIdentity');
+  confirmAnswer = true;
+  button(root, label).click();
+  await settle();
+  expect(pgp.calls.at(-1)).toEqual(['revokeIdentity', ['AAAA1111', 'Ada <ada@old.example>']]);
+  expect(root.querySelector('.settings-encryption')!.textContent).toContain(m.pgp_identityRevoked());
+  expect(button(root, label)).toBeUndefined();
+  expect(button(root, m.pgp_revokeIdentity({ identity: 'Ada <ada@example.com>' }))).toBeUndefined();
 });
 
 test('encryption tab: a key becomes post-quantum safe once every way into the vault is', async () => {

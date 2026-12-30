@@ -1,0 +1,23 @@
+<!-- Other people's signatures on a public key (src/lib/pgp/key-signatures.ts), folded under it in the settings: who
+     signed, which of the key's identities they confirm, and whether that is verified.
+       <pgp-signatures data-sn-with="{ signatures }"></pgp-signatures> -->
+<template data-sn-props="{ signatures: KeySignatures }">
+  <details class="key-signatures">
+    <summary data-sn-text="signaturesTitle(signatures)"></summary>
+    <div data-tm-layout="stack" data-tm-gap="sm">
+      <small data-tm-muted data-sn-text="m.pgp_signaturesHint()"></small>
+      <template data-sn-for="s in signatures.list" data-sn-key="s.keyId + ' ' + s.identity">
+        <div>
+          <span data-sn-text="signerName(s)"></span>
+          <span data-tm-badge data-sn-attr="{'data-tm-tone': s.state === 'verified' ? 'success' : s.state === 'unknown' ? 'neutral' : 'warning'}" data-sn-text="signatureLabel(s.state)"></span>
+          <div><small data-tm-muted data-sn-text="m.pgp_signatureFor({ identity: s.identity })"></small></div>
+        </div>
+      </template>
+      <template data-sn-if="signatures.more > 0"><small data-tm-muted data-sn-text="m.pgp_signaturesMore({ count: String(signatures.more) })"></small></template>
+    </div>
+  </details>
+</template>
+
+<style>
+  .key-signatures { overflow-wrap: anywhere; }
+</style>

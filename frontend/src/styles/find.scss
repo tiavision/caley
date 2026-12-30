@@ -1,0 +1,62 @@
+// The search over everything (find/index.html).
+
+// The results of one part of the app: rows on rules, as the calendar's search has them.
+.find-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  > li { padding: 0; }
+  > li + li { border-block-start: 1px solid var(--tm-border); }
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tm-space-md);
+  padding: var(--tm-space-sm);
+  border-radius: var(--tm-radius-sm);
+  color: var(--tm-text);
+  text-decoration: none;
+
+  &:hover { background: var(--tm-fill); }
+
+  mark { color: var(--tm-text); }
+  strong { font-weight: 500; }
+  &.unread strong { font-weight: 700; }
+  &.done strong { color: var(--tm-text-muted); text-decoration: line-through; }
+}
+
+.find-lines {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+
+  small { overflow-wrap: anywhere; }
+}
+
+// As wide for every kind, so that the titles stand below each other.
+.find-sign {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 2.5rem;
+}
+
+// The bar while something is still searched: no height of its own, so nothing moves.
+.find-progress {
+  position: relative;
+  block-size: 0;
+
+  progress {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: calc(var(--tm-space-md) / 2 - 1px);
+    inline-size: 100%;
+    block-size: 2px;
+    border-radius: 0;
+  }
+}

@@ -2,6 +2,10 @@
 // steps.ts, for the steps sinter-mail's mail.mime asks for.
 
 import * as openpgp from 'openpgp';
+import { m } from '@tiaforge-ui/sinter/messages';
+
+// openpgp.enums.reasonForRevocation's (its values cannot be read before openpgp, a lazy package, is loaded)
+const userIDInvalid = 32 as openpgp.enums.reasonForRevocation.userIDInvalid;
 
 /** Import and decrypt a private key from armored text + passphrase. */
 export async function importPrivateKey(armored: string, passphrase: string): Promise<openpgp.PrivateKey> {
@@ -62,27 +66,43 @@ export function getFingerprint(key: openpgp.Key): string {
   return key.getFingerprint().toUpperCase();
 }
 
-/** Return the primary email from the key's User ID. */
-export function getPrimaryEmail(key: openpgp.Key): string {
-  const uid = key.users[0]?.userID?.email ?? '';
-  return uid;
+/** Whether the key's owner has revoked this identity: it stays on the key, and is not to be used any more. */
+export async function isRevoked(user: openpgp.User): Promise<boolean> {
+  const [own] = user.selfCertifications;
+  return !!own && await user.isRevoked(own);
+}
+
+/** The key's identities that its owner has not revoked. */
+export async function currentUsers(key: openpgp.Key): Promise<openpgp.User[]> {
+  const revoked = await Promise.all(key.users.map(isRevoked));
+  return key.users.filter((_, i) => !revoked[i]);
+}
+
+/** The addresses of the key's identities that are not revoked: lowercase, each once. */
+export async function currentEmails(key: openpgp.Key): Promise<string[]> {
+  return [...new Set((await currentUsers(key)).map((u) => u.userID?.email?.trim().toLowerCase() ?? '').filter(Boolean))];
+}
+
+/** Whether the key's owner no longer uses it for this address: every identity with it is revoked. */
+export async function hasLeft(key: openpgp.Key, email: string): Promise<boolean> {
+  const address = email.trim().toLowerCase();
+  return key.users.some((u) => u.userID?.email?.trim().toLowerCase() === address) && !(await currentEmails(key)).includes(address);
+}
+
+/** The email of the key's first identity that is not revoked. */
+export async function getPrimaryEmail(key: openpgp.Key): Promise<string> {
+  return (await currentUsers(key))[0]?.userID?.email ?? '';
 }
 
 export interface KeyIdentity {
-  name: string;
-  email: string;
-  comment: string;
   userID: string;
+  revoked: boolean;
 }
 
-/** Return all textual User IDs certified on a key. */
-export function getKeyIdentities(key: openpgp.Key): KeyIdentity[] {
-  return key.users.flatMap(user => user.userID ? [{
-    name: user.userID.name,
-    email: user.userID.email,
-    comment: user.userID.comment,
-    userID: user.userID.userID,
-  }] : []);
+/** Return all textual User IDs on a key, the revoked ones last. */
+export async function getKeyIdentities(key: openpgp.Key): Promise<KeyIdentity[]> {
+  const all = await Promise.all(key.users.map(async (user) => user.userID ? [{ userID: user.userID.userID, revoked: await isRevoked(user) }] : []));
+  return all.flat().sort((a, b) => Number(a.revoked) - Number(b.revoked));
 }
 
 /** Self-certify another User ID while retaining existing key certifications. */
@@ -91,7 +111,25 @@ export async function addKeyIdentity(
   identity: openpgp.UserID,
 ): Promise<openpgp.PrivateKey> {
   const reformatted = await openpgp.reformatKey({ privateKey, userIDs: [identity], format: 'object' });
+  // OpenPGP.js takes a revocation as final, whatever is signed after it
+  const added = reformatted.publicKey.users[0]?.userID?.userID;
+  if ((await getKeyIdentities(privateKey)).some((i) => i.revoked && i.userID === added)) throw new Error(m.pgp_identityWasRevoked());
   return privateKey.update(reformatted.publicKey);
+}
+
+/**
+ * Marks an identity of the key as no longer valid. It cannot be taken off instead: whoever has the key keeps what is on
+ * their copy, and learns only from the revocation that it is over. The last valid one stays, since a key without one is
+ * unusable. What was signed before stays valid.
+ */
+export async function revokeKeyIdentity(privateKey: openpgp.PrivateKey, userID: string): Promise<openpgp.PrivateKey> {
+  const key = await openpgp.readPrivateKey({ armoredKey: privateKey.armor() });
+  const users = (await currentUsers(key)).filter((u) => u.userID);
+  const user = users.find((u) => u.userID?.userID === userID);
+  if (!user) throw new Error('no such identity');
+  if (users.length < 2) throw new Error(m.pgp_identityLast());
+  key.users[key.users.indexOf(user)] = await user.revoke(key.keyPacket as openpgp.SecretKeyPacket, { flag: userIDInvalid });
+  return key;
 }
 
 /** Return armored public key from a private key. */

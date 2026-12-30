@@ -99,8 +99,8 @@ sealed interface Over {
     data class Place(val space: String, val id: String) : Over
 }
 
-/** Something opened lately, for the search screen before a word is typed. */
-@Serializable data class Opened(val kind: String, val title: String, val link: String)
+/** Something opened lately, for the search screen before a word is typed; `at`: where a mail was then. */
+@Serializable data class Opened(val kind: String, val title: String, val link: String, val at: MailRef? = null)
 
 val LocalNav = staticCompositionLocalOf<Nav> { error("no Nav") }
 
@@ -155,11 +155,12 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
     fun mail(mail: Mail, among: List<Mail> = emptyList()) {
         caley.scope.launch { caley.ready(mail.ref) }
         caley.listed = (among + mail).associateBy { it.ref }
-        mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref })
+        mail(mail.ref, mail.subject.orEmpty(), among.map { it.ref }, mail.messageId)
     }
-    fun mail(ref: MailRef, title: String = "", among: List<MailRef> = emptyList()) {
+    fun mail(ref: MailRef, title: String = "", among: List<MailRef> = emptyList(), messageId: String? = null) {
         caley.reading = if (ref in among) among else listOf(ref)
-        opened("mail", title, "/mail/?account_id=${Uri.encode(ref.account)}&mailbox=${Uri.encode(ref.mailbox)}&uid=${ref.uid}")
+        // (by its Message-ID, which finds it wherever it is moved to)
+        opened("mail", title, messageId?.let(Target::mailLink) ?: "/mail/?account_id=${Uri.encode(ref.account)}&mailbox=${Uri.encode(ref.mailbox)}&uid=${ref.uid}", ref)
         controller.navigate(ReadRoute(ref.account, ref.mailbox, ref.uid))
     }
 
@@ -222,11 +223,21 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
         }
     }
 
-    private fun opened(kind: String, title: String, link: String) {
+    private fun opened(kind: String, title: String, link: String, at: MailRef? = null) {
         if (title.isBlank()) return
         scope.launch {
             val list = openedLately(caley)
-            caley.offline.note(OPENED, json.encodeToString((listOf(Opened(kind, title, link)) + list.filter { it.link != link }).take(12)))
+            caley.offline.note(OPENED, json.encodeToString((listOf(Opened(kind, title, link, at)) + list.filter { it.link != link }).take(12)))
+        }
+    }
+
+    /** A mail opened lately, wherever it is by now; without a connection as the phone has it. */
+    fun again(o: Opened) {
+        val target = Target.of(o.link, caley.client.server)
+        if (target !is Target.MailMessage || o.at == null) return link(o.link)
+        scope.launch {
+            try { mail(caley.repo.locate(target.messageId), o.title, messageId = target.messageId) } catch (_: IOException) { mail(o.at, o.title, messageId = target.messageId) }
+            catch (e: HttpError) { caley.say(if (e.status == 404) R.string.not_here else R.string.server_trouble) } catch (_: SignedOut) { caley.signedIn.value = app.caley.SignedIn.AGAIN }
         }
     }
 

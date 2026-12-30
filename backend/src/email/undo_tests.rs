@@ -32,6 +32,19 @@ fn archive(uids: &[u32]) -> BulkMoveBody {
     }
 }
 
+/// Keeps a message as moved to `dest`, as a move on the server does.
+pub(crate) async fn moved(
+    state: &AppState,
+    account: &email_db::ImapAccountRow,
+    mailbox: &str,
+    uid: u32,
+    dest: &str,
+) {
+    let from = at(&account.account_id, mailbox, uid);
+    let moved = before(state, account, &from, dest, false).await.unwrap();
+    state.undos.keep(USER, vec![moved]).unwrap();
+}
+
 async fn result(r: Response) -> Value {
     assert_eq!(r.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();

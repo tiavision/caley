@@ -1,4 +1,5 @@
 import * as openpgp from 'openpgp';
+import { currentEmails } from './keyring.ts';
 
 function headerValues(raw: string, name: string): string[] {
   const headerBlock = raw.split(/\r?\n\r?\n/, 1)[0] ?? '';
@@ -7,12 +8,6 @@ function headerValues(raw: string, name: string): string[] {
     .split(/\r?\n/)
     .filter(line => line.slice(0, name.length + 1).toLowerCase() === `${name.toLowerCase()}:`)
     .map(line => line.slice(name.length + 1).trim());
-}
-
-function userEmails(key: openpgp.PublicKey): string[] {
-  return key.users
-    .map(user => user.userID?.email?.trim().toLowerCase())
-    .filter((email): email is string => !!email);
 }
 
 /** The keys the message's Autocrypt headers give for `sender` (the sender's address, Message.from_address). */
@@ -34,7 +29,7 @@ export async function autocryptKeys(rawBytes: Uint8Array, sender: string | null)
     try {
       const binary = Uint8Array.from(atob(keydata), char => char.charCodeAt(0));
       const key = await openpgp.readKey({ binaryKey: binary });
-      if (userEmails(key).includes(addr)) keys.push(key);
+      if ((await currentEmails(key)).includes(addr)) keys.push(key);
     } catch {
       // Malformed advertisements are ignored.
     }
