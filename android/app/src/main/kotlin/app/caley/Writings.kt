@@ -12,6 +12,7 @@ import app.caley.core.Mail
 import app.caley.core.MailContent
 import app.caley.core.OutgoingFile
 import app.caley.core.OutgoingMail
+import app.caley.core.Repository
 import app.caley.core.SharedFile
 import app.caley.core.json
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -54,6 +56,8 @@ import javax.crypto.spec.SecretKeySpec
     val encrypt: Boolean = false, val decrypted: Boolean = false, val sign: Boolean? = null,
     /** the files sent as links from it: withdrawn when it is discarded */
     val links: List<SharedFile> = emptyList(),
+    /** sent, and kept only as long as it can be taken back */
+    val held: Boolean = false,
 ) {
     /** not for the server's drafts, where it would be kept as it reads */
     val secret get() = encrypt || decrypted
@@ -68,7 +72,8 @@ class Writings(private val context: Context, private val caley: Caley) {
     /** null until read */
     val list = MutableStateFlow<List<Writing>?>(null)
 
-    init { caley.scope.launch { all() } }
+    // (one still held when the app ended: the server has it, and says so when it could not send it)
+    init { caley.scope.launch { all().filter { it.held }.forEach { over(it.id) } } }
 
     private suspend fun read() = list.value ?: (caley.offline.note(KEY)?.let { kept -> (if (kept.startsWith("[")) kept else caley.keys.open(kept))?.let { runCatching { json.decodeFromString<List<Writing>>(it) }.getOrNull() } }.orEmpty()).also { list.value = it }
     suspend fun all() = lock.withLock { read() }
@@ -79,6 +84,12 @@ class Writings(private val context: Context, private val caley: Caley) {
     suspend fun remove(id: String) = lock.withLock {
         save(read().filter { it.id != id })
         withContext(Dispatchers.IO) { File(folder, id).deleteRecursively() }
+    }
+
+    /** Forgets a mail that was sent once it cannot be taken back any more. */
+    suspend fun over(id: String) {
+        delay(Repository.HOLD_S * 1000L + 5000)
+        if (get(id)?.held == true) remove(id)
     }
 
     fun forget() { list.value = emptyList(); folder.deleteRecursively() }

@@ -10,6 +10,7 @@
        `ics-import` (ImportDraft): a calendar attachment (<import-dialog>);
        `thread-open` (ThreadRef): the thread button (<thread-dialog>);
        `mail-removed` (MessageRef): moved or deleted, the reader closes;
+       `mail-moved` (MovedMail): the same, for the toast that undoes it (<email-undo>);
        `decrypt`: decrypt again a message whose content was dropped;
        `task-new` (TaskDraft): "Make a task", a task linked to this mail (<task-form>; src/lib/mail-tasks.ts);
        `wiki-note` (WikiNote): "Add to the wiki", a link to this mail, its text and attachments (<wiki-note>; src/lib/wiki-links.ts);
@@ -26,13 +27,18 @@
      Shortcuts (data-shortcut, src/islands/common.ts): r reply, a reply all, f forward, e archive, # delete,
      Shift+I / Shift+U mark read / unread (on the read toggle, whichever it does), Ctrl+S / Cmd+S download as .eml. -->
 <template data-sn-props="{ open: MessageRef | null; defaultCal: string; taskList?: string }"
-          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft; 'wiki-note': WikiNote; 'invitation-calendar': string }">
+          data-sn-emits="{ compose: ComposeDraft; 'origins-open': string[] | null; 'ics-import': ImportDraft; 'thread-open': ThreadRef; 'mail-removed': MessageRef; 'mail-moved': MovedMail; decrypt: void; 'mail-link': LinkInfo; 'task-new': TaskDraft; 'wiki-note': WikiNote; 'invitation-calendar': string }">
   <!-- keyImport: the attached public key the import dialog shows; keyImported: the message whose key was just stored;
        risky: the attachment #email-file-check asks about; rawHeaders: what #email-headers shows (null: could not be
        read), headersCopied / headersCopyError: its Copy button's outcome -->
   <div class="reader-root" data-sn-import="@tiavision/sinter-mail" data-sn-preload="openpgp"
-       data-sn-state="{ media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '', risky: /** @type {RiskyFile|null} */ (null), rawHeaders: /** @type {string|null} */ (null), headersCopied: false, headersCopyError: false }"
+       data-sn-state="{ moved: /** @type {MovedMail|null} */ (null), media: /** @type {'wide' | 'narrow' | null} */ (null), keyImport: /** @type {KeyCandidate|null} */ (null), keyImportError: '', keyImported: '', risky: /** @type {RiskyFile|null} */ (null), rawHeaders: /** @type {string|null} */ (null), headersCopied: false, headersCopyError: false }"
        data-sn-on-media="media = $event.detail">
+    <!-- From here, not from the button that moved it: the server's event takes the message out of the reader before the
+         answer is in, and what is no longer on the page is heard by nobody. -->
+    <template data-sn-if="moved">
+      <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="moved && emit('mail-moved', moved); moved = null"></after-time>
+    </template>
     <!-- One switch per message: the reader keeps the last message read in full (busy) until the open one's body is in
          (shownMessages), instead of emptying for the message and again for its body. -->
     <template data-sn-if="shownMessages(message, body, open).length > 0">
@@ -179,8 +185,8 @@
                   <hr>
                   <template data-sn-if="archive">
                     <button type="button" role="menuitem" data-tm-icon="archive" data-shortcut="e" aria-keyshortcuts="E"
-                            data-sn-post="/email/message/move" data-sn-body="moveBody(msg, archive)"
-                            data-sn-then="emit('mail-removed', refOf(msg))">
+                            data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, archive)] }"
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'archive')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
                       <span data-sn-text="m.mail_archive()"></span><kbd aria-hidden="true">E</kbd>
                     </button>
                   </template>
@@ -189,14 +195,14 @@
                   <template data-sn-if="junk">
                     <button type="button" role="menuitem" data-tm-icon="shield-alert" data-shortcut="!" aria-keyshortcuts="!"
                             data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], true)"
-                            data-sn-then="$result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'spam')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
                       <span data-sn-text="m.mail_reportSpam()"></span><kbd aria-hidden="true">!</kbd>
                     </button>
                   </template>
                   <template data-sn-if="inJunk(msg)">
                     <button type="button" role="menuitem" data-tm-icon="shield-check"
                             data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], false)"
-                            data-sn-then="$result.failed.length === 0 && emit('mail-removed', refOf(msg))"
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'notSpam')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))"
                             data-sn-text="m.mail_notSpam()"></button>
                   </template>
                   <button type="button" role="menuitem" data-tm-icon="folder-input" data-sn-attr="{'aria-expanded': moveOpen ? 'true' : 'false'}"
@@ -208,8 +214,8 @@
                     <div class="move-submenu" role="group" data-tm-layout="stack" data-tm-gap="none" data-tm-scroll="y" data-sn-attr="{'aria-label': m.mail_moveToFolder()}">
                       <template data-sn-for="mb in moveTargets(mailboxes, msg.account_id, [msg.mailbox])">
                         <button type="button" role="menuitem" data-sn-let="{ kind: folderKind(mb.name) }"
-                                data-sn-post="/email/message/move" data-sn-body="moveBody(msg, mb.name)"
-                                data-sn-then="emit('mail-removed', refOf(msg))">
+                                data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, mb.name)] }"
+                                data-sn-then="$result.undo && (moved = movedMail($result, 'move', mb.name)); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
                           <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                           <span data-tm-truncate data-sn-text="folderName(mb.name)"></span>
                         </button>
@@ -218,10 +224,9 @@
                   </template>
                   <hr>
                   <button type="button" role="menuitem" data-tm-icon="trash-2" data-tm-tone="danger" data-shortcut="#" aria-keyshortcuts="#"
-                          data-sn-delete="/email/message?account_id={msg.account_id}&mailbox={msg.mailbox}&uid={msg.uid}"
+                          data-sn-post="/email/messages/delete" data-sn-body="bulkBody([msg])"
                           data-sn-confirm="inTrash(msg) ? m.mail_deleteMessageConfirm() : null"
-                          data-sn-then="emit('mail-removed', refOf(msg))"
->
+                          data-sn-then="$result.undo && (moved = movedMail($result, 'delete')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
                     <span data-sn-text="m.mail_delete()"></span><kbd aria-hidden="true">#</kbd>
                   </button>
                 </div>

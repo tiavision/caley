@@ -127,6 +127,8 @@ pub struct EmailSyncManager {
     pub(crate) jmap_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// one renewal of a JMAP account's own OAuth sign-in at a time
     pub(crate) oauth_locks: crate::jmap::oauth::Locks,
+    /// messages an undo moves back: found again, they are no new mail
+    pub(crate) returning: crate::email::undo::Returning,
 }
 
 impl EmailSyncManager {
@@ -147,6 +149,7 @@ impl EmailSyncManager {
             oidc_tokens,
             jmap_locks: Mutex::new(HashMap::new()),
             oauth_locks: Default::default(),
+            returning: Default::default(),
             db,
             encryption_key,
             broadcaster,
@@ -808,7 +811,10 @@ impl EmailSyncManager {
         )
         .await?;
         tx.commit().await?;
-        if notify && !h.flags.as_deref().unwrap_or_default().contains("\\Seen") {
+        if notify
+            && !h.flags.as_deref().unwrap_or_default().contains("\\Seen")
+            && !self.returning.is(account_id, h)
+        {
             self.broadcaster.send(
                 user_id,
                 SseMessage::NewEmail {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     extract::{Query, State},
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::undo;
 use crate::api::ApiError;
 use crate::display_text::clean_opt;
 use crate::email_db::{self, jmap_db};
@@ -706,13 +707,14 @@ async fn accounts_of(
     out
 }
 
-/// Makes the changes of one account's messages: on the server, in the cache, and in the server events.
+/// Makes the changes of one account's messages: on the server, in the cache, and in the server events. Answers the
+/// messages that were moved, as `undo.rs` needs them.
 async fn apply(
     state: &AppState,
     user_id: &str,
     account: &email_db::ImapAccountRow,
     changes: Vec<(MessageRef, Change)>,
-) {
+) -> Vec<undo::Moved> {
     // A deletion outside the trash is a move to it.
     let in_trash = |mailbox: &str, trash: &Option<String>| {
         if account.is_jmap() {
@@ -746,10 +748,31 @@ async fn apply(
         })
         .collect();
 
+    let mut moved = Vec::new();
+    for (m, change) in &changes {
+        let (dest, report) = match change {
+            Change::Move { dest } => (dest, false),
+            Change::Report { dest, .. } => (dest, true),
+            Change::Flags { .. } | Change::Delete => continue,
+        };
+        moved.extend(undo::before(state, account, m, dest, report).await);
+    }
+    // what the server did not do cannot be undone either
+    let mut refused: HashSet<(String, u32)> = HashSet::new();
+    let refuse = |m: &MessageRef| (m.mailbox.clone(), m.uid);
+
     if state.demo_mode {
         // the cache alone
+        for (m, change) in &changes {
+            if let Change::Move { dest } | Change::Report { dest, .. } = change
+                && let Err(e) = demo_move(state, user_id, account, m, dest).await
+            {
+                eprintln!("[demo] moving {} {}: {e}", m.mailbox, m.uid);
+                refused.insert(refuse(m));
+            }
+        }
     } else if account.is_jmap() {
-        apply_on_jmap(state, user_id, account, &changes).await;
+        refused = apply_on_jmap(state, user_id, account, &changes).await;
     } else {
         match imap_client::connect(
             &state.email_sync_manager.servers,
@@ -768,6 +791,7 @@ async fn apply(
                         {
                             eprintln!("[email] select {}: {e}", m.mailbox);
                             selected = None;
+                            refused.insert(refuse(m));
                             continue;
                         }
                         selected = Some(m.mailbox.as_str());
@@ -797,13 +821,18 @@ async fn apply(
                     };
                     if let Err(e) = result {
                         eprintln!("[email] change of {} {}: {e}", m.mailbox, m.uid);
+                        refused.insert(refuse(m));
                     }
                 }
                 let _ = session.logout().await;
             }
-            Err(e) => eprintln!("[email] connect for a message change: {e}"),
+            Err(e) => {
+                eprintln!("[email] connect for a message change: {e}");
+                refused.extend(changes.iter().map(|(m, _)| refuse(m)));
+            }
         }
     }
+    moved.retain(|m| !refused.contains(&refuse(&m.from)));
 
     let mut refetch: Vec<String> = Vec::new();
     for (m, change) in changes {
@@ -829,21 +858,45 @@ async fn apply(
             },
         );
     }
+    moved
 }
 
-/// Makes the changes on a JMAP server (Email/set); failures are logged, as IMAP's are. The server's push then syncs
-/// the account, which gives a moved message its UID in the destination.
+/// Demo mode moves a message in the cache alone: its copy in `dest`, with a new UID. The caller drops the old one.
+pub(super) async fn demo_move(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    m: &MessageRef,
+    dest: &str,
+) -> anyhow::Result<()> {
+    let row = email_db::get_message(&state.db, account.id(), &m.mailbox, m.uid).await?;
+    let flags = json_strings(row.as_ref().and_then(|row| row.flags.as_deref()));
+    let raw = load_raw_eml(&state.data_dir, account.id(), &m.mailbox, m.uid)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("no source"))?;
+    super::send::store_demo(state, user_id, account, dest, &raw, &flags).await
+}
+
+/// Makes the changes on a JMAP server (Email/set); failures are logged, as IMAP's are, and answered: the messages
+/// (mailbox, UID) that stayed as they were. The server's push then syncs the account, which gives a moved message its
+/// UID in the destination.
 async fn apply_on_jmap(
     state: &AppState,
     user_id: &str,
     account: &email_db::ImapAccountRow,
     changes: &[(MessageRef, Change)],
-) {
+) -> HashSet<(String, u32)> {
+    let all = || {
+        changes
+            .iter()
+            .map(|(m, _)| (m.mailbox.clone(), m.uid))
+            .collect()
+    };
     let client = match state.email_sync_manager.jmap_client(account, user_id).await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[email] connect for a message change: {e}");
-            return;
+            return all();
         }
     };
     let keywords: Vec<([String; 1], [String; 1])> = changes
@@ -879,14 +932,20 @@ async fn apply_on_jmap(
             ops.into_iter().map(|op| (m.mailbox.as_str(), m.uid, op))
         })
         .collect();
-    match jmap::ops::apply_changes(&client, &state.db, &account.account_id, &ops).await {
-        Ok(failed) => {
-            for ((mailbox, uid), reason) in failed {
-                eprintln!("[email] change of {mailbox} {uid}: {reason}");
+    let refused =
+        match jmap::ops::apply_changes(&client, &state.db, &account.account_id, &ops).await {
+            Ok(failed) => failed
+                .into_iter()
+                .map(|((mailbox, uid), reason)| {
+                    eprintln!("[email] change of {mailbox} {uid}: {reason}");
+                    (mailbox, uid)
+                })
+                .collect(),
+            Err(e) => {
+                eprintln!("[email] JMAP change: {e}");
+                all()
             }
-        }
-        Err(e) => eprintln!("[email] JMAP change: {e}"),
-    }
+        };
     // the moved messages' UIDs in their destinations come with the account's next sync
     if changes
         .iter()
@@ -897,6 +956,7 @@ async fn apply_on_jmap(
             crate::email_sync::EmailSyncTrigger::Full,
         );
     }
+    refused
 }
 
 /// Adds or removes flags of a cached message; `email_updated` reports the new flags.
@@ -994,11 +1054,12 @@ async fn apply_bulk(
     let refs: Vec<&MessageRef> = items.iter().map(|(m, _)| m).collect();
     let groups = accounts_of(state, user_id, &refs, &mut failed).await;
     let mut items: Vec<Option<(MessageRef, Change)>> = items.into_iter().map(Some).collect();
+    let mut moved = Vec::new();
     for (account, idx) in groups {
         let changes = idx.iter().filter_map(|&i| items[i].take()).collect();
-        apply(state, user_id, &account, changes).await;
+        moved.extend(apply(state, user_id, &account, changes).await);
     }
-    BulkResult { failed }
+    BulkResult::of(state, user_id, failed, moved)
 }
 
 /// Sets or clears IMAP flags on a message.
@@ -1141,6 +1202,27 @@ fn move_change(body: MoveMessageBody) -> (MessageRef, Change) {
 #[derive(serde::Serialize, ToSchema)]
 pub struct BulkResult {
     pub failed: Vec<MessageRef>,
+    /// names what was moved (also to the trash or the junk mailbox), for POST /email/messages/undo; `null` when nothing was
+    #[schema(required)]
+    pub undo: Option<String>,
+    /// how many messages that moves back
+    pub moved: usize,
+}
+
+impl BulkResult {
+    /// Keeps what was moved for its undo.
+    fn of(
+        state: &AppState,
+        user_id: &str,
+        failed: Vec<MessageRef>,
+        moved: Vec<undo::Moved>,
+    ) -> Self {
+        Self {
+            failed,
+            moved: moved.len(),
+            undo: state.undos.keep(user_id, moved),
+        }
+    }
 }
 
 /// Sets or clears flags on several messages.
@@ -1298,6 +1380,7 @@ pub async fn report_spam(
     let refs: Vec<&MessageRef> = body.messages.iter().collect();
     let groups = accounts_of(&state, &user.user_id, &refs, &mut failed).await;
     let mut items: Vec<Option<MessageRef>> = body.messages.into_iter().map(Some).collect();
+    let mut moved = Vec::new();
     for (account, idx) in groups {
         let messages: Vec<MessageRef> = idx.iter().filter_map(|&i| items[i].take()).collect();
         let Some(dest) = report_destination(&state, &account, body.spam).await else {
@@ -1335,9 +1418,9 @@ pub async fn report_spam(
             })
             .flatten()
             .collect();
-        apply(&state, &user.user_id, &account, changes).await;
+        moved.extend(apply(&state, &user.user_id, &account, changes).await);
     }
-    Json(BulkResult { failed }).into_response()
+    Json(BulkResult::of(&state, &user.user_id, failed, moved)).into_response()
 }
 
 /// Where a report moves an account's messages: its junk mailbox (JMAP: the `junk` role) for spam, its inbox for not

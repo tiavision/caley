@@ -729,6 +729,26 @@ class LiveScreensTest {
         rule.onAllNodes(hasText(s(R.string.task)) and hasSetTextAction()).onFirst().performTextInput("Half a task"); shot("task")
         go(Shortcut.WIKI); await(s(R.string.leave_title)); discard()
     }
+
+    /** A mail just sent is taken back and written on, as it was; one left alone goes out and is forgotten here. */
+    @Test fun a_sent_mail_taken_back() {
+        prefix = "unsend-"
+        val app = rule.activity.caley
+        fun s(id: Int) = rule.activity.getString(id)
+        fun writings() = runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all() } }.orEmpty()
+        val subject = "Sent too soon ${System.currentTimeMillis()}"
+        await("Bob Chen")
+        app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), subject = subject, body = "Not done")))
+        await(subject); tapLabel(s(R.string.send)); await(s(R.string.being_sent)); shot("sent")
+        assertTrue(writings().single { it.mail.subject == subject }.held)
+        tap(s(R.string.undo)); await(subject); await("Not done"); shot("back")
+        rule.waitUntil(5000) { writings().any { it.mail.subject == subject && !it.held } }
+        assertTrue(runBlocking { app.repo.searchMail(subject) }.isEmpty())
+        tapLabel(s(R.string.send)); await(s(R.string.being_sent))
+        // (a demo server keeps no copy of what it sends)
+        rule.waitUntil(30_000) { writings().none { it.mail.subject == subject } }
+    }
+
     @Test fun a_month() = month("full")
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f) fun a_month_on_a_small_phone_with_large_type() = month("small")
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun a_month_held_sideways() = month("wide")

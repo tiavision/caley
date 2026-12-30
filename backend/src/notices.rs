@@ -39,14 +39,18 @@ pub enum Kind {
     Contacts,
     /// deleting files whose links have ended from a storage (its `storage_id`)
     SharedFiles,
+    /// a mail that was not sent (its id in `outgoing_mails`; `name` its subject, `item` the drafts folder it was put
+    /// into, `null` when it is still here: trying again sends it, closing the notice deletes it)
+    OutgoingMail,
 }
 
 impl Kind {
-    const ALL: [Kind; 4] = [
+    const ALL: [Kind; 5] = [
         Kind::Mail,
         Kind::Calendars,
         Kind::Contacts,
         Kind::SharedFiles,
+        Kind::OutgoingMail,
     ];
 
     fn key(self) -> &'static str {
@@ -55,6 +59,7 @@ impl Kind {
             Kind::Calendars => "calendars",
             Kind::Contacts => "contacts",
             Kind::SharedFiles => "shared_files",
+            Kind::OutgoingMail => "outgoing_mail",
         }
     }
 
@@ -64,6 +69,7 @@ impl Kind {
             Kind::Mail => ("imap_accounts", "account_id"),
             Kind::Calendars | Kind::Contacts => ("caldav_accounts", "account_id"),
             Kind::SharedFiles => ("storages", "storage_id"),
+            Kind::OutgoingMail => ("outgoing_mails", "id"),
         }
     }
 }
@@ -129,6 +135,13 @@ impl Reason {
             Some(CheckError::Resolve(..)) => return Some(Reason::Unreachable),
             Some(CheckError::NotAllowed(_)) => return Some(Reason::NotAllowed),
             None => {}
+        }
+        if let Some(e) = e.downcast_ref::<lettre::transport::smtp::Error>()
+            && let Some(code) = e.status()
+        {
+            // (530, 534, 535: RFC 4954)
+            let sign_in = matches!(code.to_string().as_str(), "530" | "534" | "535");
+            return sign_in.then_some(Reason::SignIn);
         }
         if let Some(e) = e.downcast_ref::<reqwest::Error>() {
             return (e.is_connect() || e.is_timeout()).then_some(Reason::Unreachable);
@@ -340,6 +353,13 @@ pub async fn dismiss(
     user: CurrentUser,
     Query(q): Query<NoticeQuery>,
 ) -> Response {
+    if q.kind == Kind::OutgoingMail {
+        return match crate::email::outgoing::discard(&state, &user.user_id, &q.subject).await {
+            Ok(true) => Json(StatusOk::OK).into_response(),
+            Ok(false) => not_found(),
+            Err(e) => database_error(e),
+        };
+    }
     let done = sqlx::query(
         "UPDATE notices SET dismissed = 1 WHERE user_id = ? AND kind = ? AND subject = ?",
     )
@@ -403,6 +423,7 @@ pub async fn retry(
             }
         }
         Kind::SharedFiles => crate::storage::clean_storage(&state, q.subject),
+        Kind::OutgoingMail => crate::email::outgoing::retry(&state, q.subject),
     }
     Json(StatusOk::OK).into_response()
 }

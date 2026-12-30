@@ -130,6 +130,8 @@ val json = Json {
 }
 
 @Serializable data class BulkResult(val failed: List<MailRef> = emptyList())
+/** A mail the server sends in a moment; until then it can be taken back ([Repository.takeBack]). */
+@Serializable data class Held(val id: String)
 @Serializable data class DraftSaved(val mailbox: String, @SerialName("message_id") val messageId: String)
 @Serializable data class ImageOrigins(val origins: List<String> = emptyList())
 @Serializable data class Addresses(val addrs: List<String> = emptyList())
@@ -385,8 +387,14 @@ val json = Json {
     @SerialName("last_at") val lastAt: Long = 0,
 ) {
     val key get() = "$kind|$subject"
+    /** a mail that was not sent and is kept nowhere else: dismissing this deletes it */
+    val holdsMail get() = kind == UNSENT && item == null
+    /** (not a mail that is in the drafts folder now) */
+    val retries get() = kind != UNSENT || item == null
     /** the page that opens the account's or the storage's dialog; null when changing it would not help */
-    val fix: String? get() = if (reason == "signed_out" || reason == "failed" && kind != "shared_files") null else if (kind == "mail") "/mail/" else "/settings/"
+    val fix: String? get() = if (kind == UNSENT || reason == "signed_out" || reason == "failed" && kind != "shared_files") null else if (kind == "mail") "/mail/" else "/settings/"
+
+    companion object { const val UNSENT = "outgoing_mail" }
 }
 
 // ── File storages, and files sent as links ───────────────────────────────────

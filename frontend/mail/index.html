@@ -93,7 +93,7 @@
   <email-folder>
     <!-- List state: sel (Selection: the cursor, the rows marked for a bulk action, the bulk menu), searchBox (the
          sender filter's box; search, MailSearch, is the URL's query and filters with it), drag (the messages dragged
-         to a mailbox: the row picked up, or every marked row with it).
+         to a mailbox: the row picked up, or every marked row with it), dropped (the mailbox they were dropped on last).
          Events of the list (emitted inside it, handled here):
            mail-open {detail: Message}: show it in the reader (its ref into the URL), with the cursor on it;
            mail-view: the list shows another view (viewHref() has no message, page or search): no marks;
@@ -113,6 +113,8 @@
            searchBox: noSearchBox(),
            sel: noSelection(),
            drag: noDrag(),
+           dropped: '',
+           movedNow: /** @type {MovedMail|null} */ (null),
            pageValue: /** @type {number|null} */ (1),
            trash: { account_id: '', mailbox: '', choice: '30', custom: /** @type {number|null} */ (30), error: '', busy: false },
            hit: /** @type {Message|null} */ (null),
@@ -133,7 +135,7 @@
            threadLinks: false,
            eventThreads: true,
          }"
-         
+         data-sn-on-mail-moved="refresh(unread)"
          data-sn-on-mail-removed="run('reader-close'); sel = unmarked(sel)"
          data-sn-on-mail-open="$url.account_id = $event.detail.account_id; $url.mailbox = $event.detail.mailbox; $url.uid = $event.detail.uid;
                                sel = openedAt(sel, messageKey($event.detail))"
@@ -197,6 +199,11 @@
            (a phone's) and the back button agree (src/lib/history-back.ts). -->
       <span hidden id="reader-leave" data-sn-call="mail.closeMessage(true)" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
       <span hidden id="reader-close" data-sn-call="mail.closeMessage()" data-sn-then="$result !== null && navigate($result, { replace: true })"></span>
+      <!-- What was moved, for its toast: said from here, since the server's events may take the rows, and with them the
+           bulk menu's buttons, away before the answer is in. -->
+      <template data-sn-if="movedNow">
+        <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="movedNow && emit('mail-moved', movedNow); movedNow = null"></after-time>
+      </template>
       <email-hidden-watch data-sn-on-page-hidden="body && body.encrypted && run('wipe'); wiped = body && body.encrypted ? body.key : wiped"></email-hidden-watch>
 
       <!-- sidebarW, listW: the widths of the folder and message columns, set with the two <alloy-split>s (persisted). The
@@ -216,8 +223,9 @@
                     data-sn-on-lift="drag = dragOf(list, bulk.messages, $event.detail)"
                     data-sn-on-cancel="drag = noDrag()"
                     data-sn-post="/email/messages/move" data-sn-trigger="move"
+                    data-sn-on-move="dropped = mailboxOfKey($event.detail.target)"
                     data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target), mailboxes)"
-                    data-sn-then="drag.msgs.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag(); refresh(unread)"
+                    data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', dropped)); drag.msgs.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag()"
                     data-sn-catch="drag = noDrag()">
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">
@@ -567,13 +575,13 @@
                 <button type="button" data-tm-variant="ghost" data-tm-icon="archive" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.canArchive, 'aria-label': m.mail_archive()}"
                         data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-then="$result.undo && (movedNow = movedMail($result, 'archive')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                         data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.messages.length, 'aria-label': m.mail_delete()}"
                         data-sn-confirm="bulk.inTrash ? m.mail_bulkDeleteConfirm() : null"
                         data-sn-post="/email/messages/delete" data-sn-body="bulkBody(bulk.messages)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-then="$result.undo && (movedNow = movedMail($result, 'delete')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                         data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="mail-open" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.messages.length, 'aria-label': m.mail_markRead()}"
@@ -668,21 +676,21 @@
                 <template data-sn-if="bulk.canArchive">
                   <button type="button" data-tm-icon="archive" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-then="$result.undo && (movedNow = movedMail($result, 'archive')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                           data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_archive()"></button>
                 </template>
                 <template data-sn-if="bulk.canSpam">
                   <button type="button" data-tm-icon="shield-alert" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/spam" data-sn-body="spamBody(bulk.messages, true)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-then="$result.undo && (movedNow = movedMail($result, 'spam')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                           data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_reportSpam()"></button>
                 </template>
                 <template data-sn-if="bulk.canNotSpam">
                   <button type="button" data-tm-icon="shield-check" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                           data-sn-post="/email/messages/spam" data-sn-body="spamBody(bulk.messages, false)"
-                          data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                          data-sn-then="$result.undo && (movedNow = movedMail($result, 'notSpam')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                           data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_notSpam()"></button>
                 </template>
@@ -696,7 +704,7 @@
                 <button type="button" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                         data-sn-confirm="bulk.inTrash ? m.mail_bulkDeleteConfirm() : null"
                         data-sn-post="/email/messages/delete" data-sn-body="bulkBody(bulk.messages)"
-                        data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                        data-sn-then="$result.undo && (movedNow = movedMail($result, 'delete')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                         data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                         data-sn-text="m.mail_delete()"></button>
               </div>
@@ -705,7 +713,7 @@
                   <template data-sn-for="mb in bulk.targets">
                     <button type="button" data-sn-let="{ kind: folderKind(mb.name) }" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
                             data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, mb.name, mailboxes)"
-                            data-sn-then="sel = afterBulk(sel, $result.failed); refresh(unread)"
+                            data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', mb.name)); sel = afterBulk(sel, $result.failed); refresh(unread)"
                             data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)">
                       <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                       <span data-tm-truncate data-sn-text="folderName(mb.name)"></span>

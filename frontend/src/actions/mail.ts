@@ -9,6 +9,7 @@ import {
 } from '../lib/mail.ts';
 import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
+import { HOLD_SECS, type Held } from '../lib/mail-undo.ts';
 import { textAsMarkdown } from '../lib/mail-text.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment, keyHasEmail } from '../lib/mailUtils.ts';
 import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
@@ -630,8 +631,11 @@ async function tryUnlock() {
   try { await unlock(); } catch (e) { if (e instanceof SinterError) throw e; /* the caller reports the missing key */ }
 }
 
-/** Builds the (signed, encrypted) MIME message of the draft and sends it with POST /api/email/send-raw. */
-export async function send(draft: ComposeDraft, identities: Identity[], sign: boolean, ctx: CallContext): Promise<null> {
+/**
+ * Builds the (signed, encrypted) MIME message of the draft and sends it with POST /api/email/send-raw, which holds it for
+ * HOLD_SECS: until then DELETE /api/email/outgoing takes it back. null: it is sent already.
+ */
+export async function send(draft: ComposeDraft, identities: Identity[], sign: boolean, ctx: CallContext): Promise<Held | null> {
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!identity) throw new Error(m.pgp_composeIdentityMissing());
   const to = parseEnvelopeAddresses(draft.to);
@@ -684,8 +688,8 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   if (raw.length > MAX_MESSAGE_BYTES) throw new Error(m.mail_tooLarge());
   form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'message.eml');
   if (draft.message_id) form.append('draft_message_id', draft.message_id);
-  await ctx.request('/api/email/send-raw', { method: 'POST', body: form });
-  return null;
+  form.append('hold', String(HOLD_SECS));
+  return await ctx.request('/api/email/send-raw', { method: 'POST', body: form }) as Held | null;
 }
 
 /**

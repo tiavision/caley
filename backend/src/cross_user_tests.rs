@@ -48,6 +48,7 @@ const A_AGENT: &str = "alice-agent";
 const A_PHONE: &str = "alice-phone";
 const A_STORAGE: &str = "alice-storage";
 const A_LINK: &str = "alicelink";
+const A_OUTGOING: &str = "alice-outgoing";
 const M_MAIL: &str = "mallory-mail";
 const M_CAL: &str = "mallory-cal";
 
@@ -410,6 +411,17 @@ fn cases() -> Vec<Case> {
             "POST",
             "/api/email/messages/spam",
             Payload::Json(json!({ "messages": [msg_ref], "spam": true })),
+        ),
+        // (named by what a change of Alice's answered, which nobody else gets)
+        case(
+            "POST",
+            "/api/email/messages/undo",
+            Payload::Json(json!({ "undo": A_IDENTITY })),
+        ),
+        case(
+            "DELETE",
+            format!("/api/email/outgoing?id={A_OUTGOING}"),
+            Payload::None,
         ),
         case(
             "POST",
@@ -1339,6 +1351,16 @@ async fn seed(state: &AppState) {
     .bind(A_LINK)
     .bind(ALICE)
     .bind(A_STORAGE)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO outgoing_mails(id, user_id, account_id, display_name, sender, recipients, bcc, raw, send_at, state)
+         VALUES (?, ?, ?, 'ALICESECRET', 'a@b.example', '[]', '[]', 'ALICESECRET', 9999999999999, 'held')",
+    )
+    .bind(A_OUTGOING)
+    .bind(ALICE)
+    .bind(A_MAIL)
     .execute(pool)
     .await
     .unwrap();

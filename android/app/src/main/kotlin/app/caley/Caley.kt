@@ -13,6 +13,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.caley.core.Client
 import app.caley.core.Fetched
 import app.caley.core.FileKind
+import app.caley.core.Held
+import app.caley.core.HttpError
 import app.caley.core.MailRef
 import app.caley.core.MemoryVault
 import app.caley.core.Offline
@@ -73,8 +75,8 @@ val Context.caley get() = (applicationContext as CaleyApp).caley
 /** What the server's event stream says has changed. */
 enum class Topic { MAIL, EVENTS, TASKS, CONTACTS, /** the wiki on the screen ([Caley.followWiki]) */ WIKI, /** what the server could not do ([app.caley.core.Problem]) */ PROBLEMS }
 
-/** A line at the bottom of the screen; with `undo`, a change that can be taken back. */
-class Notice(@param:StringRes val text: Int, val args: List<Any> = emptyList(), val undo: Long? = null)
+/** A line at the bottom of the screen; with `undo`, a change that can be taken back (`long`: for as long as a mail is held). */
+class Notice(@param:StringRes val text: Int, val args: List<Any> = emptyList(), val long: Boolean = false, val undo: (suspend () -> Unit)? = null)
 
 enum class SignedIn { NO, YES, /** the offline copy is there, the sign-in ran out */ AGAIN }
 
@@ -93,6 +95,8 @@ sealed interface Opening {
     /** a calendar file or contacts; `mail`: what it was shared as, when it may be meant for a mail instead */
     data class File(val kind: FileKind, val name: String, val bytes: ByteArray, val mail: Write? = null) : Opening
     data class Go(val to: Shortcut) : Opening
+    /** a mail that was taken back */
+    data class Again(val writing: Writing) : Opening
 }
 
 /** The app's one of everything. */
@@ -193,13 +197,27 @@ class Caley(private val context: Context, val keys: Vault) {
         }
     }
 
-    fun say(@StringRes text: Int, vararg args: Any, undo: Long? = null) { notices.trySend(Notice(text, args.toList(), undo)) }
+    fun say(@StringRes text: Int, vararg args: Any, long: Boolean = false, undo: (suspend () -> Unit)? = null) { notices.trySend(Notice(text, args.toList(), long, undo)) }
 
     /** a change that can be undone for a moment: said, and sent when the moment is over */
     fun undoable(@StringRes text: Int, vararg args: Any, change: suspend () -> Long) = scope.launch {
-        say(text, *args, undo = change())
+        val id = change()
+        say(text, *args, undo = { if (!offline.undo(id)) say(R.string.too_late) })
         delay(Repository.UNDO_MS + 50)
         sendWaiting()
+    }
+
+    /** A mail was sent: while the server holds it, it can be taken back and written on. */
+    suspend fun sent(writing: Writing, held: Held?) {
+        topics.emit(Topic.MAIL)
+        if (held == null) { writings.remove(writing.id); return say(R.string.sent_done) }
+        writings.put(writing.copy(held = true))
+        say(R.string.being_sent, long = true) {
+            try {
+                if (repo.takeBack(held)) openings.send(Opening.Again(writing)) else say(R.string.too_late)
+            } catch (_: java.io.IOException) { say(R.string.not_taken_back) } catch (_: HttpError) { say(R.string.not_taken_back) } catch (_: SignedOut) { signedIn.value = SignedIn.AGAIN }
+        }
+        scope.launch { writings.over(writing.id) }
     }
 
     suspend fun sendWaiting() {

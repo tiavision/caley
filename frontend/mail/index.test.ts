@@ -11,7 +11,7 @@ import { render, memoryStorage, mockRequests, mockStream, type RouteResponse } f
 import * as helpers from '../src/sinter.helpers.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import page from './index.html?raw';
-import { app, mailWidth } from '../src/test-components.ts';
+import { app, mailWidth, scripts } from '../src/test-components.ts';
 import { retryPolicies } from '../src/lib/retry-policies.ts';
 import type { Message } from '../src/lib/mail.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
@@ -45,12 +45,14 @@ let composeKeysCalls = 0;
 let bodyExtra: object = {};
 // the drafts mail.send was given
 const sent: { encrypt: boolean }[] = [];
+// what mail.send answers: the mail the server holds, null when it is sent already
+let held: { id: string; send_at: number; message_id: string | null } | null = null;
 // the drafts mail.saveDraft was given, and the messages mail.editDraft was asked to edit
 const saved: { message_id: string | null; body: string }[] = [];
 const edited: Message[] = [];
 
 // the app's retry policies: the flag toggles name one (data-sn-retry="flags")
-beforeEach(() => { composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; saved.length = 0; edited.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
+beforeEach(() => { held = null; composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; saved.length = 0; edited.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
 afterEach(() => configure({ confirm: null as never, urlSchemes: [], retry: null }));
 
 async function show(routes: Record<string, RouteResponse> = {}, pending: { subject: string; files: File[] } | null = null, storage = memoryStorage(),
@@ -116,7 +118,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       closeMessage: () => '?account_id=work&mailbox=INBOX',
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
-      send: async (draft: { encrypt: boolean }) => { sent.push(draft); return null; },
+      send: async (draft: { encrypt: boolean }) => { sent.push(draft); return held; },
       saveDraft: async (draft: { message_id: string | null; body: string }) => {
         saved.push(structuredClone(draft));
         return { mailbox: 'Drafts', message_id: draft.message_id ?? 'new-draft@caley.local' };
@@ -262,7 +264,7 @@ test('marks rows with Ctrl and Shift, and runs a bulk action in one request; the
 });
 
 test('a bulk archive moves each message to its account\'s archive; the failed ones stay marked, with the error', async () => {
-  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [ref(1)] } });
+  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [ref(1)], undo: null, moved: 0 } });
   const r = rows(root);
   r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
   r[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
@@ -276,7 +278,7 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
 });
 
 test('dragging a marked row onto a mailbox moves the marked ones in one request; another mailbox account is refused', async () => {
-  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [] } });
+  const { root, settle, requests } = await show({ 'POST /api/email/messages/move': { failed: [], undo: null, moved: 0 } });
   const r = rows(root);
   expect(r[0]!.getAttribute('data-al-drag')).toBe('work INBOX 3');
   r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
@@ -306,7 +308,7 @@ test('a bulk delete asks for the unread counts once, when it has answered, not o
   let left = 3;
   const { root, settle, flush, requests, stream } = await show({
     'GET /api/email/unread-counts': () => ({ mailboxes: { work: { INBOX: left } }, folders: {} }),
-    'POST /api/email/messages/delete': { failed: [] },
+    'POST /api/email/messages/delete': { failed: [], undo: null, moved: 0 },
   });
   const counted = () => requests.calls.filter((c) => c.path === '/api/email/unread-counts').length;
   const badge = () => root.querySelector('[data-al-drop="work|INBOX"] .unread-count')?.textContent;
@@ -452,7 +454,7 @@ test('selection mode (the Select button): taps mark rows without opening them, t
 });
 
 test('selection mode: More shows the whole bulk menu, its back arrow returns to the marks; a failed action keeps the mode', async () => {
-  const { root, settle } = await show({ 'POST /api/email/messages/delete': { failed: [ref(2)] } });
+  const { root, settle } = await show({ 'POST /api/email/messages/delete': { failed: [ref(2)], undo: null, moved: 0 } });
   const marked = () => rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.querySelector('.subject')!.textContent);
   const detailOpen = () => root.querySelector('.message-detail')!.classList.contains('is-open');
   root.querySelector<HTMLButtonElement>('.message-list-header button[data-tm-icon="list-checks"]')!.click();
@@ -1572,7 +1574,7 @@ const withJunk = (extra: object[] = []) => ({ 'GET /api/email/mailboxes': { mail
 ] } });
 
 test('a message is reported as spam from the reader\'s menu (or with !), and leaves the reader', async () => {
-  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [] }, 'PATCH /api/email/message/flags': null });
+  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [], undo: null, moved: 0 }, 'PATCH /api/email/message/flags': null });
   rows(root)[2].click();
   await settle();
   const item = root.querySelector<HTMLButtonElement>('.reader [role=menuitem][data-tm-icon="shield-alert"]')!;
@@ -1586,7 +1588,7 @@ test('a message is reported as spam from the reader\'s menu (or with !), and lea
 
 test('in the junk mailbox the reader offers "Not spam" instead; an account without one offers no report', async () => {
   const junk = [msg(4, 'Pills', { mailbox: 'Junk' })];
-  const { root, settle, requests } = await show({ ...withJunk(), 'GET /api/email/messages': { messages: junk, total: 1 }, 'POST /api/email/messages/spam': { failed: [] } },
+  const { root, settle, requests } = await show({ ...withJunk(), 'GET /api/email/messages': { messages: junk, total: 1 }, 'POST /api/email/messages/spam': { failed: [], undo: null, moved: 0 } },
     null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=Junk&uid=4');
   await settle();
   expect(root.querySelector('.reader [role=menuitem][data-tm-icon="shield-alert"]')).toBeNull();
@@ -1601,7 +1603,7 @@ test('in the junk mailbox the reader offers "Not spam" instead; an account witho
 });
 
 test('marked messages are reported as spam together from the bulk menu', async () => {
-  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [] } });
+  const { root, settle, requests } = await show({ ...withJunk(), 'POST /api/email/messages/spam': { failed: [], undo: null, moved: 0 } });
   const r = rows(root);
   r[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
   r[1].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
@@ -1800,4 +1802,123 @@ test('files of a storage are found folder by folder and attached', async () => {
   }
   expect([...root.querySelectorAll('#email-compose .mail-attachment-name')].map((n) => n.textContent)).toEqual(['notes.txt', 'plan.pdf']);
   expect(dialog.open).toBe(false);
+});
+
+const toasts = (root: HTMLElement) => [...root.querySelectorAll('[data-tm-toast]')];
+/** What <after-time> does at once (its timer is not sinter's clock). */
+const afterNow = () => new Promise((done) => setTimeout(done, 5));
+const toastText = (root: HTMLElement) => toasts(root).map((t) => t.querySelector('span')!.textContent);
+const undoButton = (root: HTMLElement) => root.querySelector<HTMLButtonElement>('[data-tm-toast] button[data-shortcut="z"]');
+
+test('undo: a message archived in the reader is moved back from the toast; what cannot be is said', async () => {
+  let undone: object = { failed: [], undo: null, moved: 0 };
+  const { root, settle, requests } = await show({
+    'POST /api/email/messages/move': { failed: [], undo: 'u1', moved: 1 },
+    'POST /api/email/messages/delete': { failed: [], undo: 'u2', moved: 1 },
+    'POST /api/email/messages/undo': () => undone,
+  }, null, memoryStorage(), 'http://localhost/mail/', { 'after-time': scripts['after-time'] });
+  rows(root)[1]!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.reader button[data-shortcut="e"]')!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.path === '/api/email/messages/move')).toMatchObject({ body: { messages: [{ account_id: 'work', mailbox: 'INBOX', uid: 2, dest_mailbox: 'Archive' }] } });
+  await afterNow();
+  await settle();
+  expect(toastText(root)).toEqual([m.mail_movedArchive()]);
+  undoButton(root)!.click();
+  await settle();
+  expect(requests.calls.find((c) => c.path === '/api/email/messages/undo')!.body).toEqual({ undo: 'u1' });
+  expect(toastText(root)).toEqual([m.mail_undone()]);
+  expect(undoButton(root)).toBeNull();
+
+  undone = { failed: [{ account_id: 'work', mailbox: 'INBOX', uid: 2 }], undo: null, moved: 0 };
+  rows(root)[1]!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('.reader button[data-shortcut="#"]')!.click();
+  await settle();
+  await afterNow();
+  await settle();
+  expect(toastText(root)).toEqual([m.mail_movedTrash()]);
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true }));
+  await settle();
+  expect(toastText(root)).toEqual([m.mail_undoneNotOne()]);
+  expect(toasts(root)[0]!.getAttribute('role')).toBe('alert');
+});
+
+const outgoing = { id: 'o1', send_at: 1, message_id: 'm1@caley.local' };
+
+/** The time of the last toast is over (<after-time>, whose timer is not sinter's clock). */
+const elapse = (root: HTMLElement) => toasts(root).at(-1)!.querySelector('span[hidden]')!.dispatchEvent(new CustomEvent('elapsed', { bubbles: true }));
+
+async function sendOne(routes: Record<string, RouteResponse> = {}) {
+  held = outgoing;
+  const r = await show(routes, null, memoryStorage(), 'http://localhost/mail/', { 'after-time': scripts['after-time'] });
+  r.root.querySelector<HTMLButtonElement>('.sidebar-compose')!.click();
+  await r.settle();
+  const dialog = r.root.querySelector<HTMLDialogElement>('#email-compose')!;
+  const subject = dialog.querySelector<HTMLInputElement>('#compose-subject')!;
+  subject.value = 'The plan';
+  subject.dispatchEvent(new Event('input', { bubbles: true }));
+  write(r.root, 'the text');
+  dialog.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await r.settle();
+  expect(dialog.open).toBe(false);
+  return { ...r, dialog };
+}
+
+test('undo: a mail just sent is taken back into the compose dialog, as it was', async () => {
+  const { root, settle, advance, requests, dialog } = await sendOne({ 'DELETE /api/email/outgoing': { status: 204 } });
+  expect(toastText(root)).toEqual([m.mail_beingSent()]);
+  undoButton(root)!.click();
+  await settle();
+  await advance(1);
+  await settle();
+  expect(requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['/api/email/outgoing?id=o1']);
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('The plan');
+  expect(toasts(root)).toEqual([]);
+  // sent again, it is a mail like before: no draft of the server's to delete
+  dialog.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ subject: 'The plan', body: 'the text', message_id: null });
+});
+
+test('undo: after its time a mail is sent; one the server could not send comes back with the error', async () => {
+  const { root, settle, advance, stream, requests, dialog } = await sendOne({ 'DELETE /api/email/outgoing': { status: 204 } });
+  elapse(root);
+  await settle();
+  expect(toastText(root)).toEqual([m.mail_beingSent()]);
+  expect(undoButton(root)).toBeNull();
+  stream.emit('outgoing_failed', { id: 'o1', error: 'no such address' });
+  await settle();
+  await advance(1);
+  await settle();
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain(m.mail_unsent({ error: 'no such address' }));
+  expect(requests.calls.some((c) => c.method === 'DELETE' && c.url === '/api/email/outgoing?id=o1')).toBe(true);
+  held = { ...outgoing, id: 'o2' };
+  dialog.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ message_id: 'm1@caley.local' });     // the server's copy in Drafts goes with it
+  stream.emit('outgoing_sent', { id: 'o2' });
+  await settle();
+  expect(toastText(root)).toContain(m.mail_sentNow());
+  for (let i = 0; i < 2; i++) {
+    elapse(root);
+    await settle();
+  }
+  expect(toasts(root)).toEqual([]);
+});
+
+test('undo: another mail being written is not replaced by one that could not be sent', async () => {
+  const { root, settle, advance, stream, requests, dialog } = await sendOne({});
+  root.querySelector<HTMLButtonElement>('.sidebar-compose')!.click();
+  await settle();
+  stream.emit('outgoing_failed', { id: 'o1', error: 'refused' });
+  await settle();
+  await advance(1);
+  await settle();
+  expect(dialog.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('');
+  expect(toastText(root)).toEqual([m.mail_unsentShort()]);
+  expect(requests.calls.some((c) => c.method === 'DELETE')).toBe(false);
 });

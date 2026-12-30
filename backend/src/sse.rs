@@ -93,6 +93,10 @@ pub enum SseMessage {
     SyncCompleted { account_id: String, mailbox: String },
     /// The PGP vault or its devices changed — client should re-fetch /api/pgp/vault
     VaultChanged,
+    /// A held mail was sent (email/outgoing.rs)
+    OutgoingSent { id: String },
+    /// A held mail could not be sent
+    OutgoingFailed { id: String, error: String },
     /// What the bar at the top of the pages shows changed — client should re-fetch /api/notices
     NoticesChanged,
     /// The phone's sign-in with this ID was ended: its streams end (never sent to a client)
@@ -334,6 +338,16 @@ pub async fn events_stream(
             }
             Ok(SseMessage::VaultChanged) => {
                 Some(Event::default().event("vault_changed").data("1"))
+            }
+            Ok(SseMessage::OutgoingSent { id }) => {
+                Some(Event::default().event("outgoing_sent").data(
+                    serde_json::json!({ "id": id }).to_string(),
+                ))
+            }
+            Ok(SseMessage::OutgoingFailed { id, error }) => {
+                Some(Event::default().event("outgoing_failed").data(
+                    serde_json::json!({ "id": id, "error": error }).to_string(),
+                ))
             }
             Ok(SseMessage::NoticesChanged) => {
                 Some(Event::default().event("notices_changed").data("1"))
