@@ -252,6 +252,14 @@ impl EmailSyncManager {
         }
     }
 
+    /// Receives the account's triggers in place of its sync task.
+    #[cfg(test)]
+    pub(crate) fn triggers(&self, account_id: &str) -> mpsc::UnboundedReceiver<EmailSyncTrigger> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.tasks.lock().unwrap().insert(account_id.to_owned(), tx);
+        rx
+    }
+
     async fn run_account_loop(
         self: Arc<Self>,
         account_id: String,
@@ -289,8 +297,23 @@ impl EmailSyncManager {
                             }
                         }
                         Some(EmailSyncTrigger::Mailbox(mb)) => {
-                            if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
-                                eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
+                            // a burst (mails archived one after another) is one sync of each mailbox
+                            let mut mailboxes = vec![mb];
+                            let mut full = false;
+                            while let Ok(next) = rx.try_recv() {
+                                match next {
+                                    EmailSyncTrigger::Mailbox(mb) if mailboxes.contains(&mb) => {}
+                                    EmailSyncTrigger::Mailbox(mb) => mailboxes.push(mb),
+                                    EmailSyncTrigger::Full => full = true,
+                                }
+                            }
+                            for mb in mailboxes {
+                                if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
+                                    eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
+                                }
+                            }
+                            if full && let Err(e) = self.sync_and_report(&account_id, None).await {
+                                eprintln!("[email_sync] full sync failed for account {account_id}: {e}");
                             }
                         }
                         None => break,

@@ -27,6 +27,9 @@ use crate::jmap::pointer_escape;
 use crate::oidc::{AppState, CurrentUser};
 
 const KEPT: Duration = Duration::from_secs(600);
+/// How long after a move the cache may not have the message in its new mailbox yet: that one's sync has been asked for,
+/// but may wait for another.
+const ARRIVING: Duration = Duration::from_secs(60);
 /// The most changes remembered for one user (the oldest go first).
 const MOST: usize = 20;
 /// Among how many of the newest messages of a mailbox a moved one is looked for when its Message-ID does not find it.
@@ -170,6 +173,16 @@ impl Undos {
         Some(id)
     }
 
+    /// Whether a message with this bare Message-ID was moved a moment ago (`ARRIVING`): its new mailbox may not
+    /// have been synced yet.
+    pub(super) fn just_moved(&self, user_id: &str, mid: &str) -> bool {
+        let kept = self.0.lock().unwrap();
+        kept.iter()
+            .filter(|k| k.user_id == user_id && k.at.elapsed() < ARRIVING)
+            .flat_map(|k| &k.moved)
+            .any(|m| m.identity.message_id.as_deref() == Some(mid))
+    }
+
     /// The change `id` of this user, once.
     fn take(&self, user_id: &str, id: &str) -> Option<Vec<Moved>> {
         let mut kept = self.0.lock().unwrap();
@@ -190,6 +203,16 @@ impl Returning {
         let mut all = self.0.lock().unwrap();
         all.retain(|_, at| at.elapsed() < KEPT);
         all.insert((account_id.to_owned(), identity.clone()), Instant::now());
+    }
+
+    /// Whether a message of the account with this bare Message-ID was moved back a moment ago (`ARRIVING`).
+    pub(super) fn just_moved(&self, account_id: &str, mid: &str) -> bool {
+        let all = self.0.lock().unwrap();
+        all.iter().any(|((account, identity), at)| {
+            account == account_id
+                && identity.message_id.as_deref() == Some(mid)
+                && at.elapsed() < ARRIVING
+        })
     }
 
     pub(crate) fn is(&self, account_id: &str, h: &email_db::MessageHeader) -> bool {
@@ -475,4 +498,4 @@ pub fn routes() -> OpenApiRouter<AppState> {
 
 #[cfg(test)]
 #[path = "undo_tests.rs"]
-mod tests;
+pub(crate) mod tests;

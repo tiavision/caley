@@ -2153,7 +2153,7 @@
     },
     "/email/locate": {
       "get": {
-        "summary": "The caller's cached message with this Message-ID, in any of the caller's mail accounts; of several copies the one\nnot in Junk or Trash, then the newest.",
+        "summary": "The caller's cached message with this Message-ID, in any of the caller's mail accounts; of several copies the one\nnot in Junk or Trash, then the newest. One that was just moved is waited for, up to 10 seconds.",
         "operationId": "locate_message",
         "parameters": [
           {

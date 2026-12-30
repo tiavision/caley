@@ -123,6 +123,7 @@ val json = Json {
     val uid: Long,
     @SerialName("account_id") val account: String,
     val mailbox: String,
+    @SerialName("message_id") val messageId: String? = null,
     val from: String? = null,
     val subject: String? = null,
     @SerialName("sent_at") val sentAt: Long? = null,

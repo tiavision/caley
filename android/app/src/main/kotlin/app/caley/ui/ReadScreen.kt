@@ -492,7 +492,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val from = mail.from?.let { MailAddress.name(it) }
     if (thread.isNotEmpty()) {
         Head(stringResource(R.string.conversation), pluralStringResource(R.plurals.more_mails, thread.size, thread.size))
-        for (t in thread.filter { it.ref.key !in gone }) PersonRow(t.from?.let { MailAddress.name(it) } ?: stringResource(R.string.unknown_sender), mailTime(t.sentAt), null) { nav.mail(t.ref, t.subject.orEmpty()) }
+        for (t in thread.filter { it.ref.key !in gone }) PersonRow(t.from?.let { MailAddress.name(it) } ?: stringResource(R.string.unknown_sender), mailTime(t.sentAt), null) { nav.mail(t.ref, t.subject.orEmpty(), messageId = t.messageId) }
     }
     if (from == null && tasks.isEmpty() && pages.isEmpty()) return
     Head(stringResource(R.string.connected))
