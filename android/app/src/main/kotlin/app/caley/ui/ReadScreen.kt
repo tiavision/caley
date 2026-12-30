@@ -451,9 +451,9 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val caley = LocalCaley.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // what the mail's text shows itself is not listed again
+    // what the mail's text shows itself is not listed again, nor is its signature
     val shown = remember(content) { content?.contentIds.orEmpty() }
-    val files = mail.attachments.filter { it.contentId?.trim('<', '>') !in shown }
+    val files = mail.attachments.filter { !it.isSignature && it.contentId?.trim('<', '>') !in shown }
     var busy by remember { mutableStateOf<String?>(null) }
     var risky by remember { mutableStateOf<app.caley.core.Attachment?>(null) }
     // (the decrypted ones are named beside the server's: opened from where they are)

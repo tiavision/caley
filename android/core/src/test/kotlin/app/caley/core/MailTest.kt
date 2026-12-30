@@ -86,6 +86,16 @@ class MailTest {
         assertEquals(MailContent.Pgp.INLINE to true, kind("Content-Type: text/plain\n\n-----BEGIN PGP SIGNED MESSAGE-----\n\nabc\n-----BEGIN PGP SIGNATURE-----"))
     }
 
+    @Test fun `a signature is told from the files of a mail`() {
+        fun signature(name: String, type: String = "application/octet-stream") = Attachment(name, type).isSignature
+        assertTrue(signature("OpenPGP_signature.asc", "application/pgp-signature; name=\"OpenPGP_signature.asc\""))
+        assertTrue(signature("attachment", "Application/PGP-Signature"))
+        assertTrue(signature("Signature.asc"))
+        assertFalse(signature("signature.png", "image/png"))
+        assertFalse(signature("my signature.asc.pdf", "application/pdf"))
+        assertFalse(signature("OpenPGP_0x1234.asc", "application/pgp-keys"))
+    }
+
     @Test fun `the images a mail loads are known, not its fonts and counting pixels`() {
         val images = Html.images(
             """<style>@import url(https://css.example/x.css); @font-face { src: url(https://font.example/x.woff) } .a { background: url('https://s.example/a.png') }</style>
