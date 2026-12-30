@@ -147,7 +147,7 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
         if (opened.isNotEmpty()) item { Head(stringResource(R.string.opened_last)) }
         items(opened, { it.link }) { o ->
             when (o.kind) {
-                "mail" -> LinkRow(Icons.Mail, o.title, stringResource(R.string.mail)) { nav.link(o.link) }
+                "mail" -> LinkRow(Icons.Mail, o.title, stringResource(R.string.mail)) { nav.again(o) }
                 "person" -> LinkRow(Icons.Person, o.title, stringResource(R.string.person)) { nav.link(o.link) }
                 else -> PageRow(o.title, stringResource(R.string.wiki_page)) { nav.link(o.link) }
             }

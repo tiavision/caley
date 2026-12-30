@@ -834,6 +834,26 @@ async fn apply(
     }
     moved.retain(|m| !refused.contains(&refuse(&m.from)));
 
+    // IMAP: what is read again at once (JMAP's sync is asked for in `apply_on_jmap`). The cache has a moved message
+    // again only once its new mailbox is synced, and until then no link finds it; one the server did not move is
+    // still where it was.
+    let mut resync: Vec<String> = Vec::new();
+    if !state.demo_mode && !account.is_jmap() {
+        for (m, change) in &changes {
+            let (Change::Move { dest } | Change::Report { dest, .. }) = change else {
+                continue;
+            };
+            let mailbox = if refused.contains(&refuse(m)) {
+                &m.mailbox
+            } else {
+                dest
+            };
+            if !resync.contains(mailbox) {
+                resync.push(mailbox.clone());
+            }
+        }
+    }
+
     let mut refetch: Vec<String> = Vec::new();
     for (m, change) in changes {
         match change {
@@ -856,6 +876,12 @@ async fn apply(
                 account_id: account.account_id.clone(),
                 mailbox,
             },
+        );
+    }
+    for mailbox in resync {
+        state.email_sync_manager.trigger(
+            &account.account_id,
+            crate::email_sync::EmailSyncTrigger::Mailbox(mailbox),
         );
     }
     moved

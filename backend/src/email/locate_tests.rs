@@ -136,3 +136,67 @@ async fn never_finds_another_users_mail() {
         (StatusCode::NOT_FOUND, None)
     );
 }
+
+/// Archives INBOX uid 1 of the account "work", whose server cannot be reached.
+async fn archive(state: &AppState) {
+    use crate::email::messages::{BulkMoveBody, MoveMessageBody, bulk_move};
+    let messages = vec![MoveMessageBody {
+        account_id: "work".into(),
+        mailbox: "INBOX".into(),
+        uid: 1,
+        dest_mailbox: "Archive".into(),
+    }];
+    bulk_move(
+        State(state.clone()),
+        user(),
+        Json(BulkMoveBody { messages }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_move_the_server_refused_has_its_mailbox_read_again() {
+    use crate::email_sync::EmailSyncTrigger;
+    let state = app_state().await;
+    account(&state, USER, "work").await;
+    message(&state, "work", "INBOX", 1, "m@example.org", 100).await;
+    let mut triggers = state.email_sync_manager.triggers("work");
+    archive(&state).await;
+    let Ok(EmailSyncTrigger::Mailbox(mailbox)) = triggers.try_recv() else {
+        panic!("no sync of a mailbox")
+    };
+    assert_eq!(mailbox, "INBOX");
+    assert!(triggers.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn waits_for_a_message_just_moved() {
+    let state = app_state().await;
+    account(&state, USER, "work").await;
+    message(&state, "work", "INBOX", 1, "m@example.org", 100).await;
+    let work = email_db::get_account(&state.db, "work", USER, &state.encryption_key)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::email::undo::tests::moved(&state, &work, "INBOX", 1, "Archive").await;
+    email_db::delete_message(&state.db, "work", "INBOX", 1)
+        .await
+        .unwrap();
+
+    let link = tokio::spawn({
+        let state = state.clone();
+        async move { locate(&state, "<m@example.org>").await }
+    });
+    // the sync finds it in its new mailbox: the row first, then the source
+    tokio::time::sleep(LOOK * 2).await;
+    message(&state, "work", "Archive", 9, "m@example.org", 100).await;
+    tokio::time::sleep(LOOK * 2).await;
+    assert!(!link.is_finished(), "its source is not there yet");
+    let path = eml_path(&state.data_dir, work.id(), "Archive", 9);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "x").unwrap();
+    assert_eq!(
+        link.await.unwrap(),
+        (StatusCode::OK, at("work", "Archive", 9))
+    );
+}

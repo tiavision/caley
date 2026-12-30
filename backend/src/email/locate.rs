@@ -1,5 +1,10 @@
 //! Finding a mail by its Message-ID (`GET /email/locate`): what a link to a mail names (`/mail/?mid=<Message-ID>`,
 //! the URL of a task made from a mail), turned into the message's place in the user's own cache.
+//!
+//! A message just moved (archived, …) is in no mailbox of the cache until the sync has read its new one, so a link to
+//! it waits for that instead of saying that the message is gone.
+
+use std::time::Duration;
 
 use axum::{
     extract::State,
@@ -13,7 +18,12 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::api::ApiError;
 use crate::email_db;
+use crate::email_sync::eml_path;
 use crate::oidc::{AppState, CurrentUser};
+
+/// How long a link to a message that was just moved waits for it, and how often it looks.
+const WAIT: Duration = Duration::from_secs(10);
+const LOOK: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -46,7 +56,7 @@ fn best(found: Vec<Found>) -> Option<MessageLocation> {
 }
 
 /// The caller's cached message with this Message-ID, in any of the caller's mail accounts; of several copies the one
-/// not in Junk or Trash, then the newest.
+/// not in Junk or Trash, then the newest. One that was just moved is waited for, up to 10 seconds.
 #[utoipa::path(
     get,
     path = "/email/locate",
@@ -76,12 +86,44 @@ pub async fn locate_message(
             Ok(accounts) => accounts,
             Err(e) => return db_error(e),
         };
-    let mut found = Vec::new();
-    for account in &accounts {
-        let rows = match email_db::find_by_message_id(&state.db, account.id(), &mid).await {
-            Ok(rows) => rows,
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let found = match copies(&state, &accounts, &mid).await {
+            Ok(found) => best(found),
             Err(e) => return db_error(e),
         };
+        let arriving = tokio::time::Instant::now() < deadline
+            && (state.undos.just_moved(&user.user_id, &mid)
+                || accounts.iter().any(|a| {
+                    let returning = &state.email_sync_manager.returning;
+                    returning.just_moved(&a.account_id, &mid)
+                }));
+        match found {
+            // (of one just moved the source comes a moment after its row: without it the message could not be read)
+            Some(at) if !arriving || has_source(&state, &accounts, &at).await => {
+                return Json(at).into_response();
+            }
+            None if !arriving => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(ApiError::new("no such message")),
+                )
+                    .into_response();
+            }
+            _ => tokio::time::sleep(LOOK).await,
+        }
+    }
+}
+
+/// The cached messages of these accounts with this bare Message-ID.
+async fn copies(
+    state: &AppState,
+    accounts: &[email_db::ImapAccountRow],
+    mid: &str,
+) -> anyhow::Result<Vec<Found>> {
+    let mut found = Vec::new();
+    for account in accounts {
+        let rows = email_db::find_by_message_id(&state.db, account.id(), mid).await?;
         found.extend(rows.into_iter().map(|(mailbox, uid, sent_at)| Found {
             rank: (email_db::shows_unread_by_default(&mailbox), sent_at, uid),
             location: MessageLocation {
@@ -91,14 +133,20 @@ pub async fn locate_message(
             },
         }));
     }
-    match best(found) {
-        Some(location) => Json(location).into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(ApiError::new("no such message")),
-        )
-            .into_response(),
-    }
+    Ok(found)
+}
+
+/// Whether the message's source is cached.
+async fn has_source(
+    state: &AppState,
+    accounts: &[email_db::ImapAccountRow],
+    at: &MessageLocation,
+) -> bool {
+    let Some(account) = accounts.iter().find(|a| a.account_id == at.account_id) else {
+        return false;
+    };
+    let path = eml_path(&state.data_dir, account.id(), &at.mailbox, at.uid as u32);
+    tokio::fs::try_exists(path).await.unwrap_or(false)
 }
 
 /// This file's routes, relative to `/api` (api.rs).
