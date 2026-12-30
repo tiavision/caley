@@ -109,6 +109,10 @@ export interface ReaderBody {
   /** encrypted and no key is unlocked yet: the reader offers to unlock the vault */
   locked: boolean;
   badges: string[];
+  /** signed for its sender with a key the server lists as the user's own, which nothing in this browser vouches for yet
+   * (ownKeyFilter): not "not verified" (`from_unknown`), the reader says what settles it instead: 'unlock' the vault
+   * here, or 'add' this browser to it first; null otherwise */
+  ownKey: 'unlock' | 'add' | null;
   /** the sender the signature was checked for, when it is verified and not the From the server reported (then with
    * the `from_differs` badge): the reader shows it instead of the server's From; '' otherwise */
   sender: string;
@@ -280,6 +284,20 @@ async function verificationKeys(): Promise<KnownKey[]> {
 }
 
 /**
+ * ReaderBody.ownKey of a message whose sender nothing proves: whether it would be proven were the keys the server lists
+ * as the user's own (`is_own`, and in the vault) really theirs, which an unlocked vault says. With the vault open that is known already.
+ */
+async function ownKeyWaits(raw: Uint8Array, r: Results): Promise<ReaderBody['ownKey']> {
+  if (getKeys().length > 0) return null;
+  const [records, vault] = await Promise.all([listPublicKeys().catch(() => []), readVault().catch(() => null)]);
+  const own = ownKeyFilter(null, vault?.keys.map((k) => k.fingerprint) ?? [], null);
+  if (!vault || !records.some(own)) return null;
+  const mime = await settle(raw, { ...r, verdicts: {} }, [], () => knownKeys(records, [], own));
+  if (mime.summary.from !== 'matches') return null;
+  return localActiveDevice(vault) ? 'unlock' : 'add';
+}
+
+/**
  * The reader's body of a message read from its source; null when the source is cut and that is not enough to show
  * it: a cut the reader does not accept (`cut: 'invalid'`), or a ciphertext that was cut (a decrypt step
  * `incomplete`): read the whole message. A signature over a cut body (a verify step `incomplete`) is left
@@ -326,6 +344,8 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   }
   // locked is not failed: nothing was tried yet, and nothing is known of the sender
   out.badges = [...new Set(out.badges)].filter((x) => !out.locked || (x !== 'decrypt_failed' && x !== 'from_unknown'));
+  if (out.badges.includes('from_unknown')) out.ownKey = await ownKeyWaits(raw, r);
+  if (out.ownKey) out.badges = out.badges.filter((x) => x !== 'from_unknown');
   if (out.pending) out.badges.push('signed');
   out.subject = protectedSubject(mime);
   out.fromSuspicious = mime.outer.from.some((a) => a.suspicious);
@@ -398,7 +418,7 @@ async function textLinkChecks(parts: ReaderPart[]): Promise<Record<string, LinkC
 function blank(msg: Message): ReaderBody {
   return {
     key: messageKey(msg), message: msg, parts: [], textParts: [], html: '', text: '', quotable: true, mode: 'text',
-    encrypted: msg.is_encrypted, decrypted: false, signed: msg.is_signed, locked: false, badges: [], sender: '', subject: '', fromSuspicious: false, reply: null, replyCc: null, error: '',
+    encrypted: msg.is_encrypted, decrypted: false, signed: msg.is_signed, locked: false, badges: [], ownKey: null, sender: '', subject: '', fromSuspicious: false, reply: null, replyCc: null, error: '',
     linkChecks: {}, files: [], importable: {}, cids: null, forwardCids: null, pending: false, wholeSize: 0,
   };
 }

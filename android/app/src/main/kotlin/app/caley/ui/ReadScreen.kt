@@ -310,6 +310,11 @@ private sealed interface Reading {
 /** What the web's code says of a mail's encryption and signature. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable private fun Badges(mail: OpenedMail, whole: () -> Unit) {
+    val e = LocalCaley.current.encryption
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val attempt = rememberAttempt()
+    var problem by remember { mutableStateOf<String?>(null) }
     if (mail.badges.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), Arrangement.spacedBy(14.dp)) {
         for (b in mail.badges) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
             val tint = if (b.good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
@@ -318,6 +323,9 @@ private sealed interface Reading {
         }
     }
     if (mail.sender.isNotEmpty()) Note(Icons.Sign, stringResource(R.string.signed_by, mail.sender), warn = true)
+    if (mail.ownKey == "unlock") Note(Icons.Sign, stringResource(R.string.own_key_unlock), action = stringResource(R.string.vault_unlock_button) to { scope.launch { problem = attempt { e.unlock() } }; Unit })
+    else if (mail.ownKey.isNotEmpty()) Note(Icons.Sign, stringResource(R.string.own_key_add), action = stringResource(R.string.set_up) to nav::encryption)
+    problem?.let { if (mail.ownKey.isNotEmpty()) Note(Icons.Warn, it, warn = true) }
     if (mail.pending) Note(Icons.Sign, stringResource(R.string.signature_pending, android.text.format.Formatter.formatShortFileSize(LocalContext.current, mail.wholeSize ?: 0)), action = stringResource(R.string.verify) to whole)
 }
 
@@ -326,7 +334,9 @@ private sealed interface Reading {
     val caley = LocalCaley.current
     var asking by remember { mutableStateOf(Encryption.Asking()) }
     val attempt = rememberAttempt()
-    val mail by produceState(caley.encryption.known(ref), asking) { attempt { value = caley.encryption.read(ref, asking) } }
+    // (read again once the vault is open: it says which keys are the user's own)
+    val vault by caley.encryption.state.collectAsState()
+    val mail by produceState(caley.encryption.known(ref), asking, vault?.unlocked == true) { attempt { value = caley.encryption.read(ref, asking) } }
     mail?.let { Badges(it) { asking = Encryption.Asking(whole = true) } }
 }
 
