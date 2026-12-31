@@ -214,6 +214,9 @@
 
 // an image in a text; one uploaded opens its original
 .wiki-picture { display: block; }
+// how large a linked file is (a box of its own, so that the link's line does not go under it)
+.wiki-size:not(:empty) { display: inline-block; padding-inline-start: 0.4em; color: var(--tm-text-muted); white-space: nowrap; }
+
 // an encrypted image before it is decrypted (<wiki-files>)
 .wiki-page img[src$='.sealed']:not([data-failed]) { visibility: hidden; }
 .wiki-image { display: block; inline-size: fit-content; cursor: zoom-in; }
@@ -278,6 +281,26 @@
 
 // in reach below a long text
 // (a file that did not go in: said in sight, however long the text is)
+.wiki-uploading {
+  max-inline-size: 30rem;
+
+  progress { inline-size: 8rem; flex: none; }
+
+  &.saving {
+    position: fixed;
+    inset-block-end: var(--tm-space-md);
+    inset-inline-end: var(--tm-space-md);
+    z-index: 1;
+    max-inline-size: min(30rem, 100vi - 2 * var(--tm-space-md));
+    padding: var(--tm-space-sm) var(--tm-space-md);
+    border: 1px solid var(--tm-border);
+    border-radius: var(--tm-radius);
+    background: var(--tm-surface);
+
+    &:not(:has(progress)) { display: none; }
+  }
+}
+
 .wiki-file-error {
   position: sticky;
   bottom: var(--rt-dock, 0px);

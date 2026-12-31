@@ -1,0 +1,13 @@
+<!-- The larger files on their way into the wiki (src/lib/wiki-upload.ts), each with how far it is and a button that stops
+     it; `saving`: those of an encrypted wiki on their way out, over the page. `ends`: leaving the page stops them. -->
+<template data-sn-props="{ ends?: boolean; saving?: boolean }">
+  <div class="wiki-uploading" data-sn-class="{ saving: !!saving }" data-sn-state="{ files: /** @type {{ name: string; share: number }[]} */ ([]) }">
+    <template data-sn-for="(f, i) in files" data-sn-key="i">
+      <div data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
+        <span data-tm-truncate data-sn-attr="{ title: f.name }" data-sn-text="f.name"></span>
+        <progress max="1" data-sn-attr="{ value: f.share < 1 ? f.share : null, 'aria-label': saving ? m.wiki_saving({ name: f.name }) : m.mail_linkUploading({ name: f.name }) }"></progress>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="x" class="wiki-upload-stop" data-sn-attr="{ 'data-n': i, 'aria-label': saving ? m.wiki_savingStop({ name: f.name }) : m.wiki_uploadStop({ name: f.name }), title: saving ? m.wiki_savingStop({ name: f.name }) : m.wiki_uploadStop({ name: f.name }) }"></button>
+      </div>
+    </template>
+  </div>
+</template>

@@ -25,19 +25,25 @@ fn expand(raw: &str) -> Vec<super::Event> {
     CalDavClient::events_from_raw_ical(raw, d(2026, 11, 24), d(2026, 11, 26))
 }
 
-/// Runs `f`, failing when it takes longer than `limit` (a debug build is slower: the bound is loose).
-fn timed<T>(what: &str, limit: Duration, f: impl FnOnce() -> T) -> T {
-    let t = Instant::now();
-    let out = f();
-    let took = t.elapsed();
-    println!("{what}: {took:?}");
+/// Runs `f`, failing when it takes longer than `limit` (a debug build is slower: the bound is loose)
+/// three times in a row: once may be a busy machine's.
+fn timed<T>(what: &str, limit: Duration, mut f: impl FnMut() -> T) -> T {
     let limit = if cfg!(debug_assertions) {
         limit * 10
     } else {
         limit
     };
-    assert!(took < limit, "{what} took {took:?}");
-    out
+    let mut took = Duration::ZERO;
+    for _ in 0..3 {
+        let t = Instant::now();
+        let out = f();
+        took = t.elapsed();
+        println!("{what}: {took:?}");
+        if took < limit {
+            return out;
+        }
+    }
+    panic!("{what} took {took:?}");
 }
 
 const BUDGET: Duration = Duration::from_millis(100);

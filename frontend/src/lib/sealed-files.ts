@@ -1,58 +1,52 @@
-// The images and PDFs of an encrypted wiki: encrypted here before they are uploaded, decrypted here to be shown or saved
+// The files of an encrypted wiki: encrypted here before they are uploaded, decrypted here to be shown or saved
 // (<wiki-files>). hazel-cms stores them without looking into them (`?opaque=true`), under a random name; the name a file had
-// is inside. The server sees how large each is and which pages use it (it deletes files that none does).
+// is inside. One larger than an image may be is encrypted in pieces (sealed-pieces.ts). The server sees how large each is and which pages use it (it deletes files that none does).
 import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
 import { apiFetch, request } from './api.ts';
+import { fileType } from './file-type.ts';
 import { withoutLocation } from './photo-location.ts';
 import { onLock } from './pgp/session.ts';
+import { beforePieces, headOf, Incoming, sealPieces, unsealPieces } from './sealed-pieces.ts';
 import { headers, id, withKeys } from './sealed-wiki.ts';
-import { newSlug, sealFile, unsealFile } from './sealed.ts';
+import { newSlug, sealFile, sealPiecesHead, unsealFile, unsealPiecesHead } from './sealed.ts';
+import { WIKI_FILE_MAX, WIKI_SHOWN_MAX, wikiTooLarge } from './wiki-files.ts';
+import { send, transferring, type Send } from './wiki-upload.ts';
 import { sealedFileUrl, wikiUploadError } from './wiki.ts';
 
-/** The most hazel-cms takes (backend/src/wiki.rs, `MAX_FILE_MB`). */
-const MAX_BYTES = 20 * 1024 * 1024;
+const OTHER = 'application/octet-stream';
 /** How many decrypted files are kept while the vault is open. */
 const KEPT = 20;
 
-/** A file as it is shown: its type is read from its bytes. */
-export interface OpenedFile { name: string; type: string; bytes: Uint8Array }
+/** A file as it is shown or saved: its type is read from its bytes, `application/octet-stream` for all but images and PDFs. */
+export interface OpenedFile { name: string; type: string; data: Blob }
 
 const opened = new Map<string, Promise<OpenedFile>>();
 onLock(() => opened.clear());
 
 const refused = (status: number) => new Error(wikiUploadError(status));
 
-/** The type of an image or a PDF, by its bytes; null for anything else. */
-export function fileType(bytes: Uint8Array): string | null {
-  const at = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
-  if (at(0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
-  if (at(0, 3) === '\xff\xd8\xff') return 'image/jpeg';
-  if (/^GIF8[79]a/.test(at(0, 6))) return 'image/gif';
-  if (at(0, 4) === 'RIFF' && at(8, 12) === 'WEBP') return 'image/webp';
-  if (at(4, 8) === 'ftyp' && ['avif', 'avis'].includes(at(8, 12))) return 'image/avif';
-  return at(0, 5) === '%PDF-' ? 'application/pdf' : null;
-}
-
-/** Encrypts an image or a PDF and uploads it; one it cannot take is an error that says why. */
-export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile> {
-  if (file.size > MAX_BYTES) throw refused(413);
-  let bytes = new Uint8Array(await file.arrayBuffer()) as Uint8Array;
-  const type = fileType(bytes);
-  if (!type) throw refused(415);
-  if (type.startsWith('image/')) bytes = withoutLocation(bytes);
+/** Encrypts a file and uploads it; one that is too large is an error that says so. */
+export async function upload(file: File, space: string, ctx: CallContext, by: Send = send): Promise<WikiFile> {
+  if (file.size > WIKI_FILE_MAX) throw wikiTooLarge(WIKI_FILE_MAX);
+  const type = await typeOf(file), large = file.size > WIKI_SHOWN_MAX, image = type.startsWith('image/');
+  if (large && image) throw wikiTooLarge(WIKI_SHOWN_MAX, true);
   const slug = newSlug(), query = new URLSearchParams({ opaque: 'true', space: id(space) }).toString();
+  // (a new key of the wiki's changes only the head)
+  const pieces = large ? await transferring(file.name, false, (moved) => sealPieces(file, moved)) : null;
+  const bytes = pieces ? null : new Uint8Array(await file.arrayBuffer());
   const made = await withKeys(space, ctx, async (ring) => {
-    const sealed = await sealFile(ring.keys, id(space), slug, { name: file.name, bytes });
-    if (sealed.length > MAX_BYTES) throw refused(413);
-    const form = new FormData();
-    form.append('file', new Blob([sealed as BlobPart]), `${slug}.sealed`);
-    return (await ctx.request(`/wiki-api/admin/api/media?${query}`, { method: 'POST', headers: headers(undefined, ring), body: form })) as WikiFile;
+    const sealed = pieces
+      ? [beforePieces(await sealPiecesHead(ring.keys, id(space), slug, { name: file.name, size: file.size, key: pieces.key })), ...pieces.pieces]
+      : [await sealFile(ring.keys, id(space), slug, { name: file.name, bytes: image ? withoutLocation(bytes!) : bytes! })];
+    return by(new Blob(sealed as BlobPart[]), `${slug}.sealed`, `?${query}`, headers(undefined, ring), ctx, file.name);
   });
   return { ...made, filename: file.name, mime_type: type };
 }
 
-/** The file at `url` (sealedFileUrl), decrypted; throws when it is not there, another one, or no image or PDF. */
+const typeOf = async (data: Blob) => fileType(new Uint8Array(await data.slice(0, 32).arrayBuffer())) ?? OTHER;
+
+/** The file at `url` (sealedFileUrl), decrypted; throws when it is not there, or another one. */
 export function open(url: string, space: string): Promise<OpenedFile> {
   const name = `${space} ${url}`, known = opened.get(name);
   if (known) return known;
@@ -61,16 +55,33 @@ export function open(url: string, space: string): Promise<OpenedFile> {
     if (!slug) throw new Error('not a file of an encrypted wiki');
     const res = await apiFetch(url);
     if (!res.ok) throw refused(res.status);
-    const sealed = new Uint8Array(await res.arrayBuffer());
-    const file = await withKeys(space, { request }, ({ keys }) => unsealFile(keys, id(space), slug, sealed));
-    // (whoever may write in the wiki made it, by whatever program)
-    const type = fileType(file.bytes);
-    if (!type) throw refused(415);
-    return { ...file, type };
+    const from = new Incoming(res.body!), forget = onLock(() => from.stop());
+    try {
+      const { head, taken } = await headOf(from);
+      let name: string, data: Blob;
+      if (head) {
+        const file = await withKeys(space, { request }, ({ keys }) => unsealPiecesHead(keys, id(space), slug, head));
+        name = file.name;
+        data = new Blob(await transferring(name, true, (moved) => unsealPieces(from, file.key, file.size, moved), () => from.stop()));
+      } else {
+        const sealed = await from.rest(taken);
+        const file = await withKeys(space, { request }, ({ keys }) => unsealFile(keys, id(space), slug, sealed));
+        name = file.name;
+        data = new Blob([file.bytes as BlobPart]);
+      }
+      // (whoever may write in the wiki made it, by whatever program)
+      const type = await typeOf(data);
+      return { name, type, data: data.slice(0, data.size, type) };
+    } finally {
+      from.stop();
+      forget();
+    }
   })();
   opened.set(name, opening);
   // (tried again the next time)
   opening.catch(() => opened.delete(name));
+  // (a large one is not kept in memory)
+  void opening.then((f) => { if (f.data.size > WIKI_SHOWN_MAX) opened.delete(name); }, () => {});
   if (opened.size > KEPT) opened.delete(opened.keys().next().value!);
   return opening;
 }
@@ -82,7 +93,7 @@ export function imageUrl(file: OpenedFile): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsDataURL(new Blob([file.bytes as BlobPart], { type: file.type }));
+    reader.readAsDataURL(file.data);
   });
 }
 
@@ -91,15 +102,16 @@ const ENDINGS: Record<string, string[]> = {
 };
 
 /** The name to save a file under: its own, which whoever wrote in the wiki chose, but ending as what it is. A program or a
- *  web page can begin like a PDF, and the device goes by the ending. */
+ *  web page can begin like a PDF, and the device goes by the ending. A file of another kind keeps its name: it is what it says. */
 export function savedName({ name, type }: Pick<OpenedFile, 'name' | 'type'>): string {
-  const own = name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim(), endings = ENDINGS[type] ?? ['bin'];
+  const own = name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim(), endings = ENDINGS[type];
+  if (!endings) return own || 'file';
   return endings.some((e) => own.toLowerCase().endsWith(`.${e}`)) ? own : `${own || 'file'}.${endings[0]}`;
 }
 
 /** Saves the file on the device (savedName). */
 export function save(file: OpenedFile): void {
-  const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.type }));
+  const url = URL.createObjectURL(file.data);
   const link = Object.assign(document.createElement('a'), { href: url, download: savedName(file) });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);

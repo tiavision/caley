@@ -43,7 +43,11 @@ class WikiAndDatesTest {
         assertEquals("image/gif", WikiFiles.typeOf("GIF89a..".toByteArray()))
         assertNull(WikiFiles.typeOf("<svg/>".toByteArray()))
         assertNull(WikiFiles.typeOf(ByteArray(0)))
-        assertEquals(listOf(true, true, false, false), listOf(WikiFiles.takes("a", "image/png; name=a", 5), WikiFiles.takes("A.PDF", "application/octet-stream", 5), WikiFiles.takes("a.zip", "application/zip", 5), WikiFiles.takes("a.pdf", "application/pdf", WikiFiles.MAX + 1)))
+        assertEquals(listOf(true, true, true, true, false), listOf(WikiFiles.takes("a", "image/png; name=a", 5), WikiFiles.takes("A.PDF", "application/octet-stream", 5), WikiFiles.takes("a.zip", "application/zip", 5), WikiFiles.takes("a.pdf", "application/pdf", WikiFiles.MAX + 1), WikiFiles.takes("a.png", "", WikiFiles.MAX + 1)))
+        assertEquals(listOf("a b+c.zip", null, null), listOf("/wiki-api/media/01ARZ3NDEKTSV4RRFFQ69G5FAV/a%20b+c.zip", "/wiki-api/media/x/y/z", "/api/user").map(::wikiFileName))
+        val at = "/wiki-api/media/01ARZ3NDEKTSV4RRFFQ69G5FAV/a%20b.zip"
+        assertEquals(setOf(at), WikiFiles.links("See [a b.zip]($at), ![a boat](${at}x) and [a page](entry:1)."))
+        assertEquals(listOf("Beach" to 300, "Beach" to null, "a|b" to 640), listOf("Beach|300", "Beach", "a|b|640x480").map(Markdown::picture))
     }
 
     @Test fun `code between dollar signs is a formula, as on the web, and nothing else is`() {

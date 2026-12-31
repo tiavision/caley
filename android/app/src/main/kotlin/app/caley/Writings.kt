@@ -1,5 +1,6 @@
 package app.caley
 
+import app.caley.core.SizedBody
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -15,10 +16,7 @@ import app.caley.core.OutgoingMail
 import app.caley.core.Repository
 import app.caley.core.SharedFile
 import app.caley.core.json
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
-import okio.BufferedSink
-import okio.source
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +29,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
@@ -185,17 +182,6 @@ class Writings(private val context: Context, private val caley: Caley) {
         private const val KEY = "writings"
         /** of a calendar file, or one of contacts */
         const val MOST_READ = 5 * 1024 * 1024
-    }
-}
-
-/** `size` bytes of a stream that can be opened again; `sent` hears how much has gone. */
-class SizedBody(private val size: Long, private val sent: (Long) -> Unit = {}, private val open: () -> InputStream) : RequestBody() {
-    override fun contentType() = "application/octet-stream".toMediaType()
-    override fun contentLength() = size
-    override fun writeTo(sink: BufferedSink) = open().source().use { from ->
-        var n = 0L
-        while (true) { val read = from.read(sink.buffer, 64L * 1024); if (read < 0) break; sink.emitCompleteSegments(); n += read; sent(n) }
-        if (n != size) throw IOException("the file changed")
     }
 }
 

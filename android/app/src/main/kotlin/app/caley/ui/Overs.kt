@@ -1,5 +1,9 @@
 package app.caley.ui
 
+import app.caley.core.WikiUpload
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -159,8 +163,15 @@ private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: 
     val failed = mutableListOf<String>()
     val added = files.mapNotNull { a ->
         try {
-            val bytes = caley.client.get(caley.repo.attachmentUrl(mail, a.filename))!!.first
-            WikiFiles.typeOf(bytes)?.let { WikiFiles.markdown(a.filename, caley.repo.upload(space, a.filename, it, bytes)) }
+            // (an attachment may be larger than the phone's memory for the app)
+            val kept = withContext(Dispatchers.IO) { File.createTempFile("wiki", null) }
+            try {
+                val type = withContext(Dispatchers.IO) {
+                    caley.client.execute(okhttp3.Request.Builder().url(caley.repo.attachmentUrl(mail, a.filename)).build()).use { answer -> kept.outputStream().use { answer.body.byteStream().copyTo(it) } }
+                    kept.inputStream().use { WikiFiles.typeOf(ByteArray(32).let { b -> b.copyOf(maxOf(0, it.read(b))) }) } ?: WikiFiles.OTHER
+                }
+                WikiFiles.markdown(a.filename, caley.repo.upload(space, WikiUpload(a.filename, type, kept.length()) { kept.inputStream() }))
+            } finally { kept.delete() }
         } catch (_: IOException) { null } catch (_: HttpError) { null } ?: null.also { failed += a.filename }
     }
     return blocks(*added.toTypedArray()) to failed
@@ -180,8 +191,8 @@ private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: 
     // an encrypted mail's text and files stay out of what the server can read
     val files = if (content?.closed != false) emptyList() else mail.attachments.filter { WikiFiles.takes(it.filename, it.contentType, it.size) }
     val chosen = remember { mutableStateMapOf<String, Boolean>() }
-    // (a signature's logo is not chosen)
-    fun isChosen(a: Attachment) = chosen[a.filename] ?: (a.contentId?.trim('<', '>') !in content?.contentIds.orEmpty())
+    // (a signature's logo is not chosen, nor what the reader warns about)
+    fun isChosen(a: Attachment) = chosen[a.filename] ?: (!Files.isRisky(a.filename) && a.contentId?.trim('<', '>') !in content?.contentIds.orEmpty())
     val nav = LocalNav.current
     val head = mailHead(mail)
     val subject = mail.subject.orEmpty()

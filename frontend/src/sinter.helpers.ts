@@ -245,7 +245,7 @@ export {
   wikiTickAdded,
   wikiTickDone,
   wikiPageLink,
-  wikiFileInsert, wikiFileTypes,
+  wikiFileInsert, wikiImageSize, wikiImageSizes,
   wikiUploadError,
   wikiMatches,
   wikiSpace, wikiSpaces, wikiSpaceIn, wikiSpaceId, wikiShut, wikiMayWrite, wikiAt, wikiSealed, sealedFileUrl, wikiLockText, wikiPeopleWork, wikiAfterPeople,
@@ -261,6 +261,7 @@ export {
   rtKey, wikiCodeLanguages,
   wikiEditorText,
 } from './lib/wiki.ts';
+export { wikiFileLink, wikiUploadHint } from './lib/wiki-files.ts';
 // The wiki and the rest of Caley: links to mails, events, contacts and tasks, pages made from a mail or an event.
 export {
   taskPageHref, tasksOfPage, pageTaskDraft,

@@ -24,12 +24,13 @@ What is encrypted today can be recorded and opened later by whoever has a quantu
 ## Wikis
 
 - A wiki page made public can be read by anyone with its link (`/s/<id>`), without signing in.
+- Photos put into a wiki lose the place where they were taken. Files other than images and PDFs, videos among them, are stored exactly as they are, and are only ever downloaded.
 - Ordinary wikis are not encrypted in the database; encrypted wikis are, with keys the server never has. An administrator who changes the app that is served could still read along once a wiki is unlocked, as with encrypted mail.
 - People are added to a shared wiki by the email address of their sign-in, so the identity provider must send `email` with `email_verified: true`; without it nobody finds them (signing in is not affected). They must have signed in once since the upgrade.
 
 ### Encrypted Wikis
 
-Their titles, texts, images and PDFs can only be read by you and the people you add, once your passkey has unlocked the vault that also opens your encrypted mail. The server never has the keys. It still sees the wiki's name, how many pages and files there are, their size, who is in the wiki, who saved when, and who is editing which page.
+Their titles, texts, images and files can only be read by you and the people you add, once your passkey has unlocked the vault that also opens your encrypted mail. The server never has the keys. It still sees the wiki's name, how many pages and files there are, their size, who is in the wiki, who saved when, and who is editing which page.
 
 Before someone is added, you confirm that their key is theirs; when someone is removed, the wiki gets a new key. Encrypted wikis have no public pages, export or AI agents. Keep a recovery key: without it or a passkey the pages cannot be opened again.
 

@@ -72,6 +72,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite};
 use webauthn_rs::prelude::*;
 
@@ -597,7 +598,10 @@ fn app(state: AppState, session_store: SqliteStore, static_dir: &str) -> anyhow:
         // validators for the API's JSON (etag.rs): a reload that changed nothing is a 304
         .layer(middleware::from_fn(etag::etag))
         .layer(middleware::from_fn(security_headers))
-        .layer(CompressionLayer::new()))
+        // (a file of any kind is most often compressed itself, and its download keeps its length and can go on: `Range`)
+        .layer(CompressionLayer::new().compress_when(
+            DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream")),
+        )))
 }
 
 /// Defense-in-depth response headers applied to every response.

@@ -396,12 +396,12 @@
     <string name="only_words">„%1$s“ im Titel lassen</string>
     <string name="photo">Foto</string>
     <string name="add_file">Bild oder Datei hinzufügen</string>
-    <string name="add_file_text">Bilder und PDFs bis 20 MB</string>
+    <string name="add_file_text">Jede Datei bis %1$s</string>
     <string name="take_photo">Foto aufnehmen</string>
     <string name="pictures">Bilder</string>
     <string name="files">Dateien</string>
-    <string name="files_text">Ein PDF oder ein Bild</string>
-    <string name="file_not_taken">Das Wiki nimmt nur Bilder und PDFs bis 20 MB</string>
+    <string name="files_text">Jeder Art; was kein Bild ist, wird ein Link zum Herunterladen</string>
+    <string name="file_not_taken">Zu groß. Dieses Wiki nimmt Dateien bis %1$s und Bilder bis 20 MB.</string>
     <string name="file_not_added">Nicht hinzugefügt. Dafür ist eine Verbindung nötig.</string>
     <string name="uploading">Wird hochgeladen …</string>
     <string name="link_to">Verlinken …</string>

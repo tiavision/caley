@@ -2,6 +2,7 @@
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
 // action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts). An encrypted wiki's
 // pages go through src/lib/sealed-wiki.ts, which encrypts and decrypts them here.
+import { Stopped, stopUploads, uploadFile } from '../lib/wiki-upload.ts';
 import { insertMarkdown, mergeText, placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import { m } from '@tiaforge-ui/sinter/messages';
@@ -232,12 +233,20 @@ export async function copyLink(id: string, _ctx: CallContext): Promise<void> {
   await navigator.clipboard.writeText(wikiPublicUrl(id));
 }
 
-/** Uploads a file into the wiki shown. */
-export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile> {
-  if (wikiSealed(space)) return (await import('../lib/sealed-files.ts')).upload(file, space, ctx);
-  const form = new FormData();
-  form.append('file', file);
-  return (await ctx.request(at(`${API}/media`, space), { method: 'POST', headers: headers(), body: form })) as WikiFile;
+/** Uploads a file into the wiki shown; null: the user stopped it. */
+export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile | null> {
+  try {
+    if (wikiSealed(space)) return await (await import('../lib/sealed-files.ts')).upload(file, space, ctx);
+    return await uploadFile(file, at('', space), ctx);
+  } catch (e) {
+    if (e instanceof Stopped) return null;
+    throw e;
+  }
+}
+
+/** Stops the uploads under way. */
+export async function stopUploading(_ctx: CallContext): Promise<void> {
+  stopUploads();
 }
 
 /** Reads a zip archive of Markdown files into the wiki shown; `plan`: only says what that would do. */
@@ -304,7 +313,9 @@ export async function place({ files }: RtFiles, space: string, ctx: CallContext)
   const errors: unknown[] = [];
   for (const { id, file } of files) {
     try {
-      const { text, block } = wikiFileInsert(await upload(file, space, ctx));
+      const made = await upload(file, space, ctx);
+      if (!made) { await placeFile(editor, id, null); continue; }
+      const { text, block } = wikiFileInsert(made);
       await placeFile(editor, id, text, { block });
     } catch (e) {
       errors.push(e);

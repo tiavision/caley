@@ -125,11 +125,10 @@ fn refusal(method: &Method, path: &str, query: &str, encrypted: bool) -> Option<
         },
         Some(_) if encrypted => Some("this wiki takes encrypted pages only"),
         Some(_) => None,
-        None if path == UPLOAD_PATH => match (encrypted, is_opaque(query)) {
-            (true, false) => Some("this wiki takes encrypted files only"),
-            (false, true) => Some("this wiki is not encrypted"),
-            _ => None,
-        },
+        // (in the others too a file may be stored as it comes: one that is only downloaded)
+        None if path == UPLOAD_PATH => {
+            (encrypted && !is_opaque(query)).then_some("this wiki takes encrypted files only")
+        }
         // (a role alone can be changed there)
         None if encrypted && method != Method::PATCH && parts.iter().any(|p| p == "members") => {
             Some("use /api/wiki/encrypted/member: a member needs the wiki's key")
@@ -572,7 +571,7 @@ mod tests {
         let upload =
             |query, encrypted| refusal(&Method::POST, UPLOAD_PATH, query, encrypted).is_some();
         for query in ["opaque=true", "space=s&op%61que=true"] {
-            assert!(!upload(query, true) && upload(query, false));
+            assert!(!upload(query, true) && !upload(query, false));
         }
         assert!(upload("opaque=false", true) && !upload("opaque=false", false));
         let members = "/admin/api/spaces/s/members";

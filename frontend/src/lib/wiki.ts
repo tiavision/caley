@@ -5,7 +5,7 @@
 // shared with others. `space` is '' for the user's own everywhere here, and left out of its requests.
 import { m } from '@tiaforge-ui/sinter/messages';
 import { text as plainText, type Root } from '@tiaforge-ui/sinter-markdown';
-import type { RtLanguage, RtText } from '@tiavision/sinter-richtext';
+import type { RtLanguage, RtSize, RtText } from '@tiavision/sinter-richtext';
 import { pagePath } from './locale-path.ts';
 
 /** A page in the tree (GET …/pages/tree: parents before their children, siblings in their order). */
@@ -590,15 +590,27 @@ export function wikiPageLink(n: WikiNode): string {
   return `[${linkText(wikiTitle(n))}](entry:${n.id})`;
 }
 
-/** The files the wiki takes, as a file field's `accept`. */
-export const wikiFileTypes = (): string => 'image/png,image/jpeg,image/gif,image/webp,image/avif,application/pdf';
-
 /** What goes in at the cursor for a file: an image, shown in a paragraph of its own; any other file as a link. The
  *  name stands for an image's description, but not the `image.png` a browser calls a pasted screenshot. */
 export function wikiFileInsert(file: { url: string; filename: string; alt: string; mime_type: string }): { text: string; block: boolean } {
   return file.mime_type.startsWith('image/')
     ? { text: `![${linkText(file.alt || file.filename.replace(/\.[^.]*$/, '').replace(/^image$/i, ''))}](${file.url})`, block: true }
     : { text: `[${linkText(file.filename)}](${file.url})`, block: false };
+}
+
+/** An image's description and how wide it is shown: a number of pixels after it, as Obsidian writes it
+ *  (`![Beach|300](…)`; sinter-richtext's `pictureOf`, which a page that is only read does without; the app's `Markdown.picture`). */
+export function wikiImageSize(alt: string): { alt: string; width: number | null } {
+  const found = /^([^]*)\|([1-9]\d{0,3})(?:x\d{1,4})?$/.exec(alt);
+  return found ? { alt: found[1]!, width: Number(found[2]) } : { alt, width: null };
+}
+
+/** The sizes offered at an image in the editor; the page's text is about 830 pixels wide. */
+export function wikiImageSizes(): RtSize[] {
+  return [
+    { label: m.wiki_imageSmall(), width: 200 }, { label: m.wiki_imageMedium(), width: 400 },
+    { label: m.wiki_imageLarge(), width: 600 }, { label: m.wiki_imageFull() },
+  ];
 }
 
 /** An uploaded image `width` pixels wide, or as wide as it is if that is less (hazel-cms's /img, which takes the widths of
@@ -623,7 +635,8 @@ export function wikiImageLinked(doc: Root | null | undefined, url: string): bool
 
 /** Why a file was not taken, by the answer's status. */
 export function wikiUploadError(status: number | null): string {
-  if (status === 413) return m.wiki_fileTooLarge();
+  // (Caley's own limits are looked at before: src/lib/wiki-files.ts; this may be a proxy's)
+  if (status === 413) return m.wiki_fileRefused();
   return status === 415 ? m.wiki_fileType() : m.wiki_uploadError();
 }
 
@@ -739,6 +752,7 @@ export function wikiEditorText(): Partial<RtText> {
     describe: m.wiki_rtDescribe(),
     replace: m.wiki_rtReplace(),
     description: m.wiki_rtDescription(),
+    size: m.wiki_rtSize(),
     descriptionHint: m.wiki_rtDescriptionHint(),
     saveDescription: m.wiki_rtSaveDescription(),
     file: m.wiki_rtFile(),
