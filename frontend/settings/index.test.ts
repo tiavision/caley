@@ -31,7 +31,7 @@ import { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, not
 const helpers = { noticeFix, noticeHoldsMail, noticeRetries, noticeTried, noticeWhat, noticeWhy, calendarValue, eventCalendars, importEventDate, importDraft, importSummary, newCalendarDraft, newCalendarBody, caldavDraft, caldavBody, caldavPasswordAgain, caldavSaveError, withCalendarActive, withCalendarReadOnly, keyImportError, enrollErrorText, recoveryDate, loadErrorOr, localeUrl, pagePath,
   fingerprintText, keyChanges, keyState, keyStateLabel, signerName, signatureLabel, signaturesTitle, sortableText, alloy, userTz, humanSize, ...agentHelpers, ...storageHelpers };
 
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 const cal = (href: string, name: string, extra: object = {}) => ({ account_id: 'acc', href, name, color: '#ff0000', is_active: true, has_events: true, has_tasks: true, read_only: false, server_read_only: false, ...extra });
 const account = (extra: object = {}) => ({
   account_id: 'acc', display_name: 'Home', caldav_base_url: 'https://dav.example/', caldav_username: 'ada', has_password: true, sort_order: 0,

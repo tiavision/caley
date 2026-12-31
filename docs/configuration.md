@@ -22,6 +22,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `SEARCH_MODE` | Full-text strategy: `default`, `trigram`, or a Snowball algorithm name such as `English` or `German`. Changing it rebuilds FTS indexes on startup. Default: `default`. | No |
 | `D2_PATH` | The program that draws the wiki's D2 diagrams. Default: `caley-d2` beside the `caley` program, where the Docker image has it. | No |
 | `MAP_URL` | Fallback map URL template. Use `{q}` for the URL-encoded query. Default: `https://www.openstreetmap.org/search?query={q}`. | No |
+| `WIKI_MAX_FILE_MB` | The largest file that can go into a wiki page, in MB. Images and PDFs are shown up to 20 MB, whatever this is. Default: `1024` (1 GB). | No |
 | `WEBAUTHN_EXTRA_ORIGINS` | Additional allowed WebAuthn origins. | No |
 | `TRUSTED_PROXIES` | Reverse proxies (IPs or CIDRs, comma-separated, e.g. `10.0.0.1,172.16.0.0/12`) whose `Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are trusted. Default: none. | No |
 | `NOTIFICATIONS_ALLOW_PRIVATE` | Allow push endpoints on loopback, private, and other non-public addresses (a push service such as ntfy on the server's own network). Default: `false`. | No |

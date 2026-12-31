@@ -9,7 +9,7 @@ import { app } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 const cal = (href: string, name: string, is_active = true) => ({ account_id: 'acc', href: `/cal/${href}/`, name, color: '#3a3', is_active, has_events: true, has_tasks: true });
 const calendars = [cal('work', 'Work'), cal('home', 'Home'), cal('old', 'Old', false)];
 const event = (uid: string, summary: string, href: string, dtstart: string, extra: object = {}) => ({

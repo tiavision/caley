@@ -74,3 +74,10 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
+
+# until the next hazel-cms release, which has the uploads in parts
+[patch.crates-io]
+hazel-cms = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
+hazel-cms-store = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
+hazel-cms-core = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
+hazel-cms-http = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }

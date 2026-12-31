@@ -17,7 +17,11 @@ val json = Json {
     val id: String = "",
     @SerialName("display_name") val displayName: String = "",
     @SerialName("map_url") val mapUrl: String = "",
+    @SerialName("wiki_max_file_mb") private val wikiMaxFileMb: Long = 1024,
 ) {
+    /** the largest file a wiki takes */
+    val wikiMost get() = wikiMaxFileMb * 1024 * 1024
+
     /** Whether both are one person of one server. Two people may have one name, so it counts only where no server ever said an ID; in doubt they are two. */
     fun isSame(other: User) = if (id.isEmpty() && other.id.isEmpty()) displayName.isNotBlank() && displayName == other.displayName else id == other.id
 }

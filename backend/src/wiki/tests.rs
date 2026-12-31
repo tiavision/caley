@@ -173,9 +173,15 @@ async fn every_search_mode_opens_the_wiki() {
         "Tamil",
         "Turkish",
     ] {
-        open(&dir, "wiki", &mode.parse().unwrap(), db.clone())
-            .await
-            .unwrap_or_else(|e| panic!("{mode}: {e}"));
+        open(
+            &dir,
+            "wiki",
+            &mode.parse().unwrap(),
+            MAX_FILE_MB,
+            db.clone(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{mode}: {e}"));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -1176,6 +1182,106 @@ async fn a_file_of_any_kind_is_a_download() {
     }
 }
 
+/// The next bytes of a file that comes in parts, encrypted (if so) with the wiki's key of this number.
+async fn send_part(app: &Router, user: &str, uri: &str, at: usize, key: &str) -> StatusCode {
+    let request = Request::patch(uri)
+        .header("x-test-user", user)
+        .header("x-cms-request", "1")
+        .header("x-wiki-key", key)
+        .header("upload-offset", at)
+        .body(Body::from("part"))
+        .unwrap();
+    send(app, request).await.0
+}
+
+/// A file that comes in parts is its uploader's alone without a space, too, and takes the wiki's newest key in an encrypted one.
+#[tokio::test]
+async fn a_file_can_come_in_parts() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let uploads = "/wiki-api/admin/api/media/uploads";
+    let start = json!({ "filename": "a.bin", "size": 8 });
+    let (status, begun) = ask(&app, ALICE, "POST", uploads, Some(start.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{begun}");
+    let one = format!("{uploads}/{}", begun["id"].as_str().unwrap());
+    let finish = format!("{one}/finish");
+    for user in [MALLORY, ALICE] {
+        let hers = user == ALICE;
+        for at in [0, 4] {
+            let status = send_part(&app, user, &one, at, "").await;
+            assert_eq!(status == StatusCode::OK, hers, "{status}");
+        }
+        let (status, file) = ask(&app, user, "POST", &finish, None).await;
+        assert_eq!(status == StatusCode::CREATED, hers, "{file}");
+        if hers {
+            let url = file["url"].as_str().unwrap();
+            let read = fetch(&app, ALICE, url).await;
+            assert_eq!(read, (StatusCode::OK, b"partpart".to_vec()));
+            assert_eq!(fetch(&app, MALLORY, url).await.0, StatusCode::NOT_FOUND);
+        }
+    }
+
+    let new = Payload::Json(json!({ "name": "Diary" }));
+    let new = case("POST", "/api/wiki/encrypted".to_owned(), new);
+    let (_, made) = api_call(&app, ALICE, &new).await;
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let space = made["space"].as_str().unwrap();
+    let query = format!("?space={space}");
+    let begin = format!("{uploads}{query}");
+    let (status, begun) = ask(&app, ALICE, "POST", &begin, Some(start.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{begun}");
+    let one = format!("{uploads}/{}", begun["id"].as_str().unwrap());
+    let (bare, finish) = (one.clone(), format!("{one}/finish{query}"));
+    let one = format!("{one}{query}");
+    // (not as one for her own wiki, where no key is asked for)
+    let status = send_part(&app, ALICE, &bare, 0, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send_part(&app, ALICE, &one, 0, "").await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(send_part(&app, ALICE, &one, 0, "1").await, StatusCode::OK);
+    assert_eq!(send_part(&app, ALICE, &one, 4, "1").await, StatusCode::OK);
+    // a new key meanwhile: neither goes on, nor ends, nor begins with the one before
+    sqlx::query("UPDATE encrypted_wikis SET generation = 2")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        send_part(&app, ALICE, &one, 8, "1").await,
+        StatusCode::CONFLICT
+    );
+    for (uri, body) in [(&finish, None), (&begin, Some(start))] {
+        let (status, answer) = ask(&app, ALICE, "POST", uri, body).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(answer["code"], "wiki_key_changed");
+    }
+}
+
+/// `WIKI_MAX_FILE_MB` holds for every kind of file, in one request or in parts (an encrypted one is a little larger: 1 MB more).
+#[tokio::test]
+async fn the_largest_file_is_a_setting() {
+    let mut state = app_state().await;
+    let dir = state.data_dir.join("small");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = state.db.clone();
+    let wiki = open(&dir, "wiki", &SearchMode::Default, 1, db).await;
+    state.wiki = wiki.unwrap();
+    let app = app_as(&state);
+    let mut large = PNG.to_vec();
+    large.resize((1 << 20) + 1, 0);
+    let (status, _) = upload(&app, ALICE, &[], &large).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    for (size, expected) in [
+        (2 << 20, StatusCode::CREATED),
+        ((2 << 20) + 1, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let start = Some(json!({ "filename": "a", "size": size }));
+        let uploads = "/wiki-api/admin/api/media/uploads";
+        assert_eq!(ask(&app, ALICE, "POST", uploads, start).await.0, expected);
+    }
+}
+
 /// A wiki of hazel-cms 0.1.0 (the demo's, made by Caley's first wiki version) opens with every page, its history and links.
 #[tokio::test]
 async fn a_wiki_of_the_first_version_opens() {
@@ -1190,9 +1296,15 @@ async fn a_wiki_of_the_first_version_opens() {
     let dir = state.data_dir.join("old");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("wiki.db"), db).unwrap();
-    state.wiki = open(&dir, "wiki", &SearchMode::Default, state.db.clone())
-        .await
-        .unwrap();
+    state.wiki = open(
+        &dir,
+        "wiki",
+        &SearchMode::Default,
+        MAX_FILE_MB,
+        state.db.clone(),
+    )
+    .await
+    .unwrap();
     let app = app_as(&state);
     let pages = "/wiki-api/admin/api/collections/pages";
     let (_, tree) = ask(&app, OWNER, "GET", &format!("{pages}/tree"), None).await;

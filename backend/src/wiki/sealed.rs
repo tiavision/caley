@@ -27,7 +27,7 @@ use hazel_cms::SpaceRole;
 use sqlx::SqlitePool;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{HOME, MAX_PAGE_BYTES, UPLOAD_PATH};
+use super::{HOME, MAX_PAGE_BYTES, PARTS_PATH, UPLOAD_PATH};
 use crate::api::{ApiError, StatusOk};
 use crate::oidc::{AppState, CurrentUser};
 
@@ -94,9 +94,11 @@ fn is_opaque(query: &str) -> bool {
         .any(|(name, value)| name == "opaque" && value != "false")
 }
 
-/// Whether a request brings a text or a file: `…/sealed/entries` (POST), `…/sealed/entries/{id}` (PATCH), an upload.
+/// Whether a request brings a text or a file: `…/sealed/entries` (POST), `…/sealed/entries/{id}` (PATCH), an upload,
+/// one in parts from its beginning to its end.
 fn brings_ciphertext(method: &Method, path: &str) -> bool {
     match *method {
+        Method::POST | Method::PATCH if path.starts_with(PARTS_PATH) => true,
         Method::POST => path == UPLOAD_PATH || path.trim_end_matches('/').ends_with("/entries"),
         Method::PATCH => path.contains("/entries/"),
         _ => false,

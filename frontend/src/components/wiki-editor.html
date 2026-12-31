@@ -55,7 +55,7 @@
       <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText(), files: '*', sizes: wikiImageSizes(), languages: wikiCodeLanguages(space), entries: [{ id: 'page', label: m.wiki_linkTo() }, { id: 'file', label: m.wiki_insertFile() }], lead: wikiLead(pages, space) }"
                  data-sn-on-entry="$event.detail === 'file' ? emit('wiki-pick-file', null) : emit('wiki-pick-page', null)"
                  data-sn-on-files="putting = putting + 1; fileError = ''"
-                 data-sn-call="wiki.place($event.detail, space)" data-sn-trigger="files" data-sn-concurrency="queue"
+                 data-sn-call="wiki.place($event.detail, space, user?.wiki_max_file_mb)" data-sn-trigger="files" data-sn-concurrency="queue"
                  data-sn-then="putting = putting - 1"
                  data-sn-catch="putting = putting - 1; fileError = $error.status ? wikiUploadError($error.status) : loadErrorOr($error, $error.detail ?? m.wiki_uploadError())"
                  data-sn-on-mode="mode = $event.detail"

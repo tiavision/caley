@@ -37,7 +37,7 @@ Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cac
 
 - The app does not terminate TLS. Put it behind Caddy, nginx, Traefik, or another reverse proxy for HTTPS, and set `APP_BASE_URL` to the public HTTPS URL; OIDC and passkeys depend on it.
 - Editing a wiki page together needs WebSockets through the reverse proxy, and the original `Host`. Caddy and Traefik pass both; nginx needs `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;` for `/wiki-api/` and, for encrypted wikis, `/api/wiki/encrypted/live`. Without them pages are edited alone and merged when saved.
-- If the proxy limits the size of a request (nginx: `client_max_body_size`, 1 MB by default) or buffers it, raise the limit and switch the buffering off for `/api/storage/link` and `/wiki-api/admin/api/media` (files of wiki pages, up to 1 GB); mails with attachments are up to 36 MB.
+- If the proxy limits the size of a request (nginx: `client_max_body_size`, 1 MB by default) or buffers it, raise the limit and switch the buffering off for `/api/storage/link` (large files sent as links). Mails with attachments are up to 36 MB, files of wiki pages (`/wiki-api/admin/api/media`) up to 21 MB a request: larger ones, up to `WIKI_MAX_FILE_MB` (1 GB), are sent in parts of 4 MB.
 
 ### A Proxy With a Sign-In of Its Own
 

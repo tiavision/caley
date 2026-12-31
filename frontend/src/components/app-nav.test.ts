@@ -18,7 +18,7 @@ const live = new Set<object>();
 const scripts = { 'task-reminders': components['task-reminders'], 'email-notifier': class { connected() { live.add(this); } disconnected() { live.delete(this); } } };
 
 const user = {
-  display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false,
+  display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024, oidc_signed_in: false,
   logout_token: 'tok/en+1',
 };
 

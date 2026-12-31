@@ -2,7 +2,6 @@
 // bytes), its head (sealPiecesHead: name, size and the key of the pieces) and its pieces, AES-256-GCM each. A piece's nonce
 // is its number: the key is this one upload's. The number and the size in the head tell when pieces are swapped, missing or
 // too many. The Android app has the same in core/…/SealedPieces.kt: change both.
-import { randomBytes } from './pgp/kek.ts';
 
 export const PIECE = 4 * 1024 * 1024;
 const TAG = 16;
@@ -17,16 +16,17 @@ function numbered(n: number): AesGcmParams {
   return { name: 'AES-GCM', iv, tagLength: TAG * 8 };
 }
 
-/** The pieces of `file` and their key. `done`: how much is, 0 to 1; what it throws ends it. */
-export async function sealPieces(file: Blob, done: (share: number) => void): Promise<{ key: Uint8Array; pieces: Blob[] }> {
-  const raw = randomBytes(32), key = await importKey(raw, 'encrypt'), pieces: Blob[] = [];
+/** How large all pieces of a file are together. */
+export const piecesSize = (size: number) => size + Math.ceil(size / PIECE) * TAG;
+
+/** The pieces of `file`, each made when it is asked for. `raw`, the key, is for this one time: made anew, it takes another. */
+export async function* sealPieces(file: Blob, raw: Uint8Array): AsyncGenerator<Uint8Array, void, undefined> {
+  const key = await importKey(raw, 'encrypt');
   for (let at = 0; at < file.size; at += PIECE) {
     const plain = await file.slice(at, at + PIECE).arrayBuffer();
-    // (a blob: the browser keeps it outside the page's memory, on the disk when there are many)
-    pieces.push(new Blob([await crypto.subtle.encrypt(numbered(at / PIECE), key, plain)]));
-    done(Math.min(1, (at + PIECE) / file.size));
+    if (plain.byteLength !== Math.min(PIECE, file.size - at)) throw new Error('the file changed');
+    yield new Uint8Array(await crypto.subtle.encrypt(numbered(at / PIECE), key, plain));
   }
-  return { key: raw, pieces };
 }
 
 /** What stands before the pieces. */

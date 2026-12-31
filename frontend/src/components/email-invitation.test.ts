@@ -50,7 +50,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
   let current: RouteResponse = inv as unknown as RouteResponse;
   let answered = reply;
   const requests = mockRequests({
-    'GET /api/user': { display_name: 'Me', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
+    'GET /api/user': { display_name: 'Me', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024, oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [] },
     'GET /api/storages': [],
     'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@work.example', is_default: true, sort_order: 0, signature: '' }] },

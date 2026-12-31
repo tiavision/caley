@@ -172,9 +172,9 @@ class Client(private val vault: Vault, base: OkHttpClient = OkHttpClient(), priv
         execute(request).use { it.body.string() }
     }
 
-    /** A POST of a large body: the answer may take long after its last byte, and one that is given up is broken off. */
-    suspend fun upload(url: HttpUrl, body: RequestBody, headers: Map<String, String> = emptyMap()): String {
-        val call = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build().newCall(Request.Builder().url(url).post(body).apply { headers.forEach { (k, v) -> header(k, v) } }.build())
+    /** A POST (or `method`) of a large body: the answer may take long after its last byte, and one that is given up is broken off. */
+    suspend fun upload(url: HttpUrl, body: RequestBody, headers: Map<String, String> = emptyMap(), method: String = "POST"): String {
+        val call = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build().newCall(Request.Builder().url(url).method(method, body).apply { headers.forEach { (k, v) -> header(k, v) } }.build())
         return suspendCancellableCoroutine { waiting ->
             waiting.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

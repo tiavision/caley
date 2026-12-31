@@ -138,7 +138,7 @@
                             from: sent ? (msg.from || '') : (b?.sender || msg.from || ''),
                             date: messageDateTime(msg.sent_at),
                             encrypted: encrypted,
-                          }, b?.quotable ? b.text : '', noteFiles(msg, shown, encrypted && b ? b.files : [], b?.html ?? '')))"
+                          }, b?.quotable ? b.text : '', noteFiles(msg, shown, encrypted && b ? b.files : [], b?.html ?? '', user?.wiki_max_file_mb)))"
                           data-sn-text="m.wiki_noteAdd()"></button>
                   <!-- the sender in the contacts: shown, or the form to add them -->
                   <template data-sn-if="asContact">

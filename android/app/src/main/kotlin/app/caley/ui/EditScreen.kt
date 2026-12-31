@@ -187,14 +187,15 @@ import java.io.IOException
         Unit
     }
     /** Uploads what was picked and puts it into the text, each in a paragraph of its own where the cursor is then. */
+    val most = load(caley.repo.user).value?.wikiMost ?: WikiFiles.MOST
     val upload = { picked: List<Uri> ->
         scope.launch {
             uploading += picked.size
             var left = picked.size
             try {
                 for (uri in picked) {
-                    val file = try { WikiPick.read(context, uri) } catch (_: WikiPick.NotTaken) { null } catch (_: OutOfMemoryError) { null }
-                    if (file == null) caley.say(R.string.file_not_taken, Formatter.formatShortFileSize(context, WikiFiles.MOST))
+                    val file = try { WikiPick.read(context, uri, most) } catch (_: WikiPick.NotTaken) { null } catch (_: OutOfMemoryError) { null }
+                    if (file == null) caley.say(R.string.file_not_taken, Formatter.formatShortFileSize(context, most))
                     else {
                         var stored: WikiFile? = null
                         if (attempt(R.string.file_not_added) { share = 0f; stored = caley.repo.upload(space, file) { share = it.toFloat() / file.size } }) {
