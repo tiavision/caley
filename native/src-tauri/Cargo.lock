@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "caley-native"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "reqwest",
  "rustls",
