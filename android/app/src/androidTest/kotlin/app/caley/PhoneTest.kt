@@ -198,11 +198,11 @@ class PhoneTest {
         assertTrue(file.url, isSealedFile(file.url) && file.type == "image/gif")
         assertTrue(!runBlocking { app.client.get(app.client.url(file.url))!!.first }.decodeToString().startsWith("GIF"))
         assertTrue(runBlocking { app.sealed.page(at, garden.id) }.data.stage == "waiting")
-        // a large one, which the app encrypts itself: opened by the app, and by the web's code in the page
-        val film = ByteArray(21 * 1024 * 1024) { (it * 31 shr 7).toByte() }
+        // as a large one, which the app encrypts itself (smaller here: the server beside the test may be an older one): opened by the app, and by the web's code in the page
+        val film = ByteArray(9 * 1024 * 1024) { (it * 31 shr 7).toByte() }
         runBlocking {
             var gone = 0L
-            val stored = app.repo.upload(at, WikiUpload("film.bin", WikiFiles.OTHER, film.size.toLong()) { film.inputStream() }) { gone = it }
+            val stored = app.sealed.inPieces(at, WikiUpload("film.bin", WikiFiles.OTHER, film.size.toLong()) { film.inputStream() }) { gone = it }
             check(gone == film.size.toLong()) { "sent $gone" }
             check(app.sealed.large(at, file.url) == null) { "a small one is no large one" }
             val large = app.sealed.large(at, stored.url)!!

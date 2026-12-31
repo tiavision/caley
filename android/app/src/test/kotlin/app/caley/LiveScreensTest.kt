@@ -525,6 +525,8 @@ class LiveScreensTest {
         tap("Edit"); await("Only this one"); shot("which"); tap("Only this one"); await("Changes apply to this one only"); shot("one")
         rule.onNode(hasText("Place") and hasSetTextAction()).performTextInput("Harbour"); rule.waitForIdle(); back(); await("Save your changes?"); shot("leave")
         rule.onAllNodesWithText("Save").apply { get(fetchSemanticsNodes().size - 1).performClick() }; await("Save only"); tap("Save only"); await("Event saved")
+        // (the line that says so may still be the one from before)
+        rule.waitUntil(15_000) { runBlocking { app.repo.findEvent(second.uid, second.startDate) }.location == "Harbour" }
         assertEquals(listOf("", "Harbour"), listOf(made, second).map { e -> runBlocking { app.repo.findEvent(e.uid, e.startDate) }.location })
         // where the ones of that name were is offered for the next
         runBlocking { app.repo.saveEvent(EventDraft.of(made, false, app.offline.kept(app.repo.calendars)!!.first { it.href == made.calendar && it.account == made.account }, java.time.ZoneId.systemDefault()).copy(place = "Harbour")) }

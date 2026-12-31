@@ -104,6 +104,10 @@ class SealedWikis(private val caley: Caley) : Sealed {
     /** The page encrypts it, a larger one than its memory should hold the app itself, while it is sent ([SealedPieces]). */
     override suspend fun upload(space: String, file: WikiUpload, sent: (Long) -> Unit): WikiFile {
         if (file.size <= WikiFiles.MAX) return caley.encryption.lending(file.open) { from -> read("wikiUpload", space) { put("name", file.name); put("type", file.type); put("from", from) } }
+        return inPieces(space, file, sent)
+    }
+
+    internal suspend fun inPieces(space: String, file: WikiUpload, sent: (Long) -> Unit): WikiFile {
         suspend fun send(again: Boolean): WikiFile {
             val head = read<Head>("wikiPiecesHead", space) { put("name", file.name); put("size", file.size); put("again", again) }
             return caley.repo.uploadSealed(space, head.name, SealedPieces.Body(bytes(head.before), bytes(head.key), file.size, sent, file.open), head.generation).copy(type = file.type)
