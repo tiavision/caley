@@ -51,6 +51,10 @@ object Markdown {
         walk(n)
     }.toList()
 
+    private val SIZED = Regex("([\\s\\S]*)\\|([1-9]\\d{0,3})(?:x\\d{1,4})?")
+    /** A picture's description and how wide it is shown, a number after it as Obsidian writes it (`![Beach|300](…)`); the web's `wikiImageSize`. */
+    fun picture(alt: String): Pair<String, Int?> = SIZED.matchEntire(alt)?.let { it.groupValues[1] to it.groupValues[2].toInt() } ?: (alt to null)
+
     /** what a node says, without its formatting */
     fun plain(n: Node): String = when (n) {
         is Text -> n.literal

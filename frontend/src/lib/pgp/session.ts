@@ -34,8 +34,9 @@ export function getKeys(): openpgp.PrivateKey[] {
 const lockListeners = new Set<() => void>();
 
 /** Runs `fn` whenever the vault locks: the mail actions drop what the keys decrypted (sinter-mail's mail.mime cache). */
-export function onLock(fn: () => void) {
+export function onLock(fn: () => void): () => void {
   lockListeners.add(fn);
+  return () => { lockListeners.delete(fn); };
 }
 
 /** Locks the vault: the keys go, and what was decrypted with them (onLock). */

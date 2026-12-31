@@ -1,7 +1,7 @@
 //! What a visitor who is not signed in can get out of the wiki, and make it do: these paths are open to anyone (also
 //! past a proxy that asks for a sign-in of its own, docs/deployment.md), and hazel-cms decides which pages and files are public.
 //! Here is what Caley adds: a public page's answer says no more than the page shows, images are resized only as
-//! Caley's own pages ask for them, and downloads that are not read cannot fill the memory.
+//! Caley's own pages ask for them, and downloads that are not read do not go on for ever.
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use axum::extract::Request;
 use axum::http::{Extensions, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use http_body_util::BodyExt;
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tower_sessions::Session;
@@ -19,13 +19,13 @@ use tower_sessions::Session;
 use super::{ActingFor, MAX_PAGE_BYTES};
 use crate::api::ApiError;
 
-/// Files sent to visitors at once. hazel-cms reads a file whole (up to `MAX_FILE_MB`) and it stays in memory until the
-/// last of it is sent, however slowly that is read.
-static DOWNLOADS: Semaphore = Semaphore::const_new(16);
+/// Files sent to visitors at once: each is read from the disk piece by piece, however slowly a visitor takes it.
+static DOWNLOADS: Semaphore = Semaphore::const_new(DOWNLOADS_AT_ONCE);
+pub(super) const DOWNLOADS_AT_ONCE: usize = 64;
 /// How long a visitor's request for a file waits for its turn.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// A file is handed on in pieces of this size: given whole, the connection would hold it after its turn is over.
-const PIECE_BYTES: usize = 64 << 10;
+/// How long a visitor may take nothing of a file before its turn is over.
+const STALLED: Duration = Duration::from_secs(120);
 
 fn refused(status: StatusCode, error: &str) -> Response {
     (status, Json(ApiError::new(error))).into_response()
@@ -115,23 +115,22 @@ pub(super) async fn in_turn(request: Request, next: Next) -> Response {
             .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
         return busy;
     };
-    let (mut parts, body) = next.run(request).await.into_parts();
-    let Ok(file) = body.collect().await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let file = file.to_bytes();
-    if !file.is_empty() {
-        parts
-            .headers
-            .insert(header::CONTENT_LENGTH, HeaderValue::from(file.len()));
-    }
-    // the turn is over when the last piece is taken, or the visitor gone
-    let pieces = futures_util::stream::unfold((file, turn), |(mut rest, turn)| {
-        std::future::ready((!rest.is_empty()).then(|| {
-            let piece = rest.split_to(rest.len().min(PIECE_BYTES));
-            (Ok::<Bytes, std::convert::Infallible>(piece), (rest, turn))
-        }))
+    let (parts, body) = next.run(request).await.into_parts();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, axum::Error>>(2);
+    tokio::spawn(async move {
+        // over when the last piece is taken, or the visitor gone or no longer reading
+        let _turn = turn;
+        let mut pieces = body.into_data_stream();
+        while let Some(piece) = pieces.next().await {
+            // (an error ends the answer early: a broken download, not a whole file)
+            let last = piece.is_err();
+            match tokio::time::timeout(STALLED, tx.send(piece)).await {
+                Ok(Ok(())) if !last => {}
+                _ => break,
+            }
+        }
     });
+    let pieces = tokio_stream::wrappers::ReceiverStream::new(rx);
     Response::from_parts(parts, Body::from_stream(pieces))
 }
 

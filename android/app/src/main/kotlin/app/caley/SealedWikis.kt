@@ -1,5 +1,12 @@
 package app.caley
 
+import android.util.Base64
+import app.caley.core.SealedPieces
+import app.caley.core.WikiFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import app.caley.core.HttpError
 import app.caley.core.Linking
 import app.caley.core.Page
@@ -11,6 +18,7 @@ import app.caley.core.Tree
 import app.caley.core.Version
 import app.caley.core.Versions
 import app.caley.core.WikiFile
+import app.caley.core.WikiUpload
 import app.caley.core.WikiFound
 import app.caley.core.json
 import coil3.ImageLoader
@@ -91,8 +99,23 @@ class SealedWikis(private val caley: Caley) : Sealed {
         read("wikiSave", space) { put("id", id); put("rev", rev); title?.let { put("title", it) }; body?.let { put("body", it) } }
     override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page =
         read("wikiSave", space) { put("id", id); put("rev", rev); put("stage", stage?.id.orEmpty()) }
-    override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile =
-        caley.encryption.lending(bytes) { from -> read("wikiUpload", space) { put("name", name); put("type", type); put("from", from) } }
+    @Serializable private class Head(val name: String, val before: String, val key: String, val generation: Int)
+
+    /** The page encrypts it, a larger one than its memory should hold the app itself, while it is sent ([SealedPieces]). */
+    override suspend fun upload(space: String, file: WikiUpload, sent: (Long) -> Unit): WikiFile {
+        if (file.size <= WikiFiles.MAX) return caley.encryption.lending(file.open) { from -> read("wikiUpload", space) { put("name", file.name); put("type", file.type); put("from", from) } }
+        return inPieces(space, file, sent)
+    }
+
+    internal suspend fun inPieces(space: String, file: WikiUpload, sent: (Long) -> Unit): WikiFile {
+        suspend fun send(again: Boolean): WikiFile {
+            val head = read<Head>("wikiPiecesHead", space) { put("name", file.name); put("size", file.size); put("again", again) }
+            return caley.repo.uploadSealed(space, head.name, SealedPieces.Body(bytes(head.before), bytes(head.key), file.size, sent, file.open), head.generation).copy(type = file.type)
+        }
+        // (the wiki has got a new key)
+        return try { send(false) } catch (e: HttpError) { if (e.status != 409) throw e; send(true) }
+    }
+    private fun bytes(b64u: String) = Base64.decode(b64u, Base64.URL_SAFE)
 
     override suspend fun links(space: String, id: String): Linking = read("wikiLinks", space) { put("id", id) }
     override suspend fun move(space: String, id: String, parent: String?, after: String?) { ask("wikiMove", space) { put("id", id); put("parent", parent.orEmpty()); put("after", after.orEmpty()) } }
@@ -107,8 +130,32 @@ class SealedWikis(private val caley: Caley) : Sealed {
     @Serializable private data class Named(val name: String, val type: String)
     class File(val name: String, val type: String, val bytes: ByteArray)
 
-    /** An image or a PDF of a page; its type is what its bytes are. */
+    /** A file of a page; its type is what its bytes are, [app.caley.core.WikiFiles.OTHER] for all but images and PDFs. */
     suspend fun file(space: String, url: String): File = ask("wikiFile", space) { put("url", url) }.let { (said, bytes) -> json.decodeFromString<Named>(said).let { File(it.name, it.type, bytes) } }
+
+    @Serializable private class Opened(val name: String, val size: Long, val key: String)
+    /** A file in pieces that is there to be read: what it is called, and how large it is. */
+    class Large internal constructor(val name: String, val size: Long, internal val url: String, internal val key: ByteArray, internal val from: Int)
+
+    /** Looks at the beginning of a page's file; null: it is a small one, for [file]. */
+    suspend fun large(space: String, url: String): Large? {
+        val first = withContext(Dispatchers.IO) {
+            caley.client.execute(Request.Builder().url(caley.client.url(url)).header("Range", "bytes=0-${SealedPieces.LOOK - 1}").build()).use { it.body.source().apply { request(SealedPieces.LOOK.toLong()) }.buffer.let { b -> b.readByteArray(minOf(b.size, SealedPieces.LOOK.toLong())) } }
+        }
+        val (head, from) = SealedPieces.head(first) ?: return null
+        val said = read<Opened>("wikiPiecesOpen", space) { put("url", url); put("head", Base64.encodeToString(head, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)) }
+        return Large(said.name, said.size, url, bytes(said.key), from)
+    }
+
+    /** Decrypts it into `to` while it is read. */
+    suspend fun save(file: Large, to: java.io.File, moved: (Long) -> Unit) = withContext(Dispatchers.IO) {
+        caley.client.execute(Request.Builder().url(caley.client.url(file.url)).header("Range", "bytes=${file.from}-").build()).use { answer ->
+            val from = answer.body.byteStream()
+            // (something between may not know ranges)
+            if (answer.code != 206) answer.body.source().skip(file.from.toLong())
+            to.outputStream().use { out -> SealedPieces.open(from, file.key, file.size, out) { ensureActive(); moved(it) } }
+        }
+    }
 
     companion object {
         /** the [HttpError] of what does not open, whatever the server said */

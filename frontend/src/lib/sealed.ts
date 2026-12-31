@@ -41,7 +41,7 @@ export async function importWikiKey(...raws: Uint8Array[]): Promise<WikiKeys> {
 }
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
-const bound = (space: string, slug: string, field: SealedField | 'file') => utf8(JSON.stringify(['caley-wiki', VERSION, space, slug, field]));
+const bound = (space: string, slug: string, field: SealedField | 'file' | 'pieces') => utf8(JSON.stringify(['caley-wiki', VERSION, space, slug, field]));
 
 /** A nonce and the ciphertext. */
 async function encrypt([key]: WikiKeys, data: Uint8Array, plain: Uint8Array): Promise<Uint8Array> {
@@ -93,6 +93,25 @@ export async function unsealFile(key: WikiKeys, space: string, slug: string, sea
   return { name: new TextDecoder().decode(plain.subarray(4, from)), bytes: plain.subarray(from) };
 }
 
+// A large file is encrypted in pieces, so that none of it need be in memory whole (src/lib/sealed-pieces.ts, and
+// SealedPieces.kt in the app). Its pieces have a key of their own, new for each upload, which stands in its head with its
+// name and size; the head is encrypted with the wiki's key as the rest is.
+
+/** What the head of a file in pieces says. */
+export interface PiecesHead { name: string; size: number; key: Uint8Array }
+
+export async function sealPiecesHead(keys: WikiKeys, space: string, slug: string, head: PiecesHead): Promise<Uint8Array> {
+  return encrypt(keys, bound(space, slug, 'pieces'), padded(utf8(JSON.stringify({ ...head, key: b64uEncode(head.key) }))));
+}
+
+/** The head `sealPiecesHead` was given; throws when it is another file's, or was changed. */
+export async function unsealPiecesHead(keys: WikiKeys, space: string, slug: string, sealed: Uint8Array): Promise<PiecesHead> {
+  const head = JSON.parse(new TextDecoder().decode(unpadded(await decrypt(keys, bound(space, slug, 'pieces'), sealed)))) as { name: unknown; size: unknown; key: unknown };
+  const size = Number(head.size), key = b64uDecode(String(head.key));
+  if (!Number.isSafeInteger(size) || size <= 0 || key.length !== KEY_BYTES) throw new Error('not the head of a file');
+  return { name: String(head.name), size, key };
+}
+
 /** What goes to the others while a page is edited together (src/lib/sealed-live.ts), at the sizes `padded` gives: `doc` names
  *  the shared text, as the server does. */
 export const sealLive = (key: WikiKeys, space: string, slug: string, doc: string, plain: Uint8Array): Promise<Uint8Array> =>
@@ -100,8 +119,7 @@ export const sealLive = (key: WikiKeys, space: string, slug: string, doc: string
 
 /** What `sealLive` was given; throws when it is of another page or text, or was changed. */
 export async function unsealLive(key: WikiKeys, space: string, slug: string, doc: string, sealed: Uint8Array): Promise<Uint8Array> {
-  const all = await decrypt(key, boundLive(space, slug, doc), sealed);
-  return all.subarray(4, 4 + new DataView(all.buffer, all.byteOffset).getUint32(0));
+  return unpadded(await decrypt(key, boundLive(space, slug, doc), sealed));
 }
 
 const boundLive = (space: string, slug: string, doc: string) => utf8(JSON.stringify(['caley-wiki', VERSION, space, slug, 'live', doc]));
@@ -115,6 +133,8 @@ function padded(plain: Uint8Array): Uint8Array {
   all.set(plain, 4);
   return all;
 }
+
+const unpadded = (all: Uint8Array) => all.subarray(4, 4 + new DataView(all.buffer, all.byteOffset).getUint32(0));
 
 export const sealHead = (key: WikiKeys, space: string, slug: string, head: SealedHead): Promise<string> =>
   seal(key, space, slug, 'head', JSON.stringify(head.stage ? head : { title: head.title }));

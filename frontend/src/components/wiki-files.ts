@@ -1,6 +1,7 @@
 // The script of <wiki-files>: <wiki-picture> leaves an encrypted image's address in `data-sealed`, the editor (sinter-richtext)
 // in `src`, where it takes no notice of another one put there.
 import { sealedFileUrl, wikiSealed } from '../lib/wiki.ts';
+import { Stopped } from '../lib/wiki-upload.ts';
 import { WikiFilesComponent } from './wiki-files.html';
 
 // (it reaches openpgp, which an ordinary wiki does without)
@@ -64,6 +65,7 @@ export class WikiFiles extends WikiFilesComponent {
       const { open, save } = await files();
       save(await open(url, this.props.space));
     } catch (e) {
+      if (e instanceof Stopped) return;
       console.error('[wiki] an encrypted file does not open', e);
       this.emit('wiki-file-error', null);
     }

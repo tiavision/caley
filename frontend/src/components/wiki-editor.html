@@ -52,7 +52,7 @@
     </label>
     <div data-tm-layout="stack" data-tm-gap="xs" id="wiki-editor" data-sn-state="{ mode: /** @type {'visual'|'markdown'} */ ('visual') }" data-sn-persist="wiki-editor">
       <!-- (a `change` without a text is a native one from a field in the editor) -->
-      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText(), files: wikiFileTypes(), languages: wikiCodeLanguages(space), entries: [{ id: 'page', label: m.wiki_linkTo() }, { id: 'file', label: m.wiki_insertFile() }], lead: wikiLead(pages, space) }"
+      <rt-visual data-sn-with="{ label: m.wiki_text(), value: draft, mode, layout: 'split', rows: 14, cursors, text: wikiEditorText(), files: '*', sizes: wikiImageSizes(), languages: wikiCodeLanguages(space), entries: [{ id: 'page', label: m.wiki_linkTo() }, { id: 'file', label: m.wiki_insertFile() }], lead: wikiLead(pages, space) }"
                  data-sn-on-entry="$event.detail === 'file' ? emit('wiki-pick-file', null) : emit('wiki-pick-page', null)"
                  data-sn-on-files="putting = putting + 1; fileError = ''"
                  data-sn-call="wiki.place($event.detail, space)" data-sn-trigger="files" data-sn-concurrency="queue"
@@ -98,6 +98,7 @@
           <template data-sn-else><code data-sn-text="$slot.node.value"></code></template>
         </md-doc>
       </rt-visual>
+      <wiki-uploading data-sn-with="{ ends: true }"></wiki-uploading>
       <template data-sn-if="fileError">
         <div class="wiki-file-error" data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="fileError"></div>
       </template>

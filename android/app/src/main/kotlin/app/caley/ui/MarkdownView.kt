@@ -70,16 +70,16 @@ import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.task.list.items.TaskListItemMarker
 import org.commonmark.node.*
 
-/** Markdown as the app shows it: wiki pages, tasks' and events' notes. Links and checkboxes report; images only from the wiki (`image`: what loads one). `secret`: nothing of it goes to the server or stays on the phone. `formulas`: whether it may have some, as a wiki page. */
-@Composable fun MarkdownView(source: String, modifier: Modifier = Modifier, open: (String) -> Unit, tick: ((index: Int, done: Boolean) -> Unit)? = null, image: ((String) -> Any?)? = null, secret: Boolean = false, formulas: Boolean = false) {
+/** Markdown as the app shows it: wiki pages, tasks' and events' notes. Links and checkboxes report; images only from the wiki (`image`: what loads one). `secret`: nothing of it goes to the server or stays on the phone. `formulas`: whether it may have some, as a wiki page. `size`: how large the file is that a link leads to, shown after it. */
+@Composable fun MarkdownView(source: String, modifier: Modifier = Modifier, open: (String) -> Unit, tick: ((index: Int, done: Boolean) -> Unit)? = null, image: ((String) -> Any?)? = null, secret: Boolean = false, formulas: Boolean = false, size: (link: String) -> String? = { null }) {
     val doc = remember(source, formulas) { if (formulas) Markdown.parsePage(source) else Markdown.parse(source) }
     val laid = pageFormulas(remember(doc) { if (formulas) Markdown.formulas(doc) else emptyList() }, secret)
     // the checkboxes' places in the page, as Markdown.tick counts them
     val boxes = remember(doc) { HashMap<Node, Int>().also { map -> fun walk(n: Node) { if (n is TaskListItemMarker) map[n] = map.size; children(n).forEach(::walk) }; walk(doc) } }
-    Column(modifier, Arrangement.spacedBy(12.dp)) { for (n in children(doc)) Block(n, Show(open, tick, image, boxes, secret, if (formulas) laid else null)) }
+    Column(modifier, Arrangement.spacedBy(12.dp)) { for (n in children(doc)) Block(n, Show(open, tick, image, boxes, secret, size, if (formulas) laid else null)) }
 }
 
-private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit)?, val image: ((String) -> Any?)?, val boxes: Map<Node, Int>, val secret: Boolean, /** null: a text without any */ val formulas: PageFormulas?)
+private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit)?, val image: ((String) -> Any?)?, val boxes: Map<Node, Int>, val secret: Boolean, val size: (String) -> String?, /** null: a text without any */ val formulas: PageFormulas?)
 
 @Composable private fun Block(n: Node, show: Show) {
     when (n) {
@@ -90,7 +90,10 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
         is Paragraph -> {
             val images = children(n).filterIsInstance<Image>()
             if (children(n).any { it !is Image && !(it is Text && it.literal.isBlank()) && it !is SoftLineBreak }) Words(n, show, style = MaterialTheme.typography.bodyLarge)
-            for (i in images) show.image?.invoke(i.destination)?.let { url -> AsyncImage(url, Markdown.plain(i).ifEmpty { null }, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.FillWidth) }
+            for (i in images) show.image?.invoke(i.destination)?.let { url ->
+                val (says, width) = Markdown.picture(Markdown.plain(i))
+                AsyncImage(url, says.ifEmpty { null }, (if (width == null) Modifier else Modifier.widthIn(max = width.dp)).fillMaxWidth().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.FillWidth)
+            }
         }
         is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(if (n.isTight) 4.dp else 10.dp)) {
             children(n).forEachIndexed { i, item -> Item(item, if (n is OrderedList) "${(n.markerStartNumber ?: 1) + i}." else "•", show) }
@@ -207,6 +210,7 @@ private class Place(val at: Int, val length: Int, val part: Part, /** its em in 
     val links = linkStyles()
     val code = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, background = MaterialTheme.colorScheme.surfaceVariant)
     val around = LocalContentColor.current
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val (linked, wrong) = MaterialTheme.colorScheme.run { primary to error }
     val (width, em) = with(LocalDensity.current) { room.toPx() to size.toPx() }
     val problems = HashMap<Node, String?>()
@@ -234,7 +238,7 @@ private class Place(val at: Int, val length: Int, val part: Part, /** its em in 
                 is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { inner() }
                 is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { inner() }
                 is Code -> withStyle(code) { append(n.literal) }
-                is Link -> withLink(LinkAnnotation.Clickable(n.destination, links) { show.open(n.destination) }) { inner(linked) }
+                is Link -> withLink(LinkAnnotation.Clickable(n.destination, links) { show.open(n.destination) }) { inner(linked); show.size(n.destination)?.let { withStyle(SpanStyle(color = quiet, fontSize = 13.sp, textDecoration = TextDecoration.None)) { append("\u00A0$it") } }; Unit }
                 is Markdown.InlineFormula -> formula(n, color)
                 // (shown below the paragraph)
                 is Image, is TaskListItemMarker -> {}

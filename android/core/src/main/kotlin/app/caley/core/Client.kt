@@ -147,6 +147,13 @@ class Client(private val vault: Vault, base: OkHttpClient = OkHttpClient(), priv
         answer.use { throw HttpError(it.code, runCatching { it.body.string().take(500) }.getOrDefault("")) }
     }
 
+    private val sizes = java.util.concurrent.ConcurrentHashMap<HttpUrl, Long>()
+    /** How large what is at `url` is, for what never changes: asked once. */
+    suspend fun size(url: HttpUrl): Long? = sizes[url] ?: io {
+        // (as it is stored: OkHttp would ask for it compressed)
+        execute(Request.Builder().url(url).head().header("Accept-Encoding", "identity").build()).use { it.header("Content-Length")?.toLongOrNull() }
+    }?.also { sizes[url] = it }
+
     /** A GET's body and ETag; null when it is still the one `etag` names. */
     suspend fun get(url: HttpUrl, etag: String? = null): Pair<ByteArray, String?>? = io {
         val request = Request.Builder().url(url).apply { etag?.let { header("If-None-Match", it) } }.build()
@@ -166,8 +173,8 @@ class Client(private val vault: Vault, base: OkHttpClient = OkHttpClient(), priv
     }
 
     /** A POST of a large body: the answer may take long after its last byte, and one that is given up is broken off. */
-    suspend fun upload(url: HttpUrl, body: RequestBody): String {
-        val call = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build().newCall(Request.Builder().url(url).post(body).build())
+    suspend fun upload(url: HttpUrl, body: RequestBody, headers: Map<String, String> = emptyMap()): String {
+        val call = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(2, TimeUnit.MINUTES).build().newCall(Request.Builder().url(url).post(body).apply { headers.forEach { (k, v) -> header(k, v) } }.build())
         return suspendCancellableCoroutine { waiting ->
             waiting.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

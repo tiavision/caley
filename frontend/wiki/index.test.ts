@@ -217,7 +217,7 @@ test('files pasted into the editor are uploaded and put in their places; one tha
   expect(r.root.querySelector<HTMLButtonElement>('.wiki-editor button[type=submit]')!.disabled).toBe(true);
   await r.settle();
   expect(placed).toEqual([{ id: '1', markdown: null }, { id: '2', markdown: '![](/wiki-api/media/f/image.png)', block: true }]);
-  expect(words(r.root.querySelector('.wiki-file-error'))).toBe(messages.en.wiki_fileTooLarge);
+  expect(words(r.root.querySelector('.wiki-file-error'))).toBe(messages.en.wiki_fileRefused);
   expect(r.root.querySelector<HTMLButtonElement>('.wiki-editor button[type=submit]')!.disabled).toBe(false);
 });
 

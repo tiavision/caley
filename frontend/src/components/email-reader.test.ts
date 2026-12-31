@@ -563,12 +563,18 @@ test('a mail added to a page that is there: its text and attachments at the end,
       { id: 't1', title: 'Minutes', path: 'templates/minutes', slug: 'minutes', parent_id: 't', depth: 2, children: 0 },
     ] },
     [`GET ${WIKI}/collections/pages/entries/w`]: () => ({ id: 'w', rev: 4 + saves, path: 'work', data: { title: 'Work', body: saves ? 'Edited meanwhile\n' : 'Old text\n' } }),
-    [`POST ${WIKI}/media`]: { id: 'f', filename: 'offer.pdf', mime_type: 'application/pdf', alt: '', url: '/wiki-api/media/f/offer.pdf' },
+    [`POST ${WIKI}/media`]: ({ url }) => (url.includes('opaque=true')
+      ? { id: 'g', filename: 'terms.docx', mime_type: 'application/octet-stream', alt: '', url: '/wiki-api/media/g/terms.docx' }
+      : { id: 'f', filename: 'offer.pdf', mime_type: 'application/pdf', alt: '', url: '/wiki-api/media/f/offer.pdf' }),
     [`PATCH ${WIKI}/collections/pages/entries/w`]: () => (saves++ === 0
       ? { status: 409, body: { code: 'conflict', current: { id: 'w', rev: 5, data: { title: 'Work', body: '' } } } }
       : { id: 'w', rev: 6, path: 'work', data: { title: 'Work' } }),
   });
-  const get = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response('%PDF-', { status: String(url).includes('gone.png') ? 404 : 200 }));
+  const get = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const res = new Response('', { status: String(url).includes('gone.png') ? 404 : 200 });
+    // (a Blob of jsdom's, which its File takes)
+    return Object.assign(res, { blob: async () => new Blob([String(url).includes('terms') ? 'PK' : '%PDF-']) });
+  });
   const dialog = await makePage(r);
   await existing(r, dialog);
   const add = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
@@ -577,7 +583,7 @@ test('a mail added to a page that is there: its text and attachments at the end,
   await pick(r, dialog, 'w');
   expect(add.disabled).toBe(false);
   expect(dialog.querySelector('[role=note]')!.textContent).toBe(m.wiki_publicSave());
-  expect([...dialog.querySelectorAll<HTMLInputElement>('fieldset input')].map((i) => [i.checked, i.disabled])).toEqual([[true, false], [false, true], [true, false]]);
+  expect([...dialog.querySelectorAll<HTMLInputElement>('fieldset input')].map((i) => [i.checked, i.disabled])).toEqual([[true, false], [true, false], [true, false]]);
 
   const pagesAsked = () => r.requests.calls.filter((c) => c.url.includes('/linked-pages')).length;
   const before = pagesAsked();
@@ -590,8 +596,8 @@ test('a mail added to a page that is there: its text and attachments at the end,
   expect(body).toMatch(/^Edited meanwhile\n\n## The \\\*offer\\\*\n\n/);
   expect(body).toContain('(/mail/?mid=15%40x)');
   expect(body).toContain('> body');
-  expect(body).toMatch(/\n\n\[offer\.pdf\]\(\/wiki-api\/media\/f\/offer\.pdf\)\n\n$/);
-  expect(r.requests.calls.filter((c) => c.method === 'POST' && c.url.startsWith(`${WIKI}/media`))).toHaveLength(1);
+  expect(body).toMatch(/\n\n\[offer\.pdf\]\(\/wiki-api\/media\/f\/offer\.pdf\)\n\n\[terms\.docx\]\(\/wiki-api\/media\/g\/terms\.docx\)\n\n$/);
+  expect(r.requests.calls.filter((c) => c.method === 'POST' && c.url.startsWith(`${WIKI}/media`))).toHaveLength(2);
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector('[role=status]')!.textContent).toContain(m.wiki_noteAdded({ title: 'Work' }));
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.wiki_noteFailed({ files: 'gone.png' }));

@@ -6,7 +6,7 @@ import { apiFetch } from '../lib/api.ts';
 import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { wikiConflict, wikiTitle, type WikiSaved } from '../lib/wiki.ts';
 import { noteBody, noteFileLink, withNote, type WikiNote, type WikiNoted, type WikiNoteFile } from '../lib/wiki-links.ts';
-import type { WikiFile } from '../sinter.types.ts';
+import { uploadFile } from '../lib/wiki-upload.ts';
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/pages/entries`;
@@ -35,9 +35,7 @@ async function upload(files: readonly WikiNoteFile[], query: string, ctx: CallCo
   const links: string[] = [], failed: string[] = [];
   for (const f of files) {
     try {
-      const form = new FormData();
-      form.append('file', await fileOf(f));
-      links.push(noteFileLink(f.name, (await ctx.request(`${API}/media${query}`, { method: 'POST', headers: WRITE, body: form })) as WikiFile));
+      links.push(noteFileLink(f.name, await uploadFile(await fileOf(f), query, ctx)));
     } catch {
       failed.push(f.name);
     }

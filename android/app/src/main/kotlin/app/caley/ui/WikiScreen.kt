@@ -1,5 +1,11 @@
 package app.caley.ui
 
+import androidx.compose.runtime.mutableStateMapOf
+import android.text.format.Formatter
+import app.caley.core.WikiFiles
+import kotlinx.coroutines.Job
+import androidx.compose.material3.LinearProgressIndicator
+import app.caley.core.wikiFileName
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -250,6 +256,8 @@ import java.time.ZoneId
     }
 }
 
+private class Coming(val name: String, val share: Float)
+
 /** The text of a page, or of an earlier version of it. */
 @Composable internal fun PageText(space: String, body: String, tick: ((index: Int, done: Boolean) -> Unit)? = null) {
     val caley = LocalCaley.current
@@ -257,12 +265,42 @@ import java.time.ZoneId
     val context = LocalContext.current
     val sealed = isSealed(space)
     val wide = LocalWindowInfo.current.containerSize.width
+    var risky by remember { mutableStateOf<Pair<String, suspend () -> Unit>?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    // a file on its way that is large enough to wait for
+    var coming by remember { mutableStateOf<Coming?>(null) }
+    fun moved(name: String, done: Long, size: Long) { if (size > WikiFiles.MAX / 4) coming = Coming(name, done.toFloat() / size) }
+    fun fetch(act: suspend () -> Unit) { job = ask(caley, caley.scope, { coming = null }) { act() } }
+    fun open(name: String, act: suspend () -> Unit) { if (Files.isRisky(name)) risky = name to act else fetch(act) }
+    coming?.let { c ->
+        AlertDialog(
+            { }, title = { Text(c.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }, text = { LinearProgressIndicator({ c.share }, Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton({ job?.cancel(); coming = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    risky?.let { (name, act) ->
+        AlertDialog(
+            { risky = null }, title = { Text(name) }, icon = { Icon(Icons.Warn, null) }, text = { Text(stringResource(R.string.risky_file)) },
+            confirmButton = { TextButton({ risky = null }) { Text(stringResource(R.string.cancel)) } }, dismissButton = { TextButton({ risky = null; fetch(act) }) { Text(stringResource(R.string.open_anyway)) } },
+        )
+    }
+    val sizes = remember { mutableStateMapOf<String, Long>() }
+    LaunchedEffect(body) { for (url in WikiFiles.links(body)) if (url !in sizes) launch { caley.repo.fileSize(url)?.let { sizes[url] = it } } }
     MarkdownView(
-        body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { if (sealed && isSealedFile(it)) ask(caley, caley.scope) { Files.open(context, caley, space, it) } else nav.link(it, space) },
+        body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { link ->
+            val name = wikiFileName(link)
+            if (sealed && isSealedFile(link)) ask(caley, caley.scope) {
+                val large = caley.sealed.large(space, link)
+                if (large != null) { open(large.name) { moved(large.name, 0, large.size); Files.open(context, caley, large) { moved(large.name, it, large.size) } }; return@ask }
+                val f = try { caley.sealed.file(space, link) } catch (_: OutOfMemoryError) { caley.say(R.string.file_unreadable); return@ask }
+                open(f.name) { Files.open(context, caley, f) }
+            } else if (name != null) open(name) { Files.openWiki(context, caley, link, name) { done, size -> moved(name, done, size) } }
+            else nav.link(link, space)
+        },
         tick = tick,
         // (the server makes them smaller; images of other addresses are not asked for)
         image = { src -> if (sealed) SealedImage(space, src).takeIf { isSealedFile(src) } else if (src.startsWith("/wiki-api/media/")) caley.repo.wikiImageUrl(src, if (wide <= 960) 960 else if (wide <= 1440) 1440 else 1920).toString() else null },
-        secret = sealed, formulas = true,
+        secret = sealed, formulas = true, size = { sizes[it]?.let { n -> Formatter.formatShortFileSize(context, n) } },
     )
 }
 

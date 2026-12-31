@@ -4,6 +4,7 @@ import { render } from '@tiaforge-ui/sinter/testing';
 import '../test-dom.ts';
 import * as helpers from '../sinter.helpers.ts';
 import { app, scripts } from '../test-components.ts';
+import { messages } from '../test-messages.ts';
 
 const files = vi.hoisted(() => ({ open: vi.fn(), imageUrl: vi.fn(), save: vi.fn() }));
 vi.mock('../lib/sealed-files.ts', () => files);
@@ -23,7 +24,7 @@ const shown = async () => {
   files.open.mockReset().mockImplementation(async (url: string) => (url === at('4') ? Promise.reject(new Error('other')) : { name: url }));
   files.imageUrl.mockReset().mockImplementation(async (f: { name: string }) => `data:image/png;base64,${f.name.slice(16, 17)}`);
   files.save.mockReset();
-  const t = await render(page, { ...app, helpers, scripts: { ...app.scripts, 'wiki-files': scripts['wiki-files'] } });
+  const t = await render(page, { ...app, helpers, messages, locale: 'en', scripts: { ...app.scripts, 'wiki-files': scripts['wiki-files'] } });
   return { ...t, container: document.body };
 };
 const image = (t: { container: Element }) => t.container.querySelector('.wiki-picture img') as HTMLImageElement;

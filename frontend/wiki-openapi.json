@@ -8,7 +8,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "x-hazel-version": "0.7.1"
+    "x-hazel-version": "0.8.0"
   },
   "paths": {
     "/admin/api/api-keys": {
@@ -3945,7 +3945,7 @@
       "post": {
         "operationId": "importPages",
         "summary": "Import Markdown files into Wiki",
-        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "description": "Takes a zip archive (up to 2 GB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
         "tags": [
           "Wiki"
         ],
@@ -5341,7 +5341,7 @@
       "post": {
         "operationId": "importSealed",
         "summary": "Import Markdown files into Encrypted wiki",
-        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "description": "Takes a zip archive (up to 2 GB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
         "tags": [
           "Encrypted wiki"
         ],
@@ -6797,7 +6797,7 @@
       "post": {
         "operationId": "importPagesInSpace",
         "summary": "Import Markdown files into Wiki, in a space",
-        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "description": "Takes a zip archive (up to 2 GB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
         "tags": [
           "Wiki"
         ],
@@ -8429,7 +8429,7 @@
       "post": {
         "operationId": "importSealedInSpace",
         "summary": "Import Markdown files into Encrypted wiki, in a space",
-        "description": "Takes a zip archive (up to 500 MB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
+        "description": "Takes a zip archive (up to 2 GB) that `export` made, or one of a folder of notes, such as an Obsidian vault. A file that has the `id` of an entry, or its path, replaces it, as a new revision; any other becomes a new entry. Files that cannot be imported are left out and listed.",
         "tags": [
           "Encrypted wiki"
         ],

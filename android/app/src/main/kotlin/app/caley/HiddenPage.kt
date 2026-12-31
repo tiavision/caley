@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -115,8 +116,9 @@ class DrawingPage(context: Context, folder: String, reads: Boolean = false) {
 
 internal fun nothing() = WebResourceResponse("text/plain", null, 404, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
-internal fun answer(type: String, bytes: ByteArray, policy: String) =
-    WebResourceResponse(type, "utf-8", 200, "OK", mapOf("Content-Security-Policy" to policy, "Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
+internal fun answer(type: String, bytes: ByteArray, policy: String) = answer(type, ByteArrayInputStream(bytes), policy)
+internal fun answer(type: String, from: InputStream, policy: String) =
+    WebResourceResponse(type, "utf-8", 200, "OK", mapOf("Content-Security-Policy" to policy, "Cache-Control" to "no-store"), from)
 
 /** A file of a page in the app's assets. */
 internal fun asset(assets: AssetManager, folder: String, path: String, policy: String): WebResourceResponse {

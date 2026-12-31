@@ -12,9 +12,14 @@ import {
 } from '../../src/lib/mail.ts';
 import * as steps from '../../src/lib/pgp/vault-steps.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
+import { b64uDecode, b64uEncode, randomBytes } from '../../src/lib/pgp/kek.ts';
 import * as files from '../../src/lib/sealed-files.ts';
+import { beforePieces } from '../../src/lib/sealed-pieces.ts';
+import { newSlug, sealPiecesHead, unsealPiecesHead } from '../../src/lib/sealed.ts';
+import { withKeys } from '../../src/lib/sealed-wiki.ts';
+import { post } from '../../src/lib/wiki-upload.ts';
 import * as wiki from '../../src/lib/sealed-wiki.ts';
-import { wikiLockText } from '../../src/lib/wiki.ts';
+import { sealedFileUrl, wikiLockText, wikiSpaceId } from '../../src/lib/wiki.ts';
 
 const ctx = (): CallContext => ({
   signal: new AbortController().signal,
@@ -157,15 +162,34 @@ const calls = {
   async wikiTrash({ space }: { space: string }) { return { items: await wiki.trash(space, ctx()) }; },
   async wikiUntrash({ space, item }: { space: string; item: string }) { return wiki.untrash(item, space, ctx()); },
   async wikiErase({ space, item }: { space: string; item: string }) { await wiki.erase(item, space, ctx()); },
-  /** encrypts and uploads an image or a PDF, which the app lends at `from` (`/file/<n>`) */
+  /** encrypts and uploads a file of at most 20 MB, which the app lends at `from` (`/file/<n>`) */
   async wikiUpload({ space, name, type, from }: { space: string; name: string; type: string; from: string }) {
-    const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx());
+    const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx(), post);
     return { url, mime_type };
   },
-  /** an image or a PDF: its bytes as chunk()s under the call's id */
+  /** what stands before a larger file, whose pieces the app encrypts itself (SealedPieces.kt); `again`: the server said the wiki has a newer key */
+  async wikiPiecesHead({ space, name, size, again }: { space: string; name: string; size: number; again: boolean }) {
+    const slug = newSlug(), key = randomBytes(32);
+    let changed = again;
+    return withKeys(space, ctx(), async (ring) => {
+      if (changed) {
+        changed = false;
+        throw Object.assign(new Error('409'), { status: 409, body: { code: 'wiki_key_changed' } });
+      }
+      const head = await sealPiecesHead(ring.keys, wikiSpaceId(space)!, slug, { name, size, key });
+      return { name: `${slug}.sealed`, before: b64uEncode(beforePieces(head)), key: b64uEncode(key), generation: ring.generation };
+    });
+  },
+  /** what the head of such a file says */
+  async wikiPiecesOpen({ space, url, head }: { space: string; url: string; head: string }) {
+    const slug = sealedFileUrl(url)!.name;
+    const { name, size, key } = await withKeys(space, ctx(), ({ keys }) => unsealPiecesHead(keys, wikiSpaceId(space)!, slug, b64uDecode(head)));
+    return { name, size, key: b64uEncode(key) };
+  },
+  /** a file that is not in pieces: its bytes as chunk()s under the call's id */
   async wikiFile({ space, url }: { space: string; url: string }, id: string) {
-    const { name, type, bytes } = await files.open(url, space);
-    give(id, bytes);
+    const { name, type, data } = await files.open(url, space);
+    give(id, new Uint8Array(await data.arrayBuffer()));
     return { name, type };
   },
   /** a page written together with others (live.ts): what happens comes as app.live() */
