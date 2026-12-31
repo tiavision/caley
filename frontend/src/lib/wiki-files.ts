@@ -6,8 +6,6 @@ const MB = 1024 * 1024;
 /** The largest image, and the largest PDF that is looked into. */
 export const WIKI_SHOWN_MAX = 20 * MB;
 export const WIKI_FILE_MAX = 1024 * MB;
-/** In an encrypted wiki: each file is encrypted whole, in the browser's memory. */
-export const SEALED_FILE_MAX = 100 * MB;
 
 /** A limit in words, which are the same in every language. */
 const words = (max: number) => (max < 1024 * MB ? `${max / MB} MB` : `${max / (1024 * MB)} GB`);
@@ -18,8 +16,8 @@ export function wikiTooLarge(max: number, image = false): Error {
 }
 
 /** What the wiki takes, below a file field. */
-export function wikiUploadHint(sealed: boolean): string {
-  return m.wiki_uploadHint({ size: words(sealed ? SEALED_FILE_MAX : WIKI_FILE_MAX), image: words(WIKI_SHOWN_MAX) });
+export function wikiUploadHint(): string {
+  return m.wiki_uploadHint({ size: words(WIKI_FILE_MAX), image: words(WIKI_SHOWN_MAX) });
 }
 
 /** Whether a link's address in a page's text is a file of the wiki's. */

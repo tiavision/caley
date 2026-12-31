@@ -1,16 +1,17 @@
 // The files of an encrypted wiki: encrypted here before they are uploaded, decrypted here to be shown or saved
 // (<wiki-files>). hazel-cms stores them without looking into them (`?opaque=true`), under a random name; the name a file had
-// is inside. The server sees how large each is and which pages use it (it deletes files that none does).
+// is inside. One larger than an image may be is encrypted in pieces (sealed-pieces.ts). The server sees how large each is and which pages use it (it deletes files that none does).
 import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
 import { apiFetch, request } from './api.ts';
 import { fileType } from './file-type.ts';
 import { withoutLocation } from './photo-location.ts';
 import { onLock } from './pgp/session.ts';
+import { beforePieces, headOf, Incoming, sealPieces, unsealPieces } from './sealed-pieces.ts';
 import { headers, id, withKeys } from './sealed-wiki.ts';
-import { newSlug, sealFile, unsealFile } from './sealed.ts';
-import { SEALED_FILE_MAX, WIKI_SHOWN_MAX, wikiTooLarge } from './wiki-files.ts';
-import { send, type Send } from './wiki-upload.ts';
+import { newSlug, sealFile, sealPiecesHead, unsealFile, unsealPiecesHead } from './sealed.ts';
+import { WIKI_FILE_MAX, WIKI_SHOWN_MAX, wikiTooLarge } from './wiki-files.ts';
+import { send, transferring, type Send } from './wiki-upload.ts';
 import { sealedFileUrl, wikiUploadError } from './wiki.ts';
 
 const OTHER = 'application/octet-stream';
@@ -18,7 +19,7 @@ const OTHER = 'application/octet-stream';
 const KEPT = 20;
 
 /** A file as it is shown or saved: its type is read from its bytes, `application/octet-stream` for all but images and PDFs. */
-export interface OpenedFile { name: string; type: string; bytes: Uint8Array }
+export interface OpenedFile { name: string; type: string; data: Blob }
 
 const opened = new Map<string, Promise<OpenedFile>>();
 onLock(() => opened.clear());
@@ -27,20 +28,23 @@ const refused = (status: number) => new Error(wikiUploadError(status));
 
 /** Encrypts a file and uploads it; one that is too large is an error that says so. */
 export async function upload(file: File, space: string, ctx: CallContext, by: Send = send): Promise<WikiFile> {
-  if (file.size > SEALED_FILE_MAX) throw wikiTooLarge(SEALED_FILE_MAX);
-  let bytes = new Uint8Array(await file.arrayBuffer()) as Uint8Array;
-  const type = fileType(bytes) ?? OTHER;
-  if (type.startsWith('image/')) {
-    if (file.size > WIKI_SHOWN_MAX) throw wikiTooLarge(WIKI_SHOWN_MAX, true);
-    bytes = withoutLocation(bytes);
-  }
+  if (file.size > WIKI_FILE_MAX) throw wikiTooLarge(WIKI_FILE_MAX);
+  const type = await typeOf(file), large = file.size > WIKI_SHOWN_MAX, image = type.startsWith('image/');
+  if (large && image) throw wikiTooLarge(WIKI_SHOWN_MAX, true);
   const slug = newSlug(), query = new URLSearchParams({ opaque: 'true', space: id(space) }).toString();
+  // (a new key of the wiki's changes only the head)
+  const pieces = large ? await transferring(file.name, false, (moved) => sealPieces(file, moved)) : null;
+  const bytes = pieces ? null : new Uint8Array(await file.arrayBuffer());
   const made = await withKeys(space, ctx, async (ring) => {
-    const sealed = await sealFile(ring.keys, id(space), slug, { name: file.name, bytes });
-    return by(new Blob([sealed as BlobPart]), `${slug}.sealed`, `?${query}`, headers(undefined, ring), ctx, file.name);
+    const sealed = pieces
+      ? [beforePieces(await sealPiecesHead(ring.keys, id(space), slug, { name: file.name, size: file.size, key: pieces.key })), ...pieces.pieces]
+      : [await sealFile(ring.keys, id(space), slug, { name: file.name, bytes: image ? withoutLocation(bytes!) : bytes! })];
+    return by(new Blob(sealed as BlobPart[]), `${slug}.sealed`, `?${query}`, headers(undefined, ring), ctx, file.name);
   });
   return { ...made, filename: file.name, mime_type: type };
 }
+
+const typeOf = async (data: Blob) => fileType(new Uint8Array(await data.slice(0, 32).arrayBuffer())) ?? OTHER;
 
 /** The file at `url` (sealedFileUrl), decrypted; throws when it is not there, or another one. */
 export function open(url: string, space: string): Promise<OpenedFile> {
@@ -51,16 +55,33 @@ export function open(url: string, space: string): Promise<OpenedFile> {
     if (!slug) throw new Error('not a file of an encrypted wiki');
     const res = await apiFetch(url);
     if (!res.ok) throw refused(res.status);
-    const sealed = new Uint8Array(await res.arrayBuffer());
-    const file = await withKeys(space, { request }, ({ keys }) => unsealFile(keys, id(space), slug, sealed));
-    // (whoever may write in the wiki made it, by whatever program)
-    return { ...file, type: fileType(file.bytes) ?? OTHER };
+    const from = new Incoming(res.body!), forget = onLock(() => from.stop());
+    try {
+      const { head, taken } = await headOf(from);
+      let name: string, data: Blob;
+      if (head) {
+        const file = await withKeys(space, { request }, ({ keys }) => unsealPiecesHead(keys, id(space), slug, head));
+        name = file.name;
+        data = new Blob(await transferring(name, true, (moved) => unsealPieces(from, file.key, file.size, moved), () => from.stop()));
+      } else {
+        const sealed = await from.rest(taken);
+        const file = await withKeys(space, { request }, ({ keys }) => unsealFile(keys, id(space), slug, sealed));
+        name = file.name;
+        data = new Blob([file.bytes as BlobPart]);
+      }
+      // (whoever may write in the wiki made it, by whatever program)
+      const type = await typeOf(data);
+      return { name, type, data: data.slice(0, data.size, type) };
+    } finally {
+      from.stop();
+      forget();
+    }
   })();
   opened.set(name, opening);
   // (tried again the next time)
   opening.catch(() => opened.delete(name));
   // (a large one is not kept in memory)
-  void opening.then((f) => { if (f.bytes.length > WIKI_SHOWN_MAX) opened.delete(name); }, () => {});
+  void opening.then((f) => { if (f.data.size > WIKI_SHOWN_MAX) opened.delete(name); }, () => {});
   if (opened.size > KEPT) opened.delete(opened.keys().next().value!);
   return opening;
 }
@@ -72,7 +93,7 @@ export function imageUrl(file: OpenedFile): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsDataURL(new Blob([file.bytes as BlobPart], { type: file.type }));
+    reader.readAsDataURL(file.data);
   });
 }
 
@@ -90,7 +111,7 @@ export function savedName({ name, type }: Pick<OpenedFile, 'name' | 'type'>): st
 
 /** Saves the file on the device (savedName). */
 export function save(file: OpenedFile): void {
-  const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.type }));
+  const url = URL.createObjectURL(file.data);
   const link = Object.assign(document.createElement('a'), { href: url, download: savedName(file) });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);

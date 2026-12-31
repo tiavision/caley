@@ -30,7 +30,7 @@ interface Sealed {
     suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?): Page
     /** null: none */
     suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page
-    suspend fun upload(space: String, file: WikiUpload): WikiFile
+    suspend fun upload(space: String, file: WikiUpload, sent: (Long) -> Unit = {}): WikiFile
     suspend fun links(space: String, id: String): Linking
     /** [after]: the page it comes after, null: first */
     suspend fun move(space: String, id: String, parent: String?, after: String?)
@@ -127,11 +127,14 @@ class WikiUpload(val name: String, val type: String, val size: Long, val open: (
 
 /** What the wiki takes: pictures it shows and PDFs, whose type it reads from their bytes, and files of any other kind, as the web's `wiki-files.ts`. */
 object WikiFiles {
+    private val LINKED = Regex("(?<!!)\\[[^\\]\\n]*]\\((/wiki-api/media/[^\\s)]+)")
+
+    /** The addresses of the files that a page's text links to (not its pictures). */
+    fun links(body: String): Set<String> = LINKED.findAll(body).mapTo(LinkedHashSet()) { it.groupValues[1] }
+
     /** the largest picture, and the largest PDF the server looks into */
     const val MAX = 20L * 1024 * 1024
     const val MOST = 1024L * 1024 * 1024
-    /** in an encrypted wiki (less than on the web: the file is in the phone's memory several times while it is encrypted) */
-    const val SEALED_MOST = 50L * 1024 * 1024
     const val OTHER = "application/octet-stream"
     private val images = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
     private val names = Regex("\\.(png|jpe?g|gif|webp|avif)$", RegexOption.IGNORE_CASE)

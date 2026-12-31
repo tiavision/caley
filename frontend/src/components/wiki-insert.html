@@ -87,7 +87,7 @@
           <span data-sn-text="m.wiki_upload()"></span>
           <input type="file"
                  data-sn-on-change="chosen = $el.files?.[0] ?? null; fileError = ''; uploading = !!chosen; run('wiki-upload')">
-          <small data-tm-muted data-sn-text="wikiUploadHint(wikiSealed(space))"></small>
+          <small data-tm-muted data-sn-text="wikiUploadHint()"></small>
         </label>
         </template>
         <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space)"

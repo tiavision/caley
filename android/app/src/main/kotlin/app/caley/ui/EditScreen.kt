@@ -193,8 +193,8 @@ import java.io.IOException
             var left = picked.size
             try {
                 for (uri in picked) {
-                    val file = try { WikiPick.read(context, uri, space) } catch (_: WikiPick.NotTaken) { null } catch (_: OutOfMemoryError) { null }
-                    if (file == null) caley.say(R.string.file_not_taken, Formatter.formatShortFileSize(context, WikiPick.most(space)))
+                    val file = try { WikiPick.read(context, uri) } catch (_: WikiPick.NotTaken) { null } catch (_: OutOfMemoryError) { null }
+                    if (file == null) caley.say(R.string.file_not_taken, Formatter.formatShortFileSize(context, WikiFiles.MOST))
                     else {
                         var stored: WikiFile? = null
                         if (attempt(R.string.file_not_added) { share = 0f; stored = caley.repo.upload(space, file) { share = it.toFloat() / file.size } }) {
@@ -256,7 +256,7 @@ import java.io.IOException
         }
         FormatBar(t.body, { t.type(t.title, it) }, page = true, file = { if (!t.shut) adding = true }, link = { if (!t.shut) linking = true })
     }
-    if (adding) AddFileSheet(space, { adding = false }, upload)
+    if (adding) AddFileSheet({ adding = false }, upload)
     if (linking) {
         val chosen = t.body.text.substring(t.body.selection.min, t.body.selection.max)
         LinkToSheet(space, chosen, { linking = false }, web = { linking = false; web = true }) { title, url ->

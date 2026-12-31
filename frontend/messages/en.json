@@ -1006,6 +1006,8 @@
   "wiki_imageTooLarge": "The image is too large. The wiki takes images up to {size}.",
   "wiki_fileRefused": "The file is too large for the server, or for a proxy in front of it.",
   "wiki_uploadStop": "Stop uploading {name}",
+  "wiki_saving": "Downloading {name}",
+  "wiki_savingStop": "Stop downloading {name}",
   "wiki_imageSmall": "Small",
   "wiki_imageMedium": "Medium",
   "wiki_imageLarge": "Large",

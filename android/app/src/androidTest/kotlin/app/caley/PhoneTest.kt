@@ -13,6 +13,8 @@ import app.caley.core.MailRef
 import app.caley.core.MailView
 import app.caley.core.Stage
 import app.caley.core.Target
+import app.caley.core.WikiFiles
+import app.caley.core.WikiUpload
 import app.caley.core.isSealedFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -192,10 +194,23 @@ class PhoneTest {
         val garden = runBlocking { app.sealed.tree(at) }.items.first { it.title == "Garden" }
         // a picture and a status go in by the page as well: the server gets the picture as something it cannot read
         val gif = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", 0)
-        val file = runBlocking { app.repo.setStage(at, garden.id, Stage.WAITING); app.repo.upload(at, "dot.gif", "image/gif", gif) }
+        val file = runBlocking { app.repo.setStage(at, garden.id, Stage.WAITING); app.repo.upload(at, WikiUpload("dot.gif", "image/gif", gif.size.toLong()) { gif.inputStream() }) }
         assertTrue(file.url, isSealedFile(file.url) && file.type == "image/gif")
         assertTrue(!runBlocking { app.client.get(app.client.url(file.url))!!.first }.decodeToString().startsWith("GIF"))
         assertTrue(runBlocking { app.sealed.page(at, garden.id) }.data.stage == "waiting")
+        // a large one, which the app encrypts itself: opened by the app, and by the web's code in the page
+        val film = ByteArray(21 * 1024 * 1024) { (it * 31 shr 7).toByte() }
+        runBlocking {
+            var gone = 0L
+            val stored = app.repo.upload(at, WikiUpload("film.bin", WikiFiles.OTHER, film.size.toLong()) { film.inputStream() }) { gone = it }
+            check(gone == film.size.toLong()) { "sent $gone" }
+            check(app.sealed.large(at, file.url) == null) { "a small one is no large one" }
+            val large = app.sealed.large(at, stored.url)!!
+            check(large.name == "film.bin" && large.size == film.size.toLong()) { "${large.name} ${large.size}" }
+            val to = File(instrument.targetContext.cacheDir, "film.bin")
+            try { app.sealed.save(large, to) {}; check(to.readBytes().contentEquals(film)) { "another file" } } finally { to.delete() }
+            check(app.sealed.file(at, stored.url).bytes.contentEquals(film)) { "another file in the page" }
+        }
         runBlocking {
             // moved, its versions, deleted and brought back, all with what the page's own code encrypts
             val shed = app.repo.addPage(at, null, "Shed", "Rake, see [the garden](entry:${garden.id})")

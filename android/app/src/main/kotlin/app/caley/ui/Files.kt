@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.io.IOException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Attachments, opened in the phone's own apps. */
 object Files {
@@ -32,16 +35,32 @@ object Files {
     fun forgetOpened(context: Context) { secret(context).deleteRecursively() }
 
     /** A file of an encrypted wiki. What opens it goes by the name, which whoever wrote the page chose: it is made to say what the file is. */
-    suspend fun open(context: Context, caley: Caley, f: SealedWikis.File) {
-        if (f.type == WikiFiles.OTHER) return open(context, caley, f.name, f.type, secret = true) { it.writeBytes(f.bytes) }
+    suspend fun open(context: Context, caley: Caley, f: SealedWikis.File) = openSealed(context, caley, f.name, f.type) { it.writeBytes(f.bytes) }
+
+    /** A large one, decrypted onto the phone's storage while it comes. */
+    suspend fun open(context: Context, caley: Caley, f: SealedWikis.Large, moved: (Long) -> Unit) {
+        val whole = withContext(Dispatchers.IO) { File(secret(context), "${UUID.randomUUID()}.part").apply { parentFile!!.mkdirs() } }
+        try {
+            caley.sealed.save(f, whole, moved)
+            val type = withContext(Dispatchers.IO) { whole.inputStream().use { from -> val b = ByteArray(32); WikiFiles.typeOf(b.copyOf(maxOf(0, from.read(b)))) } }
+            openSealed(context, caley, f.name, type ?: WikiFiles.OTHER) { if (!whole.renameTo(it)) throw IOException("gone") }
+        } finally {
+            whole.delete()
+        }
+    }
+
+    private suspend fun openSealed(context: Context, caley: Caley, said: String, type: String, write: suspend (File) -> Unit) {
         val types = MimeTypeMap.getSingleton()
-        val name = if (types.getMimeTypeFromExtension(f.name.substringAfterLast('.', "").lowercase()) == f.type) f.name else "${f.name}.${types.getExtensionFromMimeType(f.type) ?: "bin"}"
-        open(context, caley, name, f.type, secret = true) { it.writeBytes(f.bytes) }
+        val name = if (type == WikiFiles.OTHER || types.getMimeTypeFromExtension(said.substringAfterLast('.', "").lowercase()) == type) said else "$said.${types.getExtensionFromMimeType(type) ?: "bin"}"
+        open(context, caley, name, type, secret = true, write)
     }
 
     /** A file of a wiki that is not encrypted, `name` as its address says. */
-    suspend fun openWiki(context: Context, caley: Caley, url: String, name: String) = open(context, caley, name, WikiFiles.OTHER) { f ->
-        caley.client.execute(okhttp3.Request.Builder().url(caley.client.url(url)).build()).use { answer -> f.outputStream().use { answer.body.byteStream().copyTo(it) } }
+    suspend fun openWiki(context: Context, caley: Caley, url: String, name: String, moved: (done: Long, size: Long) -> Unit) = open(context, caley, name, WikiFiles.OTHER) { f ->
+        caley.client.execute(okhttp3.Request.Builder().url(caley.client.url(url)).build()).use { answer ->
+            val from = answer.body.byteStream(); val piece = ByteArray(256 * 1024); var done = 0L
+            f.outputStream().use { while (true) { val n = from.read(piece); if (n < 0) break; currentCoroutineContext().ensureActive(); it.write(piece, 0, n); done += n; moved(done, answer.body.contentLength()) } }
+        }
     }
 
     suspend fun open(context: Context, caley: Caley, filename: String, contentType: String, secret: Boolean = false, write: suspend (File) -> Unit) {

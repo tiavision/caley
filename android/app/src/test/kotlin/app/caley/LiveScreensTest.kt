@@ -263,7 +263,7 @@ class LiveScreensTest {
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
-            override suspend fun upload(space: String, file: app.caley.core.WikiUpload) = WikiFile("/wiki-api/media/1/x.sealed", file.type)
+            override suspend fun upload(space: String, file: app.caley.core.WikiUpload, sent: (Long) -> Unit) = WikiFile("/wiki-api/media/1/x.sealed", file.type)
             override suspend fun links(space: String, id: String) = Linking()
             override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
             override suspend fun delete(space: String, ids: List<String>) = Unit

@@ -1,5 +1,6 @@
 // Files on their way into a wiki. Images and PDFs are looked into by hazel-cms and shown; everything else is stored as it
-// comes (`?opaque=true`) and is always a download, whatever it says it is. <wiki-uploading> shows the large ones.
+// comes (`?opaque=true`) and is always a download, whatever it says it is. <wiki-uploading> shows the large ones, and those
+// of an encrypted wiki on their way out (sealed-files.ts).
 import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
 import { fileType } from './file-type.ts';
@@ -11,22 +12,42 @@ type Request = Pick<CallContext, 'request'>;
 /** From this size on an upload shows how far it is. */
 const SHOWS = 2 * 1024 * 1024;
 
-export interface Uploading { name: string; /** 0 to 1 */ share: number; file: Blob; stop: () => void }
+export interface Transfer { name: string; /** 0 to 1 */ share: number; /** out of the wiki */ saving: boolean; stop: () => void }
 
-/** An upload the user stopped: nothing to tell them. */
+/** A transfer the user stopped: nothing to tell them. */
 export class Stopped extends Error {}
 
-const running = new Set<Uploading>(), watching = new Set<() => void>();
+const running = new Set<Transfer>(), watching = new Set<() => void>();
 const tell = () => watching.forEach((f) => f());
 
-/** Calls `f` whenever an upload begins, moves on or ends, until the returned function is called. */
+/** Calls `f` whenever a transfer begins, moves on or ends, until the returned function is called. */
 export function watchUploads(f: () => void): () => void {
   watching.add(f);
   return () => watching.delete(f);
 }
 
-export const uploads = (): readonly Uploading[] => [...running];
-export const stopUploads = (): void => running.forEach((u) => u.stop());
+export const transfers = (saving: boolean): readonly Transfer[] => [...running].filter((t) => t.saving === saving);
+export const stopUploads = (): void => transfers(false).forEach((t) => t.stop());
+
+/** Shows `work` as a transfer while it runs; `moved` says how far it is, and throws once it was stopped (`stopped` hears of that at once). */
+export async function transferring<T>(name: string, saving: boolean, work: (moved: (share: number) => void) => Promise<T>, stopped?: () => void): Promise<T> {
+  let over = false;
+  const transfer: Transfer = { name, share: 0, saving, stop: () => { over = true; stopped?.(); } };
+  running.add(transfer);
+  tell();
+  try {
+    return await work((share) => {
+      if (over) throw new Stopped();
+      transfer.share = share;
+      tell();
+    });
+  } catch (e) {
+    throw over ? new Stopped() : e;
+  } finally {
+    running.delete(transfer);
+    tell();
+  }
+}
 
 /** Uploads a file into a wiki that is not encrypted (`query`: `?space=…`, or ''). */
 export async function uploadFile(file: File, query: string, ctx: Request): Promise<WikiFile> {
@@ -57,27 +78,19 @@ export const send: Send = async (file, name, query, headers, ctx, shown = name) 
   const url = `${URL}${query}`;
   // (the only request that tells how much has gone)
   const request = new XMLHttpRequest();
-  const upload: Uploading = { name: shown, share: 0, file, stop: () => request.abort() };
-  running.add(upload);
-  tell();
-  try {
-    return await new Promise<WikiFile>((resolve, reject) => {
-      request.open('POST', url);
-      for (const [k, v] of Object.entries({ ...WRITE, ...headers })) request.setRequestHeader(k, v);
-      request.upload.onprogress = (e) => { if (e.lengthComputable && e.total) { upload.share = e.loaded / e.total; tell(); } };
-      request.onload = () => {
-        if (request.status === 401) { window.location.href = loginUrl(); return; }
-        let body: unknown = null;
-        try { body = JSON.parse(request.responseText); } catch { /* a proxy's page */ }
-        if (request.status >= 200 && request.status < 300 && body) resolve(body as WikiFile);
-        else reject(Object.assign(new Error(`${url}: ${request.status}`), { status: request.status, body }));
-      };
-      request.onerror = () => reject(Object.assign(new Error(`${url}: no answer`), { status: null, body: null }));
-      request.onabort = () => reject(new Stopped());
-      request.send(formOf(file, name));
-    });
-  } finally {
-    running.delete(upload);
-    tell();
-  }
+  return transferring(shown, false, (moved) => new Promise<WikiFile>((resolve, reject) => {
+    request.open('POST', url);
+    for (const [k, v] of Object.entries({ ...WRITE, ...headers })) request.setRequestHeader(k, v);
+    request.upload.onprogress = (e) => { if (e.lengthComputable && e.total && request.readyState !== XMLHttpRequest.UNSENT) moved(e.loaded / e.total); };
+    request.onload = () => {
+      if (request.status === 401) { window.location.href = loginUrl(); return; }
+      let body: unknown = null;
+      try { body = JSON.parse(request.responseText); } catch { /* a proxy's page */ }
+      if (request.status >= 200 && request.status < 300 && body) resolve(body as WikiFile);
+      else reject(Object.assign(new Error(`${url}: ${request.status}`), { status: request.status, body }));
+    };
+    request.onerror = () => reject(Object.assign(new Error(`${url}: no answer`), { status: null, body: null }));
+    request.onabort = () => reject(new Stopped());
+    request.send(formOf(file, name));
+  }), () => request.abort());
 };

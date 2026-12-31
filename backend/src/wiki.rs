@@ -70,7 +70,8 @@ fn config(search: &SearchMode) -> Config {
         ..Config::default()
     };
     config.media.max_size_mb = MAX_SHOWN_MB;
-    config.media.opaque_max_size_mb = MAX_FILE_MB;
+    // (the browser's limit is MAX_FILE_MB; encrypted, a file is a little larger)
+    config.media.opaque_max_size_mb = MAX_FILE_MB + 1;
     // files that are only downloaded, and all of an encrypted wiki's
     config
         .media

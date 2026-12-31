@@ -9,7 +9,6 @@ import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import app.caley.core.WikiFiles
 import app.caley.core.WikiUpload
-import app.caley.core.isSealed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -27,11 +26,8 @@ object WikiPick {
     private const val PICTURE_MOST = 100L * 1024 * 1024
     private const val SIDE = 4096
 
-    /** the largest file a wiki takes */
-    fun most(space: String) = if (isSealed(space)) WikiFiles.SEALED_MOST else WikiFiles.MOST
-
     /** Looks at what was picked. A picture of another kind (a phone's HEIC) or a too large one becomes a JPEG; a file of any other kind stays as it is, and is only read while it is uploaded. */
-    suspend fun read(context: Context, uri: Uri, space: String): WikiUpload = withContext(Dispatchers.IO) {
+    suspend fun read(context: Context, uri: Uri): WikiUpload = withContext(Dispatchers.IO) {
         // another app names the file and may point at this app's own storage; only the camera's picture is there
         val photo = uri.authority == authority(context) && uri.pathSegments.firstOrNull() == PHOTOS
         if (uri.scheme != "content" || !photo && uri.authority?.startsWith(context.packageName) == true) throw IOException("not a shared file")
@@ -43,14 +39,14 @@ object WikiPick {
                 if (it.moveToFirst()) { it.getString(0)?.ifBlank { null }?.let { n -> name = n }; if (!it.isNull(1)) size = it.getLong(1) }
             }
             // (some apps do not say it, or guess)
-            if (size <= 0) size = open().use { from -> val piece = ByteArray(64 * 1024); var all = 0L; while (all <= most(space)) { val n = from.read(piece); if (n < 0) break; all += n }; all }
+            if (size <= 0) size = open().use { from -> val piece = ByteArray(64 * 1024); var all = 0L; while (all <= WikiFiles.MOST) { val n = from.read(piece); if (n < 0) break; all += n }; all }
             val head = open().use { from -> val b = ByteArray(32); var n = 0; while (n < b.size) { val got = from.read(b, n, b.size - n); if (got < 0) break; n += got }; b.copyOf(n) }
             val type = WikiFiles.typeOf(head)
             val picture = type?.startsWith("image/") ?: (context.contentResolver.getType(uri)?.startsWith("image/") == true)
             if (type != null && size <= WikiFiles.MAX) return@withContext WikiUpload(name, type, size, ::open)
             if (picture) jpeg(size, ::open)?.let { return@withContext WikiUpload(name.substringBeforeLast('.') + ".jpg", it) }
             // (stored as it comes a photo would keep where it was taken)
-            if (size > most(space) || picture && type != null) throw NotTaken()
+            if (size > WikiFiles.MOST || picture && type != null) throw NotTaken()
             WikiUpload(name, type ?: WikiFiles.OTHER, size, ::open)
         } catch (e: SecurityException) {
             throw IOException(e)

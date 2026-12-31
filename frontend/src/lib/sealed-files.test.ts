@@ -8,6 +8,9 @@ import { generateVaultKey } from './pgp/vault.ts';
 import { lock, openVault } from './pgp/session.ts';
 import { fileType } from './file-type.ts';
 import { open, savedName, upload } from './sealed-files.ts';
+import { createCipheriv, createHash } from 'node:crypto';
+import { Incoming, MAGIC, PIECE, unsealPieces } from './sealed-pieces.ts';
+import { post, Stopped, transfers, watchUploads } from './wiki-upload.ts';
 import { create } from './sealed-wiki.ts';
 import { sealedFileUrl } from './wiki.ts';
 
@@ -46,7 +49,7 @@ test('a file is uploaded as ciphertext under a random name, and opens again', as
   expect(sent!.name).toMatch(/^[0-9a-f]{32}\.sealed$/);
   expect(new TextDecoder('latin1').decode(sent!.bytes)).not.toMatch(/PDF|secret|contract/);
   const file = await open(made.url, 'e.S');
-  expect([file.name, file.type, new TextDecoder().decode(file.bytes)]).toEqual(['Müller contract.pdf', 'application/pdf', '%PDF-1.7 a secret contract']);
+  expect([file.name, file.type, await file.data.text()]).toEqual(['Müller contract.pdf', 'application/pdf', '%PDF-1.7 a secret contract']);
 });
 
 test('one file handed out for another does not open', async () => {
@@ -65,15 +68,67 @@ test('locked, an opened file is not kept', async () => {
 
 test('any file goes in, a photo without its place; one too large is refused before it is read', async () => {
   const large = (type: Uint8Array, size: number) => new Proxy(new File([type], 'a'), { get: (f, k) => (k === 'size' ? size : typeof f[k as 'name'] === 'function' ? (f[k as 'arrayBuffer'] as () => unknown).bind(f) : f[k as 'name']) });
-  await expect(upload(large(PDF, (100 << 20) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge({ size: '100 MB' }));
+  await expect(upload(large(PDF, (1 << 30) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge({ size: '1 GB' }));
   await expect(upload(large(text('GIF89a'), (20 << 20) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_imageTooLarge({ size: '20 MB' }));
   expect(stored).toHaveLength(0);
   const photo = await upload(new File([text('\xff\xd8\xff <x exif:GPSLatitude="52,31.2N"/>')], 'a.jpg'), 'e.S', ctx);
-  expect(new TextDecoder('latin1').decode((await open(photo.url, 'e.S')).bytes)).not.toContain('52,31');
+  expect(await (await open(photo.url, 'e.S')).data.text()).not.toContain('52,31');
   const page = await upload(new File(['<script>'], 'a.html', { type: 'text/html' }), 'e.S', ctx);
   expect(page.mime_type).toBe('application/octet-stream');
   expect(await open(page.url, 'e.S')).toMatchObject({ name: 'a.html', type: 'application/octet-stream' });
   expect(['GIF89a', 'RIFF1234WEBP', '\0\0\0\x20ftypavif', '\0\0\0\x20ftypheic', 'BM'].map((s) => fileType(text(s)))).toEqual(['image/gif', 'image/webp', 'image/avif', null, null]);
+});
+
+test('a large file goes in pieces, and opens only whole, in order and as the file it is', async () => {
+  const bytes = new Uint8Array(21 * 1024 * 1024 + 5).map((_, i) => (i >> 12) * 31 + i);
+  const made = await upload(new File([bytes], 'Holiday film.mp4'), 'e.S', ctx, post);
+  const { bytes: sent } = stored[0]!;
+  expect(sent.subarray(0, 8)).toEqual(MAGIC);
+  const from = 12 + new DataView(sent.buffer).getUint32(8);
+  expect(sent.length).toBe(from + bytes.length + 6 * 16);
+  expect(new TextDecoder('latin1').decode(sent.subarray(0, from))).not.toContain('Holiday');
+  const seen: string[] = [], stop = watchUploads(() => transfers(true).forEach((t) => seen.push(t.name)));
+  const file = await open(made.url, 'e.S');
+  stop();
+  expect(seen).toContain('Holiday film.mp4');
+  expect([file.name, file.type, file.data.size]).toEqual(['Holiday film.mp4', 'application/octet-stream', bytes.length]);
+  expect(Buffer.compare(Buffer.from(await file.data.arrayBuffer()), bytes)).toBe(0);
+
+  const one = PIECE + 16, whole = stored[0]!.bytes;
+  const swapped = whole.slice();
+  swapped.set(whole.subarray(from + one, from + 2 * one), from);
+  swapped.set(whole.subarray(from, from + one), from + one);
+  for (const other of [swapped, whole.slice(0, from + 5 * one), whole.slice(0, -1), new Uint8Array([...MAGIC]), Uint8Array.from({ length: whole.length + 1 }, (_, i) => whole[i] ?? 0)]) {
+    stored[0]!.bytes = other;
+    await expect(open(made.url, 'e.S')).rejects.toThrow();
+  }
+  // (the server hands it out under another file's address)
+  const small = await upload(new File([PDF], 'b.pdf'), 'e.S', ctx);
+  stored[1]!.bytes = whole;
+  await expect(open(small.url, 'e.S')).rejects.toThrow();
+});
+
+test('the pieces are what the app makes and reads', async () => {
+  const plain = Uint8Array.from({ length: 2 * PIECE + 10 }, (_, i) => i % 251), raw = Uint8Array.from({ length: 32 }, (_, i) => i), hash = createHash('sha256'), all: Uint8Array[] = [];
+  for (let n = 0; n * PIECE < plain.length; n++) {
+    const iv = Buffer.alloc(12);
+    iv.writeUInt32BE(n, 8);
+    const c = createCipheriv('aes-256-gcm', raw, iv);
+    all.push(c.update(plain.subarray(n * PIECE, (n + 1) * PIECE)), c.final(), c.getAuthTag());
+  }
+  all.forEach((b) => hash.update(b));
+  // (the same in SealedPiecesTest.kt)
+  expect(hash.digest('hex')).toBe('b1f639019b42110defab3b36230f4097048ed530636e0864afde06033b4861e0');
+  const opened = await unsealPieces(new Incoming(new Response(new Blob(all as BlobPart[])).body!), raw, plain.length, () => {});
+  expect(Buffer.compare(Buffer.from(await new Blob(opened).arrayBuffer()), Buffer.from(plain))).toBe(0);
+});
+
+test('a large file under way can be stopped', async () => {
+  const large = new File([new Uint8Array(21 * 1024 * 1024)], 'a.zip');
+  const stop = watchUploads(() => transfers(false)[0]?.stop());
+  await expect(upload(large, 'e.S', ctx)).rejects.toThrow(Stopped);
+  stop();
+  expect(stored).toHaveLength(0);
 });
 
 test('a file is saved under a name that says what it is, whatever its writer called it', () => {

@@ -19,7 +19,7 @@
           </div>
           <template data-sn-if="open.md?.body?.children.length">
             <md-doc class="wiki-text" data-tm-prose data-sn-with="{ doc: inColor ?? text }">
-              <a slot="link" data-sn-attr="{ href: wikiPublicLink($slot.node.url), 'data-tm-icon': wikiFileLink($slot.node.url) ? 'paperclip' : null, title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer nofollow' : null }"><slot></slot></a>
+              <a slot="link" data-sn-attr="{ href: wikiPublicLink($slot.node.url), 'data-tm-icon': wikiFileLink($slot.node.url) ? 'paperclip' : null, title: $slot.node.title, target: wikiLinkOut($slot.node.url) ? '_blank' : null, rel: wikiLinkOut($slot.node.url) ? 'noopener noreferrer nofollow' : null }"><slot></slot><template data-sn-if="wikiFileLink($slot.node.url)"><wiki-size data-sn-with="{ url: $slot.node.url }"></wiki-size></template></a>
               <span slot="image"><wiki-image data-sn-with="{ node: $slot.node, doc: text }"></wiki-image></span>
               <template slot="code" data-sn-if="wikiIsDiagram($slot.node)"><wiki-diagram data-sn-with="{ text: $slot.node.value, lang: $slot.node.lang, page: $url.id }"></wiki-diagram></template>
               <template data-sn-else>
