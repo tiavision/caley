@@ -16,6 +16,7 @@ import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
 import { newTaskDraft, type Task, type TaskDraft } from './tasks.ts';
 import { pagePath } from './locale-path.ts';
+import { WIKI_FILE_MAX, WIKI_SHOWN_MAX } from './wiki-files.ts';
 import { sealedFileUrl, wikiAmongTemplates, wikiHref, wikiLinkHref, wikiMatches, wikiMailTemplates, wikiSealed, wikiSpace, wikiTemplates, wikiTitle, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
@@ -198,7 +199,9 @@ export interface WikiNoteFile {
   url: string;
   /** shown within the mail (a signature's logo, mostly): not chosen at first */
   inline: boolean;
-  /** the wiki takes files of this kind and size */
+  /** one the reader warns about (it runs code, or opens as a web page): not chosen at first */
+  risky: boolean;
+  /** the wiki takes a file of this size */
   fits: boolean;
 }
 
@@ -236,10 +239,9 @@ function quoted(text: string): string {
   return kept.map((l, i) => (l ? `> ${wikiMdText(l)}${kept[i + 1] ? '\\' : ''}` : '>')).join('\n');
 }
 
-/** What the wiki takes, by its bytes (hazel-cms); a mail often calls a PDF `application/octet-stream`. */
-const WIKI_FILE = /^(?:image\/(?:png|jpeg|gif|webp|avif)|application\/pdf)$/i;
-const WIKI_FILE_NAME = /\.(?:png|jpe?g|gif|webp|avif|pdf)$/i;
-const MAX_WIKI_FILE = 20 * 1024 * 1024;
+/** The images the wiki shows, by what the mail calls them. */
+const WIKI_IMAGE = /^image\/(?:png|jpeg|gif|webp|avif)$/i;
+const WIKI_IMAGE_NAME = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 
 /** The mail's attachments for the wiki: the ones the server has, and the decrypted ones the reader has; `html`: the mail's
  *  HTML, which shows some of them itself. */
@@ -250,7 +252,8 @@ export function noteFiles(msg: Pick<Message, 'account_id' | 'mailbox' | 'uid'>, 
     return {
       name: a.filename, type, size: a.size, url,
       inline: !!a.content_id && text.includes(`cid:${a.content_id.replace(/^<|>$/g, '').toLowerCase()}`),
-      fits: (WIKI_FILE.test(type) || WIKI_FILE_NAME.test(a.filename)) && a.size <= MAX_WIKI_FILE,
+      risky: !!a.risk,
+      fits: a.size <= (WIKI_IMAGE.test(type) || WIKI_IMAGE_NAME.test(a.filename) ? WIKI_SHOWN_MAX : WIKI_FILE_MAX),
     };
   };
   return [...stored.map((a) => file(a, attachmentUrl(msg, a.filename))), ...decrypted.map((a) => file(a, ''))];
@@ -259,7 +262,7 @@ export function noteFiles(msg: Pick<Message, 'account_id' | 'mailbox' | 'uid'>, 
 /** The form as it opens: an encrypted mail's text and attachments go in only when asked for, and no page is chosen. `files`:
  *  the attachments chosen, by their index. */
 export function noteForm(note: WikiNote | null): { title: string; withText: boolean; files: number[]; page: string } {
-  const files = (note?.files ?? []).flatMap((f, i) => (f.fits && !f.inline ? [i] : []));
+  const files = (note?.files ?? []).flatMap((f, i) => (f.fits && !f.inline && !f.risky ? [i] : []));
   return { title: note?.title ?? '', withText: !!note?.quote && !note.encrypted, files: note?.encrypted ? [] : files, page: '' };
 }
 
@@ -268,7 +271,7 @@ export function noteFlipped(picked: readonly number[], i: number): number[] {
   return picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i];
 }
 
-/** An uploaded attachment in the page: an image shown, a PDF as a link. */
+/** An uploaded attachment in the page: an image shown, any other as a link. */
 export function noteFileLink(name: string, file: { url: string; mime_type: string }): string {
   return `${file.mime_type.startsWith('image/') ? '!' : ''}${mdLink(name, file.url)}`;
 }

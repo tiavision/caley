@@ -6,7 +6,8 @@ import type { CallContext } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { generateVaultKey } from './pgp/vault.ts';
 import { lock, openVault } from './pgp/session.ts';
-import { fileType, open, savedName, upload } from './sealed-files.ts';
+import { fileType } from './file-type.ts';
+import { open, savedName, upload } from './sealed-files.ts';
 import { create } from './sealed-wiki.ts';
 import { sealedFileUrl } from './wiki.ts';
 
@@ -62,13 +63,16 @@ test('locked, an opened file is not kept', async () => {
   await expect(open(url, 'e.S')).rejects.toThrow();
 });
 
-test('only images and PDFs go in, by their bytes, up to 20 MB, a photo without its place', async () => {
-  await expect(upload(new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'a.png', { type: 'image/png' }), 'e.S', ctx)).rejects.toThrow(m.wiki_fileType());
-  await expect(upload(new File([PDF, new Uint8Array(20 << 20)], 'a.pdf'), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge());
-  await expect(upload(new File([PDF, new Uint8Array((20 << 20) - PDF.length)], 'a.pdf'), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge());
+test('any file goes in, a photo without its place; one too large is refused before it is read', async () => {
+  const large = (type: Uint8Array, size: number) => new Proxy(new File([type], 'a'), { get: (f, k) => (k === 'size' ? size : typeof f[k as 'name'] === 'function' ? (f[k as 'arrayBuffer'] as () => unknown).bind(f) : f[k as 'name']) });
+  await expect(upload(large(PDF, (100 << 20) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge({ size: '100 MB' }));
+  await expect(upload(large(text('GIF89a'), (20 << 20) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_imageTooLarge({ size: '20 MB' }));
   expect(stored).toHaveLength(0);
   const photo = await upload(new File([text('\xff\xd8\xff <x exif:GPSLatitude="52,31.2N"/>')], 'a.jpg'), 'e.S', ctx);
   expect(new TextDecoder('latin1').decode((await open(photo.url, 'e.S')).bytes)).not.toContain('52,31');
+  const page = await upload(new File(['<script>'], 'a.html', { type: 'text/html' }), 'e.S', ctx);
+  expect(page.mime_type).toBe('application/octet-stream');
+  expect(await open(page.url, 'e.S')).toMatchObject({ name: 'a.html', type: 'application/octet-stream' });
   expect(['GIF89a', 'RIFF1234WEBP', '\0\0\0\x20ftypavif', '\0\0\0\x20ftypheic', 'BM'].map((s) => fileType(text(s)))).toEqual(['image/gif', 'image/webp', 'image/avif', null, null]);
 });
 
@@ -77,4 +81,5 @@ test('a file is saved under a name that says what it is, whatever its writer cal
   expect(['Müller contract.pdf', 'A.PDF', 'invoice.exe', 'invoice.pdf.html', 'x\u202efdp.exe', ''].map((n) => named(n)))
     .toEqual(['Müller contract.pdf', 'A.PDF', 'invoice.exe.pdf', 'invoice.pdf.html.pdf', 'xfdp.exe.pdf', 'file.pdf']);
   expect([named('a.jpeg', 'image/jpeg'), named('a.svg', 'image/png')]).toEqual(['a.jpeg', 'a.svg.png']);
+  expect([named('b.zip', 'application/octet-stream'), named('\u202e', 'application/octet-stream')]).toEqual(['b.zip', 'file']);
 });

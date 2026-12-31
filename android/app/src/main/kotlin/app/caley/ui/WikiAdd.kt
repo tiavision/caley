@@ -2,6 +2,7 @@ package app.caley.ui
 
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,8 +45,8 @@ import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/** Asks for a picture from the camera or the phone, or a PDF; `picked` gets what was chosen. */
-@Composable fun AddFileSheet(close: () -> Unit, picked: (List<Uri>) -> Unit): Unit {
+/** Asks for a picture from the camera or the phone, or any file; `picked` gets what was chosen. */
+@Composable fun AddFileSheet(space: String, close: () -> Unit, picked: (List<Uri>) -> Unit): Unit {
     val caley = LocalCaley.current
     val context = LocalContext.current
     // (Android may end the app while the camera is open)
@@ -55,10 +56,10 @@ import java.time.format.DateTimeFormatter
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { close(); if (it.isNotEmpty()) picked(it) }
     val name = stringResource(R.string.photo) + " " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm").format(LocalDateTime.now())
     fun start(act: () -> Unit) = try { act() } catch (_: ActivityNotFoundException) { caley.say(R.string.no_app) }
-    Sheet(stringResource(R.string.add_file), stringResource(R.string.add_file_text), close) {
+    Sheet(stringResource(R.string.add_file), stringResource(R.string.add_file_text, Formatter.formatShortFileSize(context, WikiPick.most(space))), close) {
         SheetOption(Icons.Camera, stringResource(R.string.take_photo)) { start { val at = WikiPick.photo(context, name); photo = at; camera.launch(at) } }
         SheetOption(Icons.Image, stringResource(R.string.pictures)) { start { pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
-        SheetOption(Icons.File, stringResource(R.string.files), stringResource(R.string.files_text)) { start { files.launch(arrayOf("application/pdf", "image/*")) } }
+        SheetOption(Icons.File, stringResource(R.string.files), stringResource(R.string.files_text)) { start { files.launch(arrayOf("*/*")) } }
     }
 }
 

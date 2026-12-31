@@ -1122,7 +1122,7 @@ async fn visitors_cannot_wear_the_server_out_with_files() {
         app.clone().oneshot(request).await.unwrap()
     };
     let mut unread = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..visitors::DOWNLOADS_AT_ONCE {
         unread.push(get().await);
     }
     assert_eq!(unread[0].headers()["content-length"], (3 << 20).to_string());
@@ -1133,6 +1133,47 @@ async fn visitors_cannot_wear_the_server_out_with_files() {
     assert_eq!(body.await.unwrap().len(), 3 << 20);
     drop(get().await);
     assert_eq!(get().await.status(), StatusCode::OK);
+}
+
+/// A file of any kind goes into a wiki as it is: a download, for a public page's visitors too, which can go on where it broke off.
+#[tokio::test]
+async fn a_file_of_any_kind_is_a_download() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let html = b"<script>alert(1)</script>".repeat(1 << 20);
+    assert!(html.len() > (MAX_SHOWN_MB << 20) as usize);
+    let (status, _) = upload(&app, ALICE, &[], &html[..100]).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (status, file) = upload_to(&app, ALICE, "?opaque=true", &[], &html).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    let url = file["url"].as_str().unwrap();
+    assert_eq!(
+        ask(&app, "", "GET", url, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let page = new_page(&app, ALICE, "Open", &format!("[x]({url})")).await;
+    let id = page["id"].as_str().unwrap();
+    ask(&app, ALICE, "POST", &format!("{ENTRIES}/{id}/share"), None).await;
+    for (range, status, length) in [
+        (None, StatusCode::OK, html.len()),
+        (Some("bytes=100-199"), StatusCode::PARTIAL_CONTENT, 100),
+    ] {
+        let mut request = Request::get(url).header("accept-encoding", "gzip, br");
+        if let Some(range) = range {
+            request = request.header("range", range);
+        }
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap());
+        let response = response.await.unwrap();
+        assert_eq!(response.status(), status);
+        let headers = response.headers();
+        assert_eq!(headers["content-type"], "application/octet-stream");
+        assert_eq!(headers["content-length"], length.to_string());
+        assert!(!headers.contains_key("content-encoding"));
+        let disposition = headers["content-disposition"].to_str().unwrap();
+        assert!(disposition.starts_with("attachment"), "{disposition}");
+        let body = axum::body::to_bytes(response.into_body(), 64 << 20).await;
+        assert_eq!(body.unwrap().len(), length);
+    }
 }
 
 /// A wiki of hazel-cms 0.1.0 (the demo's, made by Caley's first wiki version) opens with every page, its history and links.
@@ -1625,10 +1666,8 @@ async fn an_encrypted_wiki() {
     let (status, _) = ask(&app, MALLORY, "GET", &there, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // a file is stored as it comes, for the wiki's members and its pages alone; no other wiki takes one like that
+    // a file is stored as it comes, for the wiki's members and its pages alone
     let cipher = b"\x89PNG? whatever these bytes are";
-    let (status, _) = upload_to(&app, ALICE, "?opaque=true", &[], cipher).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
     let query = format!("?opaque=true&space={space}");
     let (status, _) = upload_to(&app, MALLORY, &query, &[], cipher).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

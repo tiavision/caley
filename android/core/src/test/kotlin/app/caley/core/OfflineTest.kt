@@ -156,7 +156,7 @@ class OfflineTest {
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1, data = PageData("title $title", "body $body"))
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page = error("")
-            override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile = error("")
+            override suspend fun upload(space: String, file: WikiUpload): WikiFile = error("")
             override suspend fun links(space: String, id: String) = Linking()
             override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
             override suspend fun delete(space: String, ids: List<String>) = Unit

@@ -11,6 +11,7 @@ import app.caley.core.Tree
 import app.caley.core.Version
 import app.caley.core.Versions
 import app.caley.core.WikiFile
+import app.caley.core.WikiUpload
 import app.caley.core.WikiFound
 import app.caley.core.json
 import coil3.ImageLoader
@@ -91,8 +92,8 @@ class SealedWikis(private val caley: Caley) : Sealed {
         read("wikiSave", space) { put("id", id); put("rev", rev); title?.let { put("title", it) }; body?.let { put("body", it) } }
     override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page =
         read("wikiSave", space) { put("id", id); put("rev", rev); put("stage", stage?.id.orEmpty()) }
-    override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile =
-        caley.encryption.lending(bytes) { from -> read("wikiUpload", space) { put("name", name); put("type", type); put("from", from) } }
+    override suspend fun upload(space: String, file: WikiUpload): WikiFile =
+        caley.encryption.lending(file.open) { from -> read("wikiUpload", space) { put("name", file.name); put("type", file.type); put("from", from) } }
 
     override suspend fun links(space: String, id: String): Linking = read("wikiLinks", space) { put("id", id) }
     override suspend fun move(space: String, id: String, parent: String?, after: String?) { ask("wikiMove", space) { put("id", id); put("parent", parent.orEmpty()); put("after", after.orEmpty()) } }
@@ -107,7 +108,7 @@ class SealedWikis(private val caley: Caley) : Sealed {
     @Serializable private data class Named(val name: String, val type: String)
     class File(val name: String, val type: String, val bytes: ByteArray)
 
-    /** An image or a PDF of a page; its type is what its bytes are. */
+    /** A file of a page; its type is what its bytes are, [app.caley.core.WikiFiles.OTHER] for all but images and PDFs. */
     suspend fun file(space: String, url: String): File = ask("wikiFile", space) { put("url", url) }.let { (said, bytes) -> json.decodeFromString<Named>(said).let { File(it.name, it.type, bytes) } }
 
     companion object {

@@ -1,5 +1,6 @@
 package app.caley.ui
 
+import app.caley.core.wikiFileName
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -257,8 +258,23 @@ import java.time.ZoneId
     val context = LocalContext.current
     val sealed = isSealed(space)
     val wide = LocalWindowInfo.current.containerSize.width
+    var risky by remember { mutableStateOf<Pair<String, suspend () -> Unit>?>(null) }
+    fun open(name: String, act: suspend () -> Unit) { if (Files.isRisky(name)) risky = name to act else ask(caley, caley.scope) { act() } }
+    risky?.let { (name, act) ->
+        AlertDialog(
+            { risky = null }, title = { Text(name) }, icon = { Icon(Icons.Warn, null) }, text = { Text(stringResource(R.string.risky_file)) },
+            confirmButton = { TextButton({ risky = null }) { Text(stringResource(R.string.cancel)) } }, dismissButton = { TextButton({ risky = null; ask(caley, caley.scope) { act() } }) { Text(stringResource(R.string.open_anyway)) } },
+        )
+    }
     MarkdownView(
-        body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { if (sealed && isSealedFile(it)) ask(caley, caley.scope) { Files.open(context, caley, space, it) } else nav.link(it, space) },
+        body, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), { link ->
+            val name = wikiFileName(link)
+            if (sealed && isSealedFile(link)) ask(caley, caley.scope) {
+                val f = try { caley.sealed.file(space, link) } catch (_: OutOfMemoryError) { caley.say(R.string.file_unreadable); return@ask }
+                open(f.name) { Files.open(context, caley, f) }
+            } else if (name != null) open(name) { Files.openWiki(context, caley, link, name) }
+            else nav.link(link, space)
+        },
         tick = tick,
         // (the server makes them smaller; images of other addresses are not asked for)
         image = { src -> if (sealed) SealedImage(space, src).takeIf { isSealedFile(src) } else if (src.startsWith("/wiki-api/media/")) caley.repo.wikiImageUrl(src, if (wide <= 960) 960 else if (wide <= 1440) 1440 else 1920).toString() else null },

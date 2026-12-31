@@ -117,7 +117,7 @@ class LiveTest {
         assertNull(now(repo.page("", page.id)).data.stage)
 
         val gif = java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
-        val file = repo.upload("", "dot.gif", "image/gif", gif)
+        val file = repo.upload("", WikiUpload("dot.gif", gif))
         assertEquals("image/gif", file.type)
         assertTrue(gif.contentEquals(client.get(client.url(file.url))!!.first))
     }

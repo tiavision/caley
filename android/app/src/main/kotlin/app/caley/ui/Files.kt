@@ -1,5 +1,7 @@
 package app.caley.ui
 
+import app.caley.core.WikiFiles
+import app.caley.SealedWikis
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -30,11 +32,16 @@ object Files {
     fun forgetOpened(context: Context) { secret(context).deleteRecursively() }
 
     /** A file of an encrypted wiki. What opens it goes by the name, which whoever wrote the page chose: it is made to say what the file is. */
-    suspend fun open(context: Context, caley: Caley, space: String, url: String) {
-        val f = caley.sealed.file(space, url)
+    suspend fun open(context: Context, caley: Caley, f: SealedWikis.File) {
+        if (f.type == WikiFiles.OTHER) return open(context, caley, f.name, f.type, secret = true) { it.writeBytes(f.bytes) }
         val types = MimeTypeMap.getSingleton()
         val name = if (types.getMimeTypeFromExtension(f.name.substringAfterLast('.', "").lowercase()) == f.type) f.name else "${f.name}.${types.getExtensionFromMimeType(f.type) ?: "bin"}"
         open(context, caley, name, f.type, secret = true) { it.writeBytes(f.bytes) }
+    }
+
+    /** A file of a wiki that is not encrypted, `name` as its address says. */
+    suspend fun openWiki(context: Context, caley: Caley, url: String, name: String) = open(context, caley, name, WikiFiles.OTHER) { f ->
+        caley.client.execute(okhttp3.Request.Builder().url(caley.client.url(url)).build()).use { answer -> f.outputStream().use { answer.body.byteStream().copyTo(it) } }
     }
 
     suspend fun open(context: Context, caley: Caley, filename: String, contentType: String, secret: Boolean = false, write: suspend (File) -> Unit) {

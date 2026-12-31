@@ -35,8 +35,10 @@ mod visitors;
 pub const BASE: &str = "/wiki-api";
 /// The header hazel-cms wants on every write (its guard against another site's forms).
 const WRITE_HEADER: HeaderName = HeaderName::from_static("x-cms-request");
-/// The largest file, in MB.
-const MAX_FILE_MB: u64 = 20;
+/// The largest image or PDF that is shown, in MB: hazel-cms looks into those, whole in memory.
+const MAX_SHOWN_MB: u64 = 20;
+/// The largest file of any other kind, in MB: a download, stored as it comes (`?opaque=true`) and never whole in memory.
+const MAX_FILE_MB: u64 = 1024;
 /// A file that no page has used for this long is deleted: not in its text, an earlier version or a text being edited.
 /// Until then someone may still be writing the page it is for.
 const UNUSED_FILE_DAYS: u32 = 1;
@@ -67,8 +69,9 @@ fn config(search: &SearchMode) -> Config {
         admin_ui: false,
         ..Config::default()
     };
-    config.media.max_size_mb = MAX_FILE_MB;
-    // the files of encrypted wikis, stored as they come; `sealed::guard` lets no other wiki take one
+    config.media.max_size_mb = MAX_SHOWN_MB;
+    config.media.opaque_max_size_mb = MAX_FILE_MB;
+    // files that are only downloaded, and all of an encrypted wiki's
     config
         .media
         .allowed_types

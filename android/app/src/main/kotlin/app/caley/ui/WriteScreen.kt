@@ -76,8 +76,8 @@ import app.caley.EncryptionError
 import app.caley.NotUnlocked
 import app.caley.R
 import app.caley.Sealing
-import app.caley.SizedBody
 import app.caley.Writing
+import app.caley.core.SizedBody
 import app.caley.core.ComposeMode
 import app.caley.core.Contact
 import app.caley.core.Held

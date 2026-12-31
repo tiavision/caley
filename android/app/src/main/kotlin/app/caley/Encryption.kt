@@ -61,6 +61,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -132,7 +133,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
     private class Asked(val done: CompletableDeferred<String> = CompletableDeferred(), val bytes: ByteArrayOutputStream = ByteArrayOutputStream())
     private val asked = ConcurrentHashMap<String, Asked>()
     private val pieces = ConcurrentHashMap<String, ByteArrayOutputStream>()
-    private val files = ConcurrentHashMap<String, () -> ByteArray>()
+    private val files = ConcurrentHashMap<String, () -> InputStream>()
     private val count = AtomicInteger()
     private val opened = LruCache<String, OpenedMail>(40)
     private val unlocking = Mutex()
@@ -446,7 +447,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
     /** Encrypts and signs a mail, and sends it, as [app.caley.core.Repository.send] does. */
     suspend fun send(w: Writing, identity: Identity, all: List<Identity>, sign: Boolean): Held? {
         val going = w.files.filter { it.contentId == null }.map { f -> "${count.incrementAndGet()}" to f }
-        for ((n, f) in going) files[n] = f.outgoing().bytes
+        for ((n, f) in going) files[n] = { f.outgoing().bytes().inputStream() }
         try {
             return json.decodeFromString<Held?>(ask("send", buildJsonObject {
                 put("draft", draft(w, identity, sign)); put("identities", identities(all))
@@ -458,9 +459,9 @@ class Encryption(private val context: Context, private val caley: Caley) {
     }
 
     /** Has the page read these bytes by the address `block` is given. */
-    internal suspend fun <T> lending(bytes: ByteArray, block: suspend (String) -> T): T {
+    internal suspend fun <T> lending(open: () -> InputStream, block: suspend (String) -> T): T {
         val n = "${count.incrementAndGet()}"
-        files[n] = { bytes }
+        files[n] = open
         return try { block("/file/$n") } finally { files.remove(n) }
     }
 

@@ -278,6 +278,12 @@
 
 // in reach below a long text
 // (a file that did not go in: said in sight, however long the text is)
+.wiki-uploading {
+  max-inline-size: 30rem;
+
+  progress { inline-size: 8rem; flex: none; }
+}
+
 .wiki-file-error {
   position: sticky;
   bottom: var(--rt-dock, 0px);

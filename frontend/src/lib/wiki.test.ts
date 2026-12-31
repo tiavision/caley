@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiUnticked, wikiTemplates, wikiTemplatesPage, wikiAmongTemplates, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { wikiImageSize, wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiUnticked, wikiTemplates, wikiTemplatesPage, wikiAmongTemplates, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -60,6 +60,12 @@ test('only pictures of the wiki are asked for', () => {
     '/api/email/proxy-image?url=https://evil.example/x', '/wiki-api/media/../../api/x', '/wiki-api/media/%2e%2E/api/x', '/wiki-api/media/1/a.jpg?x',
     '//evil.example/wiki-api/media/1/a.jpg', 'https://evil.example/a.jpg', 'api/x', '',
   ]) expect(wikiImageShown(url), url).toBe(false);
+});
+
+test('how wide an image is shown is read as the editor writes it', () => {
+  const cases: [string, string, number | null][] = [['Beach|300', 'Beach', 300], ['Beach', 'Beach', null], ['|80', '', 80], ['a|b|640x480', 'a|b', 640],
+    ['Beach|0', 'Beach|0', null], ['Beach|x', 'Beach|x', null], ['a\nb|20', 'a\nb', 20]];
+  for (const [text, alt, width] of cases) expect(wikiImageSize(text)).toEqual({ alt, width });
 });
 
 test('an uploaded image is asked for in a size, one from elsewhere is not', () => {

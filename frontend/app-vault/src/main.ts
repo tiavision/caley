@@ -13,6 +13,7 @@ import {
 import * as steps from '../../src/lib/pgp/vault-steps.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import * as files from '../../src/lib/sealed-files.ts';
+import { post } from '../../src/lib/wiki-upload.ts';
 import * as wiki from '../../src/lib/sealed-wiki.ts';
 import { wikiLockText } from '../../src/lib/wiki.ts';
 
@@ -159,7 +160,7 @@ const calls = {
   async wikiErase({ space, item }: { space: string; item: string }) { await wiki.erase(item, space, ctx()); },
   /** encrypts and uploads an image or a PDF, which the app lends at `from` (`/file/<n>`) */
   async wikiUpload({ space, name, type, from }: { space: string; name: string; type: string; from: string }) {
-    const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx());
+    const { url, mime_type } = await files.upload(new File([await (await fetch(from)).blob()], name, { type }), space, ctx(), post);
     return { url, mime_type };
   },
   /** an image or a PDF: its bytes as chunk()s under the call's id */

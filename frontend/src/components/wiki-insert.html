@@ -1,7 +1,7 @@
 <!-- What <wiki-editor> puts in at its cursor: a link (#wiki-link, `wiki-pick-page`) to another page (the pages by title,
      kept by the page's id, so it goes on working when the page moves) or, once something is typed, to a mail, an event, a contact
      or a task that it finds (src/lib/wiki-links.ts: kept by its own id, so it opens for whoever has it too), or a file (#wiki-file, `wiki-pick-file`: one from the
-     device, or one uploaded before; an image is shown, a PDF linked; an encrypted wiki does not list the earlier ones, whose names and pictures
+     device, or one uploaded before; an image is shown, any other linked; an encrypted wiki does not list the earlier ones, whose names and pictures
      only the files themselves hold). The editor holds the cursor while a dialog is open, and the dialog's
      closing gives it back. -->
 <template data-sn-props="{ pages: WikiNode[]; space: string }" data-sn-emits="{ 'wiki-pick-page': null; 'wiki-pick-file': null }">
@@ -72,7 +72,7 @@
       </div>
     </dialog>
 
-    <dialog id="wiki-file" closedby="any" aria-labelledby="wiki-file-title" data-sn-on-close="picking = false; fileError = ''; uploading = false">
+    <dialog id="wiki-file" aria-labelledby="wiki-file-title" data-sn-attr="{ closedby: uploading ? 'closerequest' : 'any' }" data-sn-on-close="uploading && run('wiki-upload-stop'); picking = false; fileError = ''; uploading = false">
       <header>
         <h2 id="wiki-file-title" data-sn-text="m.wiki_insertFile()"></h2>
         <button type="button" commandfor="wiki-file" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -85,17 +85,19 @@
         <template data-sn-if="!uploading">
         <label>
           <span data-sn-text="m.wiki_upload()"></span>
-          <input type="file" data-sn-attr="{ accept: wikiFileTypes() }"
+          <input type="file"
                  data-sn-on-change="chosen = $el.files?.[0] ?? null; fileError = ''; uploading = !!chosen; run('wiki-upload')">
-          <small data-tm-muted data-sn-text="m.wiki_uploadHint()"></small>
+          <small data-tm-muted data-sn-text="wikiUploadHint(wikiSealed(space))"></small>
         </label>
         </template>
         <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space)"
-              data-sn-then="uploading = false; put = wikiFileInsert($result); closeDialog('wiki-file'); run('wiki-put')"
+              data-sn-then="uploading = false; $result && (put = wikiFileInsert($result)); $result && closeDialog('wiki-file'); $result && run('wiki-put')"
               data-sn-catch="uploading = false; fileError = $error.status ? wikiUploadError($error.status) : loadErrorOr($error, $error.detail ?? m.wiki_uploadError())"></span>
+        <span hidden id="wiki-upload-stop" data-sn-call="wiki.stopUploading()"></span>
         <div class="live-region" role="status">
           <template data-sn-if="uploading"><span data-sn-text="m.wiki_uploading()"></span></template>
         </div>
+        <template data-sn-if="uploading"><wiki-uploading></wiki-uploading></template>
         <template data-sn-if="files.length">
           <ul class="wiki-files" role="list" data-sn-attr="{ 'aria-label': m.wiki_files() }">
             <template data-sn-for="f in files" data-sn-key="f.id">

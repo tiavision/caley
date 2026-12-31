@@ -90,7 +90,10 @@ private class Show(val open: (String) -> Unit, val tick: ((Int, Boolean) -> Unit
         is Paragraph -> {
             val images = children(n).filterIsInstance<Image>()
             if (children(n).any { it !is Image && !(it is Text && it.literal.isBlank()) && it !is SoftLineBreak }) Words(n, show, style = MaterialTheme.typography.bodyLarge)
-            for (i in images) show.image?.invoke(i.destination)?.let { url -> AsyncImage(url, Markdown.plain(i).ifEmpty { null }, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.FillWidth) }
+            for (i in images) show.image?.invoke(i.destination)?.let { url ->
+                val (says, width) = Markdown.picture(Markdown.plain(i))
+                AsyncImage(url, says.ifEmpty { null }, (if (width == null) Modifier else Modifier.widthIn(max = width.dp)).fillMaxWidth().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.FillWidth)
+            }
         }
         is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(if (n.isTight) 4.dp else 10.dp)) {
             children(n).forEachIndexed { i, item -> Item(item, if (n is OrderedList) "${(n.markerStartNumber ?: 1) + i}." else "•", show) }

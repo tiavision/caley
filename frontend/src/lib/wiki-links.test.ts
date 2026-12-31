@@ -75,12 +75,12 @@ test('a mail\'s page quotes its text only when asked', () => {
   expect(text(parse(noteBody(note, true)))).toContain('- one');
 });
 
-test('attachments for the wiki: those it takes, but for what the mail shows itself; none of an encrypted mail unasked', () => {
+test('attachments for the wiki: those it takes, but for what the mail shows itself or is warned about; none of an encrypted mail unasked', () => {
   const att = (filename: string, content_type: string, more: object = {}) => ({ filename, content_type, size: 10, content_id: null, ...more });
   const ref = { account_id: 'a', mailbox: 'INBOX', uid: 1 };
-  const files = noteFiles(ref, [att('a.pdf', 'application/octet-stream'), att('b.docx', 'application/msword'), att('huge.png', 'image/png', { size: 30 << 20 }),
+  const files = noteFiles(ref, [att('a.pdf', 'application/octet-stream'), att('b.docm', 'application/msword', { risk: 'macro' }), att('huge.png', 'image/png', { size: 30 << 20 }),
     att('logo.png', 'image/png', { content_id: 'Logo@x' })], [att('secret.pdf', 'application/pdf')], '<img src="cid:logo@x">');
-  expect(files.map((f) => [f.fits, f.inline, !!f.url])).toEqual([[true, false, true], [false, false, true], [false, false, true], [true, true, true], [true, false, false]]);
+  expect(files.map((f) => [f.fits, f.inline, !!f.url])).toEqual([[true, false, true], [true, false, true], [false, false, true], [true, true, true], [true, false, false]]);
   const note = (encrypted: boolean) => mailNote({ message_id: 'm@x' }, { subject: 'Hi', from: 'Ada', date: 'today', encrypted }, 'Dear all', files);
   expect(noteForm(note(false))).toEqual({ title: 'Hi', withText: true, files: [0, 4], page: '' });
   expect(noteForm(note(true))).toMatchObject({ withText: false, files: [] });

@@ -263,7 +263,7 @@ class LiveScreensTest {
             override suspend fun add(space: String, parent: String?, title: String, body: String) = Page("n")
             override suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?) = Page(id, rev + 1)
             override suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?) = Page(id, rev + 1)
-            override suspend fun upload(space: String, name: String, type: String, bytes: ByteArray) = WikiFile("/wiki-api/media/1/x.sealed", type)
+            override suspend fun upload(space: String, file: app.caley.core.WikiUpload) = WikiFile("/wiki-api/media/1/x.sealed", file.type)
             override suspend fun links(space: String, id: String) = Linking()
             override suspend fun move(space: String, id: String, parent: String?, after: String?) = Unit
             override suspend fun delete(space: String, ids: List<String>) = Unit
@@ -315,7 +315,7 @@ class LiveScreensTest {
         tapLabel(s(R.string.add_file)); await(s(R.string.take_photo)); shot("file"); tap(s(R.string.files))
         val shadow = shadowOf(rule.activity)
         val uri = android.net.Uri.parse("content://files.example/1")
-        shadowOf(rule.activity.contentResolver).registerInputStream(uri, java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").inputStream())
+        shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(uri) { java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").inputStream() }
         rule.runOnUiThread { shadow.receiveResult(shadow.nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri)) }
         await("![file](/wiki-api/media/"); shot("added")
         tap(s(R.string.save)); await(s(R.string.changed).substringBefore(" %")); shot("saved"); back()

@@ -1,5 +1,7 @@
 package app.caley.core
 
+import java.io.InputStream
+import java.net.URLDecoder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -15,6 +17,9 @@ private val SEALED_FILE = Regex("/wiki-api/media/[0-9A-Z]{26}/[0-9a-f]{32}\\.sea
 /** Whether an address in a page is a file of an encrypted wiki, which is opened with its key. */
 fun isSealedFile(url: String) = SEALED_FILE.containsMatchIn(url)
 
+/** The address of a file of a wiki that is not encrypted: its name. */
+fun wikiFileName(url: String): String? = Regex("/wiki-api/media/[0-9A-Za-z]{26}/([^/?#\\\\]+)").matchEntire(url)?.let { runCatching { URLDecoder.decode(it.groupValues[1].replace("+", "%2B"), "UTF-8") }.getOrNull() }
+
 /** The encrypted wikis as something with the open vault reads and writes them (app/…/SealedWikis.kt). It throws as [Client] does. */
 interface Sealed {
     suspend fun tree(space: String): Tree
@@ -25,7 +30,7 @@ interface Sealed {
     suspend fun save(space: String, id: String, rev: Long, title: String?, body: String?): Page
     /** null: none */
     suspend fun setStage(space: String, id: String, rev: Long, stage: Stage?): Page
-    suspend fun upload(space: String, name: String, type: String, bytes: ByteArray): WikiFile
+    suspend fun upload(space: String, file: WikiUpload): WikiFile
     suspend fun links(space: String, id: String): Linking
     /** [after]: the page it comes after, null: first */
     suspend fun move(space: String, id: String, parent: String?, after: String?)
@@ -115,16 +120,28 @@ enum class Stage(val id: String) {
     companion object { fun of(id: String?) = entries.firstOrNull { it.id == id } }
 }
 
-/** What the wiki takes as a file: images and PDFs up to 20 MB, whose type it reads from their bytes. */
+/** A file for a wiki: `size` bytes of a stream that can be opened again. `type`: [WikiFiles.typeOf], or [WikiFiles.OTHER]. */
+class WikiUpload(val name: String, val type: String, val size: Long, val open: () -> InputStream) {
+    constructor(name: String, bytes: ByteArray) : this(name, WikiFiles.typeOf(bytes) ?: WikiFiles.OTHER, bytes.size.toLong(), { bytes.inputStream() })
+}
+
+/** What the wiki takes: pictures it shows and PDFs, whose type it reads from their bytes, and files of any other kind, as the web's `wiki-files.ts`. */
 object WikiFiles {
+    /** the largest picture, and the largest PDF the server looks into */
     const val MAX = 20L * 1024 * 1024
-    private val types = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "application/pdf")
-    private val names = Regex("\\.(png|jpe?g|gif|webp|avif|pdf)$", RegexOption.IGNORE_CASE)
+    const val MOST = 1024L * 1024 * 1024
+    /** in an encrypted wiki (less than on the web: the file is in the phone's memory several times while it is encrypted) */
+    const val SEALED_MOST = 50L * 1024 * 1024
+    const val OTHER = "application/octet-stream"
+    private val images = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
+    private val names = Regex("\\.(png|jpe?g|gif|webp|avif)$", RegexOption.IGNORE_CASE)
 
-    /** (a mail often calls a PDF `application/octet-stream`) */
-    fun takes(name: String, type: String, size: Long) = size <= MAX && (type.substringBefore(';').trim().lowercase() in types || names.containsMatchIn(name))
+    fun takes(name: String, type: String, size: Long) = size <= if (type.substringBefore(';').trim().lowercase() in images || names.containsMatchIn(name)) MAX else MOST
 
-    /** What a file is by its bytes, or null when the wiki does not take it. */
+    /** Whether the server looks into it; what it does not is a download. */
+    fun isShown(type: String, size: Long) = type != OTHER && size <= MAX
+
+    /** What a file is by its bytes, or null when it is only a download. The first 32 bytes are enough. */
     fun typeOf(b: ByteArray): String? {
         fun at(i: Int, s: String) = b.size >= i + s.length && s.indices.all { b[i + it] == s[it].code.toByte() }
         return when {
@@ -138,7 +155,7 @@ object WikiFiles {
         }
     }
 
-    /** A file in a page's text: an image shown, a PDF as a link. */
+    /** A file in a page's text: an image shown, any other as a link. */
     fun markdown(name: String, file: WikiFile) =
         if (file.type.startsWith("image/")) "![${plainInMarkdown(name.replace(Regex("\\.[^.]*$"), ""))}](${file.url})" else "[${plainInMarkdown(name)}](${file.url})"
 }

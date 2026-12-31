@@ -2,17 +2,17 @@
      need the original's width, which the text does not have, to show a small image at its own size.
      An encrypted one (sealedFileUrl()) is decrypted by <wiki-files> around the text.
      An address that is no picture of the wiki's is not asked for (wikiImageShown()): its description stands there. -->
-<template data-sn-props="{ url: string; alt: string; title: string | null }">
+<template data-sn-props="{ url: string; alt: string; title: string | null; width?: number | null }">
   <span class="wiki-picture" data-sn-state="{ failed: '' }">
     <template data-sn-if="wikiImage(url, 960) && failed !== url">
       <picture>
         <source media="(min-width: 30.01rem) and (min-resolution: 1.51dppx)" data-sn-attr="{ srcset: wikiImage(url, 1920) }">
         <source media="(min-resolution: 1.01dppx)" data-sn-attr="{ srcset: wikiImage(url, 1440) }">
-        <img data-sn-attr="{ src: wikiImage(url, 960), alt, title }" data-sn-on-error="failed = url">
+        <img data-sn-attr="{ src: wikiImage(url, 960), alt, title, width }" data-sn-on-error="failed = url">
       </picture>
     </template>
-    <template data-sn-else data-sn-if="sealedFileUrl(url)"><img data-sn-attr="{ 'data-sealed': url, alt, title }"></template>
-    <template data-sn-else data-sn-if="wikiImageShown(url)"><img data-sn-attr="{ src: url, alt, title, srcset: null }"></template>
+    <template data-sn-else data-sn-if="sealedFileUrl(url)"><img data-sn-attr="{ 'data-sealed': url, alt, title, width }"></template>
+    <template data-sn-else data-sn-if="wikiImageShown(url)"><img data-sn-attr="{ src: url, alt, title, width, srcset: null }"></template>
     <template data-sn-else><span data-tm-muted data-sn-text="alt"></span></template>
   </span>
 </template>
