@@ -9,6 +9,10 @@ import {
 } from '../lib/mail.ts';
 import { decryptedFiles } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
+import { pictureMarkdown, picturesIn, type ComposePicture } from '../lib/mail-pictures.ts';
+import { fileType } from '../lib/file-type.ts';
+import { withoutLocation } from '../lib/photo-location.ts';
+import { placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { HOLD_SECS, type Held } from '../lib/mail-undo.ts';
 import { textAsMarkdown } from '../lib/mail-text.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment } from '../lib/mailUtils.ts';
@@ -709,18 +713,20 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
 }
 
 /**
- * The parts of a draft's message that do not depend on OpenPGP: headers, bodies, the original's inline images, attachments.
+ * The parts of a draft's message that do not depend on OpenPGP: headers, bodies, the pictures in the text and the original, attachments.
  * It is sent as plain text, and as HTML too when that says more: the user formatted something, or the original is HTML.
  * A copy to `keep` always has the HTML, marked so that editing it again finds the draft as it was (draftFromHtml).
  */
 async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[], keep = false) {
   const { signedBody, textAsHtml } = await import('../lib/mail-format.ts');
   const signature = signatureOf(draft, [identity]);
-  const own = signedBody(draft.body, signature);
+  const pictures = picturesIn(draft);
+  const own = signedBody(draft.body, signature, new Set(pictures.map((p) => p.cid)));
   const originalText = draft.originalText ?? '';
   let originalHtml = draft.originalHtml ?? (originalText ? textAsHtml(originalText) : '');
 
-  const inlineImages: { cid: string; contentType: string; bytes: Uint8Array }[] = [];
+  const inlineImages: { cid: string; contentType: string; bytes: Uint8Array; name?: string }[] = [];
+  for (const { cid, file } of pictures) inlineImages.push({ cid, contentType: file.type, bytes: new Uint8Array(await file.arrayBuffer()), name: file.name });
   if (draft.originalHtml && draft.originalRef) {
     for (const cid of cidReferencesFromHtml(draft.originalHtml)) {
       try {
@@ -797,8 +803,19 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
 /** What a draft saved here holds (draftFromHtml), the original's inline images written in: saving it again replaces the message they are in. */
 async function keptDraft(msg: Message, html: string) {
   const { signedBody, textAsHtml } = await import('../lib/mail-format.ts');
-  const kept = draftFromHtml(html, (markdown, signature) => signedBody(markdown, signature).html, textAsHtml);
+  const cids = new Set(cidReferencesFromHtml(html));
+  const kept = draftFromHtml(html, (markdown, signature) => signedBody(markdown, signature, cids).html, textAsHtml);
   if (!kept) return null;
+  const pictures: ComposePicture[] = [];
+  for (const cid of cids) {
+    if (!kept.body.includes(`](cid:${cid}`)) continue;
+    // (one that does not load is no draft to go on with: saving it would replace the only copy)
+    const res = await apiFetch(`${messageUrl('proxy-image', msg)}&cid=${encodeURIComponent(cid)}`);
+    if (!res.ok) throw new Error(m.mail_bodyError());
+    const type = res.headers.get('content-type') ?? 'image/png';
+    const name = msg.attachments.find((a) => a.content_id === cid)?.filename || `image.${type.slice(6)}`;
+    pictures.push({ cid, file: new File([await res.arrayBuffer()], name, { type }) });
+  }
   const images: Record<string, string> = {};
   for (const cid of cidReferencesFromHtml(kept.originalHtml ?? '')) {
     try {
@@ -806,7 +823,7 @@ async function keptDraft(msg: Message, html: string) {
       if (res.ok) images[cid] = dataUrl(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/jpeg');
     } catch { /* skip the image */ }
   }
-  return { ...kept, originalHtml: kept.originalHtml && withInlineImages(kept.originalHtml, images), originalRef: kept.originalText === null ? null : refOf(msg) };
+  return { ...kept, pictures, originalHtml: kept.originalHtml && withInlineImages(kept.originalHtml, images), originalRef: kept.originalText === null ? null : refOf(msg) };
 }
 
 /**
@@ -829,13 +846,45 @@ export async function editDraft(msg: Message, b: { text: string; html?: string; 
     mode: 'new', identity_id: identity?.identity_id ?? '',
     to: msg.to.join(', '), cc, bcc, subject: msg.subject ?? '', body: textAsMarkdown(b?.text ?? ''), ccOpen: !!(cc || bcc),
     in_reply_to: msg.draft?.in_reply_to ?? null, references: msg.draft?.references ?? null,
-    originalHtml: null, originalText: null, originalRef: null, ...kept, files,
+    originalHtml: null, originalText: null, originalRef: null, pictures: [], ...kept, files,
     // (the identity's own again, so that it goes with the sender chosen; another program's draft has it in its text)
     signature: kept && kept.signature === identity?.signature ? null : kept?.signature ?? '',
     // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
     encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
     message_id: draftId(msg.message_id),
   };
+}
+
+/**
+ * Takes the files pasted, dropped or chosen in the editor in `#email-text`: a picture stands in the text where it was put, any
+ * other file is to be attached. A photo in the text does not say where it was taken. One that cannot be read leaves nothing in the
+ * text (`failed`).
+ */
+export async function place({ files }: RtFiles): Promise<{ pictures: ComposePicture[]; files: File[]; failed: boolean }> {
+  const editor = document.getElementById('email-text');
+  const took = { pictures: [] as ComposePicture[], files: [] as File[] };
+  let failed = false;
+  for (const { id, file } of files) {
+    try {
+      const type = fileType(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
+      if (!type?.startsWith('image/')) {
+        took.files.push(file);
+        await placeFile(editor, id, null);
+        continue;
+      }
+      const picture = new File([withoutLocation(new Uint8Array(await file.arrayBuffer())) as BlobPart], file.name, { type });
+      const bitmap = await createImageBitmap(picture).catch(() => null);
+      const cid = `${crypto.randomUUID()}@caley.local`;
+      took.pictures.push({ cid, file: picture });
+      await placeFile(editor, id, pictureMarkdown(cid, bitmap?.width ?? null), { block: true });
+      bitmap?.close();
+    } catch (e) {
+      if (e instanceof SinterError) throw e;
+      failed = true;
+      await placeFile(editor, id, null);
+    }
+  }
+  return { ...took, failed };
 }
 
 /**

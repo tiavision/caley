@@ -1,7 +1,8 @@
 // Replies as they are sent and kept: the original mail as it is, its inline images as parts, the text formatted.
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { composeDraft, type Identity } from '../lib/mail.ts';
-import { original, saveDraft, send, type ReaderBody } from './mail.ts';
+import { editDraft, original, place, saveDraft, send, type ReaderBody } from './mail.ts';
+import type { Message } from '../lib/mail.ts';
 
 const identities = [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@example.com', is_default: true, sort_order: 0 } as Identity];
 
@@ -26,6 +27,42 @@ test('a reply goes out with the original as it is, its inline images as parts, a
   expect(raw).toContain('data-caley-text');
   await send({ ...reply, body: 'Hi', originalHtml: null }, identities, false, ctx);
   expect(raw).not.toContain('text/html');
+});
+
+test('a picture put into the text is a part of the mail there, and a kept draft is opened with it', async () => {
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+  const placed: (string | null)[] = [];
+  document.body.innerHTML = '<div id="email-text"><div data-rt-editor></div></div>';
+  document.querySelector('[data-rt-editor]')!.addEventListener('rt-place', (e) => { placed.push((e as CustomEvent).detail.markdown); e.preventDefault(); });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, close() {} }));
+  const pdf = new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' });
+  const took = await place({ files: [{ id: '1', file: new File([png], 'shot.png', { type: 'text/plain' }) }, { id: '2', file: pdf }] });
+  expect(took).toMatchObject({ files: [pdf], failed: false });
+  const [{ cid, file }] = took.pictures;
+  expect(file.type).toBe('image/png');
+  expect(placed).toEqual([`![|800](cid:${cid})`, null]);
+
+  let raw = '';
+  const ctx = { request: async (_url: string, init: { body: FormData }) => { raw = await (init.body.get('raw_mime') as Blob).text(); return null; } } as unknown as Parameters<typeof send>[3];
+  const draft = { ...composeDraft('new', null, identities), to: 'bob@example.com', body: `Look:\n\n${placed[0]}`, pictures: [...took.pictures, { cid: 'gone@caley.local', file }] };
+  await send(draft, identities, false, ctx);
+  expect(raw).toContain(`Content-Type: image/png; name="shot.png"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <${cid}>\r\nContent-Disposition: inline; filename="shot.png"`);
+  expect(raw).not.toContain('gone@caley.local');
+
+  await saveDraft(draft, identities, ctx);
+  const html = /Content-Type: text\/html[^]*?\r\n\r\n([^]*?)\r\n------/.exec(raw)![1].replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const msg = { account_id: 'work', mailbox: 'Drafts', uid: 1, to: [], cc: [], attachments: [{ filename: 'shot.png', content_type: 'image/png', size: 1, content_id: cid }], from_address: 'me@example.com', message_id: 'd@x' } as unknown as Message;
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(png, { headers: { 'content-type': 'image/png' } }));
+  const back = await editDraft(msg, { text: '', html }, identities);
+  expect(back).toMatchObject({ body: draft.body, files: [], pictures: [{ cid }] });
+  expect(back.pictures[0].file.name).toBe('shot.png');
+  // another program gave the picture another name: no longer the draft from here
+  expect((await editDraft(msg, { text: 'x', html: html.replace(`src="cid:${cid}`, 'src="cid:else') }, identities)).body).toBe('x');
+  // a picture that does not load is no reason to lose it
+  fetched.mockImplementation(async () => new Response('', { status: 500 }));
+  await expect(editDraft(msg, { text: '', html }, identities)).rejects.toThrow();
+  fetched.mockRestore();
+  vi.unstubAllGlobals();
 });
 
 test('nothing the sender wrote becomes markup or a style of the reply', async () => {

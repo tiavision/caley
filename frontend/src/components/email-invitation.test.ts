@@ -95,7 +95,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
         fromSuspicious: false, linkChecks: {}, files: [], importable: {}, cids: null, pending: false, wholeSize: 0, ...body,
       }),
       ...stubs('editDraft', 'original', 'forwardFiles', 'headers', 'icsFile', 'verify', 'openPart', 'unlock', 'importKey', 'copyText', 'send', 'saveDraft', 'popout'),
-      wipe: () => {}, signatureText: async (text: string) => text, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false }), pendingCompose: () => null,
+      wipe: () => {}, place: async () => ({ pictures: [], files: [], failed: false }), signatureText: async (text: string) => text, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false }), pendingCompose: () => null,
     },
   };
   const url = 'http://localhost/mail/view/?account_id=work&mailbox=INBOX&uid=16';

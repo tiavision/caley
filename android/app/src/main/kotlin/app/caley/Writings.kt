@@ -11,6 +11,7 @@ import app.caley.core.Html
 import app.caley.core.Identity
 import app.caley.core.Mail
 import app.caley.core.MailContent
+import app.caley.core.Markdown
 import app.caley.core.OutgoingFile
 import app.caley.core.OutgoingMail
 import app.caley.core.Repository
@@ -165,7 +166,8 @@ class Writings(private val context: Context, private val caley: Caley) {
     /** A draft of the drafts folder, to go on with. */
     suspend fun draft(mail: Mail, content: MailContent, identities: List<Identity>): Writing {
         val writing = Writing(Drafts.read(mail, content, identities, emptyList()))
-        return writing.copy(files = inline(writing.id, mail, writing.mail.originalHtml) + attachments(writing.id, mail))
+        // (with the pictures that the web put into the text)
+        return writing.copy(files = inline(writing.id, mail, Markdown.mail(writing.mail.body).html + writing.mail.originalHtml.orEmpty()) + attachments(writing.id, mail))
     }
 
     private suspend fun attachments(id: String, mail: Mail) = mail.attachments.filter { it.contentId == null || !it.contentType.startsWith("image/") }.map {

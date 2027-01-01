@@ -5,7 +5,7 @@ import * as invitations from '../src/actions/invitations.ts';
 import * as wikiNote from '../src/actions/wiki-note.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { configure } from '@tiaforge-ui/sinter';
 import { render, memoryStorage, mockRequests, mockStream, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
@@ -117,6 +117,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       // a message opened from the list: Back to it (src/lib/history-back.ts; the tests have no history to go back in)
       closeMessage: () => '?account_id=work&mailbox=INBOX',
       signatureText: async (text: string) => text,
+      place: async ({ files }: { files: { file: File }[] }) => ({ pictures: [{ cid: 'p1@caley.local', file: files[0].file }], files: files.slice(1).map((f) => f.file), failed: false }),
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
       send: async (draft: { encrypt: boolean }) => { sent.push(draft); return held; },
@@ -127,7 +128,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       editDraft: async (x: Message, b: { text: string }) => {
         edited.push(x);
         return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text, signature: '',
-                 ccOpen: false, in_reply_to: null, references: null, originalHtml: null, originalText: null, originalRef: null, files: [],
+                 ccOpen: false, in_reply_to: null, references: null, originalHtml: null, originalText: null, originalRef: null, files: [], pictures: [],
                  encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: x.message_id };
       },
       original: async (b: { html: string } | null) => b?.html || null,
@@ -903,6 +904,29 @@ test('a picture pasted into a mail is attached, cells of a spreadsheet are not',
   expect(root.querySelector('#email-compose .compose-attachments li')).toBeNull();
   expect(await paste('')).toBe(true);
   expect(root.querySelectorAll('#email-compose .compose-attachments li')).toHaveLength(1);
+});
+
+test('files the editor takes: a picture stays in the text and is shown, the others are attached; one from a web page is taken out', async () => {
+  const { root, settle } = await show({}, null, memoryStorage(), 'http://localhost/mail/', { 'email-pictures': scripts['email-pictures'] });
+  rows(root)[2].click();
+  await settle();
+  rows(root)[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  await settle();
+  const editor = root.querySelector<HTMLElement>('#email-text .rv')!;
+  const tell = async (type: string, detail: unknown) => { editor.dispatchEvent(new CustomEvent(type, { detail, bubbles: true })); await settle(); };
+  await tell('change', 'a ![](https://x.example/a.png) b ![](cid:p1@caley.local)');
+  const text = document.createElement('div');
+  text.setAttribute('contenteditable', 'true');
+  text.innerHTML = '<img src="cid:p1@caley.local">';
+  editor.append(text);
+  await tell('files', { files: [{ id: '1', file: new File(['x'], 'image.png', { type: 'image/png' }) }, { id: '2', file: new File(['y'], 'notes.txt') }] });
+  expect([...root.querySelectorAll('#email-compose .compose-attachments li')].map((li) => li.textContent!.trim())).toEqual([expect.stringContaining('notes.txt')]);
+  await vi.waitFor(() => expect(text.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,eA=='));
+  text.append(Object.assign(document.createElement('img'), { src: 'https://x.example/a.png' }));
+  await settle();
+  root.querySelector<HTMLFormElement>('.compose-form')!.requestSubmit();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ body: 'a  b ![](cid:p1@caley.local)', pictures: [{ cid: 'p1@caley.local' }] });
 });
 
 test('the forward preview loads no remote image of a decrypted message (the consent given in the reader is not carried over); those of a plain message go through the proxy', async () => {
