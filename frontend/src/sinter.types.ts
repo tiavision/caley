@@ -93,15 +93,17 @@ export type { Task, TaskDraft, ListDraft } from './lib/tasks.ts';
 
 // Wiki page (wiki/, src/components/wiki-*.html).
 export type { WikiNote, WikiNoted, WikiNotePlace, WikiFinds } from './lib/wiki-links.ts';
-export type { WikiNode, WikiSaved, WikiImport, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing, WikiTask, WikiTick, WikiTicked, WikiTrashed, WikiCard, WikiStage, WikiLock, WikiShown, WikiChange, WikiPeopleWork, KeyAsk } from './lib/wiki.ts';
+export type { WikiNode, WikiSaved, WikiImport, WikiMove, WikiMoved, WikiDraft, WikiSpace, WikiRole, WikiOutcome, WikiSharing, WikiTask, WikiTick, WikiTicked, WikiTrashed, WikiCard, WikiDid, WikiStage, WikiLock, WikiShown, WikiChange, WikiPeopleWork, KeyAsk } from './lib/wiki.ts';
 export type { LiveCursor, LiveState } from '@tiavision/hazel-cms-live';
 import type { Root } from '@tiaforge-ui/sinter-markdown';
 export type { Root } from '@tiaforge-ui/sinter-markdown';
 
-/** A page and its current revision: whose history to show. */
+/** A page and its current revision: whose history to show. `shown`, `against`: opened at that version, compared with that one. */
 export interface WikiVersion {
   id: string;
   rev: number;
+  shown?: number;
+  against?: number;
 }
 
 /** A page made public, as anyone reads it (GET /wiki-api/api/v1/pages/{id}?md=tree; hazel-cms's spec has the signed-in API only): what the

@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 test('pages are written, read, found and linked, and the server sees none of it', async () => {
-  const { ctx, sent } = server();
+  const { ctx, sent, pages } = server();
   const { id: space, sealed } = await wiki.create('Private', ctx);
   expect([space, sealed]).toEqual(['e.S', true]);
   const trip = await wiki.add('', { title: 'Lisbon' }, space, ctx);
@@ -90,6 +90,8 @@ test('pages are written, read, found and linked, and the server sees none of it'
   expect((await wiki.board(space, ctx)).map((c) => [c.title, c.stage])).toEqual([['Lisbon', 'open']]);
   expect((await wiki.recent(space, ctx)).map((p) => p.data.title)).toEqual(['Lisbon', 'Packing']);
   expect((await wiki.version(trip.id, 1, space, ctx)).data).toMatchObject({ title: 'Lisbon', body: '' });
+  const [logged] = await wiki.openedLog([{ seq: 1, at: '', op: 'publish', id: 'srv0', title: pages[0]!.data.head, path: `x/${trip.id}`, by: 'u', exists: true }], space, ctx);
+  expect(logged).toMatchObject({ id: trip.id, title: 'Lisbon' });
   // a change is found at once
   await wiki.change(trip.id, 3, { body: 'Take the bus' }, space, ctx);
   expect(await wiki.search('tram', space, ctx)).toEqual([]);
