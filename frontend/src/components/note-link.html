@@ -1,0 +1,80 @@
+<!-- "Link to…" for the note being written in the form it wraps (<task-form>, <event-form>): the dialog #note-link, opened by the
+     `note-link` event of their <note-editor>. Before anything is typed it lists the mails opened last in this browser (the one
+     just read is mostly the one meant) and the pages changed last; then it finds pages in all wikis, mails, events, contacts and
+     tasks as the wiki's own "Link to…" does (<wiki-insert>). Encrypted wikis are not among them: notes are stored unencrypted.
+     A link has this server's whole address, since other calendar apps show it (src/lib/note-links.ts).
+     `guests`: the event has some, who are sent its description with the link in it: the dialog says so. -->
+<template data-sn-props="{ guests: boolean }" data-sn-emits="{ 'note-link': null }">
+  <div class="note-link-root" data-sn-state="{ find: '', linking: false, put: '' }"
+       data-sn-on-note-link="find = ''; linking = true; openDialog('note-link')">
+    <sn-resource name="linkOpened" when="linking" call="notes.openedLast()" type="Message[]"></sn-resource>
+    <sn-resource name="linkRecent" when="linking" call="notes.pagesLast()" type="NotePage[]"></sn-resource>
+    <sn-resource name="linkPages" when="linking && wikiSearches(find)" call="find.pages(find.trim(), 6)" type="FoundPages"></sn-resource>
+    <sn-resource name="linkMails" when="linking && wikiSearches(find)" src="/email/search?q={find}&limit=12"></sn-resource>
+    <sn-resource name="linkEvents" when="linking && wikiSearches(find)" src="/search?q={find}"></sn-resource>
+    <sn-resource name="linkContacts" when="linking && wikiSearches(find)" src="/contacts" select="contacts" key="account_id,uid,addressbook_href"></sn-resource>
+    <sn-resource name="linkTasks" when="linking && wikiSearches(find)" src="/tasks?completed=true&tz={userTz()}"></sn-resource>
+    <slot></slot>
+    <span hidden id="note-link-put" data-sn-call="notes.insert(put)"></span>
+    <span hidden id="note-link-web" data-sn-call="notes.webLink()"></span>
+
+    <dialog id="note-link" closedby="any" aria-labelledby="note-link-title" data-sn-on-close="linking = false">
+      <header>
+        <h2 id="note-link-title" data-sn-text="m.wiki_linkTo()"></h2>
+        <button type="button" commandfor="note-link" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
+      </header>
+      <div data-tm-layout="stack" data-tm-gap="sm"
+           data-sn-let="{ groups: wikiSearches(find)
+                            ? noteGroups(linkPages?.pages, wikiFinds(find, linkMails, linkEvents, linkContacts, linkTasks, $locale))
+                            : noteLast(linkOpened, linkRecent),
+                          searching: wikiSearches(find)
+                            ? $meta.linkPages.loading || $meta.linkMails.loading || $meta.linkEvents.loading || $meta.linkContacts.loading || $meta.linkTasks.loading
+                            : $meta.linkOpened.loading || $meta.linkRecent.loading }">
+        <input type="search" autofocus data-sn-model="find" data-sn-model-debounce="200" data-sn-attr="{ placeholder: m.wiki_findAny(), 'aria-label': m.wiki_findAny() }">
+        <template data-sn-if="guests">
+          <p class="note-link-guests" data-tm-callout data-tm-tone="warning" role="note" data-sn-text="m.notes_linkGuests()"></p>
+        </template>
+        <div class="note-link-found" data-tm-layout="stack" data-tm-gap="sm">
+          <template data-sn-for="g in groups" data-sn-key="g.kind">
+            <section data-sn-attr="{ 'aria-labelledby': 'note-link-' + g.kind }">
+              <h3 data-tm-caption data-sn-attr="{ id: 'note-link-' + g.kind }" data-sn-text="g.title"></h3>
+              <ul data-tm-list>
+                <template data-sn-for="f in g.items" data-sn-key="f.id">
+                  <li>
+                    <button type="button" data-tm-variant="item" class="note-link-hit" data-sn-on-click="put = noteLink(f); closeDialog(); run('note-link-put')">
+                      <span data-sn-text="f.label"></span>
+                      <small data-tm-muted data-sn-text="f.detail"></small>
+                    </button>
+                  </li>
+                </template>
+              </ul>
+            </section>
+          </template>
+        </div>
+        <div class="live-region" role="status">
+          <template data-sn-if="searching"><span data-tm-muted data-sn-text="wikiSearches(find) ? m.wiki_linkSearching() : m.mail_loading()"></span></template>
+          <template data-sn-else data-sn-if="wikiSearches(find) && !groups.length"><span data-tm-muted data-sn-text="m.wiki_linkNone()"></span></template>
+        </div>
+        <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="external-link" data-tm-self="start"
+                data-sn-on-click="closeDialog(); run('note-link-web')" data-sn-text="m.notes_linkWeb()"></button>
+      </div>
+    </dialog>
+  </div>
+</template>
+
+<style>
+  :scope.note-link-root { display: contents; }
+  .note-link-found { max-block-size: 50vh; overflow-y: auto; }
+  h3 { margin-block-end: var(--tm-space-xs); }
+  .note-link-hit {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    min-inline-size: 0;
+    inline-size: 100%;
+    color: var(--tm-text);
+    text-align: start;
+  }
+  .note-link-hit > * { overflow-wrap: anywhere; }
+  .note-link-guests { margin: 0; }
+</style>

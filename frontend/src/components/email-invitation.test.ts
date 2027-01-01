@@ -6,7 +6,7 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../test-messages.ts';
 import * as helpers from '../sinter.helpers.ts';
 import page from '../../mail/view/index.html?raw';
-import { app } from '../test-components.ts';
+import { app, noteLinks } from '../test-components.ts';
 import * as mailTemplates from '../actions/mail-templates.ts';
 import * as fileActions from '../actions/files.ts';
 import * as wikiNote from '../actions/wiki-note.ts';
@@ -77,6 +77,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
   };
   type Ctx = Parameters<typeof post>[3];
   const actions = {
+    ...noteLinks,
     files: fileActions, wikiNote, mailTemplates,
     invite: {
       read: (file: unknown, ctx: Ctx) => post('/api/invitation', file, {}, ctx),

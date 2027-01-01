@@ -13,6 +13,8 @@ export * as pgpKeys from './actions/pgp-keys.ts';
 export * as wiki from './actions/wiki.ts';
 // a wiki page made from a mail or an event
 export * as wikiNote from './actions/wiki-note.ts';
+// "Link to…" in a task's notes and an event's description
+export * as notes from './actions/notes.ts';
 // texts for mails, kept in the wiki
 export * as mailTemplates from './actions/mail-templates.ts';
 // the search over everything (find/), in the wikis

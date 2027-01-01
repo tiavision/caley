@@ -138,7 +138,7 @@ private fun save(caley: Caley, form: TaskForm, list: Calendar?) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
             if (form.secret) Note(Icons.Warn, stringResource(R.string.task_unencrypted))
             Title(d.title, R.string.task) { form.draft = form.draft.copy(title = it) }
-            Title(d.notes, R.string.notes, 3) { form.draft = form.draft.copy(notes = it) }
+            NotesField(d.notes, 3) { form.draft = form.draft.copy(notes = it) }
             Due(form)
             // (the server's rule: at the time it is due, else in the morning; not where another app set when)
             if (d.due != null && d.task?.hasAlarm != true && caley.settings.notifications) Text(

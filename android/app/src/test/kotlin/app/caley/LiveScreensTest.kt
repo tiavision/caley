@@ -54,6 +54,7 @@ import app.caley.core.TreeNode
 import app.caley.core.WikiFile
 import app.caley.core.WikiHit
 import app.caley.core.templates
+import app.caley.ui.Nav
 import app.caley.ui.formatDay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
@@ -615,6 +616,40 @@ class LiveScreensTest {
         tap(s(R.string.edit)); await(s(R.string.edit_task)); tap(s(R.string.no_time)); tap(s(R.string.save)); rule.waitUntil(15_000) { now().single { it.key == made.key }.due?.time == null }
         assertEquals(made.copy(due = null, dtstart = null), now().single { it.key == made.key }.copy(due = null, dtstart = null))
     }
+
+    /** A task's notes link to the mail opened last and to a page that is searched for; the link leads back to the mail. */
+    private fun noteLinks() {
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        val app = rule.activity.caley
+        val title = "Linked ${System.currentTimeMillis()}"
+        fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
+        tap("Bob Chen"); await(s(R.string.reply)); back()
+        val mail = runBlocking { Nav.openedLately(app).first { it.kind == "mail" } }
+        tap(s(R.string.tasks)); await(s(R.string.overdue)); tapLabel(s(R.string.new_task)); await(s(R.string.add_task))
+        field(R.string.task).performTextInput(title); tap(s(R.string.more_options)); await(s(R.string.priority))
+        field(R.string.notes).performTextInput("See"); shot("form")
+        tap(s(R.string.link_to)); await(s(R.string.link_mails_last)); await(s(R.string.link_pages_last)); shot("last"); tap(mail.title)
+        val first = "See [${mail.title}]($server${mail.link})"
+        rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.link_find)).fetchSemanticsNodes().isEmpty() }
+        shot("put")
+        tap(s(R.string.link_to)); await(s(R.string.link_find))
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("sourdough"); await("Sourdough bread"); shot("found"); tap("Sourdough bread")
+        rule.waitUntil(5000) { rule.onAllNodesWithText(s(R.string.link_find)).fetchSemanticsNodes().isEmpty() }
+        tap(s(R.string.save)); await(s(R.string.task_added))
+        fun made() = runBlocking { app.offline.refresh(app.repo.tasks()); app.offline.kept(app.repo.tasks())!! }.firstOrNull { it.summary == title }
+        rule.waitUntil(15_000) { made() != null }
+        val task = made()!!
+        assertTrue(task.description, task.description.startsWith("$first [Sourdough bread]($server/wiki/?id="))
+        app.openings.trySend(Opening.To(Target.OneTask(task.uid))); await(s(R.string.add_subtask)); shot("task"); back()
+        // an event with guests says what they get of it
+        tap(s(R.string.calendar)); tapLabel(s(R.string.new_event)); await(s(R.string.more_options)); tap(s(R.string.more_options)); await(s(R.string.reminders))
+        field(R.string.add_guest).performScrollTo().performTextInput("ben@demo.example,")
+        rule.onAllNodesWithText(s(R.string.link_to)).onFirst().performScrollTo().performClick(); await(s(R.string.link_guests))
+        rule.onNodeWithText(s(R.string.link_guests)).performScrollTo(); shot("guests")
+    }
+
+    @Test fun note_links() { prefix = "notes-"; noteLinks() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun note_links_on_a_small_phone() { prefix = "notes-de-"; noteLinks() }
 
     @Test fun whole_tasks() { prefix = "tasks-"; wholeTasks() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun whole_tasks_on_a_small_phone() { prefix = "tasks-de-"; wholeTasks() }

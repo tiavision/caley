@@ -413,7 +413,7 @@ private fun EventDraft.lastDay(day: LocalDate) = copy(end = maxOf(day, firstDay)
             Guests(form, typed) { typed = it }
             Reminders(form)
             CalendarChoice(form, all)
-            Title(d.notes, R.string.notes, 4) { form.draft = form.draft.copy(notes = it) }
+            NotesField(d.notes, 4, guests = d.guests.isNotEmpty()) { form.draft = form.draft.copy(notes = it) }
         }
     }
     if (leaving) AlertDialog(

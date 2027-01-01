@@ -11,7 +11,7 @@ import { render, memoryStorage, mockRequests, mockStream, type RouteResponse } f
 import * as helpers from '../src/sinter.helpers.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import page from './index.html?raw';
-import { app, mailWidth, scripts } from '../src/test-components.ts';
+import { app, mailWidth, scripts, noteLinks } from '../src/test-components.ts';
 import { retryPolicies } from '../src/lib/retry-policies.ts';
 import type { Message } from '../src/lib/mail.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
@@ -88,7 +88,7 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
     ...routes,
   });
   const stream = mockStream();
-  const actions = {
+  const actions = { ...noteLinks,
     files,
     wikiNote,
     invite: invitations,

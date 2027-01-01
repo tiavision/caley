@@ -36,7 +36,8 @@ export function wikiMdText(text: string): string {
 const inUrl = (value: string) => encodeURIComponent(value).replace(/[!'()*~_]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-const mdLink = (label: string, url: string) => `[${escaped(oneLine(label))}](${url})`;
+/** A link in Markdown, `label` as its words, whoever wrote them. */
+export const wikiMdLink = (label: string, url: string) => `[${escaped(oneLine(label))}](${url})`;
 
 /** The link to a mail; none without a Message-ID. */
 export function wikiMailUrl(msg: { message_id: string | null }): string | null {
@@ -98,30 +99,33 @@ function some<T>(items: readonly T[] | null | undefined, find: (item: T) => Wiki
   return [...found.values()];
 }
 
+/** A mail as something a link can go to; null without a Message-ID. */
+export function wikiMailFind(msg: Message): WikiFind | null {
+  const url = wikiMailUrl(msg), label = msg.subject?.trim() || m.mail_noSubject();
+  return url === null ? null : { id: url, label, detail: [msg.from, formatDate(msg.sent_at)].filter(Boolean).join(' · '), link: wikiMdLink(label, url) };
+}
+
 /** What `q` finds outside the wiki, by kind. Mails and events come searched by the server; contacts and tasks whole. */
 export function wikiFinds(q: string, mails: readonly Message[], events: readonly EventJson[], contacts: readonly ContactJson[],
   tasks: readonly Task[], locale: string): WikiFinds[] {
   if (!wikiSearches(q)) return [];
   const words = q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const all: WikiFinds[] = [
-    { kind: 'mail', title: m.nav_mail(), items: some(mails, (msg) => {
-      const url = wikiMailUrl(msg), label = msg.subject?.trim() || m.mail_noSubject();
-      return url && { id: url, label, detail: [msg.from, formatDate(msg.sent_at)].filter(Boolean).join(' · '), link: mdLink(label, url) };
-    }) },
+    { kind: 'mail', title: m.nav_mail(), items: some(mails, wikiMailFind) },
     { kind: 'calendar', title: m.nav_calendar(), items: some(events, (ev) => {
       const url = wikiEventUrl(ev), label = ev.summary.trim() || m.wiki_untitled();
-      return { id: url, label, detail: ev.is_recurring ? m.event_repeats() : eventDateLong(ev.dtstart, locale), link: mdLink(label, url) };
+      return { id: url, label, detail: ev.is_recurring ? m.event_repeats() : eventDateLong(ev.dtstart, locale), link: wikiMdLink(label, url) };
     }) },
     { kind: 'contacts', title: m.nav_contacts(), items: some(contacts, (c) => {
       const mail = c.emails[0]?.value ?? '', label = c.fn_name.trim() || mail;
       if (!label || !holds(words, c.fn_name, c.org, ...c.emails.map((e) => e.value))) return null;
       const url = wikiContactUrl(c);
-      return { id: url, label, detail: mail || c.org, link: mdLink(label, url) };
+      return { id: url, label, detail: mail || c.org, link: wikiMdLink(label, url) };
     }) },
     { kind: 'tasks', title: m.nav_tasks(), items: some(tasks, (t) => {
       if (!holds(words, t.summary, t.list_name)) return null;
       const url = `/tasks/?uid=${inUrl(t.uid)}`, label = t.summary.trim() || m.wiki_untitled();
-      return { id: url, label, detail: t.list_name, link: mdLink(label, url) };
+      return { id: url, label, detail: t.list_name, link: wikiMdLink(label, url) };
     }) },
   ];
   return all.filter((g) => g.items.length);
@@ -273,7 +277,7 @@ export function noteFlipped(picked: readonly number[], i: number): number[] {
 
 /** An uploaded attachment in the page: an image shown, any other as a link. */
 export function noteFileLink(name: string, file: { url: string; mime_type: string }): string {
-  return `${file.mime_type.startsWith('image/') ? '!' : ''}${mdLink(name, file.url)}`;
+  return `${file.mime_type.startsWith('image/') ? '!' : ''}${wikiMdLink(name, file.url)}`;
 }
 
 /** The page of a mail: its subject as the title; whom it is from, when, the link to it, its text. */
@@ -285,7 +289,7 @@ export function mailNote(msg: { message_id: string | null }, mail: { subject: st
     head: facts([
       [m.wiki_noteFrom(), wikiMdText(oneLine(mail.from))],
       [m.wiki_noteDate(), wikiMdText(mail.date)],
-      [m.wiki_noteMail(), url ? mdLink(subject, url) : ''],
+      [m.wiki_noteMail(), url ? wikiMdLink(subject, url) : ''],
     ]),
   };
 }
@@ -300,7 +304,7 @@ export function eventNote(ev: EventJson, locale: string): WikiNote {
       [m.event_time(), wikiMdText(formatEventTimes(ev).localText)],
       [m.event_location(), wikiMdText(oneLine(ev.location))],
       [m.event_attendees(), wikiMdText(oneLine(people))],
-      [m.wiki_noteEvent(), mdLink(summary, wikiEventUrl(ev, true))],
+      [m.wiki_noteEvent(), wikiMdLink(summary, wikiEventUrl(ev, true))],
     ]),
   };
 }
@@ -311,7 +315,7 @@ export function contactNote(c: Pick<ContactJson, 'uid' | 'fn_name'>, more: boole
   const name = oneLine(c.fn_name) || m.contacts_unnamed();
   return {
     kind: 'contact', title: more ? `${name.slice(0, 160)}, ${eventDateLong(today, locale)}` : name.slice(0, 200), encrypted: false, quote: '',
-    head: facts([[m.wiki_noteContact(), mdLink(name, wikiContactUrl(c))]]),
+    head: facts([[m.wiki_noteContact(), wikiMdLink(name, wikiContactUrl(c))]]),
   };
 }
 
