@@ -1456,6 +1456,89 @@ async fn unused_files_are_deleted_after_a_day() {
     }
 }
 
+/// In an encrypted wiki too, though the server cannot read its texts: a page names its files in `files`.
+#[tokio::test]
+async fn unused_files_of_encrypted_wikis_are_deleted_after_a_day() {
+    let state = app_state().await;
+    let app = app_as(&state);
+    let new = Payload::Json(json!({ "name": "Diary" }));
+    let new = case("POST", "/api/wiki/encrypted".to_owned(), new);
+    let (_, made) = api_call(&app, ALICE, &new).await;
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let space = made["space"].as_str().unwrap();
+
+    // in the page; in an earlier version only; in a page in the trash; in none; and the same for files in parts
+    let uploads = "/wiki-api/admin/api/media/uploads";
+    let mut files = Vec::new();
+    for n in 0..8u8 {
+        let file = if n % 2 == 0 {
+            let query = format!("?opaque=true&space={space}");
+            upload_to(&app, ALICE, &query, &[], &[n; 8]).await.1
+        } else {
+            let start = Some(json!({ "filename": "a.sealed", "size": 8 }));
+            let begin = format!("{uploads}?space={space}");
+            let begun = ask(&app, ALICE, "POST", &begin, start).await.1;
+            let one = format!("{uploads}/{}", begun["id"].as_str().unwrap());
+            for at in [0, 4] {
+                let part = send_part(&app, ALICE, &format!("{one}?space={space}"), at, "1").await;
+                assert_eq!(part, StatusCode::OK);
+            }
+            let finish = format!("{one}/finish?space={space}");
+            ask(&app, ALICE, "POST", &finish, None).await.1
+        };
+        files.push((
+            file["id"].as_str().unwrap().to_owned(),
+            file["url"].as_str().unwrap().to_owned(),
+        ));
+    }
+    let ids = |at: [usize; 2]| json!([files[at[0]].0, files[at[1]].0]);
+    let sealed = ENTRIES.replace("/pages/", "/sealed/");
+    let boxed = |fill: &str| format!("1.{}", fill.repeat(40));
+    let page = |slug: &str, files: Value| {
+        let (head, body, slug) = (boxed("a"), boxed("b"), slug.repeat(32));
+        Some(json!({ "data": { "head": head, "slug": slug, "body": body, "files": files } }))
+    };
+    let there = format!("{sealed}?space={space}");
+    let (status, kept) = ask(&app, ALICE, "POST", &there, page("a", ids([2, 3]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{kept}");
+    let kept = format!("{sealed}/{}?space={space}", kept["id"].as_str().unwrap());
+    let change = Some(json!({ "data": { "body": boxed("c"), "files": ids([0, 1]) } }));
+    let (status, answer) = ask_at(&app, ALICE, "PATCH", &kept, change, Some(1)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, gone) = ask(&app, ALICE, "POST", &there, page("b", ids([4, 5]))).await;
+    let gone = format!("{sealed}/{}?space={space}", gone["id"].as_str().unwrap());
+    let (status, _) = ask(&app, ALICE, "DELETE", &gone, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    assert_eq!(state.wiki.delete_unused_media().await, 0, "not at once");
+    let wiki = state.data_dir.join("wiki.db");
+    let wiki = SqlitePool::connect(wiki.to_str().unwrap()).await.unwrap();
+    let yesterday = "UPDATE hazel_media SET unused_since = \
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-25 hours') WHERE unused_since IS NOT NULL";
+    sqlx::query(yesterday).execute(&wiki).await.unwrap();
+    // (something typed there is not saved: any of the files may be in it)
+    let typed = "INSERT INTO encrypted_wiki_live (space, page, doc, seq, data) VALUES (?, 'p', 'd', 1, x'00')";
+    sqlx::query(typed)
+        .bind(space)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let keep = async || super::sealed::keep_files_of_unsaved(&state.wiki, &state.db).await;
+    keep().await.unwrap();
+    assert_eq!(state.wiki.delete_unused_media().await, 0);
+    sqlx::query("DELETE FROM encrypted_wiki_live")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query(yesterday).execute(&wiki).await.unwrap();
+    keep().await.unwrap();
+    assert_eq!(state.wiki.delete_unused_media().await, 2);
+    for (n, (_, url)) in files.iter().enumerate() {
+        let there = ask(&app, ALICE, "GET", url, None).await.0 == StatusCode::OK;
+        assert_eq!(there, n < 6, "file {n}");
+    }
+}
+
 /// The pages that link to a contact, a mail and the like, in every wiki the user is in and in no other.
 #[tokio::test]
 async fn pages_that_link_to_something() {

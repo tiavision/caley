@@ -10,6 +10,7 @@
 //! (`no_shared_uploads`), and a public page's address, `/s/{id}`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -22,6 +23,7 @@ use hazel_cms::{
 };
 use hazel_cms_store::StoreError;
 use sqlx::SqlitePool;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use tower_sessions::Session;
 
@@ -338,6 +340,31 @@ struct SavedPage {
     rev: i64,
     changed: bool,
     published_at: Option<String>,
+}
+
+/// The wikis' background work, until `shutdown`.
+pub async fn run(
+    cms: Cms,
+    db: SqlitePool,
+    shutdown: CancellationToken,
+) -> Result<(), hazel_cms::Error> {
+    let keep = async || {
+        if let Err(e) = sealed::keep_files_of_unsaved(&cms, &db).await {
+            eprintln!("[wiki] the files of unsaved encrypted texts could not be kept: {e:#}");
+        }
+    };
+    // before hazel-cms looks for unused files, which it does at once: the server may have been off for days
+    keep().await;
+    let hourly = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            keep().await;
+        }
+    };
+    tokio::select! {
+        ended = cms.clone().run(shutdown) => ended,
+        () = hourly => unreachable!(),
+    }
 }
 
 /// Whether a visitor who is not signed in may ask for `path`: a page by its id, files and resized images. hazel-cms
