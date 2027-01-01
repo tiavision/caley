@@ -124,6 +124,12 @@ function settle(): void {
   }
 }
 
+/** Resolves once no modal dialog is open and the history has gone back from the last one: at once when that is so. */
+export async function dialogsClosed(): Promise<void> {
+  const busy = () => going || !!pending || owed.size > 0 || [...tracked.keys()].some((d) => d instanceof HTMLDialogElement && d.isConnected);
+  while (busy()) await new Promise((r) => setTimeout(r, 50));
+}
+
 function opened(d: Element): void {
   const n = nav(), shown = urlDialogs.get(d), dismiss = shown?.dismiss;
   const cur = n?.currentEntry;

@@ -14,6 +14,8 @@ import { fileType } from '../lib/file-type.ts';
 import { withoutLocation } from '../lib/photo-location.ts';
 import { placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { HOLD_SECS, type Held } from '../lib/mail-undo.ts';
+import { loadErrorOr } from '../lib/errors.ts';
+import type { KeptDraft } from '../lib/mail-drafts.ts';
 import { textAsMarkdown } from '../lib/mail-text.ts';
 import { htmlAddsValue, isPgpPublicKeyAttachment } from '../lib/mailUtils.ts';
 import { linkKey, linkPrompts } from '../lib/mail-checks.ts';
@@ -47,6 +49,7 @@ import { MAX_MESSAGE_BYTES } from '../lib/storage.ts';
 import { parseMailto } from '../lib/launch.ts';
 import { mailOpened } from '../lib/opened-mails.ts';
 import { backTo } from '../lib/history-back.ts';
+import { dialogsClosed } from '../lib/dialog-history.ts';
 
 // Locking the vault drops what its keys decrypted: the plaintexts mail.mime keeps in its cache.
 onLock(() => void mail.forget());
@@ -500,9 +503,11 @@ export function wipe(): void {
 /**
  * Closes the open message as Back would (src/lib/history-back.ts): back to the list it was opened from (null), or,
  * when it was not opened from one (a link, a notification), the query without it, for the page to replace its entry
- * with. `leave` (the overlay's back button): a message that a link on another page opened leads back to that page.
+ * with. Under an open dialog (the draft being written was saved anew, so the copy the reader shows is gone) it waits until that
+ * is closed: its history entry is the newer one. `leave` (the overlay's back button): a message that a link on another page opened leads back to that page.
  */
-export function closeMessage(leave = false): string | null {
+export async function closeMessage(leave = false): Promise<string | null> {
+  await dialogsClosed();
   return backTo('uid', leave);
 }
 
@@ -654,6 +659,8 @@ async function tryUnlock() {
  * HOLD_SECS: until then DELETE /api/email/outgoing takes it back. null: it is sent already.
  */
 export async function send(draft: ComposeDraft, identities: Identity[], sign: boolean, ctx: CallContext): Promise<Held | null> {
+  // (a save under way would leave its copy in the drafts folder, kept after the sent mail's draft was deleted)
+  await draftWork;
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!identity) throw new Error(m.pgp_composeIdentityMissing());
   const to = parseEnvelopeAddresses(draft.to);
@@ -776,6 +783,34 @@ export function draftId(id: string | null): string | null {
 /** A signature as the Markdown of the mail's text, to change it there (signatureInText). */
 export async function signatureText(signature: string): Promise<string> {
   return (await import('../lib/note-text.ts')).noteForEditor(signature);
+}
+
+/** Saves and deletions of drafts, one after another: a later save replaces the earlier copy, a deletion finds it. */
+let draftWork: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const done = draftWork.then(work);
+  draftWork = done.catch(() => {});
+  return done;
+}
+
+/** saveDraft() for the draft that keeps itself: it may be closed by the time this fails, so a failure is an answer too. */
+export async function keepDraft(draft: ComposeDraft, identities: Identity[], ctx: CallContext): Promise<KeptDraft> {
+  try {
+    await inTurn(() => saveDraft(draft, identities, ctx));
+    return { draft, error: '', noFolder: false };
+  } catch (e) {
+    const { status = null, detail = null, stale = false, message = '' } = e as Partial<SinterError>;
+    const noFolder = status === 409;
+    const why = noFolder ? m.mail_noDraftsMailbox() : e instanceof SinterError ? detail ?? m.mail_draftSaveError() : message || m.mail_draftSaveError();
+    return { draft, error: loadErrorOr({ stale }, why), noFolder };
+  }
+}
+
+/** Deletes the draft's saved copy, if there is one (DELETE /api/email/draft); answers the draft and `undo`, whether it can be opened again. */
+export async function dropDraft(draft: ComposeDraft, undo: boolean, ctx: CallContext): Promise<{ draft: ComposeDraft; undo: boolean }> {
+  const { identity_id, message_id } = draft;
+  if (message_id) await inTurn(() => ctx.request(`/api/email/draft?${new URLSearchParams({ identity_id, message_id })}`, { method: 'DELETE' }));
+  return { draft, undo };
 }
 
 /** Where a draft was kept (POST /api/email/draft). */

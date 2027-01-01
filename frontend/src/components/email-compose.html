@@ -2,12 +2,16 @@
      emits `compose` with the draft: emit('compose', composeDraft('new', null, identities)), the reader's
      replyDraft(mode, msg, body, identities) / forwardDraft(…) (encrypted from the start for decrypted mail).
      With `pending`, it also opens a draft another page left (share menu → send by email).
-     Leaving the page while the open draft has been edited (Back or Forward: the modal dialog keeps the page's links
-     out of reach) is refused, with a note in the dialog: send it or discard it first. An event runs only the
+     The draft keeps itself (src/lib/mail-drafts.ts): what is `edited` is saved some seconds later, when the page is hidden and
+     when the dialog closes, whatever closed it (`draft-keep`, #compose-keep). Closing it does not wait for the save: one that
+     fails opens the draft again with the reason. "Discard" deletes the saved copy too, and can be undone for some seconds.
+     A draft that cannot be kept (`why`: encrypted, no Drafts folder, a file on its way) refuses to close while it is edited,
+     and says so; so does leaving for another page while anything is unsaved. An event runs only the
      nearest handler, so a field with its own input or change handler sets `edited` there too.
      Sending builds the MIME message here (signed/encrypted with OpenPGP when chosen) and posts it raw.
-     "Save draft" keeps it in the account's Drafts folder (POST /email/draft; not while it is encrypted or holds decrypted
-     text, which the server would keep in clear): its Message-ID (compose.message_id) stays the same, so saving again
+     Drafts go to the account's Drafts folder (POST /email/draft; not while encrypted or with decrypted
+     text, which the server would keep in clear; encrypting one that was kept here deletes the copy, but not one that was
+     opened as a saved draft, keptHere()): the Message-ID (compose.message_id), given before the first save, stays the same, so saving again
      replaces the copy and sending deletes it. The reader's "Edit draft" opens a saved one here.
      The text is Markdown, written formatted in sinter-richtext's <rt-visual>; it is sent as plain text, and as HTML too when it is
      formatted or the original is (mail.send). A reply shows the mail it answers below the text, as it is (`original*`);
@@ -26,17 +30,16 @@
      A sent mail is held by the server for some seconds: <email-undo>, around everything here, offers to take it back
      (and undoes the moves of the page's content). `mail-back` opens a mail taken back or not sent as it was; one not
      sent is kept by the server as well (drafts folder, a notice), which is let go of once it is open here (#compose-unsent).
-     With another draft open it is not opened: the notice says where it is.
+     With another draft open it is not opened: the notice says where it is. Any other waits until that one is closed (`later`).
      Resources: identities. -->
-<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft; 'link-files': File[]; 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack }">
+<template data-sn-props="{ pending?: boolean }" data-sn-emits="{ compose: ComposeDraft; 'link-files': File[]; 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack; 'draft-keep': void; 'draft-kept': KeptDraft; 'draft-closed': void; 'draft-dropped': DroppedDraft }">
   <div data-sn-state="{
          compose: /** @type {ComposeDraft|null} */ (null),
          composeError: '',
          sending: false,
          placing: 0,
-         savingDraft: false,
-         draftNote: '',
          edited: false,
+         keep: noKeeping(),
          rcpt: { field: '', token: '' },
          withTemplates: false,
          template: noMailTemplate(),
@@ -45,13 +48,16 @@
          newLink: /** @type {SharedFile|null} */ (null),
          edits: /** @type {SharedFile|null} */ (null),
          back: /** @type {MailBack|null} */ (null),
+         later: /** @type {MailBack|null} */ (null),
        }"
+       data-sn-on-draft-keep="keep = keepStarts(keep, compose, withDraftId(compose, identities)); compose = compose && keep.last ? { ...compose, message_id: keep.last } : compose; edited = false; run('compose-keep')"
+       data-sn-on-draft-closed="composeError = ''"
        data-sn-on-mail-back="back = elementIn($el, '#email-compose[open]') ? null : $event.detail; compose = back ? structuredClone(draftBack(back)) : compose; work = back ? { ...noLinkWork(), uploaded: back.uploaded } : work; template = noMailTemplate()"
        data-sn-on-link-files="edited = true; composeError = ''; compose && (work = linksWanted(work, $event.detail, compose)); compose && (compose.files = withoutFiles(compose.files, work.linking))"
        data-sn-on-files-picked="compose && (compose.files = [...compose.files, ...$event.detail]); edited = true"
        data-sn-on-link-changed="compose && (compose.body = withLinkChanged(compose.body, edits, $event.detail)); upsert(links, $event.detail)"
        data-sn-on-compose="compose = structuredClone($event.detail); edited = false; template = noMailTemplate(); openDialog('email-compose')"
-       data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (composeError = m.mail_leaveDraft())">
+       data-sn-on-sn-navigate="edited && leavingRefused($event, compose, identities, placing > 0 || work.linking.length > 0, keep) && $event.preventDefault(); edited && (composeError = leavingRefused($event, compose, identities, placing > 0 || work.linking.length > 0, keep))">
     <sn-resource name="composeKeys" call="mail.composeKeys()" when="!!compose"></sn-resource>
     <sn-resource name="recipientAddrs" src="/email/suggest-addrs?q={rcpt.token}" when="rcpt.token.length >= 2"></sn-resource>
     <!-- address suggestions: the contacts, loaded when compose first opens -->
@@ -66,24 +72,43 @@
     <sn-resource name="links" src="/storage/links" when="!!compose && storages.some((s) => s.link_folder)"></sn-resource>
     <!-- `back` is in the form now: the dialog opens with it, once. -->
     <template data-sn-for="b in back ? [back] : []" data-sn-key="b.id">
-      <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="edited = true; composeError = b.error; b.error && run('compose-unsent'); openDialog('email-compose')"></after-time>
+      <after-time data-sn-with="{ ms: 0 }" data-sn-on-elapsed="edited = true; composeError = b.error; b.error && b.send_at && run('compose-unsent'); openDialog('email-compose')"></after-time>
     </template>
     <span hidden id="compose-unsent" data-sn-when="!!back" data-sn-delete="/email/outgoing?id={back?.id}" data-sn-catch="back = null"></span>
-    <email-undo>
+    <!-- (a draft that comes back while another is open) -->
+    <email-undo data-sn-on-mail-back="elementIn($el, '#email-compose[open]') && waitsToReturn($event.detail) && (later = $event.detail)">
     <slot></slot>
+    <!-- a save of the draft, and what became of it -->
+    <span hidden id="compose-keep" data-sn-when="!!compose" data-sn-call="mail.keepDraft(compose, identities)"
+          data-sn-then="composeError = keepSays(keep, $result, compose, composeError); keep = keepEnds(keep, $result, compose); edited = edited || keep.state === 'failed'; keptLate(keep, $result, compose) && emit('draft-kept', $result)"
+          data-sn-catch="keep.saving = keep.saving - 1; edited = true; composeError = loadErrorOr($error, m.mail_draftSaveError())"></span>
+    <!-- discarded: the saved copy goes as well. It can be opened again, unless the files uploaded for its links went too -->
+    <span hidden id="compose-drop" data-sn-when="!!compose" data-sn-call="mail.dropDraft(compose, !keep.withdraw)"
+          data-sn-then="emit('draft-dropped', { draft: $result.draft, undo: $result.undo, text: m.mail_draftDropped() })"
+          data-sn-catch="emit('draft-dropped', { draft: null, undo: false, text: m.mail_draftDropError() })"></span>
+    <!-- encrypted now: the copy kept before goes -->
+    <span hidden id="compose-unkeep" data-sn-when="!!compose" data-sn-call="mail.dropDraft(compose, false)"
+          data-sn-then="compose && compose.encrypt && compose.message_id === $result.draft.message_id && (compose.message_id = null)"
+          data-sn-catch="composeError = m.mail_draftUnkeepError()"></span>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are, and so is a picture
          pasted; but for those that the text takes (below) -->
     <dialog id="email-compose" class="compose-dialog" closedby="closerequest" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
-            data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
-            data-sn-on-cancel="edited && $event.target === $el && $event.preventDefault(); edited && $event.target === $el && (composeError = m.mail_leaveDraft())"
-            data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
+            data-sn-on-close="keep = keepCloses(keep, edited ? compose : null, compose, identities, placing > 0 || work.linking.length > 0, work.uploaded); emit('draft-closed'); edited = false; work = noLinkWork()"
+            data-sn-on-draft-closed="keep.next === 'keep' && emit('draft-keep');
+                                   keep.next === 'drop' && run('compose-drop');
+                                   keep.next === 'lost' && compose && emit('draft-dropped', { draft: compose, undo: !keep.withdraw, text: m.mail_draftNotKept() });
+                                   keep.withdraw && run('compose-withdraw')"
+            data-sn-on-cancel="$event.target === $el && (sending || closeRefused(edited ? compose : null, identities, placing > 0 || work.linking.length > 0, keep)) && $event.preventDefault(); $event.target === $el && edited && (composeError = closeRefused(compose, identities, placing > 0 || work.linking.length > 0, keep))"
+            data-sn-on-toggle="$event.target === $el && $el.open && (keep.opened = true)"
             data-sn-on-paste="compose && !inEditor($event) && pastedFiles($event).length && (compose.files = [...compose.files, ...pastedFiles($event)]); compose && pastedFiles($event).length && (edited = true); compose && !inEditor($event) && pastedFiles($event).length && $event.preventDefault()"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"
             data-sn-on-drop="compose && !inEditor($event) && hasFiles($event) && (compose.files = [...compose.files, ...droppedFiles($event)]); compose && hasFiles($event) && (edited = true); compose && !inEditor($event) && hasFiles($event) && $event.preventDefault()">
       <template data-sn-if="compose">
         <div class="compose-inner" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
-             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
+             data-sn-on-input="edited = true" data-sn-on-change="edited = edited || !isTyped($event)"
              data-sn-let="{
+               unsaved: keep.opened && edited && !sending && worthKeeping(compose),
+               why: keepRefused(compose, identities, placing > 0 || work.linking.length > 0, keep.noFolder),
                canEnc: canEncrypt(compose, identities, composeKeys),
                signing: signs(compose, identities, composeKeys),
                waiting: waitingKeys(compose, composeKeys),
@@ -93,9 +118,20 @@
                linked: links.filter((l) => compose?.body.includes(l.url)),
                hits: recipientHits(rcpt.token, contactAddresses(composeContacts ?? []), recipientAddrs ?? []),
              }">
+          <!-- what keeps the draft while it is written -->
+          <template data-sn-if="unsaved && !why && !keep.saving">
+            <after-time data-sn-with="{ ms: keepAfter(compose, keep.state === 'failed') }" data-sn-on-elapsed="emit('draft-keep')"></after-time>
+          </template>
+          <email-hidden-watch data-sn-on-page-hidden="unsaved && !why && !keep.saving && emit('draft-keep')"></email-hidden-watch>
+          <unsaved-watch data-sn-with="{ unsaved }"></unsaved-watch>
+          <!-- (the other draft is closed: its history entry goes first) -->
+          <template data-sn-if="later && !keep.opened">
+            <after-time data-sn-with="{ ms: 400 }" data-sn-on-elapsed="later && emit('mail-back', later); later = null"></after-time>
+          </template>
           <header class="compose-header" data-tm-pad="sm">
             <h2 data-sn-text="composeTitle(compose.mode)"></h2>
-            <button type="button" commandfor="email-compose" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
+            <button type="button" class="compose-close" commandfor="email-compose" command="close" data-sn-attr="{ 'aria-label': m.mail_close(), disabled: sending }"
+                    data-sn-on-click="unsaved && why && $event.preventDefault(); unsaved && why && (composeError = why)"></button>
           </header>
           <!-- Enter in a field sends nothing: the form has no submit button, or a browser would press it. Ctrl+Enter or Cmd+Enter
                sends, also from the text (by pressing Send: while that is disabled nothing is sent). -->
@@ -103,7 +139,7 @@
                 data-sn-on-keydown="sendsNow($event) && $event.preventDefault(); sendsNow($event) && $el.querySelector(/** @type {'button'} */ ('.compose-send'))?.click()"
                 data-sn-on-submit="sending = true; composeError = ''"
                 data-sn-call="mail.send(compose, identities, signing)"
-                data-sn-then="sending = false; $result && emit('mail-held', { ...$result, draft: compose, uploaded: work.uploaded }); work.uploaded = []; closeDialog('email-compose')"
+                data-sn-then="sending = false; $result && emit('mail-held', { ...$result, draft: compose, uploaded: work.uploaded }); keep.sent = true; closeDialog('email-compose')"
                 data-sn-catch="sending = false; composeError = loadErrorOr($error, $error.detail ?? m.mail_sendError())">
             <template data-sn-if="identities.length > 1">
               <div class="compose-row" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
@@ -128,7 +164,7 @@
               </alloy-combobox>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="lock" data-tm-tooltip
                       data-sn-attr="{disabled: (!canEnc && !compose.encrypt) || sending, 'aria-pressed': compose.encrypt ? 'true' : 'false', 'aria-label': encryptLabel(compose, identities, composeKeys)}"
-                      data-sn-on-click="compose.encrypt = !compose.encrypt"></button>
+                      data-sn-on-click="compose.encrypt = !compose.encrypt; edited = edited || !!compose.message_id; compose.encrypt && keptHere(keep, compose) && run('compose-unkeep')"></button>
               <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="signature" data-tm-tooltip
                       data-sn-attr="{disabled: !canSign(compose, identities, composeKeys) || sending, 'aria-pressed': signing ? 'true' : 'false', 'aria-label': m.pgp_composeSign()}"
                       data-sn-on-click="compose.signOptOut = signing; compose.sign = !signing"></button>
@@ -274,7 +310,7 @@
                               data-sn-attr="{ 'aria-label': m.mail_linkFile() + ': ' + file.name, disabled: sending }" data-sn-on-click="emit('link-files', [file])"></button>
                     </template>
                     <button type="button" class="mail-attachment-remove" data-tm-variant="ghost" data-tm-icon="x"
-                            data-sn-attr="{'aria-label': m.mail_removeAttachment()}" data-sn-on-click="compose.files.splice(i, 1)"></button>
+                            data-sn-attr="{'aria-label': m.mail_removeAttachment()}" data-sn-on-click="compose.files.splice(i, 1); edited = true"></button>
                   </li>
                 </template>
               </ul>
@@ -361,9 +397,6 @@
               <template data-sn-if="template.saved">
                 <p class="compose-note" data-tm-muted data-sn-text="m.mail_templateSaved()"></p>
               </template>
-              <template data-sn-if="draftNote && !edited">
-                <p class="compose-note" data-tm-muted data-sn-text="draftNote"></p>
-              </template>
             </div>
             <template data-sn-if="composeError">
               <p class="compose-error" data-tm-tone="danger" role="alert" data-sn-text="composeError"></p>
@@ -414,16 +447,15 @@
                     <a target="_blank" data-tm-icon="pencil" data-sn-attr="{ href: wikiHref(mailTexts[0].path ?? '', '') }" data-sn-on-click="closePopover()" data-sn-text="m.mail_templateEdit()"></a>
                   </template>
                 </div>
-                <button type="button" data-tm-variant="ghost" data-tm-icon="save"
-                        data-sn-attr="{'aria-label': m.mail_saveDraft(), disabled: sending || savingDraft || placing > 0 || work.linking.length > 0 || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : null, 'aria-busy': savingDraft ? 'true' : null}"
-                        data-sn-on-click="savingDraft = true; composeError = ''; draftNote = ''; edited = false"
-                        data-sn-call="mail.saveDraft(compose, identities)"
-                        data-sn-then="savingDraft = false; work.uploaded = []; compose.message_id = $result.message_id; draftNote = m.mail_draftSaved()"
-                        data-sn-catch="savingDraft = false; edited = true; composeError = $error.status === 409 ? m.mail_noDraftsMailbox() : loadErrorOr($error, $error.detail ?? m.mail_draftSaveError())"><span data-tm-show="wide" data-sn-text="savingDraft ? m.mail_savingDraft() : m.mail_saveDraft()"></span></button>
+                <!-- it saves itself; the button says how far that is, and saves at once -->
+                <button type="button" class="compose-save" data-tm-variant="ghost"
+                        data-sn-attr="{ 'data-tm-icon': keep.state === 'saved' && !edited ? 'check' : 'save', 'aria-label': m.mail_saveDraft(), disabled: sending || keep.saving > 0 || placing > 0 || work.linking.length > 0 || compose.encrypt || compose.decrypted, title: compose.encrypt || compose.decrypted ? m.mail_draftNotEncrypted() : m.mail_draftKeepsItself(), 'aria-busy': keep.saving > 0 ? 'true' : null }"
+                        data-sn-on-click="composeError = ''; keep.asked = true; emit('draft-keep')"><span data-tm-show="wide" data-sn-text="keep.saving > 0 ? m.mail_savingDraft() : keep.state === 'saved' && !edited ? m.mail_draftKept() : m.mail_saveDraft()"></span></button>
               </div>
               <div data-tm-layout="row" data-tm-gap="sm">
-                <button type="button" data-tm-variant="secondary" commandfor="email-compose" command="close" data-sn-text="compose.message_id ? m.mail_close() : m.mail_discard()"></button>
-                <button type="button" class="compose-send" data-tm-icon="send" data-sn-on-click="$el.form?.requestSubmit()" data-sn-attr="{disabled: sending || savingDraft || placing > 0 || work.linking.length > 0, title: work.linking.length > 0 ? m.mail_linkWaits() : m.mail_sendKey({ key: sendKeys() }), 'aria-busy': sending ? 'true' : null}"
+                <button type="button" class="compose-discard" data-tm-variant="secondary" data-sn-attr="{ disabled: sending }"
+                        data-sn-on-click="keep.dropped = true; closeDialog('email-compose')" data-sn-text="m.mail_discard()"></button>
+                <button type="button" class="compose-send" data-tm-icon="send" data-sn-on-click="$el.form?.requestSubmit()" data-sn-attr="{disabled: sending || placing > 0 || work.linking.length > 0, title: work.linking.length > 0 ? m.mail_linkWaits() : m.mail_sendKey({ key: sendKeys() }), 'aria-busy': sending ? 'true' : null}"
                         data-sn-text="sending ? m.mail_sending() : m.mail_send()"></button>
               </div>
             </footer>

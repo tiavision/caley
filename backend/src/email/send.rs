@@ -448,17 +448,12 @@ struct Checked<'a> {
     parsed: mail_parser::Message<'a>,
 }
 
-async fn check_message<'a>(
+/// The user's identity and the account it sends from, or the answer that says there is none.
+async fn identity_account(
     state: &AppState,
     user_id: &str,
     identity_id: &str,
-    raw_mime: &'a [u8],
-) -> Result<Checked<'a>, axum::response::Response> {
-    let bad = |text: &'static str| (StatusCode::BAD_REQUEST, text).into_response();
-    if identity_id.is_empty() || raw_mime.is_empty() {
-        return Err(bad("missing identity_id or raw_mime"));
-    }
-
+) -> Result<(email_db::EmailIdentityRow, email_db::ImapAccountRow), axum::response::Response> {
     let identity = match email_db::get_identity(&state.db, identity_id, user_id).await {
         Ok(Some(identity)) => identity,
         Ok(None) => return Err((StatusCode::NOT_FOUND, "identity not found").into_response()),
@@ -482,6 +477,21 @@ async fn check_message<'a>(
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response());
         }
     };
+    Ok((identity, account))
+}
+
+async fn check_message<'a>(
+    state: &AppState,
+    user_id: &str,
+    identity_id: &str,
+    raw_mime: &'a [u8],
+) -> Result<Checked<'a>, axum::response::Response> {
+    let bad = |text: &'static str| (StatusCode::BAD_REQUEST, text).into_response();
+    if identity_id.is_empty() || raw_mime.is_empty() {
+        return Err(bad("missing identity_id or raw_mime"));
+    }
+
+    let (identity, account) = identity_account(state, user_id, identity_id).await?;
 
     let smtp_from = match normalize_envelope_address(&identity.email) {
         Ok(Some(address)) => address,
@@ -613,6 +623,54 @@ pub async fn save_draft(
     }
 }
 
+/// Which draft.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DraftQuery {
+    /// the identity it was saved as
+    pub identity_id: String,
+    /// its Message-ID, with or without `<>`
+    pub message_id: String,
+}
+
+/// Deletes a draft kept with `POST /email/draft`: every copy with its Message-ID in the drafts mailbox of the
+/// identity's account, and those saved in the user's other accounts before another sender was chosen. For good, not
+/// into the trash; one that is not there is no error. `email_removed` reports the copies.
+#[utoipa::path(
+    delete,
+    path = "/email/draft",
+    params(DraftQuery),
+    responses(
+        (status = 204, description = "it is not there any more"),
+        (status = 400, description = "no Message-ID a draft can have (plain text)"),
+        (status = 404, description = "identity or account not found (plain text)"),
+        (status = 500, description = "database error"),
+        (status = 502, description = "the IMAP (or JMAP) server refused it (plain text)")
+    )
+)]
+pub async fn delete_draft(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<DraftQuery>,
+) -> impl IntoResponse {
+    let Some(message_id) = bare_message_id(&query.message_id) else {
+        return (StatusCode::BAD_REQUEST, "not a draft's Message-ID").into_response();
+    };
+    let account = match identity_account(&state, &user.user_id, &query.identity_id).await {
+        Ok((_, account)) => account,
+        Err(response) => return response,
+    };
+    if let Err(e) = delete_draft_copies(&state, &user.user_id, &account, &message_id).await {
+        eprintln!("[email] deleting a draft: {e:#}");
+        if state.demo_mode {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response();
+        }
+        return (StatusCode::BAD_GATEWAY, format!("Failed to delete: {e:#}")).into_response();
+    }
+    delete_drafts_elsewhere(&state, &user.user_id, &account, &message_id).await;
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// Puts a draft into the account's drafts mailbox in place of its earlier copies: that mailbox, `None` without one.
 async fn keep_draft(
     state: &AppState,
@@ -735,38 +793,45 @@ async fn delete_sent_draft(
     account: &email_db::ImapAccountRow,
     message_id: &str,
 ) {
+    if let Err(e) = delete_draft_copies(state, user_id, account, message_id).await {
+        eprintln!("[email] deleting a sent draft: {e:#}");
+    }
+}
+
+/// Deletes the copies of a draft (its Message-ID) from the account's drafts mailbox; none there is no error.
+async fn delete_draft_copies(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    message_id: &str,
+) -> anyhow::Result<()> {
     if state.demo_mode {
-        if let Ok(Some(mailbox)) =
-            email_db::find_mailbox_of_kind(&state.db, account.id(), "drafts").await
+        if let Some(mailbox) =
+            email_db::find_mailbox_of_kind(&state.db, account.id(), "drafts").await?
         {
             let uids =
                 email_db::uids_with_message_id(&state.db, account.id(), &mailbox, message_id)
-                    .await
-                    .unwrap_or_default();
+                    .await?;
             super::messages::remove_cached(state, user_id, account.id(), &mailbox, &uids).await;
         }
-        return;
+        return Ok(());
     }
     if account.is_jmap() {
-        let result = async {
-            let client = state
-                .email_sync_manager
-                .jmap_client(account, user_id)
-                .await?;
+        let client = state
+            .email_sync_manager
+            .jmap_client(account, user_id)
+            .await?;
+        let deleted =
             crate::jmap::ops::delete_draft(&client, &state.db, &account.account_id, message_id)
-                .await
-        }
-        .await;
-        match result {
-            Ok(Some(mailbox)) => state
+                .await?;
+        if let Some(mailbox) = deleted {
+            state
                 .email_sync_manager
-                .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox)),
-            Ok(None) => {}
-            Err(e) => eprintln!("[email] deleting a sent draft (JMAP): {e}"),
+                .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox));
         }
-        return;
+        return Ok(());
     }
-    match imap_client::delete_draft(
+    let deleted = imap_client::delete_draft(
         &state.email_sync_manager.servers,
         &account.host,
         account.port as u16,
@@ -774,21 +839,18 @@ async fn delete_sent_draft(
         &account.password,
         message_id,
     )
-    .await
-    {
-        Ok(Some(change)) => {
-            super::messages::remove_cached(
-                state,
-                user_id,
-                account.id(),
-                &change.mailbox,
-                &change.deleted,
-            )
-            .await
-        }
-        Ok(None) => {}
-        Err(e) => eprintln!("[email] deleting a sent draft: {e}"),
+    .await?;
+    if let Some(change) = deleted {
+        super::messages::remove_cached(
+            state,
+            user_id,
+            account.id(),
+            &change.mailbox,
+            &change.deleted,
+        )
+        .await;
     }
+    Ok(())
 }
 
 /// Demo mode keeps a draft in the cache alone (no server): a new UID in the drafts mailbox, the earlier copies (its
@@ -951,7 +1013,7 @@ const MAX_MAIL_BYTES: usize = 36 * 1024 * 1024;
 /// This file's routes that need a signed-in user, relative to `/api` (api.rs).
 pub fn routes() -> OpenApiRouter<AppState> {
     let (schemas, paths, send_raw) = routes!(send_raw_email);
-    let (draft_schemas, draft_paths, draft) = routes!(save_draft);
+    let (draft_schemas, draft_paths, draft) = routes!(save_draft, delete_draft);
     OpenApiRouter::new()
         .routes(routes!(autodiscover_handler))
         .routes((
@@ -1177,6 +1239,35 @@ pub(super) mod tests {
         )
         .await;
         assert!(drafts(&fake).is_empty());
+    }
+
+    /// Discarding deletes the copy for good; one that is gone already, as after a second click, is no error.
+    #[tokio::test]
+    async fn a_discarded_draft_is_deleted_by_its_message_id() {
+        let (fake, state, account) = jmap_account().await;
+        let id = identity(&state, &account).await;
+        save(&state, &id, draft("first")).await;
+        let discard = |message_id: &str| {
+            delete_draft(
+                State(state.clone()),
+                crate::jmap::api_tests::user(),
+                Query(DraftQuery {
+                    identity_id: id.clone(),
+                    message_id: message_id.to_owned(),
+                }),
+            )
+        };
+        let status = |r: axum::response::Response| r.status();
+        let r = discard("no id").await.into_response();
+        assert_eq!(status(r), StatusCode::BAD_REQUEST);
+        let r = discard("another@caley.local").await.into_response();
+        assert_eq!(status(r), StatusCode::NO_CONTENT);
+        assert_eq!(drafts(&fake), ["first"]);
+        for _ in 0..2 {
+            let r = discard("<draft-1@caley.local>").await.into_response();
+            assert_eq!(status(r), StatusCode::NO_CONTENT);
+            assert!(drafts(&fake).is_empty());
+        }
     }
 
     /// A draft saved in one account and sent from another: the one left behind goes too, never another user's.

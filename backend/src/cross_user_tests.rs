@@ -502,6 +502,11 @@ fn cases() -> Vec<Case> {
                 ),
             ]),
         ),
+        case(
+            "DELETE",
+            format!("/api/email/draft?identity_id={A_IDENTITY}&message_id=d@x"),
+            Payload::None,
+        ),
         case("GET", "/api/email/folders", Payload::None),
         case(
             "POST",

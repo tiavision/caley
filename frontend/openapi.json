@@ -1627,6 +1627,47 @@
             "description": "the IMAP (or JMAP) server refused it (plain text)"
           }
         }
+      },
+      "delete": {
+        "summary": "Deletes a draft kept with `POST /email/draft`: every copy with its Message-ID in the drafts mailbox of the\nidentity's account, and those saved in the user's other accounts before another sender was chosen. For good, not\ninto the trash; one that is not there is no error. `email_removed` reports the copies.",
+        "operationId": "delete_draft",
+        "parameters": [
+          {
+            "name": "identity_id",
+            "in": "query",
+            "description": "the identity it was saved as",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "query",
+            "description": "its Message-ID, with or without `<>`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "it is not there any more"
+          },
+          "400": {
+            "description": "no Message-ID a draft can have (plain text)"
+          },
+          "404": {
+            "description": "identity or account not found (plain text)"
+          },
+          "500": {
+            "description": "database error"
+          },
+          "502": {
+            "description": "the IMAP (or JMAP) server refused it (plain text)"
+          }
+        }
       }
     },
     "/email/export": {
