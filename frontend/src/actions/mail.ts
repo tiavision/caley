@@ -44,6 +44,7 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import { pagePath } from '../lib/locale-path.ts';
 import { MAX_MESSAGE_BYTES } from '../lib/storage.ts';
 import { parseMailto } from '../lib/launch.ts';
+import { mailOpened } from '../lib/opened-mails.ts';
 import { backTo } from '../lib/history-back.ts';
 
 // Locking the vault drops what its keys decrypted: the plaintexts mail.mime keeps in its cache.
@@ -87,7 +88,9 @@ function fetchMessage(ref: MessageRef, ctx: CallContext, fresh: boolean): Promis
 
 /** The full message, fetched again (body() shares the fetch). The reader marks it read (src/components/email-reader-data.html). */
 export function open(ref: MessageRef, ctx: CallContext): Promise<Message> {
-  return fetchMessage(ref, ctx, true);
+  const message = fetchMessage(ref, ctx, true);
+  message.then(mailOpened, () => {});
+  return message;
 }
 
 export interface DecryptedFile { filename: string; content_type: string; size: number; content_id: null; url: string; risk: FileRisk | null }

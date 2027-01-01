@@ -412,6 +412,9 @@
     <string name="link_web">Web link</string>
     <string name="link_web_text">Type or paste an address</string>
     <string name="link_shared">Others can open a link to a mail, event, contact or task only if they have it themselves.</string>
+    <string name="link_mails_last">Mails you opened last</string>
+    <string name="link_pages_last">Wiki pages changed last</string>
+    <string name="link_guests">The guests are sent the notes. They will see the link and its words, but can\'t open it.</string>
     <string name="status">Status</string>
     <string name="status_none">Remove status</string>
     <string name="stage_open">Open</string>

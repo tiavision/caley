@@ -25,6 +25,7 @@
     <!-- Leaving the page while the open form has been edited (Back or Forward: the modal keeps the page's links out
          of reach) is refused, with a note: save or discard first. An event runs only the nearest handler, so a
          field with its own input or change handler sets `edited` there too. -->
+    <note-link data-sn-with="{ guests: hasGuests(draft) }">
     <dialog id="event-form" closedby="any"
             data-sn-on-toggle="$event.target === $el && $el.open && $el.querySelector('input')?.select()"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
@@ -99,7 +100,7 @@
             <input type="text" data-sn-model="draft.location">
           </label>
 
-          <note-editor data-sn-with="{ label: m.event_description(), value: draft.description }"
+          <note-editor data-sn-with="{ label: m.event_description(), value: draft.description, links: true }"
                        data-sn-on-note="draft.description = $event.detail; edited = true"></note-editor>
 
           <fieldset data-tm-layout="stack" data-tm-gap="sm">
@@ -321,6 +322,7 @@
         </div>
       </template>
     </dialog>
+    </note-link>
   </div>
 </template>
 

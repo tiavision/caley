@@ -3,23 +3,29 @@
      note needs; tables, images and diagrams belong on a wiki page.
        <note-editor data-sn-with="{ label: m.tasks_fieldNotes(), value: draft.description }"
                     data-sn-on-note="draft.description = $event.detail"></note-editor>
+     `links`: with "Link to…" for the rest of Caley, asked for with `note-link`, which the <note-link> around the form answers.
      Emits `note` (the whole text) at every edit, never by itself: a note nobody edits is saved as it was, and in an edited
      one the paragraphs left alone stay as they were written. Its script (note-editor.ts) loads the parser; when that
      fails, the field is a plain one with the Markdown. -->
-<template data-sn-props="{ value: string; label: string }" data-sn-emits="{ note: string }">
-  <div class="note-editor" data-sn-state="{ ready: /** @type {'no'|'wait'|'yes'} */ ('no'), shown: '', round: 0 }">
+<template data-sn-props="{ value: string; label: string; links?: boolean }" data-sn-emits="{ note: string; 'note-link': null }">
+  <div class="note-editor" data-sn-attr="{ 'data-links': links ? '' : null }" data-sn-state="{ ready: /** @type {'no'|'wait'|'yes'} */ ('no'), shown: '', round: 0 }">
     <span class="note-label" aria-hidden="true" data-sn-text="label"></span>
     <template data-sn-if="ready === 'yes'">
       <!-- (an editor of its own for each text, so that an undo never brings back another's) -->
       <template data-sn-for="r in [round]" data-sn-key="r">
-        <rt-visual data-sn-with="{ label, value: shown, fixed: true, complete: true, levels: [1, 2, 3], allow: noteFormats(), text: wikiEditorText() }">
+        <rt-visual data-sn-with="{ label, value: shown, fixed: true, complete: true, levels: [1, 2, 3], allow: noteFormats(), text: wikiEditorText(), lead: noteLeads(), entries: links ? noteEntries() : undefined }"
+                   data-sn-on-entry="emit('note-link', null)">
           <div slot="toolbar" class="note-tools">
             <text-steps></text-steps>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bold" data-tm-icon="bold" data-sn-attr="{ 'aria-label': m.wiki_bold(), title: rtKey(m.wiki_bold(), 'B') }"></button>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="bulletList" data-tm-icon="list" data-sn-attr="{ 'aria-label': m.wiki_bullets(), title: rtKey(m.wiki_bullets(), '8', true) }"></button>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="orderedList" data-tm-icon="list-ordered" data-sn-attr="{ 'aria-label': m.wiki_numbers(), title: rtKey(m.wiki_numbers(), '7', true) }"></button>
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="taskList" data-tm-icon="list-checks" data-sn-attr="{ 'aria-label': m.wiki_checklist(), title: rtKey(m.wiki_checklist(), '9', true) }"></button>
-            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: rtKey(m.wiki_webLink(), 'K') }"></button>
+            <template data-sn-if="links">
+              <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="link" aria-haspopup="dialog" data-sn-on-click="emit('note-link', null)"><span class="note-link-words" data-sn-text="m.wiki_linkTo()"></span></button>
+            </template>
+            <!-- (with "Link to…" an address is one of its choices, which presses this one: notes.webLink) -->
+            <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="link" data-tm-icon="link" data-sn-show="!links" data-sn-attr="{ 'aria-label': m.wiki_webLink(), title: rtKey(m.wiki_webLink(), 'K') }"></button>
           </div>
         </rt-visual>
       </template>

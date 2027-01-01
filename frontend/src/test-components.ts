@@ -46,6 +46,12 @@ const lazyHelpers = {
   },
 };
 
+/** The actions <note-link> names, for the pages whose forms have notes (a task's, an event's): nothing to link to. */
+export const noteLinks = {
+  notes: { openedLast: async () => [], pagesLast: async () => [], insert: async () => true, webLink: () => {} },
+  find: { pages: async () => ({ pages: [], whole: true }) },
+};
+
 export const app = {
   components, layouts: layoutFiles, apis: apis(spec, wikiSpec), lazyHelpers,
   scripts: { ...Object.fromEntries([...Object.entries(libraryScripts), ...Object.entries(alloyScripts), ...Object.entries(wikiScripts)].map(([p, mod]) => [name(p), mod])), 'mail-width': mailWidth('wide'),

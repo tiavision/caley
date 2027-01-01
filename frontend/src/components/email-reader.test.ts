@@ -14,7 +14,7 @@ import { checkLink } from '@tiavision/sinter-mail';   // lazy in the build: ever
 import { messages } from '../test-messages.ts';
 import * as helpers from '../sinter.helpers.ts';
 import page from '../../mail/view/index.html?raw';
-import { app } from '../test-components.ts';
+import { app, noteLinks } from '../test-components.ts';
 import type { ComposeKeys, Message, SenderFacts } from '../lib/mail.ts';
 import type { Task } from '../lib/tasks.ts';
 import '../test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
@@ -76,6 +76,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
   });
   const part = { id: '1', html: '', text: '', legacyDisplay: false, encrypted: false, opened: false, mark: '', reason: '', step: '', depth: 0 };
   const actions = {
+    ...noteLinks,
     files: fileActions,
     wikiNote,
     invite: invitations,

@@ -201,7 +201,9 @@ export { mailPictureSizes, picturesIn, withoutPicture } from './lib/mail-picture
 export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';
 
 // Notes of tasks and descriptions of events (<note-text>, <note-editor>, the search results).
-export { noteFormats, noteLine } from './lib/note-plain.ts';
+export { noteFormats, noteEntries, noteLine } from './lib/note-plain.ts';
+// "Link to…" in them (<note-link>)
+export { noteLink, noteLast, noteGroups, noteLeads, hasGuests } from './lib/note-links.ts';
 
 export { pageMark } from './lib/page-icons.ts';
 export { pageTitle } from './lib/page-title.ts';

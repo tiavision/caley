@@ -60,3 +60,8 @@ dialog:has(.note-editor) {
   gap: 2px;
   @media (pointer: coarse) { flex-wrap: nowrap; }
 }
+
+// (a phone's one row of buttons above the keyboard: "Link to…" by its icon)
+@media (pointer: coarse) {
+  .note-link-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

@@ -6,7 +6,7 @@ import '../src/islands/common.ts';                 // data-shortcut keys
 import { m } from '@tiaforge-ui/sinter/messages';
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
-import { app } from '../src/test-components.ts';
+import { app, noteLinks } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 
@@ -49,7 +49,7 @@ async function show(routes: Record<string, RouteResponse> = {}, books = [book('/
     ...routes,
   });
   const stream = mockStream();
-  const actions = {
+  const actions = { ...noteLinks,
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
     contacts: {
@@ -382,7 +382,7 @@ test('placeholder cards until the contacts arrive; a failed load says so', async
   const requests = mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/contacts': { addressbooks: [book('/ab/personal/', 'Personal')], contacts: [ada, alan, bob] }, ...about });
   const r = await render(page, { ...app,
     messages, requests, helpers, streams: { '/api/events/stream': mockStream() },
-    actions: {
+    actions: { ...noteLinks,
       notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
       share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
       maps: { open: async () => {} },

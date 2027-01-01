@@ -36,6 +36,9 @@ export interface TaskReminder {
   url: string;
 }
 
+// "Link to…" in notes (src/components/note-link.html).
+export type { NotePage } from './lib/note-links.ts';
+
 // The search over everything (find/index.html).
 export type { FoundPages } from './lib/find.ts';
 

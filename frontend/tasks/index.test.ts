@@ -5,7 +5,7 @@ import * as helpers from '../src/sinter.helpers.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
-import { app, scripts } from '../src/test-components.ts';
+import { app, scripts, noteLinks } from '../src/test-components.ts';
 import { RtVisualComponent } from '../node_modules/@tiavision/sinter-richtext/sinter/components/rt-visual.html';
 import type { Task } from '../src/lib/tasks.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
@@ -43,7 +43,7 @@ const open = [report, slides, charts, badge, groceries, answer];
 beforeEach(() => configure({ confirm: () => true }));
 afterEach(() => configure({ confirm: null as never }));
 
-async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {}, more: Record<string, unknown> = {}) {
+async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {}, more: Record<string, unknown> = {}, own: Record<string, unknown> = {}) {
   const requests = mockRequests({
     'GET /api/notices': [], 'GET /api/user': user,
     'GET /api/calendars': calendars,
@@ -66,7 +66,7 @@ async function show(url = '/tasks/', routes: Record<string, RouteResponse> = {},
     ...routes,
   });
   const stream = mockStream();
-  const actions = { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
+  const actions = { ...noteLinks, ...own, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
   const r = await render(page, { ...app, scripts: { ...app.scripts, ...more },
     messages, requests, actions, helpers, now: NOW, locale: 'en', url, storage: memoryStorage(), streams: { '/api/events/stream': stream },
   });
@@ -171,6 +171,34 @@ test('notes are written in the editor and stored as Markdown that reads as plain
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();
   expect(requests.calls.find((c) => c.method === 'POST')!.body).toEqual({ account_id: 'acc', href: '/cal/work/report.ics', description: 'Ask Ann\nor Ben\n\n- [ ] **today**' });
+});
+
+test('"Link to…" in the notes offers the mails opened last and the pages changed last, then what is found, and puts in a link for other apps', async () => {
+  const put: string[] = [];
+  const RtVisual = class extends RtVisualComponent {};
+  const mail = { account_id: 'm', mailbox: 'INBOX', uid: 3, message_id: '<a@b.example>', subject: 'Sprint [24] notes', from: 'Alice', sent_at: null };
+  const { root, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', {
+    'GET /api/email/search': { messages: [], has_more: false }, 'GET /api/search': [], 'GET /api/contacts': { contacts: [], addressbooks: [] },
+  }, { 'note-editor': scripts['note-editor'], 'rt-visual': { RtVisual } }, {
+    notes: { ...noteLinks.notes, openedLast: async () => [mail], pagesLast: async () => [{ id: 'P1', title: 'Packing', space: 'S1', name: 'Family' }], insert: async (text: string) => { put.push(text); return true; } },
+    find: { pages: async () => ({ pages: [{ id: 'P2', title: 'Report notes', path: 'report-notes', space: '', name: '', snippet: { parts: [] } }], whole: true }) },
+  });
+  root.querySelector<HTMLButtonElement>('.task-row .task-title')!.click();
+  await vi.waitFor(async () => { await settle(); expect(root.querySelector('#task-form [data-rt-editor]')).not.toBeNull(); });
+  const dialog = root.querySelector<HTMLDialogElement>('#note-link')!;
+  const hits = () => [...dialog.querySelectorAll('section')].map((s) => [s.querySelector('h3')!.textContent, ...[...s.querySelectorAll('.note-link-hit > span')].map((b) => b.textContent)]);
+  const openIt = async () => { root.querySelector<HTMLButtonElement>('#task-form .note-tools [aria-haspopup=dialog]')!.click(); await settle(); };
+  await openIt();
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector('[role=note]')).toBeNull();
+  expect(hits()).toEqual([['Mails you opened last', 'Sprint [24] notes'], ['Wiki pages changed last', 'Packing']]);
+  for (const i of [0, 1]) { dialog.querySelectorAll<HTMLButtonElement>('.note-link-hit')[i]!.click(); await settle(); expect(dialog.open).toBe(false); await openIt(); }
+  expect(put).toEqual([`[Sprint \\[24\\] notes](${location.origin}/mail/?mid=a%40b.example)`, `[Packing](${location.origin}/wiki/?space=S1&id=P1)`]);
+  type(dialog.querySelector<HTMLInputElement>('input[type=search]')!, 'report');
+  await vi.waitFor(async () => { await settle(); expect(hits()[0]).toEqual(['Wiki', 'Report notes']); });
+  expect(hits()[1]![0]).toBe('Tasks');
+  // (the form is as it was: nothing was written)
+  expect(root.querySelector<HTMLDialogElement>('#task-form')!.open).toBe(true);
 });
 
 test('the board shows a column per status, subtasks marked; the view is remembered per list', async () => {
@@ -357,7 +385,7 @@ test('phones pick the list from the heading, with the open counts; the page open
   storage.setItem('sn:tasks', JSON.stringify({ views: {}, showDone: false, last: 'acc|/cal/home/', into: 'acc|/cal/home/' }));
   const r = await render(page, { ...app,
     messages, requests: mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [groceries] }),
-    actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
+    actions: { ...noteLinks, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
     helpers, now: NOW, locale: 'en', url: '/tasks/', storage, streams: { '/api/events/stream': mockStream() },
   });
   await r.settle();
@@ -371,7 +399,7 @@ test('from a smart list, new tasks go to the task list shown last', async () => 
   const requests = mockRequests({ 'GET /api/notices': [], 'GET /api/user': user, 'GET /api/calendars': calendars, 'GET /api/caldav/accounts': { accounts: [] }, 'GET /api/tasks': [badge, report] });
   const r = await render(page, { ...app,
     messages, requests,
-    actions: { notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
+    actions: { ...noteLinks, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (x: unknown) => x } },
     helpers, now: NOW, locale: 'en', url: '/tasks/', storage, streams: { '/api/events/stream': mockStream() },
   });
   await r.settle();

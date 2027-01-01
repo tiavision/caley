@@ -2,6 +2,8 @@
 // ends is a line that ends (Markdown would join it with the next), and is stored as nothing but that. This module needs the
 // Markdown parser: <note-text> and <note-editor> load it with `import()`, and only for a text that has something to show.
 import { parse, type Root } from '@tiaforge-ui/sinter-markdown';
+import { pagePath } from './locale-path.ts';
+import { ownLink } from './note-links.ts';
 import { tokenize, type Token } from '@tiaforge-ui/sinter-markdown/parser';
 
 // ── The editor's text ─────────────────────────────────────────────────────────
@@ -51,13 +53,17 @@ const plain = (n: Node): string => n.value ?? (n.type === 'break' ? ' ' : (n.chi
 
 const host = (address: string) => /^(?:https?:\/\/)?(?:[^/?#\s]*@)?((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})(?=[:/?#\s]|$)/iu.exec(address)?.[1]?.toLowerCase().replace(/^www\./, '');
 
-/** Links as a note may have them, whoever wrote it: to the web, a mail address or a phone number, never into this app;
+/** Links as a note may have them, whoever wrote it: to the web, a mail address or a phone number, and to a
+ *  mail, an event, a task, a contact or a wiki page in this Caley ("Link to…"), nowhere else in it without its address in full;
  *  one that reads as another address than its own shows its own. */
 function safe(n: Node): Node {
   const children = n.children?.map(safe);
   if (n.type !== 'link') return children ? { ...n, children } : n;
   const url = n.url ?? '', text = plain(n).trim();
   if (!/^(?:https?:\/\/|mailto:|tel:)/i.test(url)) return { type: 'text', value: text };
+  // (in this tab, and by its words, whatever they look like: a mail's subject may begin with an address)
+  const own = ownLink(url);
+  if (own) return { type: 'link', url: pagePath(own.path), title: null, children };
   const says = host(text);
   if (/^https?:/i.test(url) && (says ? says !== host(url) : /^https?:\/\//i.test(text) && text !== url)) return { type: 'link', url, title: null, children: [{ type: 'text', value: url }] };
   return { ...n, title: text === url ? null : url.replace(/^(?:mailto|tel):/i, ''), children };

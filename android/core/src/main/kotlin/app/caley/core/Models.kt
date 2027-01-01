@@ -324,6 +324,7 @@ private val SIGNATURE = Regex("""signature\.(asc|sig|pgp|gpg)""", RegexOption.IG
     val breadcrumbs: List<Crumb> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+@Serializable data class PagesFound(val items: List<Page> = emptyList())
 /** An earlier state of a page, or the one it has now ([current]); its text only when it is asked for by itself. */
 @Serializable data class Version(
     val rev: Long, @SerialName("created_at") val at: String = "", @SerialName("by_name") val by: String = "", val current: Boolean = false, val data: PageData = PageData(),
