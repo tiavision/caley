@@ -26,7 +26,7 @@ export { contactShare, eventShare } from './lib/share.ts';
 export { findWords, findIn, findHref, findGroups, findStep } from './lib/find.ts';
 
 // files dragged onto the page from the desktop (compose, the calendar)
-export { hasFiles, droppedFiles, pastedFiles, droppedIcs } from './lib/dropped-files.ts';
+export { hasFiles, inEditor, droppedFiles, pastedFiles, droppedIcs } from './lib/dropped-files.ts';
 
 // the words of sinter-alloy's components (their `text` prop)
 export { rangeText, sortableText, dayText, comboboxText } from './lib/alloy-text.ts';
@@ -197,6 +197,7 @@ export {
 } from './lib/tasks.ts';
 // Tasks made from a mail (src/components/email-reader.html, mail/index.html's ?mid=).
 export { mailFormats, noMailTemplate, mailTemplateName } from './lib/mail-text.ts';
+export { mailPictureSizes, picturesIn, withoutPicture } from './lib/mail-pictures.ts';
 export { mailMid, mailLink, pageOrigin, makeTaskBlocked, mailTaskDraft, tasksOfMail, locatedHref } from './lib/mail-tasks.ts';
 
 // Notes of tasks and descriptions of events (<note-text>, <note-editor>, the search results).

@@ -2,6 +2,7 @@
 import { insertMarkdown } from '@tiavision/sinter-richtext';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
+import { withoutPictures } from '../lib/mail-pictures.ts';
 import { pageForMail, type MailTemplateGroup } from '../lib/mail-text.ts';
 import { wikiMailTemplates, wikiSpaceName, wikiTitle, type WikiNode, type WikiSaved, type WikiSpace } from '../lib/wiki.ts';
 
@@ -34,6 +35,6 @@ export async function save(title: string, body: string, ctx: CallContext): Promi
   const create = async (parent: string | null, data: { title: string; body: string }) =>
     (await ctx.request(`${PAGES}/entries`, { method: 'POST', headers: { 'X-CMS-Request': '1' }, body: { parent_id: parent, data } })) as WikiSaved;
   const above = wikiMailTemplates(await tree('', ctx)).above ?? (await create(null, { title: m.mail_templates(), body: m.mail_templatesText() }));
-  await create(above.id, { title: title.trim(), body: body.trim() });
+  await create(above.id, { title: title.trim(), body: withoutPictures(body).trim() });
   return null;
 }

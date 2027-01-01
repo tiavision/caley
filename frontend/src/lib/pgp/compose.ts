@@ -12,7 +12,7 @@ export interface ProtectedComposeMessage {
   subject: string;
   body: string;
   bodyHtml?: string;
-  inlineImages?: Array<{ cid: string; contentType: string; bytes: Uint8Array }>;
+  inlineImages?: Array<{ cid: string; contentType: string; bytes: Uint8Array; /** what a mail program saves it as */ name?: string }>;
   inReplyTo: string | null;
   references: string | null;
   attachments: File[];
@@ -232,8 +232,8 @@ async function innerEntity(message: ProtectedComposeMessage, protectedHeaderFiel
         const ct = asciiHeader(img.contentType || 'image/jpeg');
         const cid = asciiHeader(img.cid);
         htmlPart +=
-          `--${relBoundary}\r\nContent-Type: ${ct}\r\nContent-Transfer-Encoding: base64\r\n` +
-          `Content-ID: <${cid}>\r\nContent-Disposition: inline\r\n\r\n${base64Lines(img.bytes)}\r\n`;
+          `--${relBoundary}\r\nContent-Type: ${ct}${img.name ? `; ${parameterValue('name', img.name)}` : ''}\r\nContent-Transfer-Encoding: base64\r\n` +
+          `Content-ID: <${cid}>\r\nContent-Disposition: inline${img.name ? `; ${parameterValue('filename', img.name)}` : ''}\r\n\r\n${base64Lines(img.bytes)}\r\n`;
       }
       htmlPart += `--${relBoundary}--\r\n`;
     } else {

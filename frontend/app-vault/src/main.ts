@@ -74,10 +74,10 @@ function shown(b: ReaderBody) {
   };
 }
 
-type Draft = Omit<ComposeDraft, 'files'>;
+type Draft = Omit<ComposeDraft, 'files' | 'pictures'>;
 const full = (d: Partial<Draft>): ComposeDraft => ({
   mode: 'new', identity_id: '', to: '', cc: '', bcc: '', subject: '', body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
-  originalHtml: null, originalText: null, originalRef: null, files: [], encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: null, ...d,
+  originalHtml: null, originalText: null, originalRef: null, files: [], pictures: [], encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: null, ...d,
 });
 
 const local = (v: steps.VaultView) => v.active.find((d) => d.local);
@@ -126,11 +126,12 @@ const calls = {
     };
   },
   /** signs and encrypts as the draft says, and sends; `files` are the page's own requests (`/file/<n>`) */
-  async send({ draft, files, identities }: { draft: Draft; files: { name: string; type: string; url: string }[]; identities: Identity[] }) {
-    const attached = await Promise.all(files.map(async (f) => new File([await (await fetch(f.url)).blob()], f.name, { type: f.type })));
+  async send({ draft, files, identities }: { draft: Draft; files: { name: string; type: string; url: string; /** a picture in the text */ cid?: string }[]; identities: Identity[] }) {
+    const sent = await Promise.all(files.map(async ({ cid, ...f }) => ({ cid, file: new File([await (await fetch(f.url)).blob()], f.name, { type: f.type }) })));
+    const pictures = sent.flatMap(({ cid, file }) => (cid ? [{ cid, file }] : []));
     // the vault as it is now; signing or a key not known yet may need it open
     if (!mail.unlocked() && (draft.sign || draft.encrypt)) await calls.unlock().catch((e: unknown) => { if (draft.sign) throw e; });
-    return mail.send({ ...full(draft), files: attached }, identities, draft.sign, ctx());
+    return mail.send({ ...full(draft), files: sent.filter((f) => !f.cid).map((f) => f.file), pictures }, identities, draft.sign, ctx());
   },
   /** whether an encrypted wiki opens with the open vault, or why not; `confirmed`: the fingerprint of the key the user accepted */
   async wikiLock({ space, confirmed }: { space: string; confirmed?: string }) {

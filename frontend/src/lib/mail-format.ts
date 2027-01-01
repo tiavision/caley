@@ -1,9 +1,11 @@
 // What a mail is sent as: its Markdown (what the compose dialog's editor holds) as HTML and as plain text, and the
 // original mail a reply or forward carries, as HTML that stands on its own. Pure. The actions load this module with
 // `import()`, since the mail pages have no other use for the Markdown parser.
+import { m } from '@tiaforge-ui/sinter/messages';
 import { parse } from '@tiaforge-ui/sinter-markdown';
 import type { Body, Element, Node, Style } from '@tiavision/sinter-mail';
 import { noteForEditor } from './note-text.ts';
+import { wikiImageSize } from './wiki.ts';
 
 /** a node of the Markdown's tree, as far as it is read here */
 interface Md {
@@ -26,6 +28,11 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** where a link leads for the one who gets the mail; null: nowhere (a link into Caley, a script) */
 const target = (n: Md) => (/^(https?|mailto|tel):/i.test(n.url ?? '') ? n.url! : null);
 
+/** a picture that is a part of the mail (src/lib/mail-pictures.ts); any other is only what it shows, in words */
+type Pictures = ReadonlySet<string>;
+const NONE: Pictures = new Set();
+const cidOf = (n: Md, pictures: Pictures): string | null => { const cid = n.type === 'image' && /^cid:(.+)$/.exec(n.url ?? '')?.[1]; return cid && pictures.has(cid) ? cid : null; };
+
 const plainOf = (n: Md): string => n.type === 'break' ? '\n' : n.type === 'image' ? n.alt ?? '' : n.value ?? kids(n).map(plainOf).join('');
 
 /** a link that only says its own address, which mail programs make of the bare address */
@@ -33,26 +40,27 @@ const bare = (n: Md) => { const to = target(n), says = plainOf(n); return !to ||
 
 // ── Plain text ────────────────────────────────────────────────────────────────
 
-function textInline(n: Md): string {
-  if (n.type !== 'link') return n.children ? kids(n).map(textInline).join('') : plainOf(n);
-  const says = kids(n).map(textInline).join('');
+function textInline(n: Md, p: Pictures): string {
+  if (cidOf(n, p)) return `[${wikiImageSize(n.alt ?? '').alt || m.mail_picture()}]`;
+  if (n.type !== 'link') return n.children ? kids(n).map((k) => textInline(k, p)).join('') : plainOf(n);
+  const says = kids(n).map((k) => textInline(k, p)).join('');
   return bare(n) ? says : `${says} (${target(n)!.replace(/^(mailto|tel):/i, '')})`;
 }
 
-function textBlock(n: Md): string {
+function textBlock(n: Md, p: Pictures): string {
   switch (n.type) {
     case 'list': return kids(n).map((item, i) => {
       const mark = n.ordered ? `${(n.start ?? 1) + i}. ` : typeof item.checked === 'boolean' ? `[${item.checked ? 'x' : ' '}] ` : '- ';
-      return mark + textBlocks(kids(item), '\n').replace(/\n(?=[^\n])/g, `\n${' '.repeat(mark.length)}`);
+      return mark + textBlocks(kids(item), p, '\n').replace(/\n(?=[^\n])/g, `\n${' '.repeat(mark.length)}`);
     }).join('\n');
-    case 'blockquote': return textBlocks(kids(n)).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
-    case 'table': return kids(n).map((row) => kids(row).map((cell) => textInline(cell).replace(/\n/g, ' ')).join(' | ')).join('\n');
+    case 'blockquote': return textBlocks(kids(n), p).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
+    case 'table': return kids(n).map((row) => kids(row).map((cell) => textInline(cell, p).replace(/\n/g, ' ')).join(' | ')).join('\n');
     case 'thematicBreak': return '---';
-    default: return textInline(n);
+    default: return textInline(n, p);
   }
 }
 
-const textBlocks = (list: readonly Md[], between = '\n\n'): string => list.map(textBlock).filter((t) => t.trim()).join(between);
+const textBlocks = (list: readonly Md[], p: Pictures, between = '\n\n'): string => list.map((n) => textBlock(n, p)).filter((t) => t.trim()).join(between);
 
 // ── HTML ──────────────────────────────────────────────────────────────────────
 
@@ -61,57 +69,64 @@ const QUOTE = 'margin:0 0 1em;padding:0 0 0 0.8em;border-left:2px solid #999';
 const CELL = 'border:1px solid #999;padding:4px 8px;vertical-align:top';
 const MONO = 'font-family:ui-monospace,Menlo,Consolas,monospace';
 
-const htmlOf = (n: Md): string => kids(n).map(htmlInline).join('');
+const htmlOf = (n: Md, p: Pictures): string => kids(n).map((k) => htmlInline(k, p)).join('');
 
-function htmlInline(n: Md): string {
+function htmlInline(n: Md, p: Pictures): string {
   switch (n.type) {
+    case 'image': {
+      const cid = cidOf(n, p);
+      if (!cid) return esc(plainOf(n));
+      // (the width as an attribute: some mail programs know no other)
+      const { alt, width } = wikiImageSize(n.alt ?? '');
+      return `<img src="cid:${esc(cid)}" alt="${esc(alt)}"${width ? ` width="${width}"` : ''} style="max-width:100%;height:auto">`;
+    }
     case 'break': return '<br>\n';
-    case 'strong': return `<strong>${htmlOf(n)}</strong>`;
-    case 'emphasis': return `<em>${htmlOf(n)}</em>`;
-    case 'delete': return `<del>${htmlOf(n)}</del>`;
+    case 'strong': return `<strong>${htmlOf(n, p)}</strong>`;
+    case 'emphasis': return `<em>${htmlOf(n, p)}</em>`;
+    case 'delete': return `<del>${htmlOf(n, p)}</del>`;
     case 'inlineCode': return `<code style="${MONO}">${esc(n.value ?? '')}</code>`;
-    case 'link': { const to = target(n); return to ? `<a href="${esc(to)}">${htmlOf(n)}</a>` : htmlOf(n); }
-    default: return n.children ? htmlOf(n) : esc(plainOf(n));
+    case 'link': { const to = target(n); return to ? `<a href="${esc(to)}">${htmlOf(n, p)}</a>` : htmlOf(n, p); }
+    default: return n.children ? htmlOf(n, p) : esc(plainOf(n));
   }
 }
 
-function htmlBlock(n: Md, tight = false): string {
+function htmlBlock(n: Md, p: Pictures, tight = false): string {
   switch (n.type) {
-    case 'heading': return `<h${n.depth} style="margin:0 0 0.5em">${htmlOf(n)}</h${n.depth}>`;
+    case 'heading': return `<h${n.depth} style="margin:0 0 0.5em">${htmlOf(n, p)}</h${n.depth}>`;
     case 'list': {
       const tag = n.ordered ? 'ol' : 'ul', start = n.ordered && (n.start ?? 1) !== 1 ? ` start="${n.start}"` : '';
       const items = kids(n).map((item) => {
         const task = typeof item.checked === 'boolean';
-        return `<li${task ? ' style="list-style:none"' : ''}>${task ? (item.checked ? '☑ ' : '☐ ') : ''}${kids(item).map((b) => htmlBlock(b, !n.spread)).join('')}</li>`;
+        return `<li${task ? ' style="list-style:none"' : ''}>${task ? (item.checked ? '☑ ' : '☐ ') : ''}${kids(item).map((b) => htmlBlock(b, p, !n.spread)).join('')}</li>`;
       });
       return `<${tag}${start} style="margin:0${tight ? '' : ' 0 1em'};padding-left:2em">${items.join('')}</${tag}>`;
     }
-    case 'blockquote': return `<blockquote style="${QUOTE}">${htmlBlocks(kids(n))}</blockquote>`;
+    case 'blockquote': return `<blockquote style="${QUOTE}">${htmlBlocks(kids(n), p)}</blockquote>`;
     case 'code': return `<pre style="margin:0 0 1em;white-space:pre-wrap;${MONO}">${esc(n.value ?? '')}</pre>`;
     case 'thematicBreak': return '<hr>';
     case 'table': return `<table style="border-collapse:collapse;margin:0 0 1em">${kids(n).map((row, r) => `<tr>${kids(row).map((cell, c) => {
       const tag = r ? 'td' : 'th', align = n.align?.[c] ?? 'left';
-      return `<${tag} style="${CELL};text-align:${align}">${htmlOf(cell)}</${tag}>`;
+      return `<${tag} style="${CELL};text-align:${align}">${htmlOf(cell, p)}</${tag}>`;
     }).join('')}</tr>`).join('')}</table>`;
-    case 'paragraph': return tight ? htmlOf(n) : `<p style="margin:0 0 1em">${htmlOf(n)}</p>`;
-    default: return htmlInline(n);
+    case 'paragraph': return tight ? htmlOf(n, p) : `<p style="margin:0 0 1em">${htmlOf(n, p)}</p>`;
+    default: return htmlInline(n, p);
   }
 }
 
-const htmlBlocks = (list: readonly Md[]): string => list.map((n) => htmlBlock(n)).join('\n');
+const htmlBlocks = (list: readonly Md[], p: Pictures): string => list.map((n) => htmlBlock(n, p)).join('\n');
 
 /** whether plain text says all there is: paragraphs, quotes and bare addresses */
 const isPlain = (n: Md): boolean => ['root', 'paragraph', 'blockquote', 'text', 'break'].includes(n.type) ? kids(n).every(isPlain) : n.type === 'link' && bare(n);
 
-/** A mail's Markdown as it is sent; `plain`: nothing in it needs the HTML. */
-export function mailBody(markdown: string): { text: string; html: string; plain: boolean } {
+/** A mail's Markdown as it is sent; `plain`: nothing in it needs the HTML. `pictures`: the content ids of those the mail has. */
+export function mailBody(markdown: string, pictures = NONE): { text: string; html: string; plain: boolean } {
   const doc = parse(markdown) as Md;
-  return { text: textBlocks(kids(doc)), html: htmlBlocks(kids(doc)), plain: isPlain(doc) };
+  return { text: textBlocks(kids(doc), pictures), html: htmlBlocks(kids(doc), pictures), plain: isPlain(doc) };
 }
 
 /** What the user wrote with the signature below it (each read by itself, so that nothing left open in the text reaches it). */
-export function signedBody(markdown: string, signature: string): { text: string; html: string; plain: boolean } {
-  const parts = [mailBody(markdown), mailBody(noteForEditor(signature))].filter((p) => p.html);
+export function signedBody(markdown: string, signature: string, pictures = NONE): { text: string; html: string; plain: boolean } {
+  const parts = [mailBody(markdown, pictures), mailBody(noteForEditor(signature))].filter((p) => p.html);
   return { text: parts.map((p) => p.text).join('\n\n'), html: parts.map((p) => p.html).join('\n'), plain: parts.every((p) => p.plain) };
 }
 

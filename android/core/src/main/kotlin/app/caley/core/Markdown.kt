@@ -98,6 +98,9 @@ object Markdown {
         return MailBody(textBlocks(children(doc)), htmlBlocks(children(doc)), isPlain(doc))
     }
 
+    /** a picture that is a part of the mail, by its content id: put in on the web (src/lib/mail-pictures.ts), kept here in a draft */
+    private fun isPart(n: Image) = n.destination.startsWith("cid:")
+
     private fun target(url: String) = url.takeIf { LinkText.isAddress(it) }
     private fun bare(n: Link): Boolean {
         val to = target(n.destination) ?: return true
@@ -117,7 +120,7 @@ object Markdown {
 
     private fun textInline(n: Node): String = when (n) {
         is Link -> children(n).joinToString("") { textInline(it) }.let { if (it.isBlank()) target(n.destination).orEmpty() else if (bare(n)) it else "$it (${target(n.destination)!!.replace(Regex("^(mailto|tel):"), "")})" }
-        is Image -> plain(n)
+        is Image -> if (isPart(n)) "[${picture(plain(n)).first.ifBlank { "Picture" }}]" else plain(n)
         is SoftLineBreak -> "\n"
         is TaskListItemMarker -> ""
         else -> if (n.firstChild != null) children(n).joinToString("") { textInline(it) } else plain(n)
@@ -160,7 +163,9 @@ object Markdown {
         is Strikethrough -> "<del>${inner(n)}</del>"
         is Code -> "<code style=\"$MONO\">${Html.escape(n.literal)}</code>"
         is Link -> target(n.destination)?.let { "<a href=\"${Html.escape(it)}\">${inner(n).ifBlank { Html.escape(it) }}</a>" } ?: inner(n)
-        is Image -> Html.escape(plain(n))
+        is Image -> if (!isPart(n)) Html.escape(plain(n)) else picture(plain(n)).let { (alt, width) ->
+            "<img src=\"${Html.escape(n.destination)}\" alt=\"${Html.escape(alt)}\"${width?.let { " width=\"$it\"" }.orEmpty()} style=\"max-width:100%;height:auto\">"
+        }
         is TaskListItemMarker -> ""
         else -> if (n.firstChild != null) inner(n) else Html.escape(plain(n))
     }

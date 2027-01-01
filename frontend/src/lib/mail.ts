@@ -1,5 +1,6 @@
 // Mail page helpers (mail/index.html, mail/view/index.html, src/components/mail-*.html): pure functions the templates
 // call by name through src/sinter.helpers.ts. Types of the mail API and the page's state live here too.
+import type { ComposePicture } from './mail-pictures.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
 import {
   canPreviewAttachment,
@@ -769,6 +770,8 @@ export interface ComposeDraft {
   originalText: string | null;
   originalRef: MessageRef | null;
   files: File[];
+  /** the pictures the text shows by their content ids, and those taken out of it again (picturesIn) */
+  pictures: ComposePicture[];
   /** encrypt the message: on from the start for a reply or forward of decrypted content; never dropped silently, only
    * by the user turning it off (mail.send refuses an encrypted draft it cannot encrypt for every recipient) */
   encrypt: boolean;
@@ -866,7 +869,7 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
   const draft: ComposeDraft = {
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
     to: '', cc: '', bcc: '', subject, body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
-    originalHtml: null, originalText: null, originalRef: null, files, encrypt: false, decrypted: false, sign: false, signOptOut: false,
+    originalHtml: null, originalText: null, originalRef: null, files, pictures: [], encrypt: false, decrypted: false, sign: false, signOptOut: false,
     message_id: null,
   };
   if (!msg || mode === 'new') return draft;

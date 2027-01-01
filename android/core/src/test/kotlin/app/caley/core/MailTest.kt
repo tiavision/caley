@@ -197,6 +197,19 @@ class MailTest {
         assertEquals("Hi" to "", back(out.copy(signature = ""), signed))
     }
 
+    @Test fun `a picture the web put into the text goes along`() {
+        val cid = "1b-2@caley.local"
+        val out = OutgoingMail(identity = me.id, body = "See\n\n![A boat|300](cid:$cid)\n\n![](https://x.example/a.png)", inline = listOf(OutgoingFile(cid, "image/png", 3, cid) { byteArrayOf(1, 2, 3) })).named()
+        val source = out.mime(me, true).decodeToString()
+        assertContains(source, "Content-ID: <$cid>")
+        val content = MailContent.read(out.mime(me, true))
+        assertContains(content.html!!, "<img src=\"cid:$cid\" alt=\"A boat\" width=\"300\"")
+        assertEquals(setOf(cid), Html.images(content.html!!).contentIds)
+        assertContains(source, "See\r\n\r\n[A boat]")
+        val kept = mail.copy(mailbox = "Drafts", messageId = "<${out.draftId}>", fromAddress = me.email)
+        assertEquals(out.body, Drafts.read(kept, content, listOf(me), emptyList()).body)
+    }
+
     @Test fun `plain text as Markdown reads as that text`() {
         for (s in listOf("a *b* _c_ [d](e) <f> `g` #h", "- no list\n1. nor this\n\n# nor a heading", "> quoted\n>\n> > twice\n\nend", "a\nb\n\n\nc")) {
             val expected = s.replace(Regex("\n{3,}"), "\n\n")
