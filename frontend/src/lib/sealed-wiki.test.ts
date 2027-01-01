@@ -13,7 +13,7 @@ import { wikiSpaces } from './wiki.ts';
 interface Page { id: string; rev: number; parent_id: string | null; updated_at: string; published_at: null; data: { head: string; slug: string; body: string; files?: string[] }; old: Page['data'][] }
 
 /** hazel-cms's API as far as an encrypted wiki uses it. */
-function server() {
+function server(language: string | null = null) {
   const pages: Page[] = [], sent: string[] = [];
   let wikiKey: string | null = null, keyGeneration = 0, clock = 0;
   const entry = (p: Page) => structuredClone({ ...p, old: undefined });
@@ -21,6 +21,8 @@ function server() {
   const ctx = { request: async (address: string, init: { method?: string; headers?: Record<string, string>; body?: any } = {}) => {
     sent.push(address + JSON.stringify(init.body ?? ''));
     const url = new URL(address, 'http://x'), method = init.method ?? 'GET', body = init.body;
+    if (url.pathname === '/api/user') return { search_language: language };
+    if (url.pathname === '/wiki-api/admin/api/changes') return { items: clock ? [{ seq: clock }] : [], next: null };
     const gone = (body?.data?.files ?? []).flatMap((f: string, i: number) => (f.startsWith('GONE') ? [{ path: `/data/files/${i}`, message: 'no such media' }] : []));
     if (gone.length) fail(422, { errors: gone });
     if (url.pathname === '/api/wiki/encrypted/keys') return void ([wikiKey, keyGeneration] = [body.keys[0].key, body.keys[0].generation]);
@@ -93,6 +95,23 @@ test('pages are written, read, found and linked, and the server sees none of it'
   expect(await wiki.search('tram', space, ctx)).toEqual([]);
 
   expect(sent.join('\n')).not.toMatch(/lisbon|packing|sunscreen|take the|open"/i);
+});
+
+test('pages are found by other forms of a word, and asked for again only after a change', async () => {
+  const { ctx, sent } = server('german');
+  const { id: space } = await wiki.create('Private', ctx);
+  const trip = await wiki.add('', { title: 'Dom', body: 'Der Dom steht in **Köln**.' }, space, ctx);
+  await wiki.add('', { title: 'Schule', body: 'Der Lehrer kommt' }, space, ctx);
+  const find = async (q: string) => (await wiki.search(q, space, ctx)).map((h) => h.title);
+  expect(await find('Koeln')).toEqual(['Dom']);
+  expect((await wiki.search('Koeln', space, ctx))[0]!.snippet.parts).toContainEqual({ text: 'Köln', hit: true });
+  const from = sent.length;
+  expect(await find('Lehrerinnen')).toEqual(['Schule']);
+  expect(sent.slice(from).map((s) => s.split('?')[0])).toEqual(['/wiki-api/admin/api/changes']);
+  await wiki.change(trip.id, 1, { body: 'Eine Lehrerin' }, space, ctx);
+  expect(await find('Lehrerinnen')).toEqual(['Dom', 'Schule']);
+  expect(await find('Koeln')).toEqual([]);
+  expect(sent.join('\n')).not.toMatch(/lehrer|k(ö|oe)ln/i);
 });
 
 test('the server is told which files a text uses, without those that are gone', async () => {

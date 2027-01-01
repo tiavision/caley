@@ -11768,6 +11768,7 @@
           "oidc_enabled",
           "map_url",
           "wiki_max_file_mb",
+          "search_language",
           "oidc_signed_in",
           "logout_token"
         ],
@@ -11800,6 +11801,13 @@
             "format": "int64",
             "description": "the largest file a wiki page can have, in MB (`WIKI_MAX_FILE_MB`)",
             "minimum": 0
+          },
+          "search_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the language whose word forms the search knows (`SEARCH_MODE`), in lower case; null for the modes without one"
           },
           "oidc_signed_in": {
             "type": "boolean",

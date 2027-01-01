@@ -67,6 +67,11 @@ impl SearchMode {
         }
     }
 
+    /// The language whose stems it compares, in lower case.
+    pub fn language(&self) -> Option<String> {
+        matches!(self, Self::Stemmed(_)).then(|| self.as_str().to_lowercase())
+    }
+
     pub fn fts_tokenizer(&self) -> &'static str {
         match self {
             Self::Trigram => "trigram",
@@ -216,6 +221,14 @@ mod tests {
             let mode: SearchMode = mode.parse().unwrap();
             assert_eq!(mode.normalize_text(text), stems, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn the_pages_are_told_the_language() {
+        let of = |mode: &str| mode.parse::<SearchMode>().unwrap().language();
+        assert_eq!(of("German").as_deref(), Some("german"));
+        assert_eq!(of("default"), None);
+        assert_eq!(of("trigram"), None);
     }
 
     #[test]
