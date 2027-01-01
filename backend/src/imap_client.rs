@@ -668,7 +668,8 @@ pub async fn set_flags(
 }
 
 /// Appends a transmitted RFC 5322 message to the account's existing sent mailbox.
-/// Returns the mailbox name when a suitable destination was found.
+/// Returns the mailbox name when a suitable destination was found. `unless`: nothing is appended when a message
+/// with this Message-ID (bare) is there.
 pub async fn append_to_sent(
     servers: &ServerPolicy,
     host: &str,
@@ -676,10 +677,18 @@ pub async fn append_to_sent(
     username: &str,
     password: &str,
     raw_message: &[u8],
+    unless: Option<&str>,
 ) -> Result<Option<String>> {
     let mut session = connect(servers, host, port, username, password).await?;
     let sent_mailbox = find_sent_mailbox(&mut session).await?;
     if let Some(mailbox) = &sent_mailbox {
+        if let Some(id) = unless {
+            select_mailbox(&mut session, mailbox).await?;
+            if !search_message_id(&mut session, id).await?.is_empty() {
+                let _ = session.logout().await;
+                return Ok(sent_mailbox);
+            }
+        }
         append_message(&mut session, mailbox, "\\Seen", raw_message).await?;
     }
     let _ = session.logout().await;
@@ -880,7 +889,16 @@ async fn find_sent_mailbox(session: &mut ImapSession) -> Result<Option<String>> 
     find_special_mailbox(
         session,
         |a| matches!(a, async_imap::types::NameAttribute::Sent),
-        &["sent", "sent mail", "sent messages", "gesendet"],
+        &[
+            "sent",
+            "sent mail",
+            "sent messages",
+            "sent items",
+            "gesendet",
+            "gesendete elemente",
+            "gesendete objekte",
+            "gesendete nachrichten",
+        ],
     )
     .await
 }
@@ -889,7 +907,8 @@ async fn find_drafts_mailbox(session: &mut ImapSession) -> Result<Option<String>
     find_special_mailbox(
         session,
         |a| matches!(a, async_imap::types::NameAttribute::Drafts),
-        &["drafts", "draft", "entwürfe", "entwurf"],
+        // (names come as the server writes them, in modified UTF-7)
+        &["drafts", "draft", "entw&apw-rfe", "entwürfe", "entwurf"],
     )
     .await
 }

@@ -8257,7 +8257,7 @@
             "items": {
               "type": "string"
             },
-            "description": "the Bcc a draft keeps (a sent message never has one), `Name <addr>` as `to`"
+            "description": "the Bcc a draft keeps, `Name <addr>` as `to`"
           },
           "in_reply_to": {
             "type": [
@@ -9616,6 +9616,8 @@
           "to",
           "cc",
           "reply_to",
+          "bcc",
+          "references",
           "subject",
           "sent_at",
           "flags",
@@ -9698,6 +9700,20 @@
             "items": {
               "type": "string"
             }
+          },
+          "bcc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "whom it also went to, unseen by the others: in the user's own copy of a sent mail, and in drafts. GET\n/email/message only; empty in lists"
+          },
+          "references": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the mails the conversation had before this one (`<id>` list, space-separated), for an answer's References. GET\n/email/message only; null in lists"
           },
           "subject": {
             "type": [

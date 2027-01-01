@@ -37,7 +37,8 @@ import { settle, type Results } from '../lib/pgp/steps.ts';
 import {
   localActiveDevice, readVault, vouchedOwnFingerprints, type VaultData,
 } from '../lib/pgp/vault.ts';
-import { buildProtectedMime, parseEnvelopeAddresses } from '../lib/pgp/compose.ts';
+import { buildProtectedMime, newMessageId } from '../lib/pgp/compose.ts';
+import { isPlainAddress, parseEnvelopeAddresses, splitAddressList } from '../lib/addresses.ts';
 import type * as openpgp from 'openpgp';
 import { SinterError } from '@tiaforge-ui/sinter';
 import { m } from '@tiaforge-ui/sinter/messages';
@@ -658,6 +659,10 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   const to = parseEnvelopeAddresses(draft.to);
   const cc = parseEnvelopeAddresses(draft.cc);
   const bcc = parseEnvelopeAddresses(draft.bcc);
+  const all = [...to, ...cc, ...bcc];
+  if (all.length === 0) throw new Error(m.pgp_composeNoRecipients());
+  const wrong = all.find((a) => !isPlainAddress(a));
+  if (wrong !== undefined) throw new Error(m.mail_badAddress({ address: wrong }));
   const isFrom = async (key: openpgp.Key) => (await currentEmails(key)).includes(identity.email.trim().toLowerCase());
   const signingKeyFor = async () => { for (const k of getKeys()) if (await isFrom(k)) return k; return null; };
   let signingKey = sign ? await signingKeyFor() : null;
@@ -669,7 +674,6 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
 
   let encryptionKeys: openpgp.PublicKey[] = [];
   if (draft.encrypt) {
-    if (to.length + cc.length + bcc.length === 0) throw new Error(m.pgp_composeNoRecipients());
     let keys = await composeKeys();
     // the own keys are known only once the vault was unlocked in this browser: never encrypt to recipients only
     if (keys.unvouched) {
@@ -694,7 +698,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   }
 
   const raw = await buildProtectedMime({
-    ...await plainMessage(draft, identity, to, cc),
+    ...await plainMessage(draft, identity),
     encrypt: draft.encrypt,
     sign,
     encryptionKeys,
@@ -717,7 +721,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
  * It is sent as plain text, and as HTML too when that says more: the user formatted something, or the original is HTML.
  * A copy to `keep` always has the HTML, marked so that editing it again finds the draft as it was (draftFromHtml).
  */
-async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[], cc: string[], keep = false) {
+async function plainMessage(draft: ComposeDraft, identity: Identity, keep = false) {
   const { signedBody, textAsHtml } = await import('../lib/mail-format.ts');
   const signature = signatureOf(draft, [identity]);
   const pictures = picturesIn(draft);
@@ -746,7 +750,9 @@ async function plainMessage(draft: ComposeDraft, identity: Identity, to: string[
 
   const withHtml = keep || !own.plain || draft.originalHtml !== null;
   return {
-    identity, to, cc,
+    identity,
+    to: splitAddressList(draft.to),
+    cc: splitAddressList(draft.cc),
     subject: draft.subject,
     body: own.text + originalText,
     bodyHtml: withHtml ? (keep ? draftHtml({ ...draft, signature }, own.html, originalHtml) : `<div>${own.html}</div>${originalHtml}`) : undefined,
@@ -784,10 +790,10 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
   if (draft.encrypt || draft.decrypted) throw new Error(m.mail_draftNotEncrypted());
   const identity = identities.find((i) => i.identity_id === draft.identity_id);
   if (!identity) throw new Error(m.pgp_composeIdentityMissing());
-  const message_id = draft.message_id ?? `${crypto.randomUUID()}@caley.local`;
+  const message_id = draft.message_id ?? newMessageId(identity.email);
   const raw = await buildProtectedMime({
-    ...await plainMessage({ ...draft, message_id }, identity, parseEnvelopeAddresses(draft.to), parseEnvelopeAddresses(draft.cc), true),
-    draftBcc: parseEnvelopeAddresses(draft.bcc),
+    ...await plainMessage({ ...draft, message_id }, identity, true),
+    draftBcc: splitAddressList(draft.bcc),
     encrypt: false,
     sign: false,
     encryptionKeys: [],

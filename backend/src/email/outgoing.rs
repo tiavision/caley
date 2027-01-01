@@ -59,7 +59,6 @@ pub(super) async fn hold(
     state: &AppState,
     user_id: &str,
     mail: &Outgoing<'_>,
-    bcc: &[String],
     subject: &str,
     message_id: Option<String>,
     secs: u32,
@@ -82,7 +81,7 @@ pub(super) async fn hold(
     .bind(subject)
     .bind(mail.smtp_from)
     .bind(serde_json::to_string(mail.recipients)?)
-    .bind(serde_json::to_string(bcc)?)
+    .bind(serde_json::to_string(mail.bcc)?)
     .bind(&mail.raw[..])
     .bind(mail.draft_message_id)
     .bind(send_at)
@@ -114,7 +113,7 @@ async fn dispatch(state: &AppState, id: &str, from: &str) {
     let _sending = SENDING.read().await;
     let row = sqlx::query(
         "UPDATE outgoing_mails SET state = 'sending' WHERE id = ? AND state = ? AND length(raw) > 0
-         RETURNING user_id, account_id, sender, recipients, raw, draft_message_id",
+         RETURNING user_id, account_id, sender, recipients, bcc, raw, draft_message_id",
     )
     .bind(id)
     .bind(from)
@@ -133,10 +132,12 @@ async fn dispatch(state: &AppState, id: &str, from: &str) {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("account not found"))?;
         let recipients: Vec<String> = serde_json::from_str(row.get("recipients"))?;
+        let bcc: Vec<String> = serde_json::from_str(row.get("bcc"))?;
         let mail = Outgoing {
             account: &account,
             smtp_from: row.get("sender"),
             recipients: &recipients,
+            bcc: &bcc,
             raw: Bytes::from(row.get::<Vec<u8>, _>("raw")),
             draft_message_id: row.get("draft_message_id"),
         };

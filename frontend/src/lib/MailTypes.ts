@@ -109,6 +109,9 @@ export interface Message {
   to: string[];
   cc: string[];
   reply_to?: string[];
+  /** the Bcc of the user's own copy of a sent mail, and the conversation's Message-IDs (`<id>` list): GET /email/message only */
+  bcc?: string[];
+  references?: string | null;
   subject: string | null;
   sent_at: number | null;
   flags: string[];

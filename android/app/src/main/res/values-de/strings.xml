@@ -368,6 +368,7 @@
     <string name="vault_web_text">Im Browser verwalten</string>
     <string name="encrypt">Verschlüsseln</string>
     <string name="sign">Unterschreiben</string>
+    <string name="bcc_seen">Alle, die diese Mail bekommen, können erkennen, dass noch jemand sie bekommen hat. Soll das geheim bleiben, schicke die Mail einzeln.</string>
     <string name="not_encrypted_warning">Du antwortest auf eine verschlüsselte Nachricht, aber diese wird nicht verschlüsselt.</string>
     <string name="no_key_for">Kein Schlüssel für %1$s</string>
     <string name="key_waits">In einer Mail wurde ein Schlüssel für %1$s gefunden. Nimm ihn in den Einstellungen im Browser an, um ihn zu verwenden.</string>

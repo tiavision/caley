@@ -170,7 +170,7 @@ pub fn identity_for(identities: &[(String, String)], from: &str) -> Option<Strin
 
 /// Sends a message as the client built it: uploads it, imports it into the Sent mailbox (read) and submits it to
 /// the envelope's recipients. A submission the server refuses removes the imported copy again. Returns the name of
-/// the mailbox the copy is in.
+/// the mailbox the copy is in. `copy`: what is kept in place of the message sent, once that went out (with its Bcc).
 pub async fn send_raw(
     client: &Client,
     db: &SqlitePool,
@@ -178,6 +178,7 @@ pub async fn send_raw(
     from: &str,
     recipients: &[String],
     raw: Vec<u8>,
+    copy: Option<Vec<u8>>,
 ) -> Result<String> {
     let r = client
         .method(
@@ -260,7 +261,45 @@ pub async fn send_raw(
         }
         return Err(err);
     }
+    // (the mail went out: a failure here leaves the copy without the Bcc)
+    if let Some(copy) = copy
+        && let Err(e) = replace_sent(client, &sent_id, email_id, copy).await
+    {
+        eprintln!("[jmap] keeping the Bcc of a sent message: {e}");
+    }
     Ok(sent_name)
+}
+
+/// Puts `copy` into the mailbox in place of the email.
+async fn replace_sent(
+    client: &Client,
+    mailbox_id: &str,
+    email_id: String,
+    copy: Vec<u8>,
+) -> Result<()> {
+    let blob_id = client.upload(copy, "message/rfc822").await?;
+    let imported = client
+        .method(
+            "Email/import",
+            json!({
+                "accountId": client.account_id,
+                "emails": { "c": {
+                    "blobId": blob_id,
+                    "mailboxIds": Value::Object(Map::from_iter([(mailbox_id.to_owned(), Value::Bool(true))])),
+                    "keywords": { "$seen": true },
+                } },
+            }),
+        )
+        .await?;
+    if imported.pointer("/created/c/id").is_none() {
+        return Err(set_error(
+            &imported,
+            "c",
+            "the server did not take the copy",
+        ));
+    }
+    client.set_emails(Map::new(), vec![email_id]).await?;
+    Ok(())
 }
 
 /// The error of a Foo/set that did not create `key` (its SetError type and description).

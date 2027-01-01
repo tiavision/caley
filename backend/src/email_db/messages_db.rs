@@ -674,6 +674,23 @@ pub async fn uids_with_message_id(
     Ok(rows.iter().map(|r| r.get::<i64, _>(0) as u32).collect())
 }
 
+/// The user's accounts with a cached draft of this Message-ID (bare).
+pub async fn accounts_with_draft(
+    pool: &SqlitePool,
+    user_id: &str,
+    message_id: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT m.account_id FROM cached_messages m
+           JOIN imap_accounts a ON a.account_id = m.account_id
+          WHERE a.user_id = ? AND m.message_id = ? AND m.flags LIKE '%Draft%'",
+    )
+    .bind(user_id)
+    .bind(message_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn delete_attachments_for_message(
     pool: &SqlitePool,
     account_id: &str,

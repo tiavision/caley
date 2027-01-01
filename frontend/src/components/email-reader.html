@@ -338,6 +338,7 @@
                   <dt data-sn-text="m.mail_metaTo()"></dt><dd data-sn-text="msg.to.join(', ')"></dd>
                 </template>
                 <template data-sn-if="msg.cc.length > 0"><dt data-sn-text="m.mail_metaCc()"></dt><dd data-sn-text="msg.cc.join(', ')"></dd></template>
+                <template data-sn-if="(msg.bcc ?? []).length > 0"><dt data-sn-text="m.mail_composeBcc()"></dt><dd data-sn-text="(msg.bcc ?? []).join(', ')"></dd></template>
                 <template data-sn-if="!sent && (msg.reply_to ?? []).length > 0"><dt data-sn-text="m.mail_metaReplyTo()"></dt><dd data-sn-text="(msg.reply_to ?? []).join(', ')"></dd></template>
                 <dt data-sn-text="m.mail_metaDate()"></dt><dd data-sn-text="messageDateTime(msg.sent_at)"></dd>
                 <template data-sn-if="!sent && authDetail(msg)"><dt data-sn-text="m.mail_metaSenderCheck()"></dt><dd data-sn-text="authDetail(msg)"></dd></template>

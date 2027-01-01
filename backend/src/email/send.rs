@@ -146,21 +146,14 @@ pub async fn send_raw_email(
         account: &account,
         smtp_from: &smtp_from,
         recipients: &recipients,
+        bcc: &envelope_bcc,
         raw: raw_mime.clone(),
         draft_message_id: draft_message_id.as_deref(),
     };
     if let Some(secs) = hold.filter(|secs| *secs > 0) {
         let subject = parsed.subject().unwrap_or_default();
         let message_id = parsed.message_id().and_then(bare_message_id);
-        let held = super::outgoing::hold(
-            &state,
-            &user.user_id,
-            &mail,
-            &envelope_bcc,
-            subject,
-            message_id,
-            secs,
-        );
+        let held = super::outgoing::hold(&state, &user.user_id, &mail, subject, message_id, secs);
         match held.await {
             Ok(Some(held)) => return (StatusCode::ACCEPTED, Json(held)).into_response(),
             Ok(None) => {}
@@ -181,6 +174,8 @@ pub(super) struct Outgoing<'a> {
     pub account: &'a email_db::ImapAccountRow,
     pub smtp_from: &'a str,
     pub recipients: &'a [String],
+    /// those of them only the user's own copy names
+    pub bcc: &'a [String],
     pub raw: Bytes,
     /// the draft it was written as
     pub draft_message_id: Option<&'a str>,
@@ -225,6 +220,7 @@ pub(super) async fn send_now(
     deliver(state, user_id, mail).await?;
     if let Some(id) = draft {
         delete_sent_draft(state, user_id, account, id).await;
+        delete_drafts_elsewhere(state, user_id, account, id).await;
     }
     Ok(())
 }
@@ -235,6 +231,7 @@ async fn deliver(state: &AppState, user_id: &str, mail: Outgoing<'_>) -> Result<
         account,
         smtp_from,
         recipients,
+        bcc,
         raw: raw_mime,
         ..
     } = mail;
@@ -244,7 +241,11 @@ async fn deliver(state: &AppState, user_id: &str, mail: Outgoing<'_>) -> Result<
     }
 
     if account.is_jmap() {
-        return send_over_jmap(state, user_id, account, smtp_from, recipients, raw_mime).await;
+        let copy = with_bcc(bcc, &raw_mime);
+        return send_over_jmap(
+            state, user_id, account, smtp_from, recipients, raw_mime, copy,
+        )
+        .await;
     }
 
     let smtp_host = account.smtp_host.as_deref().unwrap_or(&account.host);
@@ -262,28 +263,62 @@ async fn deliver(state: &AppState, user_id: &str, mail: Outgoing<'_>) -> Result<
     .await
     .map_err(Unsent::refused)?;
 
-    match imap_client::append_to_sent(
+    let copy = with_bcc(bcc, &raw_mime).map_or(raw_mime, Bytes::from);
+    if let Err(e) = keep_sent(state, account, &copy, None).await {
+        eprintln!("[email] failed to append sent message: {e:#}");
+        keep_sent_later(state.clone(), account.account_id.clone(), copy);
+    }
+    Ok(())
+}
+
+/// Puts a sent message into the account's Sent mailbox (IMAP). `unless`: not when one of this Message-ID is there.
+async fn keep_sent(
+    state: &AppState,
+    account: &email_db::ImapAccountRow,
+    copy: &[u8],
+    unless: Option<&str>,
+) -> anyhow::Result<()> {
+    let kept = imap_client::append_to_sent(
         &state.email_sync_manager.servers,
         &account.host,
         account.port as u16,
         &account.username,
         &account.password,
-        &raw_mime,
+        copy,
+        unless,
     )
-    .await
-    {
-        Ok(Some(mailbox)) => {
-            state
-                .email_sync_manager
-                .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox));
-        }
-        Ok(None) => eprintln!(
+    .await?;
+    match kept {
+        Some(mailbox) => state
+            .email_sync_manager
+            .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox)),
+        None => eprintln!(
             "[email] sent mailbox not found for account {}",
             account.account_id
         ),
-        Err(e) => eprintln!("[email] failed to append sent message: {e}"),
     }
     Ok(())
+}
+
+/// The message went out, but its copy did not get into the Sent mailbox: tried again for some minutes, since it may be
+/// the only one. (An attempt whose answer was lost may have put it there: looked for first.)
+fn keep_sent_later(state: AppState, account_id: String, copy: Bytes) {
+    tokio::spawn(async move {
+        let id = mail_parser::MessageParser::default()
+            .parse_headers(&copy[..])
+            .and_then(|m| m.message_id().and_then(bare_message_id));
+        for secs in [10, 60, 300, 900] {
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            // (read anew: it may have been changed or deleted meanwhile)
+            let Ok((account, _)) = state.email_sync_manager.load_account(&account_id).await else {
+                return;
+            };
+            match keep_sent(&state, &account, &copy, id.as_deref()).await {
+                Ok(()) => return,
+                Err(e) => eprintln!("[email] failed to append sent message: {e:#}"),
+            }
+        }
+    });
 }
 
 /// A mail Caley writes itself about an event (`calendar/invitations.rs`, `inviting.rs`): a text, and the calendar part programs act
@@ -396,6 +431,7 @@ pub(crate) async fn send_calendar_mail(
         account: &account,
         smtp_from: &smtp_from,
         recipients: &recipients,
+        bcc: &[],
         raw: Bytes::from(raw.clone()),
         draft_message_id: None,
     };
@@ -554,11 +590,14 @@ pub async fn save_draft(
             .into_response();
     };
     match keep_draft(&state, &user.user_id, &account, &raw_mime, &message_id).await {
-        Ok(Some(mailbox)) => Json(DraftSaved {
-            mailbox,
-            message_id,
-        })
-        .into_response(),
+        Ok(Some(mailbox)) => {
+            delete_drafts_elsewhere(&state, &user.user_id, &account, &message_id).await;
+            Json(DraftSaved {
+                mailbox,
+                message_id,
+            })
+            .into_response()
+        }
         Ok(None) => (
             StatusCode::CONFLICT,
             Json(ApiError::new("no_drafts_mailbox")),
@@ -648,17 +687,45 @@ pub(super) async fn keep_unsent(
     let Some(message_id) = message_id else {
         return Ok(None);
     };
+    let draft = with_bcc(bcc, &raw).unwrap_or(raw);
+    keep_draft(state, user_id, account, &draft, &message_id).await
+}
+
+/// The message as the user's own copy of it: with a Bcc header, which the one sent never has. `None` without any.
+fn with_bcc(bcc: &[String], raw: &[u8]) -> Option<Vec<u8>> {
     // (only addresses, each made anew: nothing of them can be another header line)
     let bcc: Vec<String> = bcc
         .iter()
         .filter_map(|a| normalize_envelope_address(a).ok().flatten())
         .collect();
-    let mut draft = Vec::new();
-    if !bcc.is_empty() {
-        draft.extend_from_slice(format!("Bcc: {}\r\n", bcc.join(",\r\n ")).as_bytes());
+    (!bcc.is_empty()).then(|| {
+        let mut copy = format!("Bcc: {}\r\n", bcc.join(",\r\n ")).into_bytes();
+        copy.extend_from_slice(raw);
+        copy
+    })
+}
+
+/// Deletes the copies of a draft in the user's other accounts: it was saved there before another sender was chosen.
+/// Found by the cached drafts.
+async fn delete_drafts_elsewhere(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    message_id: &str,
+) {
+    let others = email_db::accounts_with_draft(&state.db, user_id, message_id)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("[email] looking for a draft's copies: {e}");
+            Vec::new()
+        });
+    for id in others.iter().filter(|id| **id != account.account_id) {
+        match email_db::get_account(&state.db, id, user_id, &state.encryption_key).await {
+            Ok(Some(other)) => delete_sent_draft(state, user_id, &other, message_id).await,
+            Ok(None) => {}
+            Err(e) => eprintln!("[email] account lookup: {e}"),
+        }
     }
-    draft.extend(raw);
-    keep_draft(state, user_id, account, &draft, &message_id).await
 }
 
 /// Deletes a sent draft's copies from the drafts mailbox; failures are logged (the message was sent).
@@ -796,6 +863,7 @@ async fn send_over_jmap(
     from: &str,
     recipients: &[String],
     raw_mime: Bytes,
+    copy: Option<Vec<u8>>,
 ) -> Result<(), Unsent> {
     let client = state
         .email_sync_manager
@@ -809,6 +877,7 @@ async fn send_over_jmap(
         from,
         recipients,
         raw_mime.to_vec(),
+        copy,
     )
     .await
     .map_err(|e| {
@@ -988,6 +1057,7 @@ pub(super) mod tests {
             "user@example.com",
             &["b@example.org".to_owned()],
             raw,
+            None,
         )
         .await;
         assert!(r.is_ok());
@@ -1004,6 +1074,7 @@ pub(super) mod tests {
             "stranger@example.net",
             &["b@example.org".to_owned()],
             Bytes::from_static(b"x"),
+            None,
         )
         .await;
         assert_eq!(r.unwrap_err().status, StatusCode::BAD_REQUEST);
@@ -1020,6 +1091,7 @@ pub(super) mod tests {
             "user@example.com",
             &["b@example.org".to_owned()],
             Bytes::from_static(b"x"),
+            None,
         )
         .await;
         assert_eq!(r.unwrap_err().status, StatusCode::BAD_GATEWAY);
@@ -1104,6 +1176,31 @@ pub(super) mod tests {
             "draft-1@caley.local",
         )
         .await;
+        assert!(drafts(&fake).is_empty());
+    }
+
+    /// A draft saved in one account and sent from another: the one left behind goes too, never another user's.
+    #[tokio::test]
+    async fn a_draft_left_in_another_account_is_deleted() {
+        let (fake, state, account) = jmap_account().await;
+        let id = identity(&state, &account).await;
+        save(&state, &id, draft("first")).await;
+        let mailbox = "Drafts";
+        sqlx::query(
+            "INSERT INTO cached_messages (account_id, mailbox, uid, message_id, flags) VALUES (?, ?, 1, ?, '[\"\\\\Draft\"]')",
+        )
+        .bind(&account.account_id)
+        .bind(mailbox)
+        .bind("draft-1@caley.local")
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let mut sender = account;
+        sender.account_id = "the-other-account".to_owned();
+        delete_drafts_elsewhere(&state, "somebody-else", &sender, "draft-1@caley.local").await;
+        assert_eq!(drafts(&fake), ["first"]);
+        let user = crate::jmap::api_tests::USER;
+        delete_drafts_elsewhere(&state, user, &sender, "draft-1@caley.local").await;
         assert!(drafts(&fake).is_empty());
     }
 

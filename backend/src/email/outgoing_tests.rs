@@ -103,6 +103,26 @@ async fn a_held_mail_is_sent_when_its_time_is_over() {
     assert_eq!(s.sent(), 2);
 }
 
+/// The message sent names no Bcc; the user's own copy, the only one left in Sent, does.
+#[tokio::test]
+async fn only_the_users_copy_names_the_bcc() {
+    let s = setup().await;
+    assert_eq!(s.send(None).await.0, StatusCode::OK);
+    let sent = s.fake.mailbox_id("sent");
+    let inner = s.fake.inner.lock().unwrap();
+    let copies: Vec<&Vec<u8>> = inner
+        .emails
+        .values()
+        .filter(|e| e.mailbox_ids.contains(&sent))
+        .map(|e| &inner.blobs[&e.blob_id])
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].starts_with(b"Bcc: c@example.org\r\nFrom: "));
+    // the email submitted was the one without
+    let submitted = inner.blobs.values().filter(|b| b.starts_with(b"From: "));
+    assert_eq!(submitted.count(), 1);
+}
+
 #[tokio::test]
 async fn a_mail_taken_back_is_not_sent() {
     let s = setup().await;

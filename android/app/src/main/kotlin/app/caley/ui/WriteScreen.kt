@@ -224,7 +224,7 @@ import java.io.IOException
         nav.back()
         if (!sending) caley.scope.launch {
             if (out.isEmpty || (out.mail == start.mail && out.files == start.files && start.mail.mode != ComposeMode.NEW)) { caley.writings.remove(out.id); return@launch }
-            val named = out.copy(mail = out.mail.named())
+            val named = out.copy(mail = out.mail.named(identity))
             caley.writings.put(named)
             // (the server would keep it as it reads)
             if (named.secret) { caley.say(R.string.draft_secret); return@launch }
@@ -384,6 +384,7 @@ private class Upload(val name: String, val size: Long, val file: Attached? = nul
         FilterChip(w.encrypt, { encrypt(!w.encrypt) }, { Text(stringResource(R.string.encrypt)) }, enabled = w.encrypt || can?.encrypt == true, leadingIcon = { Icon(if (w.encrypt) Icons.Lock else Icons.Unlock, null, Modifier.size(16.dp)) })
         FilterChip(signs && can?.sign == true, { sign(!signs) }, { Text(stringResource(R.string.sign)) }, enabled = can?.sign == true, leadingIcon = { Icon(Icons.Sign, null, Modifier.size(16.dp)) })
     }
+    if (w.encrypt && w.mail.bcc.isNotEmpty()) Note(Icons.Warn, stringResource(R.string.bcc_seen), warn = true)
     if (w.decrypted && !w.encrypt) Note(Icons.Warn, stringResource(R.string.not_encrypted_warning), warn = true)
     if (w.encrypt && can != null && can.missing.isNotEmpty()) Note(Icons.Warn, stringResource(R.string.no_key_for, can.missing.joinToString(", ")), warn = true)
     if (can != null && can.waiting.isNotEmpty()) Note(Icons.Shield, stringResource(R.string.key_waits, can.waiting.joinToString(", ")))

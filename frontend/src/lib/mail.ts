@@ -546,6 +546,16 @@ export function readerKey(e: KeyboardEvent): string | null {
   return ['Escape', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key) && pageKey(e) ? e.key : null;
 }
 
+/** Whether a key in the compose dialog sends the mail: Ctrl+Enter, or Cmd+Enter. */
+export function sendsNow(e: KeyboardEvent): boolean {
+  return e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing;
+}
+
+/** How Ctrl+Enter is written on this computer. */
+export function sendKeys(): string {
+  return /mac/i.test(navigator.platform) ? '⌘⏎' : `${m.wiki_rtCtrl()}+Enter`;
+}
+
 /**
  * The mail page's `list-step` event (j/k: the next or previous message), for the layout's key filters to dispatch
  * at `.mail-page`: they are on `<body>`, so they see every key, and its handler is in the page's scope.
@@ -833,11 +843,32 @@ function forwardHtml(msg: Message, html: string | null): string | null {
 
 const replyRecipients = (msg: Message) => (msg.reply_to?.length ? msg.reply_to : msg.from ? [msg.from] : []);
 
-function replyIdentity(msg: Message, identities: Identity[]): string {
-  const own = identities.filter((i) => i.account_id === msg.account_id);
-  const to = (msg.to ?? []).map((a) => a.toLowerCase());
-  const matched = own.find((i) => to.some((a) => a.includes(i.email.toLowerCase())));
-  return (matched ?? own.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '';
+/** the user's own addresses */
+const ownAddresses = (identities: Identity[]) => new Set(identities.map((i) => i.email.trim().toLowerCase()).filter(Boolean));
+
+/** Whether the user wrote it, to somebody else: an answer is then another mail to them, not one to oneself. */
+function isOwnMail(msg: Message, mine: Set<string>): boolean {
+  const from = replyRecipients(msg);
+  return from.length > 0 && from.every((a) => mine.has(bareMailbox(a))) && (msg.to ?? []).some((a) => !mine.has(bareMailbox(a)));
+}
+
+/** The identity an answer is from: the one that wrote the mail (`own`) or that it was sent to (To before Cc), else the account's default. */
+function replyIdentity(msg: Message, identities: Identity[], own = false): string {
+  const there = identities.filter((i) => i.account_id === msg.account_id);
+  const at = [...(own ? [msg.from ?? ''] : []), ...(msg.to ?? []), ...(msg.cc ?? [])].map(bareMailbox);
+  const matched = at.flatMap((a) => there.find((i) => i.email.trim().toLowerCase() === a) ?? [])[0];
+  return (matched ?? there.find((i) => i.is_default) ?? there[0] ?? identities[0])?.identity_id ?? '';
+}
+
+// (also as other programs write them, Outlook in German among them: no "Re: AW: Re: …")
+const ANSWERED = /^\s*(re|aw|antw|sv)\s*(\[\d+\]|\(\d+\))?\s*:/i;
+const FORWARDED = /^\s*(fwd?|wg)\s*:/i;
+
+/** What an answer names: the mails the conversation had so far, as far as this one names them, and this one (RFC 5322 3.6.4). Of a very long one the first and the last. */
+function referencesOf(msg: Message): string | null {
+  if (!msg.message_id) return null;
+  const before = (msg.references ?? '').split(/\s+/).filter((id) => id && id.replace(/[<>]/g, '') !== msg.message_id);
+  return [...(before.length > 20 ? [before[0], ...before.slice(-19)] : before), msg.message_id].join(' ');
 }
 
 /**
@@ -865,6 +896,12 @@ export function sharedDraft(shared: PendingCompose, identities: Identity[]): Com
   return draft;
 }
 
+/** Each of `list` once, by address, without those in `taken`. */
+function others(list: string[], taken: Set<string>): string[] {
+  const seen = new Set(taken);
+  return list.filter((a) => { const bare = bareMailbox(a); const keep = !seen.has(bare); seen.add(bare); return keep; });
+}
+
 export function composeDraft(mode: ComposeMode, msg: Message | null, identities: Identity[], text = '', html: string | null = null, files: File[] = [], subject = ''): ComposeDraft {
   const draft: ComposeDraft = {
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
@@ -874,27 +911,27 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
   };
   if (!msg || mode === 'new') return draft;
   draft.mode = mode;
-  draft.identity_id = replyIdentity(msg, identities);
+  const mine = ownAddresses(identities);
+  const own = mode !== 'forward' && isOwnMail(msg, mine);
+  draft.identity_id = replyIdentity(msg, identities, own);
   if (mode === 'forward') {
-    draft.subject = /^fwd:/i.test(msg.subject ?? '') ? (msg.subject ?? '') : `Fwd: ${msg.subject || ''}`;
+    draft.subject = FORWARDED.test(msg.subject ?? '') ? (msg.subject ?? '') : `Fwd: ${msg.subject || ''}`;
     draft.originalHtml = forwardHtml(msg, html);
     draft.originalText = forwardQuote(msg, text);
     draft.originalRef = refOf(msg);
     return draft;
   }
-  draft.to = replyRecipients(msg).join(', ');
-  draft.subject = msg.subject?.startsWith('Re:') ? msg.subject : `Re: ${msg.subject || ''}`;
+  const to = own ? msg.to : replyRecipients(msg);
+  draft.to = to.join(', ');
+  draft.subject = msg.subject && ANSWERED.test(msg.subject) ? msg.subject : `Re: ${msg.subject || ''}`;
   draft.originalHtml = html ? replyHtml(msg, html) : null;
   draft.originalText = replyQuote(msg, text);
   draft.originalRef = refOf(msg);
   draft.in_reply_to = msg.message_id;
-  draft.references = msg.message_id;
+  draft.references = referencesOf(msg);
   if (mode === 'replyAll') {
-    const mine = identities.find((i) => i.identity_id === draft.identity_id)?.email.toLowerCase() ?? '';
-    const excluded = new Set([msg.from ?? '', ...replyRecipients(msg)].map((a) => a.toLowerCase()));
-    draft.cc = [...(msg.to ?? []), ...(msg.cc ?? [])]
-      .filter((addr) => !addr.toLowerCase().includes(mine) && !excluded.has(addr.toLowerCase()))
-      .join(', ');
+    const taken = new Set([...mine, ...[msg.from ?? '', ...to].map(bareMailbox)]);
+    draft.cc = others([...(msg.to ?? []), ...(msg.cc ?? [])], taken).join(', ');
     draft.ccOpen = draft.cc.length > 0;
   }
   return draft;
@@ -927,12 +964,15 @@ function fromDecrypted(draft: ComposeDraft, b: DraftBody | null): ComposeDraft {
 export function replyDraft(mode: 'reply' | 'replyAll', msg: Message, b: DraftBody | null, identities: Identity[], html: string | null = null): ComposeDraft {
   const draft = composeDraft(mode, replyOf(msg, b), identities, b?.quotable ? b.text : '', b?.quotable ? html : null);
   if (!b?.decrypted) return draft;
-  const to = b.reply ?? [];
-  const mine = identities.find((i) => i.identity_id === draft.identity_id)?.email.toLowerCase() ?? '';
-  const taken = new Set(to.map((a) => bareMailbox(a)));
-  const cc = mode === 'replyAll'
-    ? (b.replyCc ?? []).filter((a) => { const bare = bareMailbox(a); const keep = bare !== mine && !taken.has(bare); taken.add(bare); return keep; })
-    : [];
+  const mine = ownAddresses(identities);
+  let to = b.reply ?? [];
+  // (one's own mail, as a good signature says: whom it went to, by the protected headers)
+  if (b.quotable && isOwnMail({ ...msg, reply_to: to, to: b.replyCc ?? [] }, mine)) {
+    const sentTo = new Set(msg.to.map(bareMailbox));
+    const all = others(b.replyCc ?? [], mine);
+    to = all.some((a) => sentTo.has(bareMailbox(a))) ? all.filter((a) => sentTo.has(bareMailbox(a))) : all;
+  }
+  const cc = mode === 'replyAll' ? others(b.replyCc ?? [], new Set([...mine, ...to.map(bareMailbox)])) : [];
   return fromDecrypted({ ...draft, to: to.join(', '), cc: cc.join(', '), ccOpen: cc.length > 0 }, b);
 }
 
