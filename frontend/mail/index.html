@@ -747,7 +747,7 @@
       </div>
 
       <!-- ── Empty trash ───────────────────────────────────────────────────────── -->
-      <dialog id="email-empty-trash" closedby="any" data-sn-on-cancel="trash.busy && $event.preventDefault()"
+      <dialog id="email-empty-trash" closedby="closerequest" data-sn-on-cancel="trash.busy && $event.preventDefault()"
               data-sn-let="{ days: emptyTrashDays(trash.choice, trash.custom) }">
         <form data-sn-post="/email/trash/empty"
               data-sn-body="{account_id: trash.account_id, mailbox: trash.mailbox, days}"

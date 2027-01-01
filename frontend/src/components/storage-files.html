@@ -1,7 +1,7 @@
 <!-- Choosing files on one of the user's storages (#storage-files; `from`, open it with openDialog): its folders, a filter by
      name, ticks that stay from folder to folder. "Attach" reads the files and emits them as `files-picked`. -->
 <template data-sn-props="{ from: FileStorage | null }" data-sn-emits="{ 'files-picked': File[] }">
-  <dialog id="storage-files" class="storage-files" closedby="any" aria-labelledby="storage-files-title"
+  <dialog id="storage-files" class="storage-files" closedby="closerequest" aria-labelledby="storage-files-title"
           data-sn-state="{ pick: storagePick(false) }" data-sn-on-toggle="pick = storagePick($el.open)">
     <sn-resource name="entries" src="/storage/files?storage_id={from?.storage_id}&path={pick.path}" when="pick.open && !!from"></sn-resource>
     <header>

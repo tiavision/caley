@@ -25,7 +25,7 @@
     <!-- Leaving the page while the open form has been edited (Back or Forward: the modal keeps the page's links out
          of reach) is refused, with a note: save or discard first. An event runs only the nearest handler, so a
          field with its own input or change handler sets `edited` there too. -->
-    <dialog id="event-form" closedby="any"
+    <dialog id="event-form" closedby="closerequest"
             data-sn-on-toggle="$event.target === $el && $el.open && $el.querySelector('input')?.select()"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
             data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (eventError = m.draft_leave())"

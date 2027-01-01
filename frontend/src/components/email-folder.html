@@ -5,7 +5,7 @@
   <div data-sn-state="{ draft: folderDraft(null) }"
        data-sn-on-folder-edit="draft = $event.detail; openDialog('email-folder')">
     <slot></slot>
-    <dialog id="email-folder" closedby="any">
+    <dialog id="email-folder" closedby="closerequest">
       <header>
         <h2 data-sn-text="draft.folder_id ? m.mail_editVirtualFolder() : m.mail_createVirtualFolder()"></h2>
         <button type="button" commandfor="email-folder" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>

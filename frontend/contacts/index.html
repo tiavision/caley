@@ -175,7 +175,7 @@
               data-sn-on-click="draft = newDraft(addressbooks); formError = ''"></button>
 
       <!-- Leaving the page while the open form has been edited (Back or Forward) is refused, with a note. -->
-      <dialog id="contact-form" closedby="any" style="--tm-dialog-width: 36rem"
+      <dialog id="contact-form" closedby="closerequest" style="--tm-dialog-width: 36rem"
               data-sn-on-input="edited = true" data-sn-on-change="edited = true" data-sn-on-close="edited = false"
               data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (formError = m.draft_leave())">
         <header>

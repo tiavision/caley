@@ -30,7 +30,7 @@
                        accounts.some((a) => a.account_id === $result) && openDialog('email-account')"></sn-resource>
     <sn-resource name="authservIds" src="/email/account/authserv?account_id={acct.account_id}"
                  when="acct.account_id && acctUi.step === 'details' && acctUi.advanced"></sn-resource>
-    <dialog id="email-identities" closedby="any">
+    <dialog id="email-identities" closedby="closerequest">
       <header>
         <h2 data-sn-text="m.mail_identities()"></h2>
         <button type="button" commandfor="email-identities" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>
@@ -105,7 +105,7 @@
       </template>
     </dialog>
 
-    <dialog id="email-account" closedby="any">
+    <dialog id="email-account" closedby="closerequest">
       <header>
         <h2 data-sn-text="acct.account_id ? m.mail_editAccountHeading() : m.mail_addAccountHeading()"></h2>
         <template data-sn-if="acct.account_id">

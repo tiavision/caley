@@ -17,7 +17,7 @@
        data-sn-on-wiki-delete="doomed = $event.detail; openDialog('wiki-delete')">
     <slot></slot>
 
-    <dialog id="wiki-form" closedby="any" aria-labelledby="wiki-form-title" data-sn-on-close="manageError = ''; busy = false">
+    <dialog id="wiki-form" closedby="closerequest" aria-labelledby="wiki-form-title" data-sn-on-close="manageError = ''; busy = false">
       <header>
         <h2 id="wiki-form-title" data-sn-text="form.id ? (wikiSealed(space) ? m.sealed_rename() : m.wiki_rename()) : m.wiki_newPage()"></h2>
         <button type="button" commandfor="wiki-form" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -70,7 +70,7 @@
       </form>
     </dialog>
 
-    <dialog id="wiki-move" closedby="any" aria-labelledby="wiki-move-title" data-sn-on-close="manageError = ''; busy = false">
+    <dialog id="wiki-move" closedby="closerequest" aria-labelledby="wiki-move-title" data-sn-on-close="manageError = ''; busy = false">
       <header>
         <h2 id="wiki-move-title" data-sn-text="m.wiki_moveTitle({ title: plan?.title ?? '' })"></h2>
         <button type="button" commandfor="wiki-move" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>

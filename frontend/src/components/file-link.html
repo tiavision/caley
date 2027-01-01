@@ -1,7 +1,7 @@
 <!-- The settings of a file's link (#file-link; `file`, open it with openDialog): until when it works, and a password. Emits
      `link-changed` with the file as it is now. Used by compose and the settings. -->
 <template data-sn-props="{ file: SharedFile | null }" data-sn-emits="{ 'link-changed': SharedFile }">
-  <dialog id="file-link" closedby="any" aria-labelledby="file-link-title"
+  <dialog id="file-link" closedby="closerequest" aria-labelledby="file-link-title"
           data-sn-state="{ draft: linkDraft(null), error: '' }"
           data-sn-on-toggle="draft = $el.open ? linkDraft(file) : null; error = ''">
     <header>

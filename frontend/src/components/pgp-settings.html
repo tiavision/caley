@@ -392,7 +392,7 @@
 
     <!-- Import a private key (read it, decrypting with the passphrase) or create one (generate it for a name and
          email), then store it in the vault (or a new one). -->
-    <dialog id="pgp-private-key-dialog" closedby="any" aria-labelledby="pgp-private-key-title"
+    <dialog id="pgp-private-key-dialog" closedby="closerequest" aria-labelledby="pgp-private-key-title"
             data-sn-call="pgpVault.forgetKey()" data-sn-trigger="close">
       <header>
         <h2 id="pgp-private-key-title" data-sn-text="pk.mode === 'create' ? m.pgp_createHeading() : m.pgp_importHeading()"></h2>
@@ -466,7 +466,7 @@
       </template>
     </dialog>
 
-    <dialog id="pgp-identity-dialog" closedby="any" aria-labelledby="pgp-identity-title">
+    <dialog id="pgp-identity-dialog" closedby="closerequest" aria-labelledby="pgp-identity-title">
       <header>
         <h2 id="pgp-identity-title" data-sn-text="m.pgp_addIdentity()"></h2>
         <button type="button" commandfor="pgp-identity-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -495,7 +495,7 @@
       </form>
     </dialog>
 
-    <dialog id="pgp-own-public-key-dialog" closedby="any" aria-labelledby="pgp-own-public-key-title">
+    <dialog id="pgp-own-public-key-dialog" closedby="closerequest" aria-labelledby="pgp-own-public-key-title">
       <header>
         <h2 id="pgp-own-public-key-title" data-sn-text="m.pgp_importOwnPublicKey()"></h2>
         <button type="button" commandfor="pgp-own-public-key-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -523,7 +523,7 @@
       </form>
     </dialog>
 
-    <dialog id="pgp-access-dialog" closedby="any" aria-labelledby="pgp-access-title">
+    <dialog id="pgp-access-dialog" closedby="closerequest" aria-labelledby="pgp-access-title">
       <header>
         <h2 id="pgp-access-title" data-sn-text="vault?.unlocked ? m.pgp_addAccessMethod() : m.pgp_setupBrowser()"></h2>
         <button type="button" commandfor="pgp-access-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -601,7 +601,7 @@
     </template>
 
     <template data-sn-if="restoring.open">
-      <dialog id="pgp-restore-dialog" closedby="any" aria-labelledby="pgp-restore-title" data-sn-on-close="restoring = { open: false, text: '', label: '' }">
+      <dialog id="pgp-restore-dialog" closedby="closerequest" aria-labelledby="pgp-restore-title" data-sn-on-close="restoring = { open: false, text: '', label: '' }">
         <header>
           <h2 id="pgp-restore-title" data-sn-text="m.pgp_recoveryUse()"></h2>
           <button type="button" commandfor="pgp-restore-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -629,7 +629,7 @@
       <dialog-open></dialog-open>
     </template>
 
-    <dialog id="pgp-public-key-dialog" closedby="any" aria-labelledby="pgp-public-key-title">
+    <dialog id="pgp-public-key-dialog" closedby="closerequest" aria-labelledby="pgp-public-key-title">
       <header>
         <h2 id="pgp-public-key-title" data-sn-text="m.pgp_importPublicKeyButton()"></h2>
         <button type="button" commandfor="pgp-public-key-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>

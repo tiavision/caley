@@ -71,7 +71,7 @@
     <slot></slot>
     <!-- files dropped anywhere on the dialog (from the desktop) are attached, as the file picker's are,
          and so is a picture pasted (a screenshot) -->
-    <dialog id="email-compose" class="compose-dialog" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
+    <dialog id="email-compose" class="compose-dialog" closedby="closerequest" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
             data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
             data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
             data-sn-on-paste="compose && pastedFiles($event).length && (compose.files = [...compose.files, ...pastedFiles($event)]); compose && pastedFiles($event).length && (edited = true); compose && pastedFiles($event).length && $event.preventDefault()"
@@ -423,7 +423,7 @@
     <storage-files data-sn-with="{ from: browsed }"></storage-files>
     <file-link data-sn-with="{ file: edits }"></file-link>
     <!-- a dialog above the draft's, not a field in it, where Enter would send the mail -->
-    <dialog id="email-template" closedby="any" aria-labelledby="email-template-title">
+    <dialog id="email-template" closedby="closerequest" aria-labelledby="email-template-title">
       <header>
         <h2 id="email-template-title" data-sn-text="m.mail_templateSave()"></h2>
         <button type="button" commandfor="email-template" command="close" data-sn-attr="{'aria-label': m.mail_close()}"></button>

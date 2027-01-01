@@ -7,7 +7,7 @@
     <sn-resource name="agents" when="seeing" src="/agents"></sn-resource>
     <slot></slot>
 
-    <dialog id="wiki-agents" closedby="any" aria-labelledby="wiki-agents-title" data-sn-on-close="seeing = false; busy = false; agentsError = ''">
+    <dialog id="wiki-agents" closedby="closerequest" aria-labelledby="wiki-agents-title" data-sn-on-close="seeing = false; busy = false; agentsError = ''">
       <header>
         <h2 id="wiki-agents-title" data-sn-text="m.agents_wikiTitle({ name: wikiSpaceName(of) })"></h2>
         <button type="button" commandfor="wiki-agents" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
