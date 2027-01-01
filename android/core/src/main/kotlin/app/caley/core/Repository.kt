@@ -490,19 +490,26 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     }
 
     /** Puts a file into a wiki: a picture its pages show, a PDF, or one of any other kind, stored as it is and only downloaded. `sent` hears how much has gone. */
-    suspend fun upload(space: String, file: WikiUpload, sent: (Long) -> Unit = {}): WikiFile = if (isSealed(space)) sealed.upload(space, file, sent) else json.decodeFromString(client.upload(
-        client.url("$WIKI/media", *space(space).toTypedArray(), "opaque" to if (WikiFiles.isShown(file.type, file.size)) null else "true"),
-        MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", file.name, SizedBody(file.size, sent, file.open)).build(), CMS,
-    ))
+    suspend fun upload(space: String, file: WikiUpload, sent: (Long) -> Unit = {}): WikiFile {
+        if (isSealed(space)) return sealed.upload(space, file, sent)
+        val shown = WikiFiles.isShown(file.type, file.size)
+        // (the server stores what comes in parts without looking into it)
+        if (!shown && file.size > WikiFiles.MAX) return parts.send(sent) { UploadParts.File(file.name, file.size, space.ifEmpty { "home" }, CMS, file.open) { SealedPieces.plain(it, file.size) } }
+        return json.decodeFromString(client.upload(
+            client.url("$WIKI/media", *space(space).toTypedArray(), "opaque" to if (shown) null else "true"),
+            MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", file.name, SizedBody(file.size, sent, file.open)).build(), CMS,
+        ))
+    }
+    private val parts = UploadParts(client)
 
     /** How large a wiki's file is; null when it is gone, or there is no connection. */
     suspend fun fileSize(url: String): Long? = try { client.size(client.url(url)) } catch (_: java.io.IOException) { null } catch (_: HttpError) { null } catch (_: SignedOut) { null }
 
-    /** Uploads into an encrypted wiki what is encrypted already, under a random `name`; `generation`: which of the wiki's keys it takes. */
-    suspend fun uploadSealed(space: String, name: String, body: okhttp3.RequestBody, generation: Int): WikiFile = json.decodeFromString(client.upload(
-        client.url("$WIKI/media", "space" to space.removePrefix("e."), "opaque" to "true"),
-        MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file", name, body).build(), CMS + ("X-Wiki-Key" to "$generation"),
-    ))
+    /** What is uploaded into an encrypted wiki in parts; `make` encrypts it, each time it is asked with a key of its own. */
+    suspend fun uploadSealed(space: String, sent: (Long) -> Unit, make: suspend () -> SealedPieces.File): WikiFile = parts.send(sent) {
+        val file = make()
+        UploadParts.File(file.name, SealedPieces.size(file.before, file.size), space.removePrefix("e."), CMS + ("X-Wiki-Key" to "${file.generation}"), file.open) { SealedPieces.parts(it, file.before, file.key, file.size) }
+    }
 
     fun wikiImageUrl(path: String, width: Int) = client.url("/wiki-api/img", "url" to path, "w" to width)
 

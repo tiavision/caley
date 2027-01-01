@@ -16,7 +16,7 @@ import { mailMid } from './mail-tasks.ts';
 import { formatDate } from './mailUtils.ts';
 import { newTaskDraft, type Task, type TaskDraft } from './tasks.ts';
 import { pagePath } from './locale-path.ts';
-import { WIKI_FILE_MAX, WIKI_SHOWN_MAX } from './wiki-files.ts';
+import { WIKI_SHOWN_MAX, wikiFileMax } from './wiki-files.ts';
 import { sealedFileUrl, wikiAmongTemplates, wikiHref, wikiLinkHref, wikiMatches, wikiMailTemplates, wikiSealed, wikiSpace, wikiTemplates, wikiTitle, wikiWritable, type WikiNode, type WikiSpace } from './wiki.ts';
 
 const escaped = (text: string) => text
@@ -244,16 +244,16 @@ const WIKI_IMAGE = /^image\/(?:png|jpeg|gif|webp|avif)$/i;
 const WIKI_IMAGE_NAME = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 
 /** The mail's attachments for the wiki: the ones the server has, and the decrypted ones the reader has; `html`: the mail's
- *  HTML, which shows some of them itself. */
-export function noteFiles(msg: Pick<Message, 'account_id' | 'mailbox' | 'uid'>, stored: readonly Attachment[], decrypted: readonly Attachment[], html: string): WikiNoteFile[] {
-  const text = html.toLowerCase();
+ *  HTML, which shows some of them itself; `maxMb`: `user.wiki_max_file_mb`. */
+export function noteFiles(msg: Pick<Message, 'account_id' | 'mailbox' | 'uid'>, stored: readonly Attachment[], decrypted: readonly Attachment[], html: string, maxMb?: number): WikiNoteFile[] {
+  const text = html.toLowerCase(), max = wikiFileMax(maxMb);
   const file = (a: Attachment, url: string): WikiNoteFile => {
     const type = a.content_type?.split(';', 1)[0]!.trim() ?? '';
     return {
       name: a.filename, type, size: a.size, url,
       inline: !!a.content_id && text.includes(`cid:${a.content_id.replace(/^<|>$/g, '').toLowerCase()}`),
       risky: !!a.risk,
-      fits: a.size <= (WIKI_IMAGE.test(type) || WIKI_IMAGE_NAME.test(a.filename) ? WIKI_SHOWN_MAX : WIKI_FILE_MAX),
+      fits: a.size <= (WIKI_IMAGE.test(type) || WIKI_IMAGE_NAME.test(a.filename) ? Math.min(max, WIKI_SHOWN_MAX) : max),
     };
   };
   return [...stored.map((a) => file(a, attachmentUrl(msg, a.filename))), ...decrypted.map((a) => file(a, ''))];

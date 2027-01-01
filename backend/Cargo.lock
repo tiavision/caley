@@ -2181,9 +2181,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15181c7b7f3a27bd4a39fde421cc3bed16b0fb3e590db4b8a71ecfe17996b72a"
+checksum = "64a0eedb8bc95476282cc7005ad612268b12a8510954925b66ab8888fe6da276"
 dependencies = [
  "axum",
  "figment",
@@ -2203,9 +2203,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e503acdef7416a92bf2f5a3c72da2f36c4e69dbd0db765ae2feebfb7bff20d48"
+checksum = "222af9b0219a91e4d3e74eb834e7cb92a40e81793bea137cfee6226e5d3a513b"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2223,9 +2223,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44260f87de10212801cd51371bdba92d64ad10f3b22ffd0ea4ce25ff7bc661d4"
+checksum = "ada39d18407294e580f5182f5ab13463b0d9c3ebae08e2409cefebc42486baa7"
 dependencies = [
  "async-trait",
  "axum",
@@ -2264,9 +2264,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "628e6c67ebf66b83b89faf97799090b4d66662508cef8cc522bd431123facab8"
+checksum = "f613aa69e507192d296be9429a098668606b8e8e45f7638ccf6884f6d83bdab9"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2280,9 +2280,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe83e911abb3279d758d31d690946bd5f16fa818f9655fe619985c24086b9fa7"
+checksum = "f693f0688c875282d5ea0ab9484ba752ed5aab4b03c5a685f3ddcaa3edda6498"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

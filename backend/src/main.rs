@@ -123,6 +123,9 @@ struct Cli {
         default_value = "https://www.openstreetmap.org/search?query={q}"
     )]
     map_url: String,
+    /// The largest file a wiki page can have, in MB (images are shown up to 20 MB)
+    #[arg(long, env = "WIKI_MAX_FILE_MB", default_value_t = wiki::MAX_FILE_MB, value_parser = clap::value_parser!(u64).range(1..=1024 * 1024))]
+    wiki_max_file_mb: u64,
 
     /// The program that draws the wiki's D2 diagrams (backend/d2); `caley-d2` beside this one by default
     #[arg(long, env = "D2_PATH")]
@@ -214,7 +217,14 @@ async fn main() -> anyhow::Result<()> {
 
     // the personal wikis: a database and a folder of files of their own, beside Caley's (wiki.rs)
     let wiki_name = if args.demo_mode { "demo-wiki" } else { "wiki" };
-    let wiki = wiki::open(&data_dir, wiki_name, &search_mode, db.clone()).await?;
+    let wiki = wiki::open(
+        &data_dir,
+        wiki_name,
+        &search_mode,
+        args.wiki_max_file_mb,
+        db.clone(),
+    )
+    .await?;
     if args.demo_mode {
         wiki::seed_demo(&wiki, demo::DEMO_USER_ID).await?;
         wiki::seed_demo_space(&wiki, demo::DEMO_USER_ID, demo::DEMO_ALICE_ID).await?;
@@ -368,6 +378,7 @@ async fn main() -> anyhow::Result<()> {
         oidc_enabled: use_oidc,
         search_mode,
         map_url: args.map_url,
+        wiki_max_file_mb: args.wiki_max_file_mb,
         data_dir,
         webauthn,
         demo_mode: args.demo_mode,

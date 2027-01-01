@@ -120,6 +120,11 @@ class LiveTest {
         val file = repo.upload("", WikiUpload("dot.gif", gif))
         assertEquals("image/gif", file.type)
         assertTrue(gif.contentEquals(client.get(client.url(file.url))!!.first))
+        // a large one, which goes in parts
+        val film = ByteArray(WikiFiles.MAX.toInt() + 1) { (it * 31 shr 7).toByte() }
+        val large = repo.upload("", WikiUpload("film.bin", film))
+        assertEquals(WikiFiles.OTHER, large.type)
+        assertTrue(film.contentEquals(client.get(client.url(large.url))!!.first))
     }
 
     @Test fun `a calendar file and a contact are added`() = runBlocking {

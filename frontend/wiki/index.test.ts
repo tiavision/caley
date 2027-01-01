@@ -13,7 +13,7 @@ import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, comman
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/pages`;
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 
 const node = (id: string, title: string, path: string, parent: string | null, children = 0) =>
   ({ id, title, path, slug: path.split('/').pop()!, parent_id: parent, depth: path.split('/').length, children, position: id, status: 'draft', published: false });

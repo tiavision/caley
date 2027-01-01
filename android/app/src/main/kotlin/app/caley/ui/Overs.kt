@@ -189,7 +189,8 @@ private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: 
     }
     val ready = looked && (loaded.value != null || loaded.looked)
     // an encrypted mail's text and files stay out of what the server can read
-    val files = if (content?.closed != false) emptyList() else mail.attachments.filter { WikiFiles.takes(it.filename, it.contentType, it.size) }
+    val most = load(caley.repo.user).value?.wikiMost ?: WikiFiles.MOST
+    val files = if (content?.closed != false) emptyList() else mail.attachments.filter { WikiFiles.takes(it.filename, it.contentType, it.size, most) }
     val chosen = remember { mutableStateMapOf<String, Boolean>() }
     // (a signature's logo is not chosen, nor what the reader warns about)
     fun isChosen(a: Attachment) = chosen[a.filename] ?: (!Files.isRisky(a.filename) && a.contentId?.trim('<', '>') !in content?.contentIds.orEmpty())
