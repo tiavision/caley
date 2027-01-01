@@ -25,8 +25,32 @@ describe('buildProtectedMime', () => {
     expect(draft).toMatch(/^Message-ID: <d-1@caley\.local>\r$/m);
     expect(draft).toMatch(/^Bcc: eve@example\.com\r$/m);
     const sent = await raw({ ...baseMessage, subject: 's', body: 'b', attachments: [] });
-    expect(sent).toMatch(/^Message-ID: <[0-9a-f-]+@caley\.local>\r$/m);
+    expect(sent).toMatch(/^Message-ID: <[0-9a-f-]+@example\.com>\r$/m);
     expect(sent).not.toMatch(/^Bcc:/m);
+  });
+
+  it('keeps names, quotes what needs it, and folds long headers', async () => {
+    const mime = await raw({
+      ...baseMessage, identity: { name: 'Doe, Jane', email: 'jane@example.com' },
+      to: ['"Roe, Rob" <rob@x.example>', 'Jörg <joerg@x.example>', 'plain@x.example'],
+      cc: Array.from({ length: 100 }, (_, i) => `person-number-${i}@some-longer-domain.example`),
+      inReplyTo: 'b@x', references: 'a@x <b@x>', subject: 'Ä'.repeat(300), body: 'b', attachments: [],
+    });
+    expect(mime).toMatch(/^From: "Doe, Jane" <jane@example\.com>\r$/m);
+    expect(mime).toContain('To: "Roe, Rob" <rob@x.example>,\r\n =?UTF-8?B?SsO2cmc=?= <joerg@x.example>,\r\n plain@x.example\r\n');
+    expect(mime).toMatch(/^In-Reply-To: <b@x>\r$/m);
+    expect(mime).toContain('References: <a@x>\r\n <b@x>\r\n');
+    expect(Math.max(...mime.split('\r\n').map((l) => l.length))).toBeLessThan(100);
+    const words = [...mime.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)];
+    expect(words.every((w) => w[0].length <= 75)).toBe(true);
+    const subject = mime.slice(mime.indexOf('Subject:')).match(/^Subject: ((?:=\?[^ ]+\?=(?:\r\n )?)+)/)![1];
+    expect([...subject.matchAll(/B\?([^?]+)\?=/g)].map((w) => new TextDecoder().decode(Uint8Array.from(atob(w[1]), (c) => c.charCodeAt(0)))).join('')).toBe('Ä'.repeat(300));
+  });
+
+  it('sends an attached mail as a file, since a message may not be base64', async () => {
+    const mime = await raw({ ...baseMessage, subject: 's', body: 'b', attachments: [new File(['From: a@x'], 'a.eml', { type: 'message/rfc822' })] });
+    expect(mime).toMatch(/^Content-Type: application\/octet-stream;/m);
+    expect(mime).not.toContain('message/rfc822');
   });
 
   it('encodes non-ASCII headers and text body as ASCII MIME', async () => {

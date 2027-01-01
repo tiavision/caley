@@ -1,4 +1,5 @@
 import * as openpgp from 'openpgp';
+import { entryAddress, entryName } from '../addresses.ts';
 
 export interface ComposeIdentity {
   name: string;
@@ -7,6 +8,7 @@ export interface ComposeIdentity {
 
 export interface ProtectedComposeMessage {
   identity: ComposeIdentity;
+  /** entries as the fields hold them: `Name <addr>` or the address alone */
   to: string[];
   cc: string[];
   subject: string;
@@ -41,11 +43,30 @@ function hasNonAscii(value: string): boolean {
   return /[^\x00-\x7f]/.test(value);
 }
 
+/** the most of a header line written as it is: RFC 5322 allows 998, and the field's name stands before it */
+const MAX_PLAIN = 900;
+
+/**
+ * A subject, or a name that needs no quotes: as encoded words when it is not ASCII (or would read as one, or as a line too
+ * long), each at most 75 characters (RFC 2047), on lines of their own, never through the middle of a character.
+ */
 function encodedWord(value: string): string {
-  const safe = safeHeader(value);
-  if (!safe) return '';
-  if (!hasNonAscii(safe)) return safe;
-  return `=?UTF-8?B?${base64Lines(encoder.encode(safe)).replace(/\r\n/g, '')}?=`;
+  const safe = safeHeader(value).replace(/[\x00-\x1f\x7f]/g, '');
+  if (!hasNonAscii(safe) && !safe.includes('=?') && safe.length <= MAX_PLAIN) return safe;
+  const words: string[] = [];
+  let part = '';
+  for (const c of safe) {
+    if (encoder.encode(part + c).length > 42) { words.push(part); part = ''; }
+    part += c;
+  }
+  words.push(part);
+  return words.map((w) => `=?UTF-8?B?${base64Lines(encoder.encode(w))}?=`).join('\r\n ');
+}
+
+/** A person's name before an address: quoted when it holds what means something there (`Doe, Jane` would be two people). */
+function personName(value: string): string {
+  const safe = safeHeader(value).replace(/[\x00-\x1f\x7f]/g, '');
+  return !hasNonAscii(safe) && /[()<>[\]:;@\\,."]/.test(safe) && !safe.includes('=?') ? `"${safe.replace(/[\\"]/g, '\\$&')}"` : encodedWord(safe);
 }
 
 function domainToAscii(domain: string): string {
@@ -58,14 +79,12 @@ function domainToAscii(domain: string): string {
 }
 
 function asciiAddrSpec(value: string): string | null {
-  const trimmed = safeHeader(value);
-  const match = /<([^<>]+)>/.exec(trimmed);
-  const address = (match?.[1] ?? trimmed).trim();
+  const address = entryAddress(safeHeader(value));
   const at = address.lastIndexOf('@');
   if (at <= 0 || at === address.length - 1) return null;
   const local = address.slice(0, at);
   const domain = domainToAscii(address.slice(at + 1));
-  if (!local || !domain || hasNonAscii(local) || hasNonAscii(domain)) return null;
+  if (!local || !domain || /[^\x21-\x7e]|[<>,;]/.test(local) || /[^\x21-\x7e]|[<>,;]/.test(domain)) return null;
   return `${local}@${domain}`;
 }
 
@@ -94,15 +113,31 @@ function base64Lines(bytes: Uint8Array): string {
 
 function mailbox(identity: ComposeIdentity): string {
   const email = asciiAddrSpec(identity.email) ?? asciiHeader(identity.email);
-  const name = encodedWord(identity.name);
+  const name = personName(identity.name);
   return name ? `${name} <${email}>` : email;
 }
 
+/** one address a line: a list of any length stays within what a header line may hold */
 function addressListHeader(addresses: string[]): string {
-  const normalized = addresses
-    .map(address => asciiAddrSpec(address))
-    .filter((address): address is string => Boolean(address));
-  return normalized.length > 0 ? normalized.join(', ') : 'undisclosed-recipients:;';
+  const normalized = addresses.flatMap((entry) => {
+    const address = asciiAddrSpec(entry);
+    if (!address) return [];
+    const name = personName(entryName(entry));
+    return [name ? `${name} <${address}>` : address];
+  });
+  return normalized.length > 0 ? normalized.join(',\r\n ') : 'undisclosed-recipients:;';
+}
+
+/** Message-IDs (the API gives them bare), one a line, each in its `<>`: without those no mail program finds the mail answered. */
+const idList = (ids: string) => asciiHeader(ids).split(/\s+/).map((id) => `<${id.replace(/[<>]/g, '')}>`).filter((id) => id !== '<>').join('\r\n ');
+
+/**
+ * The type an attachment goes as. What came with a file (from the browser, or the mail it was in) is written only when it
+ * is one; a message (`.eml`) or another mail's parts may not be base64 in a mail (RFC 2046 5.2.1), so those go as a file.
+ */
+function attachmentType(type: string): string {
+  const safe = safeHeader(type);
+  return /^[\w.+-]+\/[\w.+-]+(;[\x20-\x7e]*)?$/.test(safe) && !/^(message|multipart)\//i.test(safe) ? safe : 'application/octet-stream';
 }
 
 function quotedPrintable(value: string): string {
@@ -149,8 +184,6 @@ function parameterValue(name: string, value: string): string {
   return `${name}*=UTF-8''${encodeURIComponent(safe).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
 
-export { parseEnvelopeAddresses } from '../addresses.ts';
-
 function messageHeaderLines(message: ProtectedComposeMessage, date: string, messageId: string): string[] {
   const headers = [
     `Date: ${date}`,
@@ -162,8 +195,8 @@ function messageHeaderLines(message: ProtectedComposeMessage, date: string, mess
     `Subject: ${encodedWord(message.subject)}`,
     'MIME-Version: 1.0',
   ];
-  if (message.inReplyTo) headers.push(`In-Reply-To: ${asciiHeader(message.inReplyTo)}`);
-  if (message.references) headers.push(`References: ${asciiHeader(message.references)}`);
+  if (message.inReplyTo) headers.push(`In-Reply-To: ${idList(message.inReplyTo)}`);
+  if (message.references) headers.push(`References: ${idList(message.references)}`);
   const autocrypt = autocryptHeader(message);
   if (autocrypt) headers.push(autocrypt);
   return headers;
@@ -259,7 +292,7 @@ async function innerEntity(message: ProtectedComposeMessage, protectedHeaderFiel
   for (const attachment of attachments) {
     const filename = parameterValue('name', attachment.name);
     const dispositionFilename = parameterValue('filename', attachment.name);
-    const contentType = safeHeader(attachment.type || 'application/octet-stream');
+    const contentType = attachmentType(attachment.type);
     const content = new Uint8Array(await attachment.arrayBuffer());
     entity += `--${mixedBoundary}\r\nContent-Type: ${contentType}; ${filename}\r\n`;
     entity += `Content-Disposition: attachment; ${dispositionFilename}\r\nContent-Transfer-Encoding: base64\r\n\r\n`;
@@ -269,9 +302,15 @@ async function innerEntity(message: ProtectedComposeMessage, protectedHeaderFiel
   return withProtectedHeaders(entity, protectedHeaderFields);
 }
 
+/** A Message-ID (bare) for a mail from this address, in its domain: one that does not exist looks like spam to some servers. */
+export function newMessageId(from: string): string {
+  const domain = asciiAddrSpec(from)?.split('@').pop() ?? '';
+  return `${crypto.randomUUID()}@${/^[\w.-]+$/.test(domain) ? domain : 'caley.local'}`;
+}
+
 export async function buildProtectedMime(message: ProtectedComposeMessage): Promise<Uint8Array> {
   const date = new Date().toUTCString();
-  const messageId = `<${message.messageId ? asciiHeader(message.messageId).replace(/[<>\s]/g, '') : `${crypto.randomUUID()}@caley.local`}>`;
+  const messageId = `<${message.messageId ? asciiHeader(message.messageId).replace(/[<>\s]/g, '') : newMessageId(message.identity.email)}>`;
   const headerLines = messageHeaderLines(message, date, messageId);
   // An encrypted message keeps its real headers inside the ciphertext (the payload's root, protected-headers="v1"):
   // outside, the Subject is "[...]", so a reply to or forward of a protected subject does not send it in clear.

@@ -302,6 +302,7 @@ private sealed interface Reading {
             line(R.string.from, listOfNotNull(mail.from))
             line(R.string.to_label, mail.to)
             line(R.string.cc, mail.cc)
+            line(R.string.bcc, mail.bcc)
             line(R.string.reply_to, mail.replyTo)
         }
     }

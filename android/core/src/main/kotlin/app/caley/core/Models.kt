@@ -84,6 +84,9 @@ val json = Json {
     val to: List<String> = emptyList(),
     val cc: List<String> = emptyList(),
     @SerialName("reply_to") val replyTo: List<String> = emptyList(),
+    /** of a mail the user sent, its own copy's; only of a mail read by itself, as [references] */
+    val bcc: List<String> = emptyList(),
+    val references: String? = null,
     val subject: String? = null,
     @SerialName("sent_at") val sentAt: Long? = null,
     val flags: List<String> = emptyList(),

@@ -52,7 +52,7 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     val isEmpty get() = to.isEmpty() && cc.isEmpty() && bcc.isEmpty() && subject.isBlank() && body.isBlank() && files.isEmpty()
 
     /** What kept drafts are named by: the same one each time, so a newer copy replaces the older. */
-    fun named() = if (draftId != null) this else copy(draftId = "${UUID.randomUUID()}@caley.local")
+    fun named(from: Identity? = null) = if (draftId != null) this else copy(draftId = Mime.newId(from?.email.orEmpty()))
 
     fun mime(from: Identity, draft: Boolean, at: Instant = Instant.now()): ByteArray {
         val signature = signature ?: from.signature
@@ -76,8 +76,13 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
         /** `lines` says who wrote the original and when, in the phone's language and time. */
         fun answer(mode: ComposeMode, mail: Mail, content: MailContent, identities: List<Identity>, date: String): OutgoingMail {
             val own = identities.filter { it.account == mail.account }
-            val addressed = mail.to.mapNotNull { MailAddress.bare(it)?.lowercase() } + mail.cc.mapNotNull { MailAddress.bare(it)?.lowercase() }
-            val identity = own.firstOrNull { it.email.lowercase() in addressed } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull() ?: identities.firstOrNull()
+            val mine = identities.map { it.email.trim().lowercase() }.toSet()
+            fun bare(value: String) = MailAddress.bare(value)?.lowercase()
+            val to = mail.replyTo.ifEmpty { listOfNotNull(mail.from) }
+            // one's own mail to somebody is answered to them, as it was sent (the web's isOwnMail)
+            val isOwn = mode != ComposeMode.FORWARD && to.isNotEmpty() && to.all { bare(it) in mine } && mail.to.any { bare(it) !in mine }
+            val addressed = (listOfNotNull(mail.from.takeIf { isOwn }) + mail.to + mail.cc).mapNotNull { bare(it) }
+            val identity = addressed.firstNotNullOfOrNull { a -> own.firstOrNull { it.email.trim().lowercase() == a } } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull() ?: identities.firstOrNull()
             val head = listOfNotNull(
                 "Date: $date", mail.from?.let { "From: $it" },
                 mail.to.takeIf { it.isNotEmpty() }?.let { "To: ${it.joinToString(", ")}" }, mail.cc.takeIf { it.isNotEmpty() }?.let { "Cc: ${it.joinToString(", ")}" },
@@ -87,25 +92,33 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
             if (mode == ComposeMode.FORWARD) {
                 val lines = head + "Subject: ${mail.subject.orEmpty()}"
                 return base.copy(
-                    subject = mail.subject.orEmpty().let { if (it.startsWith("fwd:", ignoreCase = true)) it else "Fwd: $it" },
+                    subject = mail.subject.orEmpty().let { if (forwarded.containsMatchIn(it)) it else "Fwd: $it" },
                     originalText = "\n\n--- Forwarded message ---\n${lines.joinToString("\n")}\n\n${content.text}".trimEnd(),
                     originalHtml = html?.let { h -> "<br><div style=\"border-left:2px solid #ccc;padding-left:8px;margin:8px 0\"><div>---------- Forwarded message ---------</div>${lines.joinToString("") { "<div>${Html.escape(it)}</div>" }}<br>$h</div>" },
                 )
             }
-            val to = mail.replyTo.ifEmpty { listOfNotNull(mail.from) }
-            // one's own sent mail is answered to whom it went
-            val mine = own.map { it.email.lowercase() }.toSet()
-            val answered = if (mail.isSent() && to.all { MailAddress.bare(it)?.lowercase() in mine }) mail.to else to
-            val taken = answered.mapNotNullTo(HashSet()) { MailAddress.bare(it)?.lowercase() } + mine + listOfNotNull(mail.fromAddress?.lowercase())
+            val recipients = if (isOwn) mail.to else to
+            val taken = recipients.mapNotNullTo(HashSet()) { bare(it) } + mine + listOfNotNull(mail.fromAddress?.lowercase())
             return base.copy(
-                to = answered,
+                to = recipients,
                 cc = if (mode != ComposeMode.REPLY_ALL) emptyList() else (mail.to + mail.cc).filter { MailAddress.bare(it)?.lowercase() !in taken }.distinctBy { MailAddress.bare(it)?.lowercase() },
-                subject = mail.subject.orEmpty().let { if (it.startsWith("re:", ignoreCase = true)) it else "Re: $it" },
+                subject = mail.subject.orEmpty().let { if (answered.containsMatchIn(it)) it else "Re: $it" },
                 inReplyTo = mail.messageId,
-                references = mail.messageId,
+                references = references(mail),
                 originalText = "\n\n" + (head + "" + content.text).joinToString("\n").lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" },
                 originalHtml = html?.let { h -> "<blockquote type=\"cite\" style=\"margin:0;padding:0 0 0 0.8em;border-left:2px solid #999\">${head.joinToString("") { "<div>${Html.escape(it)}</div>" }}<br>$h</blockquote>" },
             )
+        }
+
+        // (also as other programs write them: no "Re: AW: Re: …"; the web's ANSWERED and FORWARDED)
+        private val answered = Regex("^\\s*(re|aw|antw|sv)\\s*(\\[\\d+]|\\(\\d+\\))?\\s*:", RegexOption.IGNORE_CASE)
+        private val forwarded = Regex("^\\s*(fwd?|wg)\\s*:", RegexOption.IGNORE_CASE)
+
+        /** The mails the conversation had so far, as far as this one names them, and this one; of a very long one the first and the last (the web's referencesOf). */
+        private fun references(mail: Mail): String? {
+            val id = mail.messageId ?: return null
+            val before = mail.references.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() && it.trim('<', '>') != id.trim('<', '>') }
+            return ((if (before.size > 20) before.take(1) + before.takeLast(19) else before) + id).joinToString(" ")
         }
 
         /** A `mailto:` link as a mail. */
@@ -165,7 +178,7 @@ object Drafts {
 /** Writes a mail's source: ASCII only, as the server asks. */
 object Mime {
     fun write(mail: OutgoingMail, from: Identity, text: String, html: String?, bcc: List<String>, at: Instant): ByteArray {
-        val id = mail.draftId ?: "${UUID.randomUUID()}@caley.local"
+        val id = mail.draftId ?: newId(from.email)
         val out = Out()
         out.line("Date: " + DateTimeFormatter.RFC_1123_DATE_TIME.format(at.atOffset(ZoneOffset.UTC)).replace("GMT", "+0000"))
         out.line("Message-ID: <$id>")
@@ -175,14 +188,20 @@ object Mime {
         if (bcc.isNotEmpty()) out.line("Bcc: ${addresses(bcc)}")
         out.line("Subject: ${text(mail.subject)}")
         out.line("MIME-Version: 1.0")
-        mail.inReplyTo?.let { out.line("In-Reply-To: ${ascii(it)}") }
-        mail.references?.let { out.line("References: ${ascii(it)}") }
+        mail.inReplyTo?.let { out.line("In-Reply-To: ${ids(it)}") }
+        mail.references?.let { out.line("References: ${ids(it)}") }
         if (mail.files.isEmpty()) body(out, mail, text, html) else multi(out, "mixed") { next ->
             next(); body(out, mail, text, html)
             for (f in mail.files) { next(); file(out, f, "attachment") }
         }
         return out.bytes()
     }
+
+    /** A Message-ID (bare) for a mail from this address, in its domain: one that does not exist looks like spam to some servers. */
+    fun newId(from: String) = "${UUID.randomUUID()}@${address(from)?.substringAfterLast('@')?.takeIf { Regex("[\\w.-]+").matches(it) } ?: "caley.local"}"
+
+    /** Message-IDs (the server gives them bare), one a line, each in its `<>`: without those no mail program finds the mail answered. */
+    private fun ids(s: String) = ascii(s).split(Regex("\\s+")).map { it.filterNot { c -> c in "<>" } }.filter { it.isNotEmpty() }.joinToString("\r\n ") { "<$it>" }
 
     private fun body(out: Out, mail: OutgoingMail, text: String, html: String?) {
         if (html == null) return part(out, "text/plain", text)
@@ -206,7 +225,7 @@ object Mime {
     }
 
     private fun file(out: Out, f: OutgoingFile, disposition: String) {
-        val type = f.type.takeIf { Regex("^[\\w.+-]+/[\\w.+-]+$").matches(it) } ?: "application/octet-stream"
+        val type = f.type.takeIf { Regex("^[\\w.+-]+/[\\w.+-]+$").matches(it) && !Regex("^(message|multipart)/", RegexOption.IGNORE_CASE).containsMatchIn(it) } ?: "application/octet-stream" // (a message may not be base64 in a mail)
         out.line("Content-Type: $type${if (f.contentId == null) "; ${parameter("name", f.name)}" else ""}")
         out.line("Content-Transfer-Encoding: base64")
         if (f.contentId != null) out.line("Content-ID: <${ascii(f.contentId).filterNot { it in "<> " }}>")
@@ -237,7 +256,7 @@ object Mime {
     /** a subject, or a name that needs no quotes: as encoded words when it is not ASCII */
     internal fun text(s: String): String {
         val line = oneLine(s)
-        if (line.all { it in ' '..'~' } && !line.contains("=?")) return line
+        if (line.all { it in ' '..'~' } && !line.contains("=?") && line.length <= 900) return line
         // at most 75 characters a word, never through the middle of a character
         val words = mutableListOf<String>()
         val part = StringBuilder()
@@ -264,7 +283,10 @@ object Mime {
         return if (domain.isNullOrEmpty() || local.any { it !in '!'..'~' }) null else "$local@$domain"
     }
 
-    private fun addresses(list: List<String>) = list.mapNotNull { address(it) }.joinToString(",\r\n ").ifEmpty { "undisclosed-recipients:;" }
+    private fun addresses(list: List<String>) = list.mapNotNull { entry -> address(entry)?.let { a -> named(entry)?.let { "$it <$a>" } ?: a } }.joinToString(",\r\n ").ifEmpty { "undisclosed-recipients:;" }
+
+    /** the name an entry gives before its address */
+    private fun named(entry: String) = entry.takeIf { MailAddress.bare(it) != it.trim() }?.let { MailAddress.name(it) }?.takeIf { it != MailAddress.bare(entry) }?.let { word(it) }?.ifEmpty { null }
 
     private fun parameter(name: String, value: String): String {
         val safe = oneLine(value)

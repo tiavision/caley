@@ -704,7 +704,7 @@ class LiveScreensTest {
             suspend fun identities() = caley.repo.identities.let { caley.offline.refresh(it); caley.offline.kept(it)!!.identities }
             if (identities().isEmpty()) caley.client.send("POST", caley.client.url("/api/email/identity"), buildJsonObject { put("account_id", "demo-work"); put("name", "Demo"); put("email", "demo@work.example"); put("is_default", true) })
             val files = listOf("invite.ics" to "text/calendar", "party.vcf" to "text/vcard").map { (name, type) -> val b = SharedFiles.all.getValue(if (type == "text/calendar") "party.ics" else "nora.vcf").toByteArray(); app.caley.core.OutgoingFile(name, type, b.size.toLong()) { b } }
-            val draft = app.caley.core.OutgoingMail(to = listOf("a@b.example"), subject = "With files $id", body = "Hello", files = files).named()
+            val draft = app.caley.core.OutgoingMail(to = listOf("a@b.example"), subject = "With files $id", body = "Hello", files = files).named(null)
             caley.repo.saveDraft(draft, identities().first())
             caley.repo.locate(draft.draftId!!)
         }

@@ -1,7 +1,7 @@
 // E-mail address lists without OpenPGP, so pages and helpers can parse them without loading openpgp.
 
 /**
- * The commas of an address list that separate its entries (RFC 5322): not inside a quoted string (`"Doe, Jane"`,
+ * The commas (or semicolons, as Outlook writes them) of an address list that separate its entries (RFC 5322): not inside a quoted string (`"Doe, Jane"`,
  * with `\` escapes) and not inside an angle-address. Groups and comments are not understood.
  */
 function separators(value: string): number[] {
@@ -17,7 +17,7 @@ function separators(value: string): number[] {
       if (c === '>') angle = false;
     } else if (c === '"') quoted = true;
     else if (c === '<') angle = true;
-    else if (c === ',') at.push(i);
+    else if (c === ',' || c === ';') at.push(i);
   }
   return at;
 }
@@ -34,7 +34,7 @@ export function splitAddressList(value: string): string[] {
   return out;
 }
 
-/** Where the entry being typed starts: after the last separating comma (0 without one). */
+/** Where the entry being typed starts: after the last separating comma or semicolon (0 without one). */
 export function lastEntryStart(value: string): number {
   return (separators(value).at(-1) ?? -1) + 1;
 }
@@ -55,6 +55,15 @@ export function entryAddress(entry: string): string {
     else if (c === '<') open = i;
   }
   return (found ?? entry).trim();
+}
+
+/** The name of one entry, before its address, without its quotes (`"Doe, Jane" <j@x>` → `Doe, Jane`); '' without one. */
+export function entryName(entry: string): string {
+  const address = entryAddress(entry);
+  const at = entry.lastIndexOf('<');
+  if (address === entry.trim() || at < 0) return '';
+  const name = entry.slice(0, at).trim();
+  return (/^".*"$/s.test(name) ? name.slice(1, -1).replace(/\\(.)/gs, '$1') : name).trim();
 }
 
 /** The bare addresses of a comma-separated list (`Name <a@b>` → `a@b`). */

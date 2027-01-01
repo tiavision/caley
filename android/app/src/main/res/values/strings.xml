@@ -369,6 +369,7 @@
     <string name="vault_web_text">Manage them in the browser</string>
     <string name="encrypt">Encrypt</string>
     <string name="sign">Sign</string>
+    <string name="bcc_seen">Everyone who gets this mail can tell that somebody else got it too. To keep that secret, send the mail separately.</string>
     <string name="not_encrypted_warning">You are answering an encrypted message, but this one will not be encrypted.</string>
     <string name="no_key_for">No key for %1$s</string>
     <string name="key_waits">A key for %1$s was found in mail. Accept it in the browser\'s settings to use it.</string>

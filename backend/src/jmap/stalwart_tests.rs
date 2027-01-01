@@ -477,6 +477,7 @@ async fn stalwart_send() {
         &s.user,
         std::slice::from_ref(&to),
         raw.into_bytes(),
+        None,
     )
     .await
     .unwrap();
@@ -523,6 +524,7 @@ async fn stalwart_send() {
         "nobody@elsewhere.example",
         &[to],
         b"x".to_vec(),
+        None,
     )
     .await
     .unwrap_err();

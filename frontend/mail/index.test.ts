@@ -1766,6 +1766,23 @@ const MB = 1024 * 1024;
 const big = (name: string, size: number) => Object.defineProperty(new File(['x'], name), 'size', { value: size });
 const linkOf = (name: string) => ({ id: `id-${name}`, url: `https://caley.example/f/id-${name}`, name, size: 6 * MB, created_at: 1_700_000_000, expires_at: 1_800_000_000, password: null, storage: 'Cloud' });
 
+test('Enter in a field sends nothing, Ctrl+Enter sends', async () => {
+  const { root, settle } = await show({ 'GET /api/email/suggest-addrs': [] });
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  const subject = root.querySelector<HTMLInputElement>('#compose-subject')!;
+  root.querySelector<HTMLInputElement>('#compose-to')!.value = 'a@x.example';
+  root.querySelector('#compose-to')!.dispatchEvent(new Event('input', { bubbles: true }));
+  // a browser presses a form's first submit button at Enter: there must be none
+  expect(root.querySelector('.compose-form button:not([type="button"]), .compose-form input[type="submit"]')).toBeNull();
+  subject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  expect(sent).toHaveLength(0);
+  subject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  await settle();
+  expect(sent).toHaveLength(1);
+});
+
 /** A new mail with these files dropped on it. */
 async function mailWith(files: File[], routes: Record<string, RouteResponse>) {
   const r = await show(routes);
@@ -1776,7 +1793,7 @@ async function mailWith(files: File[], routes: Record<string, RouteResponse>) {
   r.root.querySelector('#email-compose .compose-text')!.dispatchEvent(drop);
   await r.settle();
   const names = () => [...r.root.querySelectorAll('#email-compose .mail-attachment-name')].map((n) => n.textContent);
-  const send = () => r.root.querySelector<HTMLButtonElement>('#email-compose button[type="submit"]')!;
+  const send = () => r.root.querySelector<HTMLButtonElement>('#email-compose .compose-send')!;
   const offer = () => r.root.querySelector<HTMLButtonElement>('#email-compose [data-tm-callout] button[data-tm-icon="link"]');
   const uploaded = async (name: string) => {
     r.root.querySelector('#email-compose .file-upload')!.dispatchEvent(new CustomEvent('upload-done', { bubbles: true, cancelable: true, detail: linkOf(name) }));

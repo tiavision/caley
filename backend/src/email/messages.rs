@@ -80,6 +80,13 @@ pub struct Message {
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub reply_to: Vec<String>,
+    /// whom it also went to, unseen by the others: in the user's own copy of a sent mail, and in drafts. GET
+    /// /email/message only; empty in lists
+    pub bcc: Vec<String>,
+    /// the mails the conversation had before this one (`<id>` list, space-separated), for an answer's References. GET
+    /// /email/message only; null in lists
+    #[schema(required)]
+    pub references: Option<String>,
     #[schema(required)]
     pub subject: Option<String>,
     /// Unix seconds
@@ -106,7 +113,7 @@ pub struct Message {
 /// A draft's fields that only its source has.
 #[derive(serde::Serialize, ToSchema)]
 pub struct DraftFields {
-    /// the Bcc a draft keeps (a sent message never has one), `Name <addr>` as `to`
+    /// the Bcc a draft keeps, `Name <addr>` as `to`
     pub bcc: Vec<String>,
     /// the message it answers, `<id>`
     #[schema(required)]
@@ -308,13 +315,17 @@ pub async fn get_message(
             let head = load_eml_head(&state.data_dir, account.id(), &q.mailbox, q.uid).await;
             let is_draft = json.flags.iter().any(|f| f.eq_ignore_ascii_case("\\Draft"))
                 || email_db::mailbox_kind(&q.mailbox) == "drafts";
-            if let (true, Some(head)) = (is_draft, head.as_deref()) {
+            if let Some(head) = head.as_deref() {
                 let f = imap_client::draft_fields(head);
-                json.draft = Some(DraftFields {
-                    bcc: f.bcc,
-                    in_reply_to: f.in_reply_to,
-                    references: f.references,
-                });
+                json.bcc = f.bcc.clone();
+                json.references = f.references.clone();
+                if is_draft {
+                    json.draft = Some(DraftFields {
+                        bcc: f.bcc,
+                        in_reply_to: f.in_reply_to,
+                        references: f.references,
+                    });
+                }
             }
             let sender = head.as_deref().and_then(imap_client::single_sender_mailbox);
             if let (Some(head), Some((address, name))) = (head.as_deref(), sender) {
@@ -1877,6 +1888,8 @@ pub(super) fn message_to_json_with_attachments(
         to: display_strings(m.to_addrs.as_deref()),
         cc: display_strings(m.cc_addrs.as_deref()),
         reply_to: display_strings(m.reply_to_addrs.as_deref()),
+        bcc: Vec::new(),
+        references: None,
         subject: clean_opt(m.subject.as_deref()),
         sent_at: m.sent_at,
         has_attachments: m.has_attachments,

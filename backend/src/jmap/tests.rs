@@ -1065,6 +1065,7 @@ async fn sending_imports_into_sent_and_submits_to_the_envelope() {
         "user@example.com",
         &recipients,
         raw.clone(),
+        None,
     )
     .await
     .unwrap();
@@ -1102,6 +1103,7 @@ async fn sending_as_an_address_the_server_has_no_identity_for_is_refused() {
         "other@example.net",
         &["b@example.org".into()],
         mail("x", "y"),
+        None,
     )
     .await
     .unwrap_err();
@@ -1122,6 +1124,7 @@ async fn a_refused_submission_removes_the_copy() {
         "user@example.com",
         &["b@example.org".into()],
         mail("x", "y"),
+        None,
     )
     .await
     .unwrap_err();

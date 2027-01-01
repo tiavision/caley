@@ -429,7 +429,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
 
     private fun draft(w: Writing, identity: Identity, sign: Boolean) = buildJsonObject {
         val m = w.mail
-        fun list(l: List<String>) = l.mapNotNull { MailAddress.bare(it) }.joinToString(", ")
+        fun list(l: List<String>) = l.filter { MailAddress.bare(it) != null }.joinToString(", ")
         put("mode", mode(m.mode)); put("identity_id", identity.id)
         put("to", list(m.to)); put("cc", list(m.cc)); put("bcc", list(m.bcc))
         put("subject", m.subject); put("body", app.caley.core.Markdown.hardLines(m.body)); put("signature", m.signature)

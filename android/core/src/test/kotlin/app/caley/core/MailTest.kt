@@ -133,6 +133,21 @@ class MailTest {
         assertNull(forward.inReplyTo)
     }
 
+    @Test fun `an answer keeps the conversation, the names and the prefix`() {
+        val content = MailContent(listOf(MailContent.Part(text = "Lunch?")))
+        val out = OutgoingMail.answer(ComposeMode.REPLY, mail.copy(references = "a@x b@x", subject = "AW: Plans"), content, listOf(me), "")
+        assertEquals("AW: Plans", out.subject)
+        assertEquals("WG: Plans", OutgoingMail.answer(ComposeMode.FORWARD, mail.copy(subject = "WG: Plans"), content, listOf(me), "").subject)
+        val text = out.copy(to = listOf("\"Roe, Rob\" <rob@x.example>", "Jörg <joerg@x.example>", "plain@x.example"),
+            files = listOf(OutgoingFile("a.eml", "message/rfc822", 3) { "abc".toByteArray() })).mime(me, false).decodeToString()
+        assertContains(text, "References: <a@x>\r\n <b@x>\r\n <q1@acme.example>\r\n")
+        val parsed = org.apache.james.mime4j.message.DefaultMessageBuilder().parseMessage(text.byteInputStream())
+        assertEquals(listOf("Roe, Rob", "Jörg", null), parsed.to.flatten().map { it.name })
+        assertEquals(listOf("rob@x.example", "joerg@x.example", "plain@x.example"), parsed.to.flatten().map { it.address })
+        assertFalse("message/rfc822" in text)
+        assertTrue(Regex("(?m)^Message-ID: <[^@]+@${me.email.substringAfter('@')}>").containsMatchIn(text))
+    }
+
     @Test fun `what is written is what is read`() {
         val original = MailContent(listOf(MailContent.Part(html = "<p>Lunch? <img src=\"cid:logo\"></p>")))
         val out = OutgoingMail.answer(ComposeMode.REPLY, mail, original, listOf(me), "yesterday").copy(
@@ -165,7 +180,7 @@ class MailTest {
     @Test fun `a draft is found again as it was`() {
         val original = MailContent(listOf(MailContent.Part(html = "<p>Lunch &amp; more?</p>")))
         for (mode in listOf(ComposeMode.REPLY, ComposeMode.FORWARD)) for (content in listOf(original, MailContent(listOf(MailContent.Part(text = "Lunch <now>?\n> older"))))) {
-            val out = OutgoingMail.answer(mode, mail, content, listOf(me), "yesterday").copy(body = "Hi *there*\n\n1. a\n2. b", bcc = listOf("c@x.example")).named()
+            val out = OutgoingMail.answer(mode, mail, content, listOf(me), "yesterday").copy(body = "Hi *there*\n\n1. a\n2. b", bcc = listOf("c@x.example")).named(me)
             val source = out.mime(me, draft = true)
             assertContains(source.decodeToString(), "Bcc: c@x.example")
             val kept = mail.copy(mailbox = "Drafts", messageId = "<${out.draftId}>", fromAddress = me.email, subject = out.subject, draft = DraftFields(out.bcc))
