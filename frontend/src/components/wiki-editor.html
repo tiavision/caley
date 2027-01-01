@@ -84,7 +84,7 @@
             <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-command="moveDown" data-tm-icon="arrow-down" data-sn-attr="{ 'aria-label': m.wiki_rtMoveDown() }"></button>
           </span>
           <!-- (a finger has no bar over the text: the switch is the last of the row above the keyboard) -->
-          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-mode="markdown" data-rt-touch hidden data-sn-text="m.wiki_rtMarkdown()"></button>
+          <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-rt-touch hidden data-sn-attr="{ 'data-rt-mode': mode === 'markdown' ? 'visual' : 'markdown' }" data-sn-text="mode === 'markdown' ? m.wiki_rtVisual() : m.wiki_rtMarkdown()"></button>
         </div>
         <md-doc slot="preview" data-tm-prose data-sn-with="{ doc: wikiFormulas(md.parse(draft)) }">
           <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>

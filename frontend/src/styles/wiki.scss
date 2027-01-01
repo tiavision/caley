@@ -256,11 +256,10 @@
   --rt-accent: var(--tm-accent);
   --rt-surface: var(--tm-surface);
 
-  // a finger: the buttons are above the keyboard, the switch to Markdown their last, so nothing is left of the bar over the text
-  .md .wiki-tools [data-rt-mode] { display: none; }
+  // a finger: the buttons are above the keyboard, the switch to Markdown and back their last, so nothing is left of the bar over the text
   @media (pointer: coarse) {
-    .field:not(.md) > .bar { padding: 0; border: 0; }
-    .field:not(.md) > .bar > .switch { display: none; }
+    .field > .bar { padding: 0; border: 0; }
+    .field > .bar > .switch { display: none; }
   }
 }
 

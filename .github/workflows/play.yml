@@ -35,11 +35,11 @@ jobs:
         run: |
           echo "::error::The variables PLAY_IDENTITY_PROVIDER and PLAY_SERVICE_ACCOUNT are not both set (docs/phone-app.md)"
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - if: ${{ inputs.ref != '' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: caley-play-bundle
           path: ${{ runner.temp }}/play
