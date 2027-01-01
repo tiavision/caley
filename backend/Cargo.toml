@@ -67,17 +67,10 @@ utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
 utoipa-axum = "0.3"
 axum-extra = { version = "0.12", default-features = false, features = ["query", "form"] }
 axum_typed_multipart = { version = "0.18", default-features = false }
-hazel-cms = { version = "0.8.0", default-features = false }
-hazel-cms-store = { version = "0.8.0", default-features = false }
+hazel-cms = { version = "0.9.0", default-features = false }
+hazel-cms-store = { version = "0.9.0", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
-
-# until the next hazel-cms release, which has the uploads in parts
-[patch.crates-io]
-hazel-cms = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
-hazel-cms-store = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
-hazel-cms-core = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }
-hazel-cms-http = { git = "https://github.com/tiavision/hazel-cms", rev = "42b9ca7" }

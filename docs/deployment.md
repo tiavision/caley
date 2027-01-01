@@ -30,7 +30,7 @@ Persist `/data` or your configured `DATABASE_PATH` directory so SQLite data, cac
 
 ## Upgrading
 
-- When upgrading from a version before shared wikis, or to one with hazel-cms 0.5 (the first after v2.1.0): the wiki's database is converted at the first start, and the older version cannot open it afterwards. Copy `wiki.db`, `wiki.key` and `wiki-media/` (beside `caley.db`) with the server stopped first, if you may want to go back.
+- When upgrading from a version before shared wikis, or to one with hazel-cms 0.5 (the first after v2.1.0) or 0.9 (the first after v3.0.2): the wiki's database is converted at the first start, and the older version cannot open it afterwards. Copy `wiki.db`, `wiki.key` and `wiki-media/` (beside `caley.db`) with the server stopped first, if you may want to go back.
 - From a version before `ALLOW_PRIVATE_SERVERS`: accounts on private addresses stop syncing until their servers are [listed there](configuration.md).
 
 ## Reverse Proxy
