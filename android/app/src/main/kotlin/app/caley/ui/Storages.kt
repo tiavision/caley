@@ -75,7 +75,7 @@ fun linkNote(context: Context, f: SharedFile): String = context.getString(
         value = null
         value = try { Result.success(caley.repo.storageFiles(storage.id, path)) } catch (e: IOException) { Result.failure(e) } catch (e: HttpError) { Result.failure(e) } catch (e: SignedOut) { Result.failure(e) }
     }
-    Sheet(storage.name, path.split('/').filter { it.isNotEmpty() }.joinToString(" / "), close) {
+    Sheet(storage.name, path.split('/').filter { it.isNotEmpty() }.joinToString(" / "), close, stays = true, unsaved = ticked.isNotEmpty()) {
         if (path.isNotEmpty()) SheetOption(Icons.Back, stringResource(R.string.storage_folder_up)) { if (!busy) path = path.trimEnd('/').substringBeforeLast('/', "") }
         val all = found?.getOrNull()
         if (found == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp))
@@ -129,7 +129,7 @@ fun linkNote(context: Context, f: SharedFile): String = context.getString(
             busy = false
         }
     }
-    Sheet(stringResource(R.string.link_settings_title), f.name, close) {
+    Sheet(stringResource(R.string.link_settings_title), f.name, close, stays = true, unsaved = days != null || password != f.password.orEmpty()) {
         val until = stringResource(R.string.link_as_is, formatDay(java.time.Instant.ofEpochSecond(f.expiresAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate(), "dMMMy"))
         val names = mapOf(null to until, 7 to stringResource(R.string.days_7), 30 to stringResource(R.string.days_30), 90 to stringResource(R.string.days_90), 365 to stringResource(R.string.days_365))
         Group(stringResource(R.string.link_from_now)) { Choices(names.keys.toList(), days, { names[it]!! }) { days = it } }

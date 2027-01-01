@@ -75,7 +75,7 @@ private const val PEOPLE_SHOWN = 100
         } catch (_: SignedOut) { caley.signedIn.value = SignedIn.AGAIN; close() }
     }
     val list = events
-    Sheet(stringResource(R.string.file_events), "", close) {
+    Sheet(stringResource(R.string.file_events), "", close, stays = true) {
         val why = trouble
         when {
             calendar == null && loaded.value == null && !loaded.looked -> Waiting()
@@ -127,7 +127,7 @@ private const val PEOPLE_SHOWN = 100
     val done = remember { mutableStateMapOf<Int, Contact>() }
     fun isKnown(c: Contact) = c.emails.any { known.byAddress(it.value) != null }
     fun isPicked(i: Int) = i !in done && (picked[i] ?: (o.people.size == 1 || !isKnown(o.people[i])))
-    Sheet(stringResource(R.string.file_people), "", close) {
+    Sheet(stringResource(R.string.file_people), "", close, stays = true) {
         when {
             o.people.isEmpty() -> Note(Icons.Warn, stringResource(R.string.file_no_people))
             book == null && !loaded.looked -> Waiting()

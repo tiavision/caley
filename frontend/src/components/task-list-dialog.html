@@ -14,7 +14,7 @@
        data-sn-on-list-delete="list = editListDraft($event.detail); confirming = true; openDialog('task-list-dialog')">
     <sn-resource name="listAccounts" src="/caldav/accounts"></sn-resource>
     <slot></slot>
-    <dialog id="task-list-dialog" closedby="any" aria-labelledby="task-list-title"
+    <dialog id="task-list-dialog" closedby="closerequest" aria-labelledby="task-list-title"
             data-sn-on-close="listError = ''; confirming = false; busy = false">
       <header>
         <h2 id="task-list-title" data-sn-text="confirming ? m.tasks_deleteList() : list.href ? m.tasks_editList() : m.tasks_newList()"></h2>

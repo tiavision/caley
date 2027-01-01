@@ -7,7 +7,7 @@
   <div class="wiki-root" data-sn-state="{ work: wikiImportOf(null), round: 0 }"
        data-sn-on-wiki-import="work = wikiImportOf(null); round = round + 1; openDialog('wiki-import')">
     <slot></slot>
-    <dialog id="wiki-import" closedby="any" aria-labelledby="wiki-import-title">
+    <dialog id="wiki-import" closedby="closerequest" aria-labelledby="wiki-import-title">
       <header>
         <h2 id="wiki-import-title" data-sn-text="m.wiki_importTitle()"></h2>
         <button type="button" commandfor="wiki-import" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>

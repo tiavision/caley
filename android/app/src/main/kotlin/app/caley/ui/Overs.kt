@@ -200,7 +200,7 @@ private suspend fun addFiles(caley: Caley, space: String, mail: MailRef, files: 
     var q by rememberSaveable { mutableStateOf("") }
     val spaces = load(caley.repo.spaces).value?.items.orEmpty().filter { it.writable }
     val trees = load(spaces.map { caley.repo.tree(it.param) })
-    Sheet(stringResource(R.string.add_to_wiki), subject, close) {
+    Sheet(stringResource(R.string.add_to_wiki), subject, close, stays = true) {
         if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)); return@Sheet }
         if (content == null) Note(Icons.Offline, stringResource(R.string.without_mail_text))
         else if (content?.closed == true) Note(Icons.Lock, stringResource(R.string.without_secret_text))
@@ -353,7 +353,7 @@ object Maps {
     var template by rememberSaveable(space) { mutableStateOf<String?>(null) }
     val templates = tree?.templates().orEmpty()
     val mine = stringResource(R.string.my_wiki)
-    Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close) {
+    Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close, stays = true, unsaved = title != o.title) {
         Title(title, R.string.title) { title = it; taken = false }
         if (taken) Text(stringResource(R.string.title_taken), Modifier.padding(horizontal = 22.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null; taken = false } }

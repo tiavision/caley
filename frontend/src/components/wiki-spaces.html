@@ -16,7 +16,7 @@
     <sn-resource name="vault" when="making" src="/pgp/vault"></sn-resource>
     <slot></slot>
 
-    <dialog id="wiki-space" closedby="any" aria-labelledby="wiki-space-title" data-sn-on-close="spaceError = ''; busy = false; making = false; encrypted = false"
+    <dialog id="wiki-space" closedby="closerequest" aria-labelledby="wiki-space-title" data-sn-on-close="spaceError = ''; busy = false; making = false; encrypted = false"
             data-sn-let="{ canEncrypt: !!vault?.keys?.length }">
       <header>
         <h2 id="wiki-space-title" data-sn-text="of ? m.wiki_spaceRename() : m.wiki_spaceNew()"></h2>
@@ -59,7 +59,7 @@
       </form>
     </dialog>
 
-    <dialog id="wiki-people" closedby="any" aria-labelledby="wiki-people-title" data-sn-on-close="spaceError = ''; people = wikiPeopleWork(); seeing = false; email = ''"
+    <dialog id="wiki-people" closedby="closerequest" aria-labelledby="wiki-people-title" data-sn-on-close="spaceError = ''; people = wikiPeopleWork(); seeing = false; email = ''"
             data-sn-on-wiki-people-changed="email = ''; refresh(members); of = wikiAfterPeople(of, people.change); emit('wiki-space-changed', of?.id ?? '')">
       <header>
         <h2 id="wiki-people-title" data-sn-text="m.wiki_peopleIn({ name: of?.name ?? '' })"></h2>

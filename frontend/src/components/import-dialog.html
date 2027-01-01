@@ -15,7 +15,7 @@
   <div data-sn-state="{ imp: /** @type {ImportDraft|null} */ (null), rows: /** @type {ImportPreviewRow[]} */ ([]) }"
        data-sn-on-ics-import="imp = $event.detail; rows = []; openDialog('import-ics')">
     <slot></slot>
-    <dialog id="import-ics" closedby="any" aria-labelledby="import-ics-title" data-sn-on-close="$el.querySelector('form')?.reset()">
+    <dialog id="import-ics" closedby="closerequest" aria-labelledby="import-ics-title" data-sn-on-close="$el.querySelector('form')?.reset()">
       <header>
         <h2 id="import-ics-title" data-sn-text="m.cal_import()"></h2>
         <button type="button" commandfor="import-ics" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>

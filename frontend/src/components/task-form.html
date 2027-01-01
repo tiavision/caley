@@ -21,9 +21,10 @@
                  then="$result[0] && navigate(tasksHref(taskListKey($result[0])), { replace: true }); $result[0] && (draft = editTaskDraft($result[0])); $result[0] && openDialog('task-form')"></sn-resource>
     <slot></slot>
     <note-link data-sn-with="{ guests: false }">
-    <dialog id="task-form" closedby="any" style="--tm-dialog-width: 34rem"
+    <dialog id="task-form" closedby="closerequest" style="--tm-dialog-width: 34rem"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
             data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (formError = m.draft_leave())"
+            data-sn-on-cancel="edited && $event.target === $el && $event.preventDefault(); edited && $event.target === $el && (formError = m.draft_leave()); edited && $event.target === $el && $el.scrollTo(0, 0)"
             data-sn-on-close="formError = ''; edited = false; saving = false">
       <header>
         <h2 data-sn-text="draft?.readOnly ? m.tasks_task() : draft?.key ? m.tasks_edit() : m.tasks_new()"></h2>

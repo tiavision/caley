@@ -18,7 +18,7 @@
     <sn-resource name="noteWikis" when="note" src="wiki:/admin/api/spaces"></sn-resource>
     <sn-resource name="noteTree" when="note && $meta.noteWikis.loadedAt" src="wiki:/admin/api/collections/pages/tree?space={into || null}"></sn-resource>
     <slot></slot>
-    <dialog id="wiki-note" closedby="any" aria-labelledby="wiki-note-title" data-sn-on-close="note = null; noteError = ''; making = false; done = null">
+    <dialog id="wiki-note" closedby="closerequest" aria-labelledby="wiki-note-title" data-sn-on-close="note = null; noteError = ''; making = false; done = null">
       <header>
         <h2 id="wiki-note-title" data-sn-text="noteHeading(note)"></h2>
         <button type="button" commandfor="wiki-note" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>

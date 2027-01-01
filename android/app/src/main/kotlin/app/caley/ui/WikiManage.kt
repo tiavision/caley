@@ -102,7 +102,7 @@ private class Asked<T>(val value: T? = null, val offline: Boolean = false, val f
         }
     }
     val chosen = into
-    Sheet(stringResource(R.string.move_page, titled(node.title)), stringResource(if (chosen == null) R.string.move_page_text else R.string.move_place), close) {
+    Sheet(stringResource(R.string.move_page, titled(node.title)), stringResource(if (chosen == null) R.string.move_page_text else R.string.move_place), close, stays = true) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp))
         if (taken) Note(Icons.Warn, stringResource(R.string.title_taken), warn = true)
         if (chosen == null) {

@@ -319,7 +319,7 @@
       </pgp-settings>
     </div>
 
-    <dialog id="caldav-account-dialog" closedby="any" aria-labelledby="caldav-account-title">
+    <dialog id="caldav-account-dialog" closedby="closerequest" aria-labelledby="caldav-account-title">
       <header>
         <h2 id="caldav-account-title" data-sn-text="draft?.account_id ? m.mail_editAccountHeading() : m.settings_addAccountHeading()"></h2>
         <button type="button" commandfor="caldav-account-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -366,7 +366,7 @@
       </template>
     </dialog>
 
-    <dialog id="storage-dialog" closedby="any" aria-labelledby="storage-dialog-title">
+    <dialog id="storage-dialog" closedby="closerequest" aria-labelledby="storage-dialog-title">
       <header>
         <h2 id="storage-dialog-title" data-sn-text="storage?.storage_id ? m.storage_editTitle() : m.storage_addTitle()"></h2>
         <button type="button" commandfor="storage-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
@@ -424,7 +424,7 @@
       <file-link data-sn-with="{ file: link }"></file-link>
     </div>
 
-    <dialog id="agent-dialog" closedby="any" aria-labelledby="agent-dialog-title" data-sn-on-close="agent = null; agentError = ''">
+    <dialog id="agent-dialog" closedby="closerequest" aria-labelledby="agent-dialog-title" data-sn-on-close="agent = null; agentError = ''">
       <header>
         <h2 id="agent-dialog-title" data-sn-text="m.agents_editTitle({ name: agent?.name ?? '' })"></h2>
         <button type="button" commandfor="agent-dialog" command="close" data-sn-attr="{'aria-label': m.weekly_aria_close()}"></button>
