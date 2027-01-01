@@ -80,6 +80,8 @@ import app.caley.Writing
 import app.caley.core.SizedBody
 import app.caley.core.ComposeMode
 import app.caley.core.Contact
+import app.caley.core.Forgotten
+import app.caley.core.forgotten
 import app.caley.core.Held
 import app.caley.core.HttpError
 import app.caley.core.Identity
@@ -180,16 +182,18 @@ import java.io.IOException
         return w.copy(mail = w.mail.copy(to = w.mail.to + more("to"), cc = w.mail.cc + more("cc"), bcc = w.mail.bcc + more("bcc")))
     }
 
-    val send = send@{
-        if (uploads.isNotEmpty()) return@send caley.say(R.string.link_waits)
-        if (files.sumOf { it.size } > most) return@send caley.say(R.string.files_too_large, size(files.sumOf { it.size }), size(most))
+    var lacks by remember { mutableStateOf(emptyList<Forgotten>()) }
+    fun send(anyway: Boolean) {
+        if (uploads.isNotEmpty()) return caley.say(R.string.link_waits)
+        if (files.sumOf { it.size } > most) return caley.say(R.string.files_too_large, size(files.sumOf { it.size }), size(most))
         val out = complete()
         val all = out.mail.to + out.mail.cc + out.mail.bcc
         when {
-            all.isEmpty() -> return@send caley.say(R.string.no_recipient)
-            all.any { MailAddress.bare(it) == null } -> return@send caley.say(R.string.bad_address, all.first { MailAddress.bare(it) == null })
-            identity == null -> return@send caley.say(R.string.no_identity)
+            all.isEmpty() -> return caley.say(R.string.no_recipient)
+            all.any { MailAddress.bare(it) == null } -> return caley.say(R.string.bad_address, all.first { MailAddress.bare(it) == null })
+            identity == null -> return caley.say(R.string.no_identity)
         }
+        if (!anyway) { lacks = out.mail.forgotten(files.isNotEmpty() || "](cid:" in out.mail.body || out.links.any { Links.isIn(out.mail.body, it) }); if (lacks.isNotEmpty()) return }
         w = out
         typed.value = emptyMap()
         sending = true
@@ -215,7 +219,6 @@ import java.io.IOException
             }
             sending = false
         }
-        Unit
     }
 
     // leaving keeps it: in the drafts folder when the server can be reached, else on the phone, first in the mail list
@@ -262,8 +265,16 @@ import java.io.IOException
         val title = when (mail.mode) { ComposeMode.NEW -> R.string.new_message; ComposeMode.FORWARD -> R.string.forward; else -> R.string.reply }
         TopBar(stringResource(title), back = go) {
             Act(Icons.Clip, stringResource(R.string.attach)) { if (storages.isEmpty()) pick.launch(arrayOf("*/*")) else attaching = true }
-            Act(Icons.Trash, stringResource(R.string.discard)) { nav.back(); val links = w.links; caley.scope.launch { caley.writings.remove(w.id); for (f in links) runCatching { caley.repo.withdraw(f.id) } } }
-            IconButton(send, enabled = !sending) {
+            Act(Icons.Trash, stringResource(R.string.discard)) {
+                // (nothing here keeps the mail again)
+                sending = true
+                for (u in uploads.toList()) u.job?.cancel()
+                // (an identity the mail does not name is the one shown)
+                val out = complete().let { c -> c.copy(mail = c.mail.copy(identity = identity?.id ?: c.mail.identity)) }
+                nav.back()
+                caley.scope.launch { caley.discarded(out) }
+            }
+            IconButton({ send(false) }, enabled = !sending) {
                 if (sending) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Send, stringResource(R.string.send), tint = MaterialTheme.colorScheme.primary)
             }
         }
@@ -354,6 +365,12 @@ import java.io.IOException
             dismissButton = { TextButton({ asked = emptyList() }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+    if (lacks.isNotEmpty()) AlertDialog(
+        { lacks = emptyList() }, title = { Text(stringResource(R.string.send_anyway_ask)) },
+        text = { Text(lacks.map { stringResource(if (it == Forgotten.SUBJECT) R.string.lacks_subject else R.string.lacks_attachment) }.joinToString("\n\n")) },
+        confirmButton = { TextButton({ lacks = emptyList(); send(true) }) { Text(stringResource(R.string.send_anyway)) } },
+        dismissButton = { TextButton({ lacks = emptyList() }) { Text(stringResource(R.string.keep_writing)) } },
+    )
     if (staying) AlertDialog(
         { staying = false }, title = { Text(stringResource(R.string.uploads_leave)) }, text = { Text(stringResource(R.string.uploads_leave_text)) },
         confirmButton = { TextButton({ staying = false }) { Text(stringResource(R.string.cancel)) } },

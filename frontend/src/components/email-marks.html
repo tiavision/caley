@@ -1,0 +1,8 @@
+<!-- How a mail of the list was answered (answeredAs()): by a reply, passed on, or both. Used with data-sn-early="off",
+     which keeps the mail page's early script within its budget. Static icon names, so temper serves them. -->
+<template data-sn-props="{ flags: string[] }">
+  <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-sn-let="{ as: answeredAs({ flags }) }">
+    <template data-sn-if="as.replied"><span data-tm-icon="reply" data-tm-muted role="img" data-sn-attr="{'aria-label': m.mail_answered(), title: m.mail_answered()}"></span></template>
+    <template data-sn-if="as.forwarded"><span data-tm-icon="forward" data-tm-muted role="img" data-sn-attr="{'aria-label': m.mail_forwarded(), title: m.mail_forwarded()}"></span></template>
+  </span>
+</template>

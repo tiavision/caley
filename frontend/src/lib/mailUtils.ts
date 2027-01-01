@@ -157,20 +157,31 @@ export function linkifySegments(text: string): BodySegment[] {
  *  ("Junk E-mail", "Deleted Items"), so a folder whose name merely contains one ("Cabinet", "Spam Rules") is a
  *  folder. The backend's `email_db::mailbox_kind` reads names the same way. */
 const KIND_WORDS: [FolderKind, string[], string[]][] = [
-  ['sent', ['sent'], ['items', 'mail', 'messages']],
-  ['drafts', ['draft', 'drafts'], []],
-  ['trash', ['trash', 'deleted', 'bin'], ['items', 'messages', 'recycle']],
+  ['sent', ['sent', 'gesendet', 'gesendete'], ['items', 'mail', 'messages', 'elemente', 'objekte', 'nachrichten']],
+  ['drafts', ['draft', 'drafts', 'entwürfe', 'entwurf'], []],
+  ['trash', ['trash', 'deleted', 'bin', 'papierkorb', 'gelöscht', 'gelöschte'], ['items', 'messages', 'recycle', 'elemente', 'objekte', 'nachrichten']],
   ['junk', ['junk', 'spam', 'bulk'], ['e', 'mail', 'email']],
 ];
 
+/** A mailbox's name as a person reads it: IMAP writes letters beyond ASCII in its own way (`B&APw-ro` is "Büro",
+ *  RFC 3501's modified UTF-7). What is not written so stays. */
+export function mailboxTitle(name: string): string {
+  return name.replace(/&([A-Za-z0-9+,]*)-/g, (as, coded: string) => {
+    if (!coded) return '&';
+    if (coded.length % 4 === 1) return as;
+    const bytes = Uint8Array.from(atob(coded.replaceAll(',', '/')), (c) => c.charCodeAt(0));
+    return bytes.length < 2 || bytes.length % 2 ? as : new TextDecoder('utf-16be').decode(bytes);
+  });
+}
+
 export function folderKind(name: string): FolderKind {
-  const leaf = (name.split(/[\/.]/).pop() || name).toLowerCase().trim();
+  const leaf = mailboxTitle(name.split(/[\/.]/).pop() || name).toLowerCase().trim();
   if (leaf === 'inbox') return 'inbox';
   const words = leaf.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   for (const [kind, core, extra] of KIND_WORDS) {
     if (words.some((w) => core.includes(w)) && words.every((w) => core.includes(w) || extra.includes(w))) return kind;
   }
-  return words.some((w) => w === 'archive' || w === 'archives') ? 'archive' : 'folder';
+  return words.some((w) => w === 'archive' || w === 'archives' || w === 'archiv') ? 'archive' : 'folder';
 }
 
 export const FOLDER_PRIORITY: Record<FolderKind, number> = {

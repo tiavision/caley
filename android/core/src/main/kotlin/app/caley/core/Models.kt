@@ -100,12 +100,16 @@ val json = Json {
     val rowid: Long? = null,
 ) {
     val ref get() = MailRef(account, mailbox, uid)
+    /** how it was answered: by a reply, passed on, or both (flags this and other programs set; the web's answeredAs) */
+    val isAnswered get() = flags.any { it.equals("\\Answered", true) }
+    val isForwarded get() = flags.any { it.equals("\$Forwarded", true) }
 }
 
 @Serializable data class DraftFields(
     val bcc: List<String> = emptyList(),
     @SerialName("in_reply_to") val inReplyTo: String? = null,
     val references: String? = null,
+    val forwards: String? = null,
 )
 
 /** What the user's own data says of a mail's sender (backend email/sender.rs). */

@@ -7,9 +7,10 @@ import type { WantedContact } from '../lib/contact-page.ts';
  * `back` (its back button, Escape): to what led to it, be it the list, another contact or another page (a wiki page's
  * link); else (it was deleted) to the list.
  */
-export function close(back = false): string | null {
+export function close(back?: unknown): string | null {
   const shown = new URL(location.href).searchParams;
-  if (back && (shown.has('uid') || shown.has('contact')) && backToLast()) return null;
+  // (without an argument the page gives the call's context here)
+  if (back === true && (shown.has('uid') || shown.has('contact')) && backToLast()) return null;
   if (!shown.has('uid')) return backTo('contact');
   // (a link's `uid`: nothing before this entry is the list)
   return without(new URL(without(location.href, 'uid'), location.href).href, 'contact');

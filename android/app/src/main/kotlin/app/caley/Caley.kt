@@ -220,6 +220,18 @@ class Caley(private val context: Context, val keys: Vault) {
         scope.launch { writings.over(writing.id) }
     }
 
+    /** A mail was thrown away: for a moment it can be had back; then its links and its copy in the drafts folder go too. */
+    suspend fun discarded(writing: Writing) {
+        if (writing.isEmpty && writing.links.isEmpty() && writing.mail.draftId == null) { writings.remove(writing.id); return }
+        writings.put(writing.copy(held = true))
+        say(R.string.discarded, long = true) { openings.send(Opening.Again(writing)) }
+        scope.launch {
+            if (!writings.over(writing.id)) return@launch
+            for (f in writing.links) runCatching { repo.withdraw(f.id) }
+            writing.mail.draftId?.let { id -> if (runCatching { repo.dropDraft(writing.mail.identity, id) }.isSuccess) topics.emit(Topic.MAIL) }
+        }
+    }
+
     suspend fun sendWaiting() {
         try {
             offline.send()

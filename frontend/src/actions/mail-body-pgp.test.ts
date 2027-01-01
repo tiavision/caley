@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as openpgp from 'openpgp';
 import * as mail from '@tiavision/sinter-mail';
 import type { CallContext } from '@tiaforge-ui/sinter';
-import { body, openPart, verify, wipe } from './mail.ts';
+import { body, forwardFiles, openPart, verify, wipe } from './mail.ts';
 import { buildProtectedMime, type ProtectedComposeMessage } from '../lib/pgp/compose.ts';
 import { lock, openVault } from '../lib/pgp/session.ts';
 import type { Message } from '../lib/mail.ts';
@@ -113,6 +113,20 @@ test('caley\'s encrypted mail (armored) is never cut: one request, decrypted wit
   expect(b.parts.map((p) => [p.kind, p.text.trim()])).toEqual([['text', 'The report is attached.']]);
   expect(b.files.map((f) => [f.filename, f.size])).toEqual([['report.pdf', 300_000]]);
   expect(b.badges).toContain('encrypted');
+});
+
+test('an encrypted mail is passed on with what was in it, two files of one name told apart, not with its ciphertext', async () => {
+  const bob = await keys('bob@example.com');
+  const shot = (byte: number) => new File([new Uint8Array(10).fill(byte)], 'image.png', { type: 'image/png' });
+  whole = await buildProtectedMime(draft({ encryptionKeys: [bob.publicKey], attachments: [shot(1), shot(2)] }));
+  await unlockAs(bob.privateKey);
+  flags = { is_encrypted: true, is_signed: false };
+  attachments = [{ filename: 'encrypted.asc', content_type: 'application/octet-stream', size: 1, content_id: null, bytes: 'x' }];
+  const b = await read();
+  const { files, missing } = await forwardFiles(b.message, b);
+  expect(files.map((f) => f.name)).toEqual(['image.png', 'image-2.png']);
+  expect(await Promise.all(files.map(async (f) => new Uint8Array(await f.arrayBuffer())[0]))).toEqual([1, 2]);
+  expect(missing).toEqual([]);
 });
 
 test('a root base64 ciphertext a server cut anyway: the decrypt step is incomplete, so the reader fetches it whole at once and decrypts', async () => {

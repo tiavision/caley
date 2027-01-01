@@ -5,7 +5,7 @@ use axum::extract::State;
 
 use super::*;
 use crate::email::messages::{
-    BulkMessagesBody, BulkMoveBody, MoveMessageBody, ReportSpamBody, bulk_delete, bulk_move,
+    BulkMessagesBody, BulkMoveBody, MoveOrArchive, ReportSpamBody, bulk_delete, bulk_move,
     report_spam,
 };
 use crate::email::send::tests::jmap_account;
@@ -21,11 +21,11 @@ fn at(account: &str, mailbox: &str, uid: u32) -> MessageRef {
 }
 
 fn archive(uids: &[u32]) -> BulkMoveBody {
-    let messages = uids.iter().map(|&uid| MoveMessageBody {
+    let messages = uids.iter().map(|&uid| MoveOrArchive {
         account_id: "a".into(),
         mailbox: "INBOX".into(),
         uid,
-        dest_mailbox: "Archive".into(),
+        dest_mailbox: Some("Archive".into()),
     });
     BulkMoveBody {
         messages: messages.collect(),
@@ -168,6 +168,91 @@ async fn a_deletion_is_undone_from_the_trash_but_not_out_of_it() {
     delete("INBOX", 1).await;
     assert_eq!(delete("Trash", 1).await["undo"], Value::Null);
     assert_eq!(subjects(&state, "a", "Trash").await, []);
+}
+
+/// Forgets an account's mailbox, as if it never had one.
+async fn without(state: &AppState, mailbox: &str) {
+    sqlx::query("DELETE FROM cached_mailboxes WHERE name = ?")
+        .bind(mailbox)
+        .execute(&state.db)
+        .await
+        .unwrap();
+}
+
+fn to_archive(account: &str, mailbox: &str, uid: u32) -> BulkMoveBody {
+    BulkMoveBody {
+        messages: vec![MoveOrArchive {
+            account_id: account.into(),
+            mailbox: mailbox.into(),
+            uid,
+            dest_mailbox: None,
+        }],
+    }
+}
+
+#[tokio::test]
+async fn an_account_without_archive_and_trash_gets_them() {
+    let state = demo().await;
+    without(&state, "Archive").await;
+    without(&state, "Trash").await;
+    let body = to_archive("a", "INBOX", 1);
+    let archived = result(bulk_move(State(state.clone()), user(), Json(body)).await).await;
+    assert_eq!(archived["failed"], serde_json::json!([]));
+    assert_eq!(subjects(&state, "a", "Archive").await.len(), 1);
+    let body = BulkMessagesBody {
+        messages: vec![at("a", "INBOX", 2)],
+    };
+    let deleted = result(bulk_delete(State(state.clone()), user(), Json(body)).await).await;
+    assert_eq!(subjects(&state, "a", "Trash").await.len(), 1);
+    result(undo(&state, &archived).await).await;
+    result(undo(&state, &deleted).await).await;
+    assert_eq!(subjects(&state, "a", "INBOX").await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_trash_the_server_names_is_one_whatever_it_is_called() {
+    let state = demo().await;
+    without(&state, "Trash").await;
+    email_db::upsert_mailbox(&state.db, "a", "Roska", Some("/"), Some(1), true)
+        .await
+        .unwrap();
+    email_db::set_mailbox_special(&state.db, "a", "Roska", "trash")
+        .await
+        .unwrap();
+    let delete = async |mailbox: &str, uid| {
+        let body = BulkMessagesBody {
+            messages: vec![at("a", mailbox, uid)],
+        };
+        result(bulk_delete(State(state.clone()), user(), Json(body)).await).await
+    };
+    delete("INBOX", 1).await;
+    assert_eq!(subjects(&state, "a", "Roska").await.len(), 1);
+    // and out of it for good
+    assert_eq!(delete("Roska", 1).await["undo"], Value::Null);
+    assert_eq!(subjects(&state, "a", "Roska").await, []);
+}
+
+#[tokio::test]
+async fn a_jmap_account_without_an_archive_gets_one() {
+    let (fake, state, account) = jmap_account().await;
+    let id = fake.deliver(
+        &[&fake.mailbox_id("inbox")],
+        b"From: b@example.org\r\nMessage-ID: <m@x>\r\nSubject: s\r\n\r\nx\r\n",
+        &[],
+    );
+    if fake.has_role("archive") {
+        fake.destroy_mailbox(&fake.mailbox_id("archive"));
+    }
+    let manager = &state.email_sync_manager;
+    manager.jmap_sync(&account, USER, None).await.unwrap();
+    let inbox = subjects(&state, &account.account_id, "INBOX").await;
+    let body = to_archive(&account.account_id, "INBOX", inbox.last().unwrap().0);
+    let archived = result(bulk_move(State(state.clone()), user(), Json(body)).await).await;
+    assert_eq!(archived["failed"], serde_json::json!([]));
+    assert_eq!(
+        Vec::from_iter(fake.email(&id).unwrap().mailbox_ids),
+        [fake.mailbox_id("archive")]
+    );
 }
 
 #[tokio::test]

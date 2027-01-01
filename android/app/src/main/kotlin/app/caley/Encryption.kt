@@ -408,7 +408,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
 
     @Serializable private data class Answer(
         @SerialName("identity_id") val identity: String = "", val to: String = "", val cc: String = "", val subject: String = "",
-        @SerialName("in_reply_to") val inReplyTo: String? = null, val references: String? = null,
+        @SerialName("in_reply_to") val inReplyTo: String? = null, val references: String? = null, val forwards: String? = null,
         val originalHtml: String? = null, val originalText: String? = null, val encrypt: Boolean = false, val decrypted: Boolean = false, val files: List<String> = emptyList(),
     )
 
@@ -418,7 +418,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
             put("ref", said(ref, Asking())); put("mode", mode(mode)); put("identities", identities(identities))
         }).first)
         val writing = Writing(
-            OutgoingMail(mode, a.identity, MailAddress.split(a.to), MailAddress.split(a.cc), emptyList(), a.subject, inReplyTo = a.inReplyTo, references = a.references, originalHtml = a.originalHtml, originalText = a.originalText, originalRef = ref),
+            OutgoingMail(mode, a.identity, MailAddress.split(a.to), MailAddress.split(a.cc), emptyList(), a.subject, inReplyTo = a.inReplyTo, references = a.references, forwards = a.forwards, originalHtml = a.originalHtml, originalText = a.originalText, originalRef = ref),
             encrypt = a.encrypt, decrypted = a.decrypted,
         )
         return writing.copy(files = a.files.map { caley.writings.store(writing.id, it, "application/octet-stream", file(ref, it)) })
@@ -433,7 +433,7 @@ class Encryption(private val context: Context, private val caley: Caley) {
         put("mode", mode(m.mode)); put("identity_id", identity.id)
         put("to", list(m.to)); put("cc", list(m.cc)); put("bcc", list(m.bcc))
         put("subject", m.subject); put("body", app.caley.core.Markdown.hardLines(m.body)); put("signature", m.signature)
-        put("in_reply_to", m.inReplyTo); put("references", m.references)
+        put("in_reply_to", m.inReplyTo); put("references", m.references); put("forwards", m.forwards)
         put("originalHtml", m.originalHtml); put("originalText", m.originalText)
         m.originalRef?.let { r -> putJsonObject("originalRef") { ref(r) } }
         put("encrypt", w.encrypt); put("decrypted", w.decrypted)

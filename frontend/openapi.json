@@ -7645,14 +7645,14 @@
           "messages": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MoveMessageBody"
+              "$ref": "#/components/schemas/MoveOrArchive"
             }
           }
         }
       },
       "BulkResult": {
         "type": "object",
-        "description": "What a bulk change could not do: the messages whose account does not exist (the others were changed).",
+        "description": "What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none (the\nothers were changed).",
         "required": [
           "failed",
           "undo",
@@ -8290,7 +8290,8 @@
         "required": [
           "bcc",
           "in_reply_to",
-          "references"
+          "references",
+          "forwards"
         ],
         "properties": {
           "bcc": {
@@ -8313,6 +8314,13 @@
               "null"
             ],
             "description": "`<id>` list, space-separated"
+          },
+          "forwards": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the message it passes on, `<id>`"
           }
         }
       },
@@ -10007,6 +10015,35 @@
           }
         }
       },
+      "MoveOrArchive": {
+        "type": "object",
+        "description": "A message, and where it goes.",
+        "required": [
+          "account_id",
+          "mailbox",
+          "uid"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "mailbox": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "dest_mailbox": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null`: to the account's archive, which is made when it has none"
+          }
+        }
+      },
       "NewEncryptedWiki": {
         "type": "object",
         "required": [
@@ -10569,6 +10606,13 @@
               "null"
             ],
             "description": "the Message-ID (bare, without `<>`) of the draft this message was written as: once it is sent, the draft's\ncopies are deleted from the drafts mailbox"
+          },
+          "forwards": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the Message-ID (bare) of the mail this one passes on: the user's copies of it are marked `$Forwarded` once it is\nsent, as those of the mail its In-Reply-To names are marked `\\\\Answered`"
           },
           "hold": {
             "type": [

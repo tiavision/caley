@@ -275,6 +275,14 @@ impl FakeJmap {
         id
     }
 
+    pub fn has_role(&self, role: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .mailboxes
+            .values()
+            .any(|m| m.role.as_deref() == Some(role))
+    }
+
     pub fn rename_mailbox(&self, id: &str, name: &str) {
         let mut inner = self.inner.lock().unwrap();
         inner.mailboxes.get_mut(id).unwrap().name = name.to_owned();
@@ -784,6 +792,22 @@ fn handle(
                 "hasMoreChanges": upto < inner.email_state,
                 "created": created, "updated": updated, "destroyed": destroyed,
             }))
+        }
+        "Mailbox/set" => {
+            let mut created = Map::new();
+            for (key, m) in args["create"].as_object().into_iter().flatten() {
+                let id = inner.id("m");
+                let mailbox = FakeMailbox {
+                    name: m["name"].as_str().unwrap_or_default().to_owned(),
+                    parent_id: m["parentId"].as_str().map(str::to_owned),
+                    role: m["role"].as_str().map(str::to_owned),
+                    subscribed: true,
+                };
+                inner.mailboxes.insert(id.clone(), mailbox);
+                inner.mailbox_state += 1;
+                created.insert(key.clone(), json!({ "id": id }));
+            }
+            Ok(json!({ "accountId": ACCOUNT, "created": created }))
         }
         "Email/set" => {
             let mut updated = Map::new();

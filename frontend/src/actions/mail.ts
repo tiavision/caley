@@ -5,9 +5,9 @@
 import type { CallContext } from '@tiaforge-ui/sinter';
 import { apiFetch } from '../lib/api.ts';
 import {
-  attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, signatureOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
+  attachmentUrl, canEncrypt, messageKey, missingKeys, refOf, shownAttachments, signatureOf, textSegments, unvouchedNote, type Autodiscovery, type ComposeDraft, type ComposeKeys, type Identity, type Message, type MessageRef, type PendingCompose,
 } from '../lib/mail.ts';
-import { decryptedFiles } from '../lib/decrypted-files.ts';
+import { decryptedFiles, nameApart } from '../lib/decrypted-files.ts';
 import { cidReferencesFromHtml, draftFromHtml, draftHtml, htmlToPlainText, withInlineImages } from '../lib/mail-html.ts';
 import { pictureMarkdown, picturesIn, type ComposePicture } from '../lib/mail-pictures.ts';
 import { fileType } from '../lib/file-type.ts';
@@ -394,15 +394,16 @@ async function fromRaw(msg: Message, src: Source, out: ReaderBody): Promise<Read
   }
 
   // decrypted attachments (the server has only the ciphertext): offered as files, an image shown by its bytes' type
+  const declared: { filename: string; content_type: string }[] = [];
   for (const a of mime.attachments) {
     if (!a.protection.encrypted || a.kind === 'related') continue;
     const { bytes: data, type } = await image(src, a.ref, r);
-    decryptedFiles.set(a.filename, data);
+    const filename = nameApart(a.filename, decryptedFiles);
+    decryptedFiles.set(filename, data);
+    declared.push({ filename, content_type: a.kind === 'pgp-keys' ? 'application/pgp-keys' : a.contentType });
     const shownType = type ? `image/${type}` : 'application/octet-stream';
-    out.files.push({ filename: a.filename, content_type: shownType, size: a.size, content_id: null, url: blobUrl(data, shownType), risk: a.risk });
+    out.files.push({ filename, content_type: shownType, size: a.size, content_id: null, url: blobUrl(data, shownType), risk: a.risk });
   }
-  const declared = mime.attachments.filter((a) => a.protection.encrypted && a.kind !== 'related')
-    .map((a) => ({ filename: a.filename, content_type: a.kind === 'pgp-keys' ? 'application/pgp-keys' : a.contentType }));
   out.importable = await importableKeys(msg, out.encrypted ? declared : msg.attachments);
   void harvestAutocrypt(mime.outer.autocrypt, msg).catch(() => {});
   return out;
@@ -506,9 +507,10 @@ export function wipe(): void {
  * with. Under an open dialog (the draft being written was saved anew, so the copy the reader shows is gone) it waits until that
  * is closed: its history entry is the newer one. `leave` (the overlay's back button): a message that a link on another page opened leads back to that page.
  */
-export async function closeMessage(leave = false): Promise<string | null> {
+export async function closeMessage(leave?: unknown): Promise<string | null> {
   await dialogsClosed();
-  return backTo('uid', leave);
+  // (without an argument the page gives the call's context here)
+  return backTo('uid', leave === true);
 }
 
 /**
@@ -631,22 +633,38 @@ export async function original(b: ReaderBody | null, whole = true): Promise<stri
 /** stands for `cid:` while sinter-mail has the tree, which keeps no address of that scheme; then which of the mail's it is */
 const CID = 'https://cid.invalid/';
 
-/** The attachments a forward carries (all but the inline images the HTML body references), and the HTML it forwards. */
-export async function forwardFiles(msg: Message, b: ReaderBody | null): Promise<{ files: File[]; html: string | null }> {
+/** The attachments a forward carries (all but the inline images the HTML body references), the names of those that could not be loaded, and the HTML it forwards. */
+export async function forwardFiles(msg: Message, b: ReaderBody | null): Promise<{ files: File[]; missing: string[]; html: string | null }> {
   const html = await original(b, false);
-  return { files: await attachedFiles(msg, new Set(b?.html ? cidReferencesFromHtml(b.html) : [])), html };
+  return { ...await attachedFiles(msg, b, new Set(b?.html ? cidReferencesFromHtml(b.html) : [])), html };
 }
 
-/** A message's attachments as files, but for the inline images (`inline`, by content id). */
-async function attachedFiles(msg: Message, inline: Set<string>): Promise<File[]> {
+/**
+ * The attachments of the message the reader shows as files, but for the inline images (`inline`, by content id): of an
+ * opened encrypted one those that were in it, not the parts that carry the encryption.
+ */
+async function attachedFiles(msg: Message, b: { files?: DecryptedFile[]; decrypted?: boolean } | null, inline: Set<string>): Promise<{ files: File[]; missing: string[] }> {
   const files: File[] = [];
-  for (const att of msg.attachments) {
+  const missing: string[] = [];
+  for (const att of shownAttachments(msg, !!b?.decrypted)) {
     if (att.content_id && inline.has(att.content_id)) continue;
     try {
       files.push(new File([await bytes(attachmentUrl(msg, att.filename)) as BlobPart], att.filename, { type: att.content_type || 'application/octet-stream' }));
-    } catch { /* skip the attachment */ }
+    } catch { missing.push(att.filename); }
   }
-  return files;
+  for (const f of b?.files ?? []) {
+    const data = decryptedFiles.get(f.filename);
+    if (data) files.push(new File([data as BlobPart], f.filename, { type: f.content_type }));
+    else missing.push(f.filename);
+  }
+  return { files, missing };
+}
+
+/** An image in the HTML of a message on the server, by its content id; null: it has none of that id. One that could not be asked for is an error: a mail or a draft without it would say less than it shows. */
+async function inlineImage(ref: MessageRef, cid: string): Promise<{ type: string; bytes: Uint8Array } | null> {
+  const res = await apiFetch(`${messageUrl('proxy-image', ref)}&cid=${encodeURIComponent(cid)}`).catch(() => null);
+  if (!res || res.status >= 500) throw new Error(m.mail_pictureError());
+  return res.ok ? { type: res.headers.get('content-type') ?? 'image/jpeg', bytes: new Uint8Array(await res.arrayBuffer()) } : null;
 }
 
 /** Unlocks the vault for sending (signing, telling the own keys); a failure is the caller's to report. */
@@ -719,6 +737,7 @@ export async function send(draft: ComposeDraft, identities: Identity[], sign: bo
   if (raw.length > MAX_MESSAGE_BYTES) throw new Error(m.mail_tooLarge());
   form.append('raw_mime', new Blob([raw as BlobPart], { type: 'message/rfc822' }), 'message.eml');
   if (draft.message_id) form.append('draft_message_id', draft.message_id);
+  if (draft.forwards) form.append('forwards', draft.forwards);
   form.append('hold', String(HOLD_SECS));
   return await ctx.request('/api/email/send-raw', { method: 'POST', body: form }) as Held | null;
 }
@@ -740,10 +759,8 @@ async function plainMessage(draft: ComposeDraft, identity: Identity, keep = fals
   for (const { cid, file } of pictures) inlineImages.push({ cid, contentType: file.type, bytes: new Uint8Array(await file.arrayBuffer()), name: file.name });
   if (draft.originalHtml && draft.originalRef) {
     for (const cid of cidReferencesFromHtml(draft.originalHtml)) {
-      try {
-        const res = await apiFetch(`${messageUrl('proxy-image', draft.originalRef)}&cid=${encodeURIComponent(cid)}`);
-        if (res.ok) inlineImages.push({ cid, contentType: res.headers.get('content-type') ?? 'image/jpeg', bytes: new Uint8Array(await res.arrayBuffer()) });
-      } catch { /* skip the image */ }
+      const image = await inlineImage(draft.originalRef, cid);
+      if (image) inlineImages.push({ cid, contentType: image.type, bytes: image.bytes });
     }
   }
   if (draft.originalHtml) {
@@ -829,6 +846,7 @@ export async function saveDraft(draft: ComposeDraft, identities: Identity[], ctx
   const raw = await buildProtectedMime({
     ...await plainMessage({ ...draft, message_id }, identity, true),
     draftBcc: splitAddressList(draft.bcc),
+    draftForwards: draft.forwards,
     encrypt: false,
     sign: false,
     encryptionKeys: [],
@@ -859,10 +877,8 @@ async function keptDraft(msg: Message, html: string) {
   }
   const images: Record<string, string> = {};
   for (const cid of cidReferencesFromHtml(kept.originalHtml ?? '')) {
-    try {
-      const res = await apiFetch(`${messageUrl('proxy-image', msg)}&cid=${encodeURIComponent(cid)}`);
-      if (res.ok) images[cid] = dataUrl(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/jpeg');
-    } catch { /* skip the image */ }
+    const image = await inlineImage(msg, cid);
+    if (image) images[cid] = dataUrl(image.bytes, image.type);
   }
   return { ...kept, pictures, originalHtml: kept.originalHtml && withInlineImages(kept.originalHtml, images), originalRef: kept.originalText === null ? null : refOf(msg) };
 }
@@ -873,13 +889,15 @@ async function keptDraft(msg: Message, html: string) {
  * `b.text`), the message it answers, its attachments as files, and its
  * Message-ID, so saving it again replaces it and sending it deletes it. From the identity of its sender's address.
  */
-export async function editDraft(msg: Message, b: { text: string; html?: string; decrypted?: boolean } | null, identities: Identity[]): Promise<ComposeDraft> {
+export async function editDraft(msg: Message, b: { text: string; html?: string; decrypted?: boolean; files?: DecryptedFile[] } | null, identities: Identity[]): Promise<ComposeDraft> {
   // the draft's own account's identity: saving or sending it from another account would leave it behind
   const own = identities.filter((i) => i.account_id === msg.account_id);
   const from = msg.from_address?.toLowerCase() ?? '';
   const identity = own.find((i) => i.email.toLowerCase() === from) ?? own.find((i) => i.is_default) ?? own[0];
   const kept = b?.html ? await keptDraft(msg, b.html) : null;
-  const files = await attachedFiles(msg, new Set(kept && b?.html ? cidReferencesFromHtml(b.html) : []));
+  const { files, missing } = await attachedFiles(msg, b, new Set(kept && b?.html ? cidReferencesFromHtml(b.html) : []));
+  // (opened without one, it would be saved without it in place of the only copy)
+  if (missing.length) throw new Error(m.mail_attachmentsNotLoaded({ names: missing.join(', ') }));
   const cc = msg.cc.join(', ');
   const bcc = (msg.draft?.bcc ?? []).join(', ');
   const encrypted = msg.is_encrypted || !!b?.decrypted;
@@ -892,7 +910,7 @@ export async function editDraft(msg: Message, b: { text: string; html?: string; 
     signature: kept && kept.signature === identity?.signature ? null : kept?.signature ?? '',
     // an encrypted draft (another client's) stays encrypted: its text was decrypted here, and is not saved in clear
     encrypt: encrypted, decrypted: encrypted, sign: false, signOptOut: false,
-    message_id: draftId(msg.message_id),
+    message_id: draftId(msg.message_id), forwards: msg.draft?.forwards ?? null,
   };
 }
 

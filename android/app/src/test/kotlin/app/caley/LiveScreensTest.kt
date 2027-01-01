@@ -440,8 +440,8 @@ class LiveScreensTest {
         rule.onAllNodes(hasText("${link.name}, ${android.text.format.Formatter.formatShortFileSize(rule.activity, link.size)}")).onFirst().performClick()
         await(s(R.string.link_password)); shot("link"); tap(s(R.string.link_remove))
         rule.waitUntil(15_000) { rule.onAllNodesWithText(link.url, substring = true).fetchSemanticsNodes().isEmpty() }
-        // discarded, the other link ends too
-        tapLabel(s(R.string.discard)); rule.waitUntil(15_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.isEmpty() } }
+        // discarded, the other link ends too, once that cannot be undone any more
+        tapLabel(s(R.string.discard)); rule.waitUntil(30_000) { runBlocking { app.offline.refresh(app.repo.links); app.offline.kept(app.repo.links)!!.isEmpty() } }
     }
 
     /** The demo's address has a signature: below the text, left out or put into it. */
@@ -802,6 +802,24 @@ class LiveScreensTest {
         } finally {
             runBlocking { app.repo.move(listOf(mail().ref), before.mailbox); kotlinx.coroutines.delay(5_100); app.offline.send() }
         }
+    }
+
+    /** A mail that may lack something is asked about, one thrown away can be had back, and the list marks a mail passed on. */
+    @Test fun a_mail_that_lacks_something() {
+        prefix = "lacks-"
+        val app = rule.activity.caley
+        fun s(id: Int) = rule.activity.getString(id)
+        fun writings() = runBlocking { kotlinx.coroutines.withTimeoutOrNull(1000) { app.writings.all() } }.orEmpty()
+        await("Bob Chen")
+        app.openings.trySend(Opening.Write(OutgoingMail(to = listOf("ben@demo.example"), body = "The plan is attached.")))
+        await("The plan is attached."); tapLabel(s(R.string.send)); await(s(R.string.lacks_subject)); await(s(R.string.lacks_attachment)); shot("asked")
+        tap(s(R.string.keep_writing)); await("The plan is attached.")
+        tapLabel(s(R.string.discard)); await(s(R.string.discarded)); shot("discarded"); tap(s(R.string.undo)); await("The plan is attached.")
+        tapLabel(s(R.string.send)); tap(s(R.string.send_anyway)); await("Bob Chen")
+        rule.waitUntil(40_000) { writings().isEmpty() }
+        val mail = runBlocking { app.repo.searchMail("Add dark mode") }.first { it.mailbox == "INBOX" }
+        runBlocking { app.repo.setFlag(mail, MailView(mail.account, mail.mailbox), "\$Forwarded", true); app.offline.send() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithContentDescription(s(R.string.passed_on)).fetchSemanticsNodes().isNotEmpty() }; shot("marked")
     }
 
     /** A mail just sent is taken back and written on, as it was; one left alone goes out and is forgotten here. */

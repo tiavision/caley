@@ -139,12 +139,12 @@ async fn never_finds_another_users_mail() {
 
 /// Archives INBOX uid 1 of the account "work", whose server cannot be reached.
 async fn archive(state: &AppState) {
-    use crate::email::messages::{BulkMoveBody, MoveMessageBody, bulk_move};
-    let messages = vec![MoveMessageBody {
+    use crate::email::messages::{BulkMoveBody, MoveOrArchive, bulk_move};
+    let messages = vec![MoveOrArchive {
         account_id: "work".into(),
         mailbox: "INBOX".into(),
         uid: 1,
-        dest_mailbox: "Archive".into(),
+        dest_mailbox: Some("Archive".into()),
     }];
     bulk_move(
         State(state.clone()),

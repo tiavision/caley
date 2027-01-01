@@ -45,7 +45,7 @@
       <template data-sn-for="msg in shownMessages(message, body, open)" data-sn-key="messageKey(msg)">
         <div class="reader" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
              data-sn-attr="{'aria-busy': open && !isRef(msg, open) ? 'true' : null}"
-             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false, taskError: false }"
+             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false, taskError: false, composeError: '' }"
              data-sn-let="{
                b: bodyOf(body, msg),
                editable: isDraft(msg),
@@ -61,7 +61,7 @@
                views: opts.map((v, i) => ({ part: v.part, tree: trees?.[i] ?? null })),
                encImgs: !consent && viewOrigins(views, true).length > 0,
                imgs: bodyOrigins(viewOrigins(views), allowedOrigins?.origins ?? [], ignoredOrigins?.origins ?? []),
-               archive: archiveMailbox(msg, mailboxes),
+               archive: canArchive(msg),
                junk: junkMailbox(msg, mailboxes),
                shown: shownAttachments(msg, encrypted),
                read: withFlag(msg, '\\Seen', !msg.is_read),
@@ -95,13 +95,15 @@
                   <button type="button" data-tm-variant="outline" data-tm-size="sm" data-tm-icon="pencil"
                           data-sn-attr="{disabled: !b}"
                           data-sn-call="mail.editDraft(msg, b, identities)"
-                          data-sn-then="emit('compose', $result)"
+                          data-sn-then="composeError = ''; emit('compose', $result)"
+                          data-sn-catch="composeError = loadErrorOr($error, $error.detail ?? m.mail_bodyError())"
                           data-sn-text="m.mail_editDraft()"></button>
                 </template>
                 <template data-sn-else>
                   <button type="button" data-tm-variant="ghost" data-tm-icon="reply" data-tm-tooltip data-shortcut="r"
                           data-sn-call="mail.original(b)"
                           data-sn-then="emit('compose', replyDraft('reply', msg, b, identities, $result))"
+                          data-sn-catch="composeError = loadErrorOr($error, m.mail_bodyError())"
                           data-sn-attr="{'aria-label': m.mail_reply()}"></button>
                 </template>
                 <button type="button" class="overlay-only" data-tm-variant="ghost" data-tm-icon="ellipsis-vertical"
@@ -112,13 +114,15 @@
                   <button type="button" role="menuitem" data-tm-icon="reply-all" data-shortcut="a" aria-keyshortcuts="A"
                           data-sn-on-click="closePopover()"
                           data-sn-call="mail.original(b)"
-                          data-sn-then="emit('compose', replyDraft('replyAll', msg, b, identities, $result))">
+                          data-sn-then="emit('compose', replyDraft('replyAll', msg, b, identities, $result))"
+                          data-sn-catch="composeError = loadErrorOr($error, m.mail_bodyError())">
                     <span data-sn-text="m.mail_replyAll()"></span><kbd aria-hidden="true">A</kbd>
                   </button>
                   <button type="button" role="menuitem" data-tm-icon="forward" data-shortcut="f" aria-keyshortcuts="F"
                           data-sn-on-click="closePopover()"
                           data-sn-call="mail.forwardFiles(msg, b)"
-                          data-sn-then="emit('compose', forwardDraft(msg, b, identities, $result.html, $result.files))">
+                          data-sn-then="emit('compose', forwardDraft(msg, b, identities, $result.html, $result.files, $result.missing))"
+                          data-sn-catch="composeError = loadErrorOr($error, m.mail_bodyError())">
                     <span data-sn-text="m.mail_forward()"></span><kbd aria-hidden="true">F</kbd>
                   </button>
                   <!-- a task whose URL links back to this mail (no Message-ID, no link: off, its title says why) -->
@@ -185,7 +189,7 @@
                   <hr>
                   <template data-sn-if="archive">
                     <button type="button" role="menuitem" data-tm-icon="archive" data-shortcut="e" aria-keyshortcuts="E"
-                            data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, archive)] }"
+                            data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, null)] }"
                             data-sn-then="$result.undo && (moved = movedMail($result, 'archive')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
                       <span data-sn-text="m.mail_archive()"></span><kbd aria-hidden="true">E</kbd>
                     </button>
@@ -310,6 +314,7 @@
               </div>
               <template data-sn-if="taskError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
             </template>
+            <template data-sn-if="composeError"><p role="alert" data-tm-tone="danger" data-sn-text="composeError"></p></template>
             <!-- The wiki pages that link to this mail (GET /linked-pages); nothing when none. -->
             <template data-sn-if="pages.length > 0">
               <div class="mail-pages" role="group" data-tm-layout="row" data-tm-gap="xs" data-tm-align="center" data-sn-attr="{ 'aria-label': m.wiki_linkedPages() }">

@@ -71,8 +71,8 @@ pub(super) async fn hold(
         .collect();
     let done = sqlx::query(
         "INSERT INTO outgoing_mails
-            (id, user_id, account_id, display_name, sender, recipients, bcc, raw, draft_message_id, send_at, state)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'held'
+            (id, user_id, account_id, display_name, sender, recipients, bcc, raw, draft_message_id, send_at, state, forwards)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'held', ?12
          WHERE (SELECT COUNT(*) FROM outgoing_mails WHERE user_id = ?2 AND state = 'held') < ?11",
     )
     .bind(&id)
@@ -86,6 +86,7 @@ pub(super) async fn hold(
     .bind(mail.draft_message_id)
     .bind(send_at)
     .bind(MOST)
+    .bind(mail.forwards)
     .execute(&state.db)
     .await?;
     if done.rows_affected() == 0 {
@@ -113,7 +114,7 @@ async fn dispatch(state: &AppState, id: &str, from: &str) {
     let _sending = SENDING.read().await;
     let row = sqlx::query(
         "UPDATE outgoing_mails SET state = 'sending' WHERE id = ? AND state = ? AND length(raw) > 0
-         RETURNING user_id, account_id, sender, recipients, bcc, raw, draft_message_id",
+         RETURNING user_id, account_id, sender, recipients, bcc, raw, draft_message_id, forwards",
     )
     .bind(id)
     .bind(from)
@@ -140,6 +141,7 @@ async fn dispatch(state: &AppState, id: &str, from: &str) {
             bcc: &bcc,
             raw: Bytes::from(row.get::<Vec<u8>, _>("raw")),
             draft_message_id: row.get("draft_message_id"),
+            forwards: row.get("forwards"),
         };
         send::send_now(state, &user_id, mail)
             .await
@@ -176,7 +178,7 @@ async fn forget(state: &AppState, id: &str) {
 /// notice says so.
 async fn failed(state: &AppState, id: &str, error: anyhow::Error) {
     let row = sqlx::query(
-        "UPDATE outgoing_mails SET state = 'failed' WHERE id = ? RETURNING user_id, account_id, bcc, raw",
+        "UPDATE outgoing_mails SET state = 'failed' WHERE id = ? RETURNING user_id, account_id, bcc, raw, forwards",
     )
     .bind(id)
     .fetch_optional(&state.db)
@@ -204,7 +206,16 @@ async fn failed(state: &AppState, id: &str, error: anyhow::Error) {
         .await?
         .ok_or_else(|| anyhow::anyhow!("account not found"))?;
         let bcc: Vec<String> = serde_json::from_str(row.get("bcc"))?;
-        send::keep_unsent(state, &user_id, &account, &bcc, row.get("raw")).await
+        let forwards: Option<String> = row.get("forwards");
+        send::keep_unsent(
+            state,
+            &user_id,
+            &account,
+            &bcc,
+            forwards.as_deref(),
+            row.get("raw"),
+        )
+        .await
     }
     .await
     .unwrap_or_else(|e| {

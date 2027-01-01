@@ -43,6 +43,9 @@ pub struct SendRawForm {
     /// the Message-ID (bare, without `<>`) of the draft this message was written as: once it is sent, the draft's
     /// copies are deleted from the drafts mailbox
     pub(super) draft_message_id: Option<String>,
+    /// the Message-ID (bare) of the mail this one passes on: the user's copies of it are marked `$Forwarded` once it is
+    /// sent, as those of the mail its In-Reply-To names are marked `\\Answered`
+    pub(super) forwards: Option<String>,
     /// seconds (at most 60) in which it can still be taken back: it is kept and sent then, answered with 202
     pub(super) hold: Option<u32>,
 }
@@ -75,11 +78,13 @@ pub async fn send_raw_email(
         envelope_bcc,
         raw_mime,
         draft_message_id,
+        forwards,
         hold,
     }): TypedMultipart<SendRawForm>,
 ) -> impl IntoResponse {
     // a draft id no draft could have been saved under names nothing to delete: the message is sent all the same
     let draft_message_id = draft_message_id.as_deref().and_then(bare_message_id);
+    let forwards = forwards.as_deref().and_then(bare_message_id);
     let addresses = |field: Option<JsonField<Vec<String>>>| field.map(|f| f.0).unwrap_or_default();
     let (envelope_to, envelope_cc, envelope_bcc) = (
         addresses(envelope_to),
@@ -149,6 +154,7 @@ pub async fn send_raw_email(
         bcc: &envelope_bcc,
         raw: raw_mime.clone(),
         draft_message_id: draft_message_id.as_deref(),
+        forwards: forwards.as_deref(),
     };
     if let Some(secs) = hold.filter(|secs| *secs > 0) {
         let subject = parsed.subject().unwrap_or_default();
@@ -179,6 +185,8 @@ pub(super) struct Outgoing<'a> {
     pub raw: Bytes,
     /// the draft it was written as
     pub draft_message_id: Option<&'a str>,
+    /// the mail it passes on (its Message-ID)
+    pub forwards: Option<&'a str>,
 }
 
 /// Why a message was not sent.
@@ -210,18 +218,22 @@ impl IntoResponse for Unsent {
     }
 }
 
-/// Sends a message and deletes the draft it was written as.
+/// Sends a message, deletes the draft it was written as and marks the mail it answers or passes on.
 pub(super) async fn send_now(
     state: &AppState,
     user_id: &str,
     mail: Outgoing<'_>,
 ) -> Result<(), Unsent> {
-    let (account, draft) = (mail.account, mail.draft_message_id);
+    let (account, draft, forwards) = (mail.account, mail.draft_message_id, mail.forwards);
+    let answers = mail_parser::MessageParser::default()
+        .parse_headers(&mail.raw[..])
+        .and_then(|m| m.in_reply_to()?.first().and_then(|id| bare_message_id(id)));
     deliver(state, user_id, mail).await?;
     if let Some(id) = draft {
         delete_sent_draft(state, user_id, account, id).await;
         delete_drafts_elsewhere(state, user_id, account, id).await;
     }
+    super::messages::mark_originals(state, user_id, answers.as_deref(), forwards).await;
     Ok(())
 }
 
@@ -264,20 +276,22 @@ async fn deliver(state: &AppState, user_id: &str, mail: Outgoing<'_>) -> Result<
     .map_err(Unsent::refused)?;
 
     let copy = with_bcc(bcc, &raw_mime).map_or(raw_mime, Bytes::from);
-    if let Err(e) = keep_sent(state, account, &copy, None).await {
+    if let Err(e) = keep_sent(state, account, &copy).await {
         eprintln!("[email] failed to append sent message: {e:#}");
         keep_sent_later(state.clone(), account.account_id.clone(), copy);
     }
     Ok(())
 }
 
-/// Puts a sent message into the account's Sent mailbox (IMAP). `unless`: not when one of this Message-ID is there.
+/// Puts a sent message into the account's Sent mailbox (IMAP), unless it is there already.
 async fn keep_sent(
     state: &AppState,
     account: &email_db::ImapAccountRow,
     copy: &[u8],
-    unless: Option<&str>,
 ) -> anyhow::Result<()> {
+    let id = mail_parser::MessageParser::default()
+        .parse_headers(copy)
+        .and_then(|m| m.message_id().and_then(bare_message_id));
     let kept = imap_client::append_to_sent(
         &state.email_sync_manager.servers,
         &account.host,
@@ -285,35 +299,29 @@ async fn keep_sent(
         &account.username,
         &account.password,
         copy,
-        unless,
+        id.as_deref(),
     )
     .await?;
     match kept {
         Some(mailbox) => state
             .email_sync_manager
             .trigger(&account.account_id, EmailSyncTrigger::Mailbox(mailbox)),
-        None => eprintln!(
-            "[email] sent mailbox not found for account {}",
-            account.account_id
-        ),
+        None => anyhow::bail!("the account has no Sent mailbox, and the server makes none"),
     }
     Ok(())
 }
 
 /// The message went out, but its copy did not get into the Sent mailbox: tried again for some minutes, since it may be
-/// the only one. (An attempt whose answer was lost may have put it there: looked for first.)
+/// the only one.
 fn keep_sent_later(state: AppState, account_id: String, copy: Bytes) {
     tokio::spawn(async move {
-        let id = mail_parser::MessageParser::default()
-            .parse_headers(&copy[..])
-            .and_then(|m| m.message_id().and_then(bare_message_id));
         for secs in [10, 60, 300, 900] {
             tokio::time::sleep(Duration::from_secs(secs)).await;
             // (read anew: it may have been changed or deleted meanwhile)
             let Ok((account, _)) = state.email_sync_manager.load_account(&account_id).await else {
                 return;
             };
-            match keep_sent(&state, &account, &copy, id.as_deref()).await {
+            match keep_sent(&state, &account, &copy).await {
                 Ok(()) => return,
                 Err(e) => eprintln!("[email] failed to append sent message: {e:#}"),
             }
@@ -434,6 +442,7 @@ pub(crate) async fn send_calendar_mail(
         bcc: &[],
         raw: Bytes::from(raw.clone()),
         draft_message_id: None,
+        forwards: None,
     };
     deliver(state, user_id, mail)
         .await
@@ -731,12 +740,13 @@ async fn keep_draft(
     Ok(Some(mailbox))
 }
 
-/// Keeps a message that was not sent as a draft, with its Bcc: the drafts mailbox, `None` when it cannot be one.
+/// Keeps a message that was not sent as a draft, with its Bcc and the mail it passes on: the drafts mailbox, `None` when it cannot be one.
 pub(super) async fn keep_unsent(
     state: &AppState,
     user_id: &str,
     account: &email_db::ImapAccountRow,
     bcc: &[String],
+    forwards: Option<&str>,
     raw: Vec<u8>,
 ) -> anyhow::Result<Option<String>> {
     let message_id = mail_parser::MessageParser::default()
@@ -745,7 +755,13 @@ pub(super) async fn keep_unsent(
     let Some(message_id) = message_id else {
         return Ok(None);
     };
-    let draft = with_bcc(bcc, &raw).unwrap_or(raw);
+    let mut draft = with_bcc(bcc, &raw).unwrap_or(raw);
+    if let Some(id) = forwards.and_then(bare_message_id) {
+        draft.splice(
+            ..0,
+            format!("X-Forwarded-Message-Id: <{id}>\r\n").into_bytes(),
+        );
+    }
     keep_draft(state, user_id, account, &draft, &message_id).await
 }
 

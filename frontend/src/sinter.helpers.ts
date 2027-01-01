@@ -136,6 +136,7 @@ export { fingerprintText, keyState, keyStateLabel, keyChanges, signerName, signa
 // the tree <mail-body> renders (no iframe, nothing to sanitize; built by its script builder).
 export * as email from '@tiavision/sinter-mail';
 // whether a parsed body brings its own page layout (the reader shows it edge to edge)
+export { forgottenIn } from './lib/mail-forgotten.ts';
 export { keepAfter, worthKeeping, keepRefused, withDraftId, noKeeping, keepStarts, keepEnds, keepSays, keptLate, keepCloses, keptHere, waitsToReturn, draftAgain, closeRefused, leavingRefused, isTyped } from './lib/mail-drafts.ts';
 export { movedMail, noToasts, withMoved, withHeld, withKept, withDropped, withoutToast, toastEnds, toastUndone, toastMs, toastElapsed, undoneByKey, unsentMail, draftBack } from './lib/mail-undo.ts';
 export { ownLayout } from './lib/mail-html.ts';
@@ -149,8 +150,8 @@ export {
 // Mail pages (mail/index.html, mail/view/index.html, src/components/mail-*.html).
 export {
   currentView, folderView, mailboxView, sameView, folderName, viewTitle, badgeCount, mailboxKey, sidebarSections, sidebarOrder, mailTitle,
-  toggled, refOf, isRef, urlRef, filterActive, markRange, neighbor, archiveMailbox, moveTargets, bulkOf,
-  withFlag, flagBody, moveBody, bulkFlagsBody, bulkMoveBody, bulkBody, inTrash, emptyTrashDays, validTrashDays,
+  toggled, refOf, isRef, urlRef, filterActive, markRange, neighbor, canArchive, moveTargets, bulkOf,
+  answeredAs, withFlag, flagBody, moveBody, bulkFlagsBody, bulkMoveBody, bulkBody, inTrash, emptyTrashDays, validTrashDays,
   junkMailbox, inJunk, isDraft, spamBody,
   isSentMailbox, messageDateTime, shownAttachments, attachmentUrl, rawMessageUrl, emlFilename, saveKeys, attachmentCount, pgpBadgeLabel, isIconBadge,
   bodyOrigins, bodyImages, partOptions, viewOrigins, replyOf, shownMessages, matching, composeDraft, composeTitle, recipientToken, withRecipient, contactAddresses,

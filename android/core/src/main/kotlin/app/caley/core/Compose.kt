@@ -31,6 +31,8 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
     val signature: String? = null,
     val inReplyTo: String? = null,
     val references: String? = null,
+    /** the Message-ID of the mail passed on, which the server marks as forwarded once this is sent */
+    val forwards: String? = null,
     val originalHtml: String? = null,
     val originalText: String? = null,
     /** the mail the original's inline images are read from */
@@ -63,7 +65,7 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
             own.plain && originalHtml == null -> null
             else -> "<div>${own.html}</div>${originalHtml ?: originalText?.let { Markdown.textAsHtml(it) }.orEmpty()}"
         }
-        return Mime.write(this, from, text, html, if (draft) bcc else emptyList(), at)
+        return Mime.write(this, from, text, html, draft, at)
     }
 
     companion object {
@@ -92,6 +94,7 @@ class OutgoingFile(val name: String, val type: String, val size: Long, val conte
             if (mode == ComposeMode.FORWARD) {
                 val lines = head + "Subject: ${mail.subject.orEmpty()}"
                 return base.copy(
+                    forwards = mail.messageId,
                     subject = mail.subject.orEmpty().let { if (forwarded.containsMatchIn(it)) it else "Fwd: $it" },
                     originalText = "\n\n--- Forwarded message ---\n${lines.joinToString("\n")}\n\n${content.text}".trimEnd(),
                     originalHtml = html?.let { h -> "<br><div style=\"border-left:2px solid #ccc;padding-left:8px;margin:8px 0\"><div>---------- Forwarded message ---------</div>${lines.joinToString("") { "<div>${Html.escape(it)}</div>" }}<br>$h</div>" },
@@ -152,7 +155,7 @@ object Drafts {
         val from = own.firstOrNull { it.email.equals(mail.fromAddress, ignoreCase = true) } ?: own.firstOrNull { it.isDefault } ?: own.firstOrNull()
         val base = OutgoingMail(
             identity = from?.id.orEmpty(), to = mail.to, cc = mail.cc, bcc = mail.draft?.bcc.orEmpty(), subject = mail.subject.orEmpty(),
-            body = Markdown.bareLines(Markdown.ofText(content.text)), signature = "", inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, files = files,
+            body = Markdown.bareLines(Markdown.ofText(content.text)), signature = "", inReplyTo = mail.draft?.inReplyTo, references = mail.draft?.references, forwards = mail.draft?.forwards, files = files,
             draftId = mail.messageId?.trim('<', '>', ' ')?.takeIf { '@' in it && it.length <= 250 && it.all { c -> c in '!'..'~' && c !in "\"\\<>" } },
         )
         // (the identity's own again, so that it goes with the sender chosen)
@@ -177,7 +180,7 @@ object Drafts {
 
 /** Writes a mail's source: ASCII only, as the server asks. */
 object Mime {
-    fun write(mail: OutgoingMail, from: Identity, text: String, html: String?, bcc: List<String>, at: Instant): ByteArray {
+    fun write(mail: OutgoingMail, from: Identity, text: String, html: String?, draft: Boolean, at: Instant): ByteArray {
         val id = mail.draftId ?: newId(from.email)
         val out = Out()
         out.line("Date: " + DateTimeFormatter.RFC_1123_DATE_TIME.format(at.atOffset(ZoneOffset.UTC)).replace("GMT", "+0000"))
@@ -185,11 +188,12 @@ object Mime {
         out.line("From: " + word(from.name).let { if (it.isEmpty()) ascii(from.email) else "$it <${address(from.email) ?: ascii(from.email)}>" })
         out.line("To: ${addresses(mail.to)}")
         if (mail.cc.isNotEmpty()) out.line("Cc: ${addresses(mail.cc)}")
-        if (bcc.isNotEmpty()) out.line("Bcc: ${addresses(bcc)}")
+        if (draft && mail.bcc.isNotEmpty()) out.line("Bcc: ${addresses(mail.bcc)}")
         out.line("Subject: ${text(mail.subject)}")
         out.line("MIME-Version: 1.0")
         mail.inReplyTo?.let { out.line("In-Reply-To: ${ids(it)}") }
         mail.references?.let { out.line("References: ${ids(it)}") }
+        if (draft) mail.forwards?.let { out.line("X-Forwarded-Message-Id: ${ids(it)}") }
         if (mail.files.isEmpty()) body(out, mail, text, html) else multi(out, "mixed") { next ->
             next(); body(out, mail, text, html)
             for (f in mail.files) { next(); file(out, f, "attachment") }
