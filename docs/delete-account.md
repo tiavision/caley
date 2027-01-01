@@ -15,6 +15,15 @@ If you cannot sign in any more, ask whoever runs the server.
 
 If you are the only owner of a shared wiki that others are in, make someone else an owner first, or delete that wiki.
 
+## Delete Some Data and Keep Your Account
+
+You do this yourself too, in the app or in the browser, without asking anyone:
+
+- **Mails, events, tasks, contacts and wiki pages:** open one and delete it. Mails go to your mailbox's trash first. Wiki pages stay in the wiki's trash for 30 days, where you can also delete them for good.
+- **A connected mail or calendar account:** in the browser, remove it in Caley. Its password and Caley's copies of its data are deleted; what is on that server stays there.
+
+## In the Public Demo
+
 In the public demo your copy is deleted after 48 hours without you doing anything.
 
 ---
@@ -33,5 +42,14 @@ Wenn du dich nicht mehr anmelden kannst, frag, wer den Server betreibt.
 **Nicht gelöscht werden** die Daten auf den verbundenen Mail-, Kalender- und Dateiservern, Seiten in gemeinsamen Wikis, die andere weiter nutzen, dein Konto beim Anmeldedienst (es gehört zu diesem Dienst) und, bis sie ersetzt sind, Backups, die der Betrieb des Servers angelegt hat.
 
 Wenn ein gemeinsames Wiki, in dem noch andere sind, nur dir gehört, gib vorher jemandem dieselbe Rolle oder lösche das Wiki.
+
+## Einzelne Daten löschen und das Konto behalten
+
+Auch das machst du selbst, in der App oder im Browser, ohne jemanden zu fragen:
+
+- **Mails, Termine, Aufgaben, Kontakte und Wiki-Seiten:** öffne sie und lösche sie. Mails kommen zuerst in den Papierkorb deines Postfachs. Wiki-Seiten bleiben 30 Tage im Papierkorb des Wikis, wo du sie auch endgültig löschen kannst.
+- **Ein verbundenes Mail- oder Kalenderkonto:** entferne es im Browser in Caley. Sein Passwort und Caleys Kopien seiner Daten werden gelöscht; was auf dem Server liegt, bleibt dort.
+
+## In der öffentlichen Demo
 
 In der öffentlichen Demo wird deine Kopie nach 48 Stunden von selbst gelöscht.
