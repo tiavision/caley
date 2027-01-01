@@ -374,6 +374,14 @@ async fn nobody_reaches_anothers_wiki() {
             "{uri}: {answer}"
         );
     }
+    // titles by id: its owner reads them, somebody else is not even told that there is such a page
+    let linked = format!("/wiki-api/admin/api/linked?ids={id},{mine}");
+    let (_, answer) = ask(&app, ALICE, "GET", &linked, None).await;
+    assert_eq!(answer["items"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(answer["items"][0]["title"], "ALICESECRET");
+    let (_, answer) = ask(&app, MALLORY, "GET", &linked, None).await;
+    assert_eq!(answer["items"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(answer["items"][0]["id"], mine);
     // what runs the CMS is nobody's
     for path in ["users", "api-keys", "webhooks", "audit"] {
         let (status, _) = ask(

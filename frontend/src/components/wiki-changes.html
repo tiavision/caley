@@ -1,0 +1,26 @@
+<!-- What was done in a wiki lately (wiki/index.html, `?view=changes`), by day: who made, changed, moved or deleted which page. "Changes"
+     opens the page's history (<wiki-history>) at that change; saves of one person one after another are one.
+     `items`: wiki.changes; `shared`: others are in the wiki, so names are shown. -->
+<template data-sn-props="{ items: readonly WikiDid[]; space: string; shared: boolean }" data-sn-emits="{ 'wiki-versions': WikiVersion }">
+  <div class="wiki-dids" data-tm-layout="stack" data-tm-gap="lg" data-sn-let="{ names: wikiDidNames(items, shared) }">
+    <template data-sn-for="d in wikiDidDays(items)" data-sn-key="d.day">
+      <section data-tm-layout="stack" data-tm-gap="sm">
+        <h3 data-sn-text="date(d.at, 'full')"></h3>
+        <ul data-tm-list>
+          <template data-sn-for="c in d.items" data-sn-key="c.key">
+            <li class="wiki-did">
+              <div class="wiki-did-of">
+                <strong class="wiki-marked"><span class="page-mark-slot"><page-mark data-sn-with="{ title: c.title }"></page-mark></span><template data-sn-if="c.exists"><a data-sn-attr="{ href: wikiHref(c.path, space) }" data-sn-text="pageTitle(c.title) || c.title || m.wiki_didPage()"></a></template><template data-sn-else><span data-sn-text="pageTitle(c.title) || c.title || m.wiki_didPage()"></span></template></strong>
+                <small data-tm-muted data-sn-text="[wikiDidWhat(c), names ? c.name : '', date(c.at, null, 'short')].filter(Boolean).join(' · ')"></small>
+              </div>
+              <template data-sn-if="c.exists && c.did === 'changed'">
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="history" data-sn-attr="{ 'aria-label': m.wiki_didShowOf({ title: c.title || m.wiki_didPage() }) }"
+                        data-sn-on-click="emit('wiki-versions', { id: c.id, rev: c.rev, shown: c.rev, against: c.from - 1 })" data-sn-text="m.wiki_didShow()"></button>
+              </template>
+            </li>
+          </template>
+        </ul>
+      </section>
+    </template>
+  </div>
+</template>

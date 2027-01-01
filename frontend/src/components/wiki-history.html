@@ -1,15 +1,19 @@
-<!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision) from
-     its content: every save, newest first, one of them shown as it was, and "Restore", which makes it the page again
+<!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision; `shown`, `against`: the two versions to begin with) from
+     its content: every save, newest first; of the one chosen what it changed (the words taken out and put in marked, compared with the
+     version before it or any other: `against`, src/lib/wiki-diff.ts) or the page as it was (`whole`), and "Restore", which makes it the page again
      (a new revision: nothing is lost), for who may write (`writable`). In a shared space it says who saved it. Emits `wiki-restored`. -->
 <template data-sn-props="{ space: string; writable: boolean }" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
-  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, busy: false, historyError: '' }"
-       data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.rev; openDialog('wiki-history')">
+  <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, view: { against: 0, whole: false }, busy: false, historyError: '' }"
+       data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.shown ?? $event.detail.rev; view = { against: $event.detail.against ?? 0, whole: false }; openDialog('wiki-history')">
     <sn-resource name="plainVersions" when="of && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100&space={space || null}"></sn-resource>
     <sn-resource name="plainVersion" when="of && shown && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}?space={space || null}"></sn-resource>
     <sn-resource name="sealedVersions" when="of && wikiSealed(space)" call="wiki.sealedVersions(of?.id ?? '', space)" key="rev"></sn-resource>
     <sn-resource name="sealedVersion" when="of && shown && wikiSealed(space)" call="wiki.sealedVersion(of?.id ?? '', shown, space)"></sn-resource>
+    <!-- (two versions read and compared in the browser: wiki.compared) -->
+    <sn-resource name="compared" when="of && !view.whole && wikiCompared(wikiSealed(space) ? sealedVersions : plainVersions, shown, view.against)"
+                 call="wiki.compared(of?.id ?? '', wikiCompared(wikiSealed(space) ? sealedVersions : plainVersions, shown, view.against)?.from ?? 0, wikiCompared(wikiSealed(space) ? sealedVersions : plainVersions, shown, view.against)?.to ?? 0, space)"></sn-resource>
     <slot></slot>
-    <dialog id="wiki-history" data-sn-let="{ versions: wikiSealed(space) ? sealedVersions : plainVersions, version: wikiSealed(space) ? sealedVersion : plainVersion }" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
+    <dialog id="wiki-history" data-sn-let="{ versions: wikiSealed(space) ? sealedVersions : plainVersions, version: wikiSealed(space) ? sealedVersion : plainVersion, pair: wikiCompared(versions, shown, view.against) }" closedby="any" aria-labelledby="wiki-history-title" style="--tm-dialog-width: 60rem"
             data-sn-on-close="historyError = ''; busy = false; of = null">
       <header>
         <h2 id="wiki-history-title" data-sn-text="m.wiki_history()"></h2>
@@ -34,18 +38,54 @@
           </template>
         </ol>
         <template data-sn-if="version && version.rev === shown">
-          <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: wikiFormulas(md.parse(version.data.body ?? '')), inColor: wikiHasCode(text) ? code.colored(text) : null }">
-            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
-              <h3 data-tm-grow data-sn-text="version.data.title"></h3>
+          <div class="wiki-version" data-tm-layout="stack" data-tm-gap="md">
+            <div data-tm-layout="row" data-tm-gap="sm" data-tm-align="center" data-tm-wrap="wrap">
+              <template data-sn-if="pair">
+                <div role="radiogroup" data-tm-segmented data-tm-size="sm" data-sn-attr="{ 'aria-label': m.wiki_diffView() }">
+                  <label><input type="radio" name="wiki-history-view" value="changes" data-sn-attr="{ checked: !view.whole }" data-sn-on-change="view = { ...view, whole: false }"><span data-sn-text="m.wiki_diffChanges()"></span></label>
+                  <label><input type="radio" name="wiki-history-view" value="page" data-sn-attr="{ checked: view.whole }" data-sn-on-change="view = { ...view, whole: true }"><span data-sn-text="m.wiki_diffPage()"></span></label>
+                </div>
+              </template>
+              <span data-tm-grow></span>
               <template data-sn-if="!version.current && writable">
                 <button type="button" data-tm-size="sm" data-tm-icon="undo-2" data-sn-attr="{ disabled: busy }"
                         data-sn-on-click="busy = true; historyError = ''"
-                        data-sn-call="wiki.restore(of?.id ?? '', shown, of?.rev ?? 0, space)"
+                        data-sn-call="wiki.restore(of?.id ?? '', shown, versions?.find((v) => v.current)?.rev ?? of?.rev ?? 0, space)"
                         data-sn-then="busy = false; closeDialog(); emit('wiki-restored', $result)"
                         data-sn-catch="busy = false; historyError = $error.status === 409 ? m.wiki_restoreConflict() : m.wiki_restoreError()"
                         data-sn-text="m.wiki_restore()"></button>
               </template>
             </div>
+            <template data-sn-if="pair && !view.whole">
+              <label class="wiki-compare-with">
+                <span data-sn-text="m.wiki_diffWith()"></span>
+                <select data-tm-size="sm" data-sn-on-change="view = { ...view, against: Number($el.value) }">
+                  <option value="0" data-sn-attr="{ selected: !view.against || view.against === shown }" data-sn-text="m.wiki_diffBefore()"></option>
+                  <template data-sn-for="v in (versions ?? []).filter((v) => v.rev !== shown)" data-sn-key="v.rev">
+                    <option data-sn-attr="{ value: v.rev, selected: v.rev === view.against }" data-sn-text="date(v.created_at, 'medium', 'short') + (v.current ? ' · ' + m.wiki_now() : '')"></option>
+                  </template>
+                </select>
+              </label>
+              <template data-sn-if="$meta.compared.error">
+                <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="loadErrorOr($meta.compared.error, m.wiki_diffLoadError())"></div>
+              </template>
+              <template data-sn-else data-sn-if="compared && compared.from === pair?.from && compared.to === pair?.to">
+                <h3><template data-sn-for="p in compared.title"><template data-sn-if="p.changed === 'added'"><ins data-sn-text="p.text"></ins></template><template data-sn-else data-sn-if="p.changed === 'removed'"><del data-sn-text="p.text"></del></template><template data-sn-else><template data-sn-text="p.text"></template></template></template></h3>
+                <template data-sn-if="compared.stage">
+                  <p class="wiki-changed"><span data-sn-text="m.wiki_stage() + ': '"></span><del data-sn-text="wikiStageName(compared.stage.from) || m.wiki_diffNoStage()"></del> <ins data-sn-text="wikiStageName(compared.stage.to) || m.wiki_diffNoStage()"></ins></p>
+                </template>
+                <template data-sn-if="compared.nothing"><p data-tm-muted data-sn-text="m.wiki_diffNothing()"></p></template>
+                <template data-sn-for="p in compared.parts" data-sn-key="p.key">
+                  <template data-sn-if="p.folded">
+                    <details class="wiki-unchanged"><summary data-sn-text="m.wiki_diffUnchanged()"></summary><wiki-changed data-sn-with="{ doc: p.doc, space }"></wiki-changed></details>
+                  </template>
+                  <template data-sn-else><wiki-changed data-sn-with="{ doc: p.doc, space }"></wiki-changed></template>
+                </template>
+              </template>
+            </template>
+            <template data-sn-else>
+            <div data-tm-layout="stack" data-tm-gap="md" data-sn-let="{ text: wikiFormulas(md.parse(version.data.body ?? '')), inColor: wikiHasCode(text) ? code.colored(text) : null }">
+            <h3 data-sn-text="version.data.title"></h3>
             <template data-sn-if="version.data.body?.trim()">
               <md-doc data-tm-prose data-sn-with="{ doc: inColor ?? text }">
                 <a slot="link" data-sn-attr="{ href: wikiLinkHref($slot.node.url) }"><slot></slot></a>
@@ -60,6 +100,8 @@
               </md-doc>
             </template>
             <template data-sn-else><p data-tm-muted data-sn-text="m.wiki_emptyPage()"></p></template>
+            </div>
+            </template>
           </div>
         </template>
       </div>

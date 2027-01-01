@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { wikiImageSize, wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiUnticked, wikiTemplates, wikiTemplatesPage, wikiAmongTemplates, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiNode } from './wiki.ts';
+import { wikiImageSize, wikiSteady, wikiTasks, wikiTickAdded, wikiTickDone, wikiTicked, wikiTickedText, wikiUnticked, wikiTemplates, wikiTemplatesPage, wikiAmongTemplates, wikiPublicLink, wikiSpace, wikiWritable, wikiConflict, wikiDidDays, wikiDidNames, wikiDids, wikiDropRefused, wikiFileInsert, wikiHref, wikiImage, wikiImageLinked, wikiImageShown, wikiLastIn, wikiLeaves, wikiLinkHref, wikiMovePlan, wikiPageLink, wikiPathAfter, wikiSubtree, type WikiLogged, type WikiNode } from './wiki.ts';
 
 const n = (id: string, path: string, parent: string | null, children = 0): WikiNode =>
   ({ id, title: id.toUpperCase(), slug: path.split('/').pop()!, path, parent_id: parent, depth: path.split('/').length, children });
@@ -146,4 +146,23 @@ test('the templates are the pages directly below the top-level page of that addr
 
 test('a template has nothing ticked, and the rest of its text as it was', () => {
   expect(wikiUnticked('- [x] a\n- [ ] b\n  - [X] c\n\n`- [x] d`\n', parse)).toBe('- [ ] a\n- [ ] b\n  - [ ] c\n\n`- [x] d`\n');
+});
+
+test('the log of changes as what people did: by publishing and deleting alone, which readers get too', () => {
+  let seq = 0;
+  const log = (op: string, id: string, rev: number, more: Partial<WikiLogged> = {}): WikiLogged =>
+    ({ seq: ++seq, at: `2026-12-05T10:${String(seq).padStart(2, '0')}:00`, op, id, title: id.toUpperCase(), path: id, old_path: null, rev, by: 'u1', by_name: 'Ana', exists: true, ...more });
+  const all = [
+    log('create', 'a', 1), log('publish', 'a', 1), log('update', 'a', 2), log('publish', 'a', 2), log('publish', 'a', 3), log('publish', 'b', 7, { by_name: null }),
+    log('publish', 'a', 4, { by_name: 'Ben' }), log('publish', 'a', 5, { path: 'b/a', old_path: 'a' }), log('publish', 'a', 5, { path: 'b/a' }),
+    log('publish', 'a', 6, { path: 'b/c', old_path: 'b/a' }), log('delete', 'a', 6, { path: 'b/c' }), log('publish', 'a', 7, { path: 'b/c', at: '2026-12-06T09:00:00' }),
+  ];
+  // (newest first, as the server gives them)
+  const dids = wikiDids([...all].reverse());
+  expect(dids.map((c) => [c.did, c.id, c.name, c.times, c.from, c.rev])).toEqual([
+    ['restored', 'a', 'Ana', 1, 7, 7], ['deleted', 'a', 'Ana', 1, 6, 6], ['renamed', 'a', 'Ana', 1, 6, 6], ['moved', 'a', 'Ana', 1, 5, 5],
+    ['changed', 'a', 'Ben', 1, 4, 4], ['changed', 'b', 'u1', 1, 7, 7], ['changed', 'a', 'Ana', 2, 2, 3], ['created', 'a', 'Ana', 1, 1, 1],
+  ]);
+  expect(wikiDidDays(dids).map((d) => d.items.length)).toEqual([1, 7]);
+  expect([wikiDidNames(dids, false), wikiDidNames(dids.slice(0, 2), false), wikiDidNames(dids.slice(0, 2), true)]).toEqual([true, false, true]);
 });

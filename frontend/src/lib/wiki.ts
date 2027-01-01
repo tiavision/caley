@@ -142,6 +142,127 @@ export interface WikiRevisionShown extends WikiRevision {
   data: { title: string; body: string; stage?: WikiStage };
 }
 
+// ── Recent changes ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** A change as hazel-cms's log has it (GET …/admin/api/changes), an encrypted wiki's with its title opened. */
+export interface WikiLogged {
+  seq: number;
+  at: string;
+  op: string;
+  id: string;
+  title?: string | null;
+  path?: string | null;
+  old_path?: string | null;
+  rev?: number | null;
+  by: string;
+  by_name?: string | null;
+  exists: boolean;
+}
+
+/** What somebody did with a page; saves of one person one after another on a day are one (`times`, from version `from`). */
+export interface WikiDid {
+  key: number;
+  at: string;
+  did: 'created' | 'changed' | 'moved' | 'renamed' | 'deleted' | 'restored';
+  id: string;
+  title: string;
+  path: string;
+  name: string;
+  times: number;
+  from: number;
+  rev: number;
+  exists: boolean;
+}
+export interface WikiDids { items: WikiDid[]; more: boolean }
+
+const parentPath = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/** The log in words, newest first. Every save is published at once, and who only reads a wiki gets only that from the log:
+ *  so publishing and deleting say it all, the same for everyone. */
+export function wikiDids(log: readonly WikiLogged[]): WikiDid[] {
+  const out: WikiDid[] = [];
+  const last = new Map<string, WikiDid>();
+  for (const c of [...log].sort((a, b) => a.seq - b.seq)) {
+    if (c.op !== 'publish' && c.op !== 'delete') continue;
+    const before = last.get(c.id), rev = c.rev ?? 0;
+    // (published again as it is: its place among its siblings, or who may read it)
+    if (c.op === 'publish' && before && before.did !== 'deleted' && before.rev === rev) continue;
+    const path = c.path ?? '', old = c.old_path ?? path;
+    const did = c.op === 'delete' ? 'deleted' : before?.did === 'deleted' ? 'restored' : rev === 1 ? 'created'
+      : old === path ? 'changed' : parentPath(old) === parentPath(path) ? 'renamed' : 'moved';
+    const now: WikiDid = { key: c.seq, at: c.at, did, id: c.id, title: c.title ?? '', path, name: c.by_name ?? c.by, times: 1, from: rev, rev, exists: c.exists };
+    if (did === 'changed' && before?.did === 'changed' && before.name === now.name && new Date(before.at).toDateString() === new Date(now.at).toDateString()) {
+      Object.assign(before, { key: now.key, at: now.at, rev, times: before.times + 1 });
+      continue;
+    }
+    out.push(now);
+    last.set(c.id, now);
+  }
+  return out.sort((a, b) => b.key - a.key);
+}
+
+/** The changes by day, the latest first. */
+export function wikiDidDays(items: readonly WikiDid[]): { day: string; at: string; items: WikiDid[] }[] {
+  const days: { day: string; at: string; items: WikiDid[] }[] = [];
+  for (const c of items) {
+    const day = new Date(c.at).toDateString();
+    if (days.at(-1)?.day !== day) days.push({ day, at: c.at, items: [] });
+    days.at(-1)!.items.push(c);
+  }
+  return days;
+}
+
+/** Whether names are worth showing: in the user's own wiki only when an agent changed something, too. */
+export const wikiDidNames = (items: readonly WikiDid[], shared: boolean): boolean => shared || new Set(items.map((c) => c.name)).size > 1;
+
+export function wikiDidWhat(c: WikiDid): string {
+  switch (c.did) {
+    case 'created': return m.wiki_didCreate();
+    case 'changed': return c.times > 1 ? m.wiki_didChangeTimes({ count: c.times }) : m.wiki_didChange();
+    case 'moved': return m.wiki_didMove();
+    case 'renamed': return m.wiki_didRename();
+    case 'deleted': return m.wiki_didDelete();
+    case 'restored': return m.wiki_didRestore();
+  }
+}
+
+/** The address of a wiki's recent changes. */
+export function wikiDidsHref(space: string): string {
+  return pagePath(`/wiki/?${space ? `space=${encodeURIComponent(space)}&` : ''}view=changes`);
+}
+
+// ── What changed between two versions (src/lib/wiki-diff.ts) ───────────────────────────────────────────────
+
+export type WikiKind = 'added' | 'removed';
+/** A piece of a changed line of code. */
+export interface WikiPiece { text: string; hit: boolean }
+export interface WikiCodeLine { changed: WikiKind | null; parts: WikiPiece[] }
+/** A node of a comparison as <md-doc>'s slots get it: `as` a text or a note of Caley's own where it is no code, `lines` a
+ *  code block that was edited. */
+export interface WikiMarked { type: string; value: string; changed?: WikiKind; as?: 'text' | 'note'; lines?: WikiCodeLine[] }
+/** A stretch of the page: `folded` is all unchanged, and away from what changed. */
+export interface WikiPart { key: number; folded: boolean; doc: Root }
+export interface WikiChanged {
+  from: number;
+  to: number;
+  title: { text: string; changed: WikiKind | null }[];
+  stage: { from: string | null; to: string | null } | null;
+  parts: WikiPart[];
+  /** title, status and text are the same (the page was moved, say) */
+  nothing: boolean;
+}
+
+/** What a comparison says of a node, for the slots. */
+export const wikiMark = (node: object): Partial<WikiMarked> => node;
+
+/** The two versions to compare, the older first: `shown` with `against`, or with the one before it (0). None when
+ *  there is nothing older. */
+export function wikiCompared(versions: readonly { rev: number }[] | null | undefined, shown: number, against: number): { from: number; to: number } | null {
+  if (!shown) return null;
+  const other = against && against !== shown && versions?.some((v) => v.rev === against) ? against : Math.max(0, ...(versions ?? []).map((v) => v.rev).filter((r) => r < shown));
+  return other ? { from: Math.min(other, shown), to: Math.max(other, shown) } : null;
+}
+
 export type WikiRole = 'owner' | 'editor' | 'viewer';
 
 /** A page as stored (a write's answer, or read by its id): its links to pages as `entry:<id>`. */

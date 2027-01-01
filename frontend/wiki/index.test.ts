@@ -456,6 +456,54 @@ test('an old version is shown and restored over the current one', async () => {
   expect(new Headers(sent(r, 'POST')[0]!.headers).get('if-match')).toBe('"3"');
 });
 
+test('the history shows what a version changed, against the one before or any other, or the page as it was', async () => {
+  const rev = (n: number) => ({ rev: n, created_by: 'u', by_name: null, created_at: `2026-12-0${n}T10:00:00Z`, published: false, current: n === 3, live: false, message: null });
+  const full = (n: number, body: string, data: object = {}) => ({ ...rev(n), slug: 'lisbon', parent_id: 't', data: { title: 'Lisbon', body, ...data } });
+  const r = await show('/wiki/?path=travel/lisbon', {
+    [`GET ${PAGES}/entries/l/revisions`]: { items: [rev(3), rev(2), rev(1)], next: null },
+    [`GET ${PAGES}/entries/l/revisions/3`]: full(3, 'We take the night train.', { stage: 'done' }),
+    [`GET ${PAGES}/entries/l/revisions/2`]: full(2, 'We take the morning train.'), [`GET ${PAGES}/entries/l/revisions/1`]: full(1, 'We take the morning train.'),
+  });
+  await menu(r, 'History');
+  // (the comparison is loaded when the first one is shown)
+  for (let i = 0; i < 100 && !r.root.querySelector('.wiki-version ins'); i++) { await new Promise((done) => setTimeout(done, 20)); await r.settle(); }
+  const marks = (tag: string) => [...r.root.querySelectorAll(`.wiki-version ${tag}`)].map(words);
+  expect([marks('del'), marks('ins')]).toEqual([[messages.en.wiki_diffNoStage, 'morning'], [messages.en.wiki_stageDone, 'night']]);
+  await click(r, '.wiki-version-list li:nth-of-type(2) button');
+  expect(words(r.root.querySelector('.wiki-version'))).toContain(messages.en.wiki_diffNothing);
+  // (an older version against a newer one: still from the older to the newer)
+  const other = r.root.querySelector<HTMLSelectElement>('.wiki-compare-with select')!;
+  other.value = '3';
+  other.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  expect(marks('ins')).toContain('night');
+  const whole = r.root.querySelector<HTMLInputElement>('.wiki-version input[value=page]')!;
+  whole.checked = true;
+  whole.dispatchEvent(new Event('change', { bubbles: true }));
+  await r.settle();
+  expect(marks('ins')).toEqual([]);
+  expect(words(r.root.querySelector('.wiki-version'))).toContain('We take the morning train.');
+});
+
+test('the recent changes say who did what, and open the history at a change', async () => {
+  const log = (seq: number, op: string, id: string, rev: number, more: object = {}) =>
+    ({ seq, at: `2026-12-05T10:0${seq}:00Z`, op, collection: 'pages', id, title: id === 'l' ? 'Lisbon' : 'Old plan', path: id === 'l' ? 'travel/lisbon' : 'old', old_path: null, rev, by: 'u', by_name: 'Alice', message: null, exists: id === 'l', ...more });
+  const rev = (n: number) => ({ rev: n, created_by: 'u', by_name: 'Alice', created_at: `2026-12-05T10:0${n}:00Z`, published: false, current: n === 5, live: false, message: null });
+  const r = await show('/wiki/?space=fam&view=changes', {
+    [`GET ${API}/changes`]: (call) => ({ items: new URL(call.url, 'http://x').searchParams.get('before') ? [log(1, 'publish', 'x', 1)] : [log(5, 'delete', 'x', 1), log(4, 'publish', 'l', 4), log(3, 'publish', 'l', 3)], next: new URL(call.url, 'http://x').searchParams.get('before') ? null : 3 }),
+    [`GET ${PAGES}/entries/l/revisions`]: { items: [5, 4, 3, 2].map(rev), next: null },
+    [`GET ${PAGES}/entries/l/revisions/4`]: { ...rev(4), data: { title: 'Lisbon', body: 'b' } }, [`GET ${PAGES}/entries/l/revisions/2`]: { ...rev(2), data: { title: 'Lisbon', body: 'a' } },
+  });
+  const rows = () => [...r.root.querySelectorAll('.wiki-did small')].map(words);
+  expect(rows().map((t) => t.split(' · ').slice(0, 2))).toEqual([['Deleted', 'Alice'], ['Changed 2 times', 'Alice']]);
+  expect(r.root.querySelectorAll('.wiki-did a')).toHaveLength(1);
+  await click(r, 'button', messages.en.wiki_didOlder);
+  expect(rows()).toHaveLength(3);
+  await click(r, '.wiki-did button');
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-history')!.open).toBe(true);
+  expect(sent(r, 'GET').map((c) => c.url).filter((u) => /revisions\/2/.test(u))).toHaveLength(1);
+});
+
 test('a change elsewhere reloads the tree and the page', async () => {
   const r = await show('/wiki/?path=travel/lisbon');
   const before = sent(r, 'GET').length;

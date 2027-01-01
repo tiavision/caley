@@ -10,7 +10,7 @@ import { m } from '@tiaforge-ui/sinter/messages';
 import type { CallContext } from '@tiaforge-ui/sinter';
 import * as sealed from '../lib/sealed-wiki.ts';
 import { unlockVault } from '../lib/pgp/unlock.ts';
-import { wikiConflict, wikiFileInsert, wikiLockText, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type KeyAsk, type WikiCard, type WikiChange, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
+import { wikiConflict, wikiDids, wikiFileInsert, wikiFormulas, wikiLockText, wikiSealed, wikiSpaceId, wikiPublicUrl, wikiStage, wikiTickedText, wikiTrashed, wikiUnticked, type KeyAsk, type WikiCard, type WikiChange, type WikiChanged, type WikiDids, type WikiLogged, type WikiDraft, type WikiHit, type WikiImport, type WikiLock, type WikiMove, type WikiMoved, type WikiNode, type WikiOutcome, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiRole, type WikiSaved, type WikiShown, type WikiSpace, type WikiStage, type WikiTick, type WikiTrashItem, type WikiTrashed } from '../lib/wiki.ts';
 import { agentWikiLevel, withWikiLevel, type AgentConnection, type AgentWikiLevel } from '../lib/agents.ts';
 import { backOutside } from '../lib/history-back.ts';
 import { liveEditor } from '../lib/wiki-live.ts';
@@ -215,6 +215,33 @@ export async function erase(ids: readonly string[], space: string, ctx: CallCont
     }
   }
   return null;
+}
+
+/** What was done in a wiki lately (the log goes back 30 days), a hundred entries of the log more with each of `pages`. */
+export async function changes(space: string, pages: number, ctx: CallContext): Promise<WikiDids> {
+  const log: WikiLogged[] = [];
+  let before: number | null = null;
+  for (let i = 0; i < pages; i++) {
+    const params: Record<string, string> = { collections: wikiSealed(space) ? 'sealed' : 'pages', limit: '100', ...(before ? { before: String(before) } : {}) };
+    const part = (await ctx.request(`${API}/changes?${new URLSearchParams(space ? { ...params, space: wikiSpaceId(space) ?? '' } : params)}`)) as { items: WikiLogged[]; next?: number | null };
+    log.push(...part.items);
+    before = part.next ?? null;
+    if (!before) break;
+  }
+  if (!wikiSealed(space)) return { items: wikiDids(log), more: before !== null };
+  // (there a page's address is its id alone)
+  return { items: wikiDids(await sealed.openedLog(log, space, ctx)).map((c) => ({ ...c, path: c.id })), more: before !== null };
+}
+
+/** What changed from the version `from` of a page to `to`. */
+export async function compared(id: string, from: number, to: number, space: string, ctx: CallContext): Promise<WikiChanged> {
+  const one = async (rev: number) => {
+    const { data } = wikiSealed(space) ? await sealed.version(id, rev, space, ctx)
+      : ((await ctx.request(at(`${page(id)}/revisions/${rev}`, space))) as WikiRevisionShown);
+    return { title: data.title, body: wikiFormulas(parse(data.body ?? ''))!, stage: data.stage ?? null };
+  };
+  const [before, after, { changedBetween }] = await Promise.all([one(from), one(to), import('../lib/wiki-diff.ts')]);
+  return { from, to, ...changedBetween(before, after, { ticked: m.wiki_diffTicked(), unticked: m.wiki_diffUnticked() }) };
 }
 
 /** Makes revision `old` the page again, as a new revision over `rev`. */
