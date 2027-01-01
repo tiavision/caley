@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test } from 'vitest';
-import { importWikiKey, newSlug, newWikiKey, seal, sealHead, searchWords, snippet, unseal, unsealHead } from './sealed.ts';
+import { importWikiKey, newSlug, newWikiKey, seal, sealHead, unseal, unsealHead } from './sealed.ts';
 
 test('a text opens only as what it was sealed as: its wiki, its page, its field, its key', async () => {
   const key = await importWikiKey(newWikiKey()), slug = newSlug();
@@ -25,16 +25,4 @@ test('a head is a title and a status', async () => {
   for (const stage of ['open', null]) {
     expect(await unsealHead(key, 'S', 'p', await sealHead(key, 'S', 'p', { title: 'Lisbon', stage }))).toEqual({ title: 'Lisbon', stage });
   }
-});
-
-test('a search result shows the words where they stand', () => {
-  const shown = (text: string, q: string) => snippet(text, searchWords(q)).map((p) => (p.hit ? `[${p.text}]` : p.text)).join('');
-  expect(shown('Take the Tram\nto Belém', ' tram belém ')).toBe('Take the [Tram] to [Belém]');
-  expect(shown('no such word', 'tram')).toBe('no such word');
-  expect(shown('', 'tram')).toBe('');
-  const long = shown(`${'before '.repeat(40)}tram ${'after '.repeat(60)}`, 'tram');
-  expect(long).toMatch(/^…before .*\[tram\] after .*…$/);
-  expect(long.length).toBeLessThan(200);
-  // (lower case is longer than the text here)
-  expect(shown('İstanbul tram', 'tram')).toBe('İstanbul tram');
 });

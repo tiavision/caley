@@ -229,6 +229,9 @@ pub struct User {
     pub map_url: String,
     /// the largest file a wiki page can have, in MB (`WIKI_MAX_FILE_MB`)
     pub wiki_max_file_mb: u64,
+    /// the language whose word forms the search knows (`SEARCH_MODE`), in lower case; null for the modes without one
+    #[schema(required)]
+    pub search_language: Option<String>,
     /// whether the user's OIDC sign-in is kept for mail accounts that sign in with it (JMAP)
     pub oidc_signed_in: bool,
     /// the session's logout token: `GET /logout?t=<token>` ends the session, nothing else does
@@ -287,6 +290,7 @@ pub async fn user_info(
         oidc_enabled: state.oidc_enabled,
         map_url: state.map_url,
         wiki_max_file_mb: state.wiki_max_file_mb,
+        search_language: state.search_mode.language(),
         logout_token,
     })
 }
