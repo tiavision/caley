@@ -13,7 +13,8 @@ import '../src/islands/common.ts';                 // data-shortcut keys
 import page from './index.html?raw';
 import { app, mailWidth, scripts, noteLinks } from '../src/test-components.ts';
 import { retryPolicies } from '../src/lib/retry-policies.ts';
-import type { Message } from '../src/lib/mail.ts';
+import { AfterTimeComponent } from '../src/components/after-time.html';
+import type { ComposeDraft, Message } from '../src/lib/mail.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024, oidc_signed_in: false };
@@ -47,12 +48,16 @@ let bodyExtra: object = {};
 const sent: { encrypt: boolean }[] = [];
 // what mail.send answers: the mail the server holds, null when it is sent already
 let held: { id: string; send_at: number; message_id: string | null } | null = null;
-// the drafts mail.saveDraft was given, and the messages mail.editDraft was asked to edit
+// the drafts mail.keepDraft was given, and the messages mail.editDraft was asked to edit
 const saved: { message_id: string | null; body: string }[] = [];
 const edited: Message[] = [];
+// what mail.keepDraft answers beside the draft, and what it waits for while that is set; the Message-IDs mail.dropDraft was given
+let keepAnswer: { error?: string; noFolder?: boolean } = {};
+let keepGate: Promise<void> | null = null;
+const droppedIds: (string | null)[] = [];
 
 // the app's retry policies: the flag toggles name one (data-sn-retry="flags")
-beforeEach(() => { held = null; composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; saved.length = 0; edited.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
+beforeEach(() => { held = null; keepAnswer = {}; keepGate = null; droppedIds.length = 0; composeKeysResult = { keys: [], pending: [], vault: [], unlocked: [] }; composeKeysCalls = 0; sent.length = 0; saved.length = 0; edited.length = 0; bodyExtra = {}; discovery = { found: false }; bodyGate = null; htmlBody = ''; decrypted = false; partsOverride = null; openedParts.length = 0; localStorage.clear(); configure({ confirm: () => true, urlSchemes: ['blob:'], retry: retryPolicies }); });
 afterEach(() => configure({ confirm: null as never, urlSchemes: [], retry: null }));
 
 async function show(routes: Record<string, RouteResponse> = {}, pending: { subject: string; files: File[] } | null = null, storage = memoryStorage(),
@@ -121,10 +126,12 @@ async function show(routes: Record<string, RouteResponse> = {}, pending: { subje
       composeKeys: async () => { composeKeysCalls++; return composeKeysResult; },
       autodiscover: async () => discovery,
       send: async (draft: { encrypt: boolean }) => { sent.push(draft); return held; },
-      saveDraft: async (draft: { message_id: string | null; body: string }) => {
+      keepDraft: async (draft: ComposeDraft) => {
         saved.push(structuredClone(draft));
-        return { mailbox: 'Drafts', message_id: draft.message_id ?? 'new-draft@caley.local' };
+        await keepGate;
+        return { draft, error: '', noFolder: false, ...keepAnswer };
       },
+      dropDraft: async (draft: ComposeDraft, undo: boolean) => { droppedIds.push(draft.message_id); return { draft, undo }; },
       editDraft: async (x: Message, b: { text: string }) => {
         edited.push(x);
         return { mode: 'new', identity_id: 'i1', to: x.to.join(', '), cc: '', bcc: (x.draft?.bcc ?? []).join(', '), subject: x.subject ?? '', body: b.text, signature: '',
@@ -1185,11 +1192,11 @@ test('leaving the page is refused while the open draft has been edited, with a n
   await settle();
   expect(await leave()).toBe(true);
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.mail_leaveDraft());
-  const back = new Event('cancel', { cancelable: true });               // Escape, a phone's Back
+  const back = new Event('cancel', { cancelable: true });               // Escape: it closes, and the draft is kept
   dialog.dispatchEvent(back);
-  expect(back.defaultPrevented).toBe(true);
+  expect(back.defaultPrevented).toBe(false);
 
-  root.querySelector<HTMLButtonElement>(`#email-compose footer button[commandfor="email-compose"]`)!.click();   // Discard
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-discard')!.click();
   await settle();
   expect(dialog.open).toBe(false);
   expect(await leave()).toBe(false);
@@ -1686,26 +1693,157 @@ test('marked messages are reported as spam together from the bulk menu', async (
   expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/spam', body: { messages: [ref(3), ref(2)], spam: true } });
 });
 
-test('a draft is saved from compose, says so, and is saved again and sent under the same Message-ID', async () => {
-  const { root, settle } = await show();
+const composeDialog = (root: Element) => root.querySelector<HTMLDialogElement>('#email-compose')!;
+async function writeNew(settle: () => Promise<void>, root: Element, text: string) {
   root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
   await settle();
-  write(root, 'Half a thought');
+  write(root, text);
   await settle();
-  const save = () => root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="save"]')!;
-  const close = () => root.querySelector<HTMLButtonElement>('#email-compose .compose-footer button[command="close"]')!;
-  expect(close().textContent).toBe(m.mail_discard());
+}
+const toastTexts = (root: Element) => [...root.querySelectorAll('[data-tm-toast] > [data-tm-grow]')].map((t) => t.textContent);
+
+test('a draft is saved from compose, says so, and is saved again and sent under the same Message-ID', async () => {
+  const { root, settle } = await show();
+  await writeNew(settle, root, 'Half a thought');
+  const save = () => root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!;
+  expect(save().textContent).toBe(m.mail_saveDraft());
   save().click();
   await settle();
-  expect(saved).toEqual([expect.objectContaining({ message_id: null, body: 'Half a thought' })]);
-  expect(root.querySelector('#email-compose .compose-note')!.textContent).toBe(m.mail_draftSaved());
-  expect(close().textContent).toBe(m.mail_close());
+  const id = saved[0]!.message_id;
+  expect(id).toMatch(/@/);
+  expect(saved[0]).toMatchObject({ body: 'Half a thought' });
+  expect(save().textContent).toBe(m.mail_draftKept());
+  write(root, 'A thought');
+  await settle();
+  expect(save().textContent).toBe(m.mail_saveDraft());
   save().click();
   await settle();
-  expect(saved[1].message_id).toBe('new-draft@caley.local');
+  expect(saved[1]).toMatchObject({ message_id: id, body: 'A thought' });
   root.querySelector<HTMLFormElement>('#email-compose .compose-form')!.requestSubmit();
   await settle();
-  expect(sent).toEqual([expect.objectContaining({ message_id: 'new-draft@caley.local' })]);
+  expect(sent).toEqual([expect.objectContaining({ message_id: id })]);
+  expect(saved).toHaveLength(2);
+  expect(droppedIds).toEqual([]);
+});
+
+// <after-time>'s timers, run out by hand: those of that many ms
+const timers = new Set<AfterTimeComponent>();
+const timed = { 'after-time': class extends AfterTimeComponent {
+  connected() { timers.add(this); }
+  disconnected() { timers.delete(this); }
+} };
+const timeOut = (ms: number) => [...timers].filter((t) => t.props.ms === ms).map((t) => { timers.delete(t); t.emit('elapsed'); }).length;
+
+test('what is written is kept some seconds later, and what is written during the save after that', async () => {
+  const { root, settle } = await show({}, null, memoryStorage(), 'http://localhost/mail/', timed);
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  expect(timeOut(10_000)).toBe(0);                                      // nothing written yet
+  write(root, 'One');
+  await settle();
+  let arrive = () => {};
+  keepGate = new Promise((r) => { arrive = r; });
+  expect(timeOut(10_000)).toBe(1);
+  await new Promise((r) => setTimeout(r));
+  expect(saved.map((d) => d.body)).toEqual(['One']);
+  write(root, 'One two');
+  await new Promise((r) => setTimeout(r));
+  expect(timeOut(10_000)).toBe(0);                                      // the first is still under way
+  arrive();
+  keepGate = null;
+  await settle();
+  expect(timeOut(10_000)).toBe(1);
+  await settle();
+  expect(saved.map((d) => d.body)).toEqual(['One', 'One two']);
+  expect(saved[1]!.message_id).toBe(saved[0]!.message_id);
+  expect(timeOut(10_000)).toBe(0);                                      // nothing new, nothing to save
+  // leaving a field is no edit
+  root.querySelector<HTMLInputElement>('#compose-subject')!.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(timeOut(10_000)).toBe(0);
+});
+
+test('closing keeps the draft and says so; an untouched one just closes', async () => {
+  const { root, settle } = await show();
+  await writeNew(settle, root, 'Half a thought');
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-close')!.click();
+  await settle();
+  expect(composeDialog(root).open).toBe(false);
+  expect(saved.map((d) => d.body)).toEqual(['Half a thought']);
+  expect(toastTexts(root)).toEqual([m.mail_draftSaved()]);
+
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  composeDialog(root).close();
+  await settle();
+  expect(saved).toHaveLength(1);
+});
+
+test('a draft that could not be kept as it closed is open again, with the reason', async () => {
+  const { root, settle } = await show({}, null, memoryStorage(), 'http://localhost/mail/', timed);
+  await writeNew(settle, root, 'Do not lose me');
+  keepAnswer = { error: 'Failed to save: no connection' };
+  composeDialog(root).close();
+  await settle();
+  timeOut(0);
+  await settle();
+  expect(composeDialog(root).open).toBe(true);
+  expect(root.querySelector('#email-compose [role=alert]')!.textContent).toBe('Failed to save: no connection');
+  keepAnswer = {};
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!.click();
+  await settle();
+  expect(saved.at(-1)).toMatchObject({ body: 'Do not lose me', message_id: saved[0]!.message_id });
+});
+
+test('Discard deletes the saved copy and can be undone', async () => {
+  const { root, settle } = await show({}, null, memoryStorage(), 'http://localhost/mail/', timed);
+  await writeNew(settle, root, 'Never mind');
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-discard')!.click();
+  await settle();
+  expect(composeDialog(root).open).toBe(false);
+  expect(droppedIds).toEqual([saved[0]!.message_id]);
+  expect(saved).toHaveLength(1);
+  expect(toastTexts(root)).toEqual([m.mail_draftDropped()]);
+  [...root.querySelectorAll<HTMLButtonElement>('[data-tm-toast] button')].find((b) => b.textContent === m.mail_undo())!.click();
+  await settle();
+  timeOut(0);
+  await settle();
+  expect(composeDialog(root).open).toBe(true);
+  expect(timeOut(10_000)).toBe(1);
+  await settle();
+  expect(saved[1]).toMatchObject({ body: 'Never mind' });               // and it is kept again
+});
+
+test('without a Drafts folder the dialog stays open and says so; encrypting deletes the copy kept before', async () => {
+  const { root, settle } = await show();
+  await writeNew(settle, root, 'Secret after all');
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!.click();
+  await settle();
+  const lock = root.querySelector<HTMLButtonElement>(`#email-compose button[aria-label="${m.pgp_composeEncrypt()}"]`)!;
+  lock.disabled = false;
+  lock.click();
+  await settle();
+  expect(droppedIds).toEqual([saved[0]!.message_id]);
+  const close = () => root.querySelector<HTMLButtonElement>('#email-compose .compose-close')!;
+  close().click();
+  await settle();
+  expect(composeDialog(root).open).toBe(true);
+  expect(root.querySelector('#email-compose [role=alert]')!.textContent).toBe(m.mail_leaveEncrypted());
+  expect(saved).toHaveLength(1);
+
+  lock.click();
+  await settle();
+  keepAnswer = { error: m.mail_noDraftsMailbox(), noFolder: true };
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!.click();
+  await settle();
+  expect(root.querySelector('#email-compose [role=alert]')!.textContent).toBe(m.mail_noDraftsMailbox());
+  expect(saved[1]!.message_id).not.toBe(saved[0]!.message_id);
+  close().click();
+  await settle();
+  expect(composeDialog(root).open).toBe(true);
+  expect(root.querySelector('#email-compose [role=alert]')!.textContent).toBe(m.mail_leaveNoFolder());
 });
 
 test('an encrypted draft is not saved: the button is off and says why', async () => {
@@ -1716,7 +1854,7 @@ test('an encrypted draft is not saved: the button is off and says why', async ()
   lock.disabled = false;
   lock.click();
   await settle();
-  const save = root.querySelector<HTMLButtonElement>('#email-compose button[data-tm-icon="save"]')!;
+  const save = root.querySelector<HTMLButtonElement>('#email-compose .compose-save')!;
   expect(save.disabled).toBe(true);
   expect(save.title).toBe(m.mail_draftNotEncrypted());
 });
@@ -1818,11 +1956,13 @@ test('large attachments are offered as links: the largest goes to the storage, a
   write(root, `See [film.mp4](${linkOf('film.mp4').url})`);
   await settle();
   expect(names()).toEqual(['small.txt', 'film.mp4']);
-  // discarded: the file is not left behind
-  root.querySelector<HTMLDialogElement>('#email-compose')!.close();
+  // discarded: the file is not left behind, and with it gone the draft cannot be taken back
+  root.querySelector<HTMLButtonElement>('#email-compose .compose-discard')!.click();
   await settle();
   await settle();
   expect(requests.calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual([expect.stringContaining('id=id-film.mp4')]);
+  expect(toastTexts(root)).toEqual([m.mail_draftDropped()]);
+  expect([...root.querySelectorAll('[data-tm-toast] button')].map((b) => b.textContent)).not.toContain(m.mail_undo());
 });
 
 test('an upload that fails gives the attachment back and says why', async () => {

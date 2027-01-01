@@ -136,7 +136,8 @@ export { fingerprintText, keyState, keyStateLabel, keyChanges, signerName, signa
 // the tree <mail-body> renders (no iframe, nothing to sanitize; built by its script builder).
 export * as email from '@tiavision/sinter-mail';
 // whether a parsed body brings its own page layout (the reader shows it edge to edge)
-export { movedMail, noToasts, withMoved, withHeld, withoutToast, toastEnds, toastUndone, toastMs, toastElapsed, undoneByKey, unsentMail, draftBack } from './lib/mail-undo.ts';
+export { keepAfter, worthKeeping, keepRefused, withDraftId, noKeeping, keepStarts, keepEnds, keepSays, keptLate, keepCloses, keptHere, waitsToReturn, draftAgain, closeRefused, leavingRefused, isTyped } from './lib/mail-drafts.ts';
+export { movedMail, noToasts, withMoved, withHeld, withKept, withDropped, withoutToast, toastEnds, toastUndone, toastMs, toastElapsed, undoneByKey, unsentMail, draftBack } from './lib/mail-undo.ts';
 export { ownLayout } from './lib/mail-html.ts';
 
 // An invitation in the mail shown (src/components/email-invitation.html).

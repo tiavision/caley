@@ -3,6 +3,7 @@
 // Pure, exported to templates through src/sinter.helpers.ts.
 import { m } from '@tiaforge-ui/sinter/messages';
 import { folderName, type ComposeDraft } from './mail.ts';
+import { draftAgain, type DroppedDraft } from './mail-drafts.ts';
 
 /** How long a sent mail can be taken back, in seconds: what mail.send asks the server to hold it for. */
 export const HOLD_SECS = 10;
@@ -32,7 +33,7 @@ export interface HeldMail extends Held {
   uploaded: string[];
 }
 
-/** `mail-back`: a mail to be written on: taken back, or not sent (`error`: why). */
+/** `mail-back`: a mail to be written on: taken back, or not sent (`error`: why); `send_at` 0: a draft that was never sent (draftAgain). */
 export interface MailBack extends HeldMail {
   error: string;
 }
@@ -43,6 +44,8 @@ export interface MailToast {
   state: 'undo' | 'sending' | 'done' | 'failed';
   text: string;
   held: HeldMail | null;
+  /** the discarded draft its undo opens again */
+  draft?: MailBack | null;
 }
 
 /** What a move, deletion or report did, for `mail-moved`; null when there is nothing to undo. */
@@ -68,11 +71,23 @@ export function noToasts(): MailToast[] {
 
 /** Only the last move can be undone here. */
 export function withMoved(toasts: MailToast[], moved: MovedMail): MailToast[] {
-  return [...toasts.filter((t) => t.held), { id: moved.undo, state: 'undo', text: moved.text, held: null }];
+  return [...toasts.filter((t) => t.held || t.draft), { id: moved.undo, state: 'undo', text: moved.text, held: null }];
 }
 
 export function withHeld(toasts: MailToast[], held: HeldMail): MailToast[] {
   return [...toasts, { id: held.id, state: 'undo', text: m.mail_beingSent(), held }];
+}
+
+/** A draft was kept as its dialog closed. */
+export function withKept(toasts: MailToast[], { message_id }: ComposeDraft): MailToast[] {
+  const id = `kept ${message_id}`;
+  return [...withoutToast(toasts, id), { id, state: 'done', text: m.mail_draftSaved(), held: null }];
+}
+
+/** A draft was discarded, or could not be (`draft` null). */
+export function withDropped(toasts: MailToast[], { draft, undo, text }: DroppedDraft): MailToast[] {
+  const again = draft && undo ? draftAgain(draft) : null;
+  return [...toasts, { id: `dropped ${crypto.randomUUID()}`, state: again ? 'undo' : draft ? 'done' : 'failed', text, held: null, draft: again }];
 }
 
 export function withoutToast(toasts: MailToast[], id: string): MailToast[] {

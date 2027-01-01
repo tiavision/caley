@@ -68,6 +68,7 @@ export type {
 export type { ReaderBody } from './actions/mail.ts';
 export type { ComposePicture } from './lib/mail-pictures.ts';
 // What can be undone (src/lib/mail-undo.ts) and the events of a held mail.
+export type { DroppedDraft, KeptDraft, Keeping } from './lib/mail-drafts.ts';
 export type { MovedMail, HeldMail, MailBack, MailToast, OutgoingSentEvent, OutgoingFailedEvent } from './lib/mail-undo.ts';
 // sinter-mail's tree (email.parse) and its options.
 export type { Body, Element, ParseOptions, LinkInfo, FileRisk } from '@tiavision/sinter-mail';

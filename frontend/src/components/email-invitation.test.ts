@@ -94,7 +94,7 @@ async function show(inv: Invitation | null, { msg: more = {}, body = {}, routes 
         key, message: msg, parts: [], textParts: [], html: '', text: '', quotable: true, mode: 'text', encrypted: false, badges: [], ownKey: null, sender: '', subject: '',
         fromSuspicious: false, linkChecks: {}, files: [], importable: {}, cids: null, pending: false, wholeSize: 0, ...body,
       }),
-      ...stubs('editDraft', 'original', 'forwardFiles', 'headers', 'icsFile', 'verify', 'openPart', 'unlock', 'importKey', 'copyText', 'send', 'saveDraft', 'popout'),
+      ...stubs('editDraft', 'original', 'forwardFiles', 'headers', 'icsFile', 'verify', 'openPart', 'unlock', 'importKey', 'copyText', 'send', 'keepDraft', 'dropDraft', 'popout'),
       wipe: () => {}, place: async () => ({ pictures: [], files: [], failed: false }), signatureText: async (text: string) => text, composeKeys: async () => ({ keys: [], pending: [], vault: [], unlocked: [], unvouched: false }), pendingCompose: () => null,
     },
   };

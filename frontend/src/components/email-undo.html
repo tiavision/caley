@@ -3,12 +3,16 @@
          POST /email/messages/undo;
        `mail-held` (HeldMail): a mail was sent, which the server holds for some seconds: taken back by DELETE
          /email/outgoing. `outgoing_sent` and `outgoing_failed` say what became of it.
+       `draft-kept` (KeptDraft): a draft was kept as compose closed; one that could not be is opened again;
+       `draft-dropped` (DroppedDraft): a draft was discarded: opened again as it was.
      It emits `mail-back` (MailBack) for a mail to be written on: taken back, or not sent.
      The toasts themselves are <email-toasts>. -->
-<template data-sn-props="" data-sn-emits="{ 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack }">
+<template data-sn-props="" data-sn-emits="{ 'mail-moved': MovedMail; 'mail-held': HeldMail; 'mail-back': MailBack; 'draft-kept': KeptDraft; 'draft-dropped': DroppedDraft }">
   <div data-sn-state="{ toasts: noToasts(), unsent: /** @type {MailBack|null} */ (null) }"
        data-sn-on-mail-moved="toasts = withMoved(toasts, $event.detail)"
-       data-sn-on-mail-held="toasts = withHeld(toasts, $event.detail)">
+       data-sn-on-mail-held="toasts = withHeld(toasts, $event.detail)"
+       data-sn-on-draft-kept="$event.detail.error ? emit('mail-back', draftAgain($event.detail.draft, $event.detail.error)) : (toasts = withKept(toasts, $event.detail.draft))"
+       data-sn-on-draft-dropped="toasts = withDropped(toasts, $event.detail)">
     <slot></slot>
     <sn-sync src="/events/stream" heartbeat="30s">
       <sn-event name="outgoing_sent" type="OutgoingSentEvent" then="toasts = toastEnds(toasts, $event.id, 'done', m.mail_sentNow())"></sn-event>
