@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Private mailbox: search test</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui; }
+  body { max-width: 50rem; margin: auto; padding: 1rem; }
+  button { font: inherit; padding: .6rem 1rem; }
+  pre { white-space: pre-wrap; font-size: .8rem; }
+</style>
+<h1>Search test</h1>
+<p>Downloads a mailbox of invented mails, encrypted, builds an encrypted search index on this device and searches it. Keep the page open and the screen on. The index is deleted at the end.</p>
+<p><label><input type="checkbox" id="parts"> Also test an index for any part of a word (larger, slower)</label></p>
+<p><button id="start">Start</button> <button id="copy" hidden>Copy the results</button></p>
+<p id="now" role="status"></p>
+<pre id="out"></pre>
+<script type="module" src="page.js"></script>

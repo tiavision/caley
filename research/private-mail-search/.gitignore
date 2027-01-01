@@ -1,0 +1,4 @@
+node_modules/
+site/data/
+site/*.js
+site/*.wasm

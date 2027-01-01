@@ -1,0 +1,1 @@
+{"name":"private-mail-search","private":true,"type":"module","dependencies":{"@journeyapps/wa-sqlite":"^2.0.11","@noble/post-quantum":"^0.8.2","an-array-of-english-words":"^2.0.0","an-array-of-german-words":"^1.2.0"},"devDependencies":{"esbuild":"^0.28.2","playwright-core":"^1.66.1"}}
