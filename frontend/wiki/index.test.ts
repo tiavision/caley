@@ -485,6 +485,25 @@ test('the history shows what a version changed, against the one before or any ot
   expect(words(r.root.querySelector('.wiki-version'))).toContain('We take the morning train.');
 });
 
+test('the recent changes say who did what, and open the history at a change', async () => {
+  const log = (seq: number, op: string, id: string, rev: number, more: object = {}) =>
+    ({ seq, at: `2026-12-05T10:0${seq}:00Z`, op, collection: 'pages', id, title: id === 'l' ? 'Lisbon' : 'Old plan', path: id === 'l' ? 'travel/lisbon' : 'old', old_path: null, rev, by: 'u', by_name: 'Alice', message: null, exists: id === 'l', ...more });
+  const rev = (n: number) => ({ rev: n, created_by: 'u', by_name: 'Alice', created_at: `2026-12-05T10:0${n}:00Z`, published: false, current: n === 5, live: false, message: null });
+  const r = await show('/wiki/?space=fam&view=changes', {
+    [`GET ${API}/changes`]: (call) => ({ items: new URL(call.url, 'http://x').searchParams.get('before') ? [log(1, 'publish', 'x', 1)] : [log(5, 'delete', 'x', 1), log(4, 'publish', 'l', 4), log(3, 'publish', 'l', 3)], next: new URL(call.url, 'http://x').searchParams.get('before') ? null : 3 }),
+    [`GET ${PAGES}/entries/l/revisions`]: { items: [5, 4, 3, 2].map(rev), next: null },
+    [`GET ${PAGES}/entries/l/revisions/4`]: { ...rev(4), data: { title: 'Lisbon', body: 'b' } }, [`GET ${PAGES}/entries/l/revisions/2`]: { ...rev(2), data: { title: 'Lisbon', body: 'a' } },
+  });
+  const rows = () => [...r.root.querySelectorAll('.wiki-did small')].map(words);
+  expect(rows().map((t) => t.split(' · ').slice(0, 2))).toEqual([['Deleted', 'Alice'], ['Changed 2 times', 'Alice']]);
+  expect(r.root.querySelectorAll('.wiki-did a')).toHaveLength(1);
+  await click(r, 'button', messages.en.wiki_didOlder);
+  expect(rows()).toHaveLength(3);
+  await click(r, '.wiki-did button');
+  expect(r.root.querySelector<HTMLDialogElement>('#wiki-history')!.open).toBe(true);
+  expect(sent(r, 'GET').map((c) => c.url).filter((u) => /revisions\/2/.test(u))).toHaveLength(1);
+});
+
 test('a change elsewhere reloads the tree and the page', async () => {
   const r = await show('/wiki/?path=travel/lisbon');
   const before = sent(r, 'GET').length;

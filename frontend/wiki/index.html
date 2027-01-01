@@ -2,7 +2,7 @@
 <!-- The user's own wiki (hazel-cms embedded in the backend, backend/src/wiki.rs; its API is `wiki:` in apis.ts): the
      tree of pages beside the page shown.
      The URL holds what is shown: `path` (a page's path in the tree, `travel/lisbon`; none: the wiki's start, the pages
-     changed last), `view=board` (the pages with a status, <wiki-board>) and `q` (the search, whose results stand in the tree's place). `edit`: a page just made from a mail or an event
+     changed last), `view=board` (the pages with a status, <wiki-board>), `view=changes` (who did what lately, <wiki-changes>) and `q` (the search, whose results stand in the tree's place). `edit`: a page just made from a mail or an event
      (<wiki-note> on their pages) opens in the editor (#wiki-edit), which takes the parameter out. `space`: a wiki shared with others,
      by its id; without it, `/wiki/?path=…` is always the user's own wiki. The heading's menu switches between them, and
      downloads the wiki as a zip archive of Markdown files and reads one (<wiki-import>), and
@@ -20,7 +20,7 @@
      in the history (<wiki-history>); a page made public (<wiki-manage>'s #wiki-public) is read by anyone at /s/<id> (s/index.html). A page moved while it is edited keeps its editor; the save goes to its new address. New page, rename, move and delete are <wiki-manage>'s dialogs, deleted pages are in <wiki-trash>; pages also move in
      the tree (<wiki-tree>). A page moved since its link was made is still found at the old path; `at` is where it is now. Changes made in another tab come through the CMS's own events. -->
 <app-layout data-sn-with="{ here: '/wiki/', title: 'Caley - ' + ($url.path && !wikiSealed($url.space) && plainPage ? wikiTitle(plainPage.data) : m.nav_wiki()) }"
-            data-sn-state="{ find: '' }">
+            data-sn-state="{ find: '', older: 1 }">
   <sn-resource name="spaces" src="wiki:/admin/api/spaces"></sn-resource>
   <sn-resource name="sealedSpaces" src="/wiki/encrypted" key="space"></sn-resource>
   <!-- (a space the user is not in is a 404: embed.rs gives an empty list then, and the page says so) -->
@@ -33,7 +33,7 @@
   <sn-resource name="sealedTree" when="wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedTree($url.space ?? '')" type="WikiNode[]" key="id"></sn-resource>
   <sn-resource name="sealedPage" when="$url.path && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedPage($url.path ?? '', $url.space ?? '')"></sn-resource>
   <sn-resource name="sealedLinks" when="sealedPage && $url.path && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedLinks($url.path ?? '', $url.space ?? '')" key="id"></sn-resource>
-  <sn-resource name="sealedRecent" when="!$url.path && !$url.id && $url.view !== 'board' && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedRecent($url.space ?? '')" key="id"></sn-resource>
+  <sn-resource name="sealedRecent" when="!$url.path && !$url.id && $url.view !== 'board' && $url.view !== 'changes' && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedRecent($url.space ?? '')" key="id"></sn-resource>
   <sn-resource name="sealedHits" when="find.trim() && wikiSealed($url.space) && lock?.lock === 'open'" call="wiki.sealedSearch(find, $url.space ?? '')" key="id"></sn-resource>
   <sn-resource name="byId" when="$url.id && !$url.path && (!wikiSealed($url.space) || lock?.lock === 'open')" call="wiki.stored($url.id, $url.space ?? '')"
                then="$result.path && navigate(wikiHref($result.path, $url.space ?? ''), { replace: true })"></sn-resource>
@@ -48,7 +48,8 @@
   </sn-sync>
   <sn-resource name="plainLinks" when="$url.path && plainPage && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/entries/{plainPage?.id}/backlinks?space={$url.space}"></sn-resource>
   <sn-resource name="board" when="$url.view === 'board' && !$url.path && (!wikiSealed($url.space) || lock?.lock === 'open')" call="wiki.board($url.space ?? '')" key="id"></sn-resource>
-  <sn-resource name="plainRecent" when="!$url.path && !$url.id && $url.view !== 'board' && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
+  <sn-resource name="changes" when="$url.view === 'changes' && !$url.path && (!wikiSealed($url.space) || lock?.lock === 'open')" call="wiki.changes($url.space ?? '', older)"></sn-resource>
+  <sn-resource name="plainRecent" when="!$url.path && !$url.id && $url.view !== 'board' && $url.view !== 'changes' && !wikiSealed($url.space)" src="wiki:/admin/api/collections/pages/entries?sort=-updated_at&limit=12&fields=title&space={$url.space}"></sn-resource>
   <sn-resource name="plainHits" when="$url.q && !wikiSealed($url.space)" src="wiki:/admin/api/search?q={$url.q}&limit=30&space={$url.space}"></sn-resource>
   <sn-sync src="wiki:/admin/api/events?space={wikiSpaceId($url.space)}" heartbeat="30s">
     <sn-event name="content" resource="plainTree" op="refresh"></sn-event>
@@ -62,6 +63,7 @@
     <sn-event name="content" resource="sealedLinks" op="refresh"></sn-event>
     <sn-event name="content" resource="sealedRecent" op="refresh"></sn-event>
     <sn-event name="content" resource="board" op="refresh"></sn-event>
+    <sn-event name="content" resource="changes" op="refresh"></sn-event>
   </sn-sync>
   <main class="wiki-page" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch"
         data-sn-state="{ editing: /** @type {WikiSaved|null} */ (null), wikiError: '', ticks: /** @type {WikiTicked[]} */ ([]), tickError: { id: '', text: '' } }"
@@ -89,7 +91,7 @@
                  data-sn-on-wiki-moved="wikiError = ''; refresh(plainTree, sealedTree, plainPage, sealedPage); $url.path && editing?.id !== current?.id && wikiPathAfter($url.path, $event.detail) !== $url.path && navigate(wikiHref(wikiPathAfter($url.path, $event.detail), inSpace, $url.q), { replace: true })"
                  data-sn-on-wiki-deleted="wikiError = ''; refresh(plainTree, sealedTree); navigate(wikiHref($event.detail, inSpace), { replace: true })">
       <div class="wiki-layout" data-tm-layout="row" data-tm-gap="none" data-tm-wrap="none" data-tm-align="stretch" data-tm-grow
-           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id || $url.view === 'board' }">
+           data-sn-state="{ sideW: 288 }" data-sn-persist="wiki-width" data-sn-class="{ 'wiki-reading': !!$url.path || !!$url.id || $url.view === 'board' || $url.view === 'changes' }">
         <!-- (value + change, not data-sn-model: the fields' own `change` events bubble here too) -->
         <alloy-split class="wiki-columns" data-tm-grow data-sn-on-change="$event.target === $el && (sideW = $event.detail)"
                      data-sn-with="{ value: sideW, initial: 288, min: 200, max: 560, label: m.wiki_resize() }">
@@ -112,13 +114,15 @@
                    data-sn-on-click="closePopover()" data-sn-text="wikiSpaceName(s)"></a>
               </template>
               <button type="button" data-tm-icon="plus" data-sn-on-click="closePopover(); emit('wiki-space-edit', null)" data-sn-text="m.wiki_spaceNewItem()"></button>
-              <template data-sn-if="here && !sealed">
+              <template data-sn-if="here && !shut">
                 <hr>
+                <a data-tm-icon="history" data-sn-attr="{ href: wikiDidsHref(inSpace), 'aria-current': $url.view === 'changes' && !$url.path ? 'page' : null }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_did()"></a>
+              </template>
+              <template data-sn-if="here && !sealed">
                 <a download data-tm-icon="download" data-sn-attr="{ href: wikiExportUrl(inSpace) }" data-sn-on-click="closePopover()" data-sn-text="m.wiki_exportItem()"></a>
               </template>
               <template data-sn-if="here && writable">
-                <template data-sn-if="sealed"><hr></template>
-                <template data-sn-else><button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button></template>
+                <template data-sn-if="!sealed"><button type="button" data-tm-icon="upload" data-sn-on-click="closePopover(); emit('wiki-import', null)" data-sn-text="m.wiki_importItem()"></button></template>
                 <button type="button" data-tm-icon="trash-2" data-sn-on-click="closePopover(); emit('wiki-trash', null)" data-sn-text="m.wiki_trashItem()"></button>
               </template>
               <template data-sn-if="here && !here.personal && !shut">
@@ -194,7 +198,7 @@
 
         <section slot="end" class="wiki-content" data-tm-scroll="y" data-tm-layout="stack" data-tm-gap="md">
           <template data-sn-if="shut">
-            <template data-sn-if="$url.path || $url.id || $url.view === 'board'">
+            <template data-sn-if="$url.path || $url.id || $url.view === 'board' || $url.view === 'changes'">
               <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace) }" data-sn-text="m.wiki_back()"></a>
             </template>
             <template data-sn-if="here && lock">
@@ -222,8 +226,30 @@
               <progress data-sn-attr="{ 'aria-label': m.wiki_loading() }"></progress>
             </template>
           </template>
+          <template data-sn-else data-sn-if="$url.view === 'changes' && !$url.path">
+            <header data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <a class="wiki-back" data-tm-show="narrow" data-tm-icon="arrow-left" data-sn-attr="{ href: wikiHref('', inSpace), 'aria-label': m.wiki_pages() }"></a>
+              <h2 data-sn-text="m.wiki_did()"></h2>
+            </header>
+            <template data-sn-if="$meta.changes.error">
+              <div data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="m.wiki_loadError()"></div>
+            </template>
+            <template data-sn-else data-sn-if="changes">
+              <template data-sn-if="changes.items.length"><wiki-changes data-sn-with="{ items: changes.items, space: inSpace, shared: !!inSpace }"></wiki-changes></template>
+              <template data-sn-else><p data-tm-muted data-sn-text="m.wiki_didNone()"></p></template>
+              <template data-sn-if="changes.more">
+                <button type="button" data-tm-variant="outline" data-tm-self="start" data-sn-attr="{ disabled: $meta.changes.loading }" data-sn-on-click="older = older + 1" data-sn-text="m.wiki_didOlder()"></button>
+              </template>
+            </template>
+            <template data-sn-else>
+              <progress data-sn-attr="{ 'aria-label': m.wiki_loading() }"></progress>
+            </template>
+          </template>
           <template data-sn-else data-sn-if="!$url.path && !$url.id">
-            <h2 data-sn-text="m.wiki_recent()"></h2>
+            <div class="wiki-recent" data-tm-layout="row" data-tm-gap="sm" data-tm-align="center">
+              <h2 data-tm-grow data-sn-text="m.wiki_recent()"></h2>
+              <template data-sn-if="recent.length"><a data-sn-attr="{ href: wikiDidsHref(inSpace) }" data-sn-text="m.wiki_didAll()"></a></template>
+            </div>
             <ul data-tm-list class="wiki-recent">
               <template data-sn-for="p in recent" data-sn-key="p.id">
                 <li>
