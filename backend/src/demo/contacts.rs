@@ -1,14 +1,14 @@
 use sqlx::SqlitePool;
 
-use super::{DEMO_ADDRESSBOOK_HREF, DEMO_CALDAV_ACCOUNT};
+use super::{DEMO_ADDRESSBOOK_HREF, DEMO_CALDAV_ACCOUNT, Demo};
 
-pub(super) async fn seed_addressbook(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_addressbook(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT OR IGNORE INTO cached_addressbooks
             (account_id, href, name, sync_token, last_synced)
          VALUES (?, ?, 'Contacts', 'demo-token', strftime('%s','now'))",
     )
-    .bind(DEMO_CALDAV_ACCOUNT)
+    .bind(demo.id(DEMO_CALDAV_ACCOUNT))
     .bind(DEMO_ADDRESSBOOK_HREF)
     .execute(pool)
     .await?;
@@ -24,7 +24,7 @@ struct ContactSeed {
     vcard: &'static str,
 }
 
-pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_contacts(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     let contacts: &[ContactSeed] = &[
         // a company, with its people below (their organization is its name)
         ContactSeed {
@@ -291,7 +291,7 @@ pub(super) async fn seed_contacts(pool: &SqlitePool) -> anyhow::Result<()> {
                 (account_id, addressbook_href, uid, etag, href, raw_vcard, fn_name, emails, phones, org, company)
              VALUES (?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(demo.id(DEMO_CALDAV_ACCOUNT))
         .bind(DEMO_ADDRESSBOOK_HREF)
         .bind(c.uid)
         .bind(format!("{}{}.vcf", DEMO_ADDRESSBOOK_HREF, c.uid))

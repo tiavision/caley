@@ -94,6 +94,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
                 .unwrap(),
         ),
         demo_mode: false,
+        sandboxes: None,
         oidc_provider: None,
         app_auth: None,
         origin: Arc::new(crate::public_origin::OriginConfig::new(origin.as_str(), &[]).unwrap()),

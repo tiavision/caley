@@ -10,11 +10,11 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.caley.core.HttpError
 import app.caley.core.Client
 import app.caley.core.Fetched
 import app.caley.core.FileKind
 import app.caley.core.Held
-import app.caley.core.HttpError
 import app.caley.core.MailRef
 import app.caley.core.MemoryVault
 import app.caley.core.Offline
@@ -329,6 +329,22 @@ class Caley(private val context: Context, val keys: Vault) {
         val tokens = leave()
         signedIn.value = SignedIn.NO
         tokens?.let { signIn.end(it) }
+    }
+
+    /** Deletes the account with everything the server keeps for it, and signs out here; what to say when it did not work. */
+    suspend fun deleteAccount(): Int? {
+        try {
+            repo.deleteAccount()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // (409: others are in a wiki that only this user owns)
+            return if ((e as? HttpError)?.status == 409) R.string.delete_account_wikis else R.string.delete_account_failed
+        }
+        SyncWorker.stop(context)
+        leave()
+        signedIn.value = SignedIn.NO
+        return null
     }
 
     /** The user has allowed the way to a server at home. */

@@ -6,12 +6,12 @@ use sqlx::SqlitePool;
 
 use super::{
     DEMO_CALDAV_ACCOUNT, DEMO_CALEY_LIST, DEMO_FAMILY_CAL, DEMO_HOME_LIST, DEMO_PERSONAL_CAL,
-    DEMO_WORK_CAL,
+    DEMO_WORK_CAL, Demo,
 };
 use crate::db::CalDavAccountId;
 
 /// The task lists: Home and Caley take tasks only; Personal and Family events only (Work both).
-pub(super) async fn seed_task_lists(pool: &SqlitePool) -> anyhow::Result<()> {
+pub(super) async fn seed_task_lists(pool: &SqlitePool, demo: &Demo) -> anyhow::Result<()> {
     for (href, name, color) in [
         (DEMO_HOME_LIST, "Home", "#9C27B0"),
         (DEMO_CALEY_LIST, "Caley", "#7C4DFF"),
@@ -21,7 +21,7 @@ pub(super) async fn seed_task_lists(pool: &SqlitePool) -> anyhow::Result<()> {
                 (account_id, href, name, color, sync_token, last_synced, has_events, has_tasks)
              VALUES (?, ?, ?, ?, 'demo-token', strftime('%s','now'), 0, 1)",
         )
-        .bind(DEMO_CALDAV_ACCOUNT)
+        .bind(demo.id(DEMO_CALDAV_ACCOUNT))
         .bind(href)
         .bind(name)
         .bind(color)
@@ -30,7 +30,7 @@ pub(super) async fn seed_task_lists(pool: &SqlitePool) -> anyhow::Result<()> {
     }
     for href in [DEMO_PERSONAL_CAL, DEMO_FAMILY_CAL] {
         sqlx::query("UPDATE cached_calendars SET has_tasks = 0 WHERE account_id = ? AND href = ?")
-            .bind(DEMO_CALDAV_ACCOUNT)
+            .bind(demo.id(DEMO_CALDAV_ACCOUNT))
             .bind(href)
             .execute(pool)
             .await?;
@@ -279,7 +279,7 @@ fn tasks(today: NaiveDate, origin: &str) -> Vec<TaskSeed> {
     ]
 }
 
-pub(super) async fn seed_tasks(pool: &SqlitePool, origin: &str) -> anyhow::Result<()> {
+pub(super) async fn seed_tasks(pool: &SqlitePool, demo: &Demo, origin: &str) -> anyhow::Result<()> {
     let now = Utc::now();
     let today = now.date_naive();
     let created = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -287,7 +287,7 @@ pub(super) async fn seed_tasks(pool: &SqlitePool, origin: &str) -> anyhow::Resul
         let href = format!("{}/{}.ics", t.list.trim_end_matches('/'), t.uid);
         let exists: Option<i64> =
             sqlx::query_scalar("SELECT 1 FROM cached_tasks WHERE account_id = ? AND href = ?")
-                .bind(DEMO_CALDAV_ACCOUNT)
+                .bind(demo.id(DEMO_CALDAV_ACCOUNT))
                 .bind(&href)
                 .fetch_optional(pool)
                 .await?;
@@ -302,7 +302,7 @@ pub(super) async fn seed_tasks(pool: &SqlitePool, origin: &str) -> anyhow::Resul
         );
         crate::db::task_db::upsert_cached_task(
             pool,
-            CalDavAccountId::internal(DEMO_CALDAV_ACCOUNT),
+            CalDavAccountId::internal(&demo.id(DEMO_CALDAV_ACCOUNT)),
             t.list,
             &href,
             "demo",

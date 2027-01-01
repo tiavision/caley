@@ -44,6 +44,7 @@
                   'data-tm-tooltip': notifications.permission === 'denied' ? m.mail_notificationsBlocked() : m.mail_notifications(),
                 }"><span data-sn-text="m.mail_notifications()"></span></button>
       </template>
+      <app-test-link data-sn-early="off"></app-test-link>
       <a href="/settings/" data-tm-icon="settings" data-sn-attr="{'aria-current': here === '/settings/' ? 'page' : null, 'data-tm-tooltip': m.nav_settings()}"><span data-sn-text="m.nav_settings()"></span></a>
       <a data-sn-href="/logout?t={user?.logout_token}" data-tm-icon="log-out" data-sn-attr="{'data-tm-tooltip': m.nav_logout()}"><span data-sn-text="m.nav_logout()"></span></a>
     </footer>

@@ -45,6 +45,10 @@
                 <template data-sn-if="error">
                   <p data-tm-callout data-tm-tone="danger" role="alert" data-sn-text="error"></p>
                 </template>
+                <!-- (a demo open to anyone, DEMO_PUBLIC: a copy for each visitor) -->
+                <template data-sn-if="authConfig.demo_hours">
+                  <p data-tm-muted data-sn-text="m.login_demoCopy({ hours: authConfig.demo_hours })"></p>
+                </template>
                 <button type="submit" data-tm-size="lg" data-sn-attr="{disabled: saving, 'aria-busy': saving ? 'true' : null}" data-sn-text="m.login_demo()"></button>
               </form>
             </template>

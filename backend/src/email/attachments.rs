@@ -136,6 +136,11 @@ pub async fn proxy_image(
         return image_response(kind, bytes);
     }
 
+    // a public demo fetches nothing for the visitors nobody knows
+    if state.sandboxes.is_some() {
+        return transparent_pixel();
+    }
+
     // External URL proxy (original behaviour)
     let Some(url) = q.url else {
         return (StatusCode::BAD_REQUEST, "invalid url").into_response();

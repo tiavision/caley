@@ -117,6 +117,7 @@ mod tests {
         );
         crate::demo::seed(
             &state.db,
+            &crate::demo::Demo::shared(),
             &state.encryption_key,
             &state.data_dir,
             "http://localhost:3000",

@@ -53,6 +53,10 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :core:test :app:testDebugUnitTest
+      - name: the list of the libraries' licences is current
+        run: |
+          ./gradlew :app:licences
+          git diff --exit-code -- app/src/main/assets/licences || { echo "::error::Run ./gradlew :app:licences in android/ and commit the list"; exit 1; }
       - id: signing
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}

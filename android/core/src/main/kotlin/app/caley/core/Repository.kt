@@ -89,6 +89,9 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     /** `days` from now, null as it is; an empty password is none. */
     suspend fun setLink(id: String, days: Int?, password: String): SharedFile = json.decodeFromString(client.send("PATCH", client.url("/api/storage/link"), buildJsonObject { put("id", id); put("days", days); put("password", password) }))
     /** The link ends at once, and the file is deleted from the storage. */
+    /** The user's account at the server, with everything in it, deleted for good. */
+    suspend fun deleteAccount() { client.send("DELETE", client.url("/api/account"), null as JsonElement?) }
+
     suspend fun withdraw(id: String) { client.send("DELETE", client.url("/api/storage/link", "id" to id), null as JsonElement?) }
 
     suspend fun hasContent(ref: MailRef) = offline.has("raw:${ref.key}")

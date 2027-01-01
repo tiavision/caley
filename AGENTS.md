@@ -118,6 +118,7 @@ DEMO_MODE=true APP_BASE_URL=http://localhost:3000 ENCRYPTION_KEY=demo-key cargo 
 - The login page's "Enter the demo" button signs in without credentials as the fixed demo user `demo@demo.example` (`POST /auth/login`, only registered in demo mode). The OIDC variables are not needed.
 - Seed data is inserted with `INSERT OR IGNORE` on startup, so the DB survives restarts and edits persist. Account rows (IMAP/CalDAV credentials) are re-encrypted with the current `ENCRYPTION_KEY`.
 - Pre-seeded: 3 calendars and a read-only Birthdays calendar, ~18 events (including recurring), task lists Work, Home, and Caley with 18 tasks (dated relative to the first start), 1 addressbook with 31 contacts, 2 email accounts (Work + Personal) with 23 inbox messages, including a phishing example.
+- `DEMO_PUBLIC=true` as well: a demo for the internet, every visitor with a copy of their own for 48 hours (`demo/sandboxes.rs`, docs/demo.md).
 - No outbound network calls, except Web Push to devices that registered: CalDAV/CardDAV writes, IMAP, SMTP, and autodiscovery stay local.
 - SMTP compose returns 200 OK without sending. Flag changes, deletes, and moves update only the local DB.
 - OIDC is not available in demo mode. WebAuthn/PGP work when the page origin is `APP_BASE_URL` or listed in `WEBAUTHN_EXTRA_ORIGINS`.

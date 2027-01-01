@@ -432,6 +432,19 @@ pub async fn delete_user(cms: &Cms, user_id: &str) -> Result<(), NotDeleted> {
     }
 }
 
+/// Deletes the wikis of a public demo's visitor (demo/sandboxes.rs), the shared ones too: who else is in them is part
+/// of the demo.
+pub async fn delete_visitor(cms: &Cms, db: &SqlitePool, user_id: &str) -> anyhow::Result<()> {
+    for (space, role) in cms.spaces_of(user_id).await? {
+        if matches!(role, SpaceRole::Owner) {
+            cms.delete_space(&space.id, user_id).await?;
+            sealed::forget(db, &space.id).await?;
+        }
+    }
+    cms.delete_user(user_id).await?;
+    Ok(())
+}
+
 /// A request to the wiki's API in this process, as `user`, whose changes are kept under `name`: the status and the
 /// answer's JSON (null without one).
 pub async fn ask_as(

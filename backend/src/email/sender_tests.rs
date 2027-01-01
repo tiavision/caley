@@ -853,6 +853,7 @@ mod endpoint {
         let state = app_state().await;
         crate::demo::seed(
             &state.db,
+            &crate::demo::Demo::shared(),
             &state.encryption_key,
             &state.data_dir,
             "http://localhost:3000",
@@ -862,6 +863,7 @@ mod endpoint {
         // a second start leaves the seed as it was
         crate::demo::seed(
             &state.db,
+            &crate::demo::Demo::shared(),
             &state.encryption_key,
             &state.data_dir,
             "http://localhost:3000",
