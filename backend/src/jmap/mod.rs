@@ -486,6 +486,18 @@ impl Client {
         Ok(responses.remove(0).1)
     }
 
+    /// Makes a mailbox at the top, for what `role` says (RFC 8621). `false`: the server refuses it.
+    pub async fn create_mailbox(&self, name: &str, role: &str) -> Result<bool> {
+        let new = json!({ "name": name, "role": role, "parentId": null, "isSubscribed": true });
+        let args = json!({ "accountId": self.account_id, "create": { "m": new } });
+        let r = self.method("Mailbox/set", args).await?;
+        let refused = r["notCreated"]["m"]["type"].as_str();
+        if let Some(why) = refused {
+            eprintln!("[jmap] the server makes no mailbox {name:?}: {why}");
+        }
+        Ok(refused.is_none())
+    }
+
     /// Every mailbox, and the Mailbox state.
     pub async fn mailboxes(&self) -> Result<(Vec<Mailbox>, String)> {
         let r = self

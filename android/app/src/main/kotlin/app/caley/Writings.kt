@@ -8,6 +8,7 @@ import android.util.Base64
 import app.caley.core.ComposeMode
 import app.caley.core.Drafts
 import app.caley.core.Html
+import app.caley.core.HttpError
 import app.caley.core.Identity
 import app.caley.core.Mail
 import app.caley.core.MailContent
@@ -54,7 +55,7 @@ import javax.crypto.spec.SecretKeySpec
     val encrypt: Boolean = false, val decrypted: Boolean = false, val sign: Boolean? = null,
     /** the files sent as links from it: withdrawn when it is discarded */
     val links: List<SharedFile> = emptyList(),
-    /** sent, and kept only as long as it can be taken back */
+    /** sent or thrown away, and kept only as long as it can be taken back */
     val held: Boolean = false,
 ) {
     /** not for the server's drafts, where it would be kept as it reads */
@@ -84,10 +85,10 @@ class Writings(private val context: Context, private val caley: Caley) {
         withContext(Dispatchers.IO) { File(folder, id).deleteRecursively() }
     }
 
-    /** Forgets a mail that was sent once it cannot be taken back any more. */
-    suspend fun over(id: String) {
+    /** Forgets a mail that was sent, or thrown away, once it cannot be taken back any more; whether it did. */
+    suspend fun over(id: String): Boolean {
         delay(Repository.HOLD_S * 1000L + 5000)
-        if (get(id)?.held == true) remove(id)
+        return (get(id)?.held == true).also { if (it) remove(id) }
     }
 
     fun forget() { list.value = emptyList(); folder.deleteRecursively() }
@@ -160,22 +161,26 @@ class Writings(private val context: Context, private val caley: Caley) {
     suspend fun answer(mode: ComposeMode, mail: Mail, content: MailContent, identities: List<Identity>, date: String): Writing {
         val out = OutgoingMail.answer(mode, mail, content, identities, date)
         val writing = Writing(out)
-        return writing.copy(files = inline(writing.id, mail, out.originalHtml) + if (mode == ComposeMode.FORWARD) attachments(writing.id, mail) else emptyList())
+        val shown = inline(writing.id, mail, out.originalHtml)
+        return writing.copy(files = shown + if (mode == ComposeMode.FORWARD) attachments(writing.id, mail, shown) else emptyList())
     }
 
     /** A draft of the drafts folder, to go on with. */
     suspend fun draft(mail: Mail, content: MailContent, identities: List<Identity>): Writing {
         val writing = Writing(Drafts.read(mail, content, identities, emptyList()))
         // (with the pictures that the web put into the text)
-        return writing.copy(files = inline(writing.id, mail, Markdown.mail(writing.mail.body).html + writing.mail.originalHtml.orEmpty()) + attachments(writing.id, mail))
+        val shown = inline(writing.id, mail, Markdown.mail(writing.mail.body).html + writing.mail.originalHtml.orEmpty())
+        return writing.copy(files = shown + attachments(writing.id, mail, shown))
     }
 
-    private suspend fun attachments(id: String, mail: Mail) = mail.attachments.filter { it.contentId == null || !it.contentType.startsWith("image/") }.map {
+    /** All but those the text shows: many programs give a content id to every file. */
+    private suspend fun attachments(id: String, mail: Mail, shown: List<Attached>) = mail.attachments.filter { a -> val cid = a.contentId?.trim('<', '>'); cid == null || shown.none { it.contentId == cid } }.map {
         store(id, it.filename, it.contentType, caley.client.get(caley.repo.attachmentUrl(mail.ref, it.filename))!!.first)
     }
 
     private suspend fun inline(id: String, mail: Mail, html: String?) = html?.let { Html.images(it).contentIds }.orEmpty().mapNotNull { cid ->
-        val bytes = runCatching { caley.repo.mailImage(mail.ref, cid) }.getOrNull() ?: return@mapNotNull null
+        // (one the mail does not have; without a connection the mail is not opened at all, rather than without its pictures)
+        val bytes = try { caley.repo.mailImage(mail.ref, cid) } catch (_: HttpError) { return@mapNotNull null }
         val type = imageType(bytes) ?: return@mapNotNull null
         store(id, cid, type, bytes, cid)
     }

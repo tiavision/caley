@@ -224,7 +224,7 @@
                     data-sn-on-cancel="drag = noDrag()"
                     data-sn-post="/email/messages/move" data-sn-trigger="move"
                     data-sn-on-move="dropped = mailboxOfKey($event.detail.target)"
-                    data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target), mailboxes)"
+                    data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target))"
                     data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', dropped)); drag.msgs.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag()"
                     data-sn-catch="drag = noDrag()">
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
@@ -472,12 +472,13 @@
                     </template>
                   </div>
                   <!-- the dates: <alloy-range> from the toolbar's own icon button, writing after/before into the URL with
-                       navigate() (a history entry); Clear is its own. The marks go, the open message stays. -->
-                  <alloy-range data-sn-with="{ params: ['after', 'before'], start: $url.after, end: $url.before, label: m.mail_filterByDate(), text: rangeText() }"
+                       navigate() (a history entry); Clear is its own. The marks go, the open message stays. Not in the early script,
+                       which is at its budget; `.date-filter` keeps its place. -->
+                  <span class="date-filter"><alloy-range data-sn-early="off" data-sn-with="{ params: ['after', 'before'], start: $url.after, end: $url.before, label: m.mail_filterByDate(), text: rangeText() }"
                                data-sn-on-change="$event.target === $el && (sel = unmarked(sel))">
                     <button slot="button" type="button" data-tm-variant="ghost" data-tm-icon="calendar" data-tm-tooltip
                             data-sn-attr="{'aria-label': m.mail_filterByDate(), 'aria-pressed': search.filter.from || search.filter.to ? 'true' : 'false'}"></button>
-                  </alloy-range>
+                  </alloy-range></span>
                   <button type="button" data-tm-variant="ghost" data-tm-icon="circle-check" data-tm-tooltip
                           data-sn-on-click="$url.unread = !search.filter.unread; sel = unmarked(sel); $url.uid = null"
                           data-sn-attr="{'aria-label': m.mail_filterUnread(), 'aria-pressed': search.filter.unread ? 'true' : 'false'}"></button>
@@ -558,6 +559,7 @@
                 </span>
                 <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
                   <span class="subject" data-tm-truncate data-tm-grow data-sn-text="msg.subject || m.mail_noSubject()"></span>
+                  <email-marks data-sn-early="off" data-sn-with="{ flags: msg.flags }"></email-marks>
                   <template data-sn-if="msg.is_flagged"><span class="flag-star" data-tm-icon="star" role="img" data-sn-attr="{'aria-label': m.mail_flaggedTitle(), title: m.mail_flaggedTitle()}"></span></template>
                   <template data-sn-if="msg.has_attachments && !msg.is_encrypted"><span data-tm-icon="paperclip" data-tm-muted role="img" data-sn-attr="{'aria-label': m.mail_hasAttachments(), title: m.mail_hasAttachments()}"></span></template>
                 </span>
@@ -574,7 +576,7 @@
                    data-sn-attr="{'aria-label': m.mail_selectedCount({n: bulk.messages.length})}">
                 <button type="button" data-tm-variant="ghost" data-tm-icon="archive" data-sn-on-click="sel.busy = true"
                         data-sn-attr="{disabled: sel.busy || !bulk.canArchive, 'aria-label': m.mail_archive()}"
-                        data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
+                        data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null)"
                         data-sn-then="$result.undo && (movedNow = movedMail($result, 'archive')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                         data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"></button>
                 <button type="button" data-tm-variant="ghost" data-tm-icon="trash-2" data-tm-tone="danger" data-sn-on-click="sel.busy = true"
@@ -675,7 +677,7 @@
                 <hr>
                 <template data-sn-if="bulk.canArchive">
                   <button type="button" data-tm-icon="archive" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
-                          data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null, mailboxes)"
+                          data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, null)"
                           data-sn-then="$result.undo && (movedNow = movedMail($result, 'archive')); sel = afterBulk(sel, $result.failed); refresh(unread)"
                           data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)"
                           data-sn-text="m.mail_archive()"></button>
@@ -712,7 +714,7 @@
                 <div class="bulk-menu" data-tm-menu data-tm-self="start" role="group" data-sn-attr="{'aria-label': m.mail_moveToFolder()}">
                   <template data-sn-for="mb in bulk.targets">
                     <button type="button" data-sn-let="{ kind: folderKind(mb.name) }" data-sn-attr="{disabled: sel.busy}" data-sn-on-click="sel.busy = true"
-                            data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, mb.name, mailboxes)"
+                            data-sn-post="/email/messages/move" data-sn-body="bulkMoveBody(bulk.messages, mb.name)"
                             data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', mb.name)); sel = afterBulk(sel, $result.failed); refresh(unread)"
                             data-sn-catch="sel = afterBulk(sel, bulk.messages); refresh(unread)">
                       <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>

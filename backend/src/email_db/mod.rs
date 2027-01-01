@@ -15,15 +15,16 @@ pub use folders_db::{
 };
 pub use messages_db::{
     AttachmentRow, MessageBodyRow, MessageHeader, MessageRow, PageCursor, PageDirection,
-    SearchFilters, SearchScope, accounts_with_draft, delete_attachments_by_uids,
+    SearchFilters, SearchScope, accounts_with_draft, copies_of, delete_attachments_by_uids,
     delete_attachments_for_mailbox, delete_attachments_for_message, delete_message,
-    delete_messages_by_uids, find_by_message_id, find_mailbox_of_kind, find_trash_mailbox,
-    get_attachment_by_cid, get_attachment_by_filename, get_cached_message_flags, get_cached_uids,
-    get_cached_uids_missing_body, get_cached_uids_sent_before, get_message,
-    get_message_render_body, insert_attachment, last_mail_with, list_attachments, list_messages,
-    list_messages_virtual, list_thread_messages, recent_uids, replace_message_addresses,
-    search_messages, set_message_reply_to, set_message_size, suggest_addrs, uids_with_message_id,
-    update_message_body, update_message_flags, upsert_message_header, upsert_message_render_body,
+    delete_messages_by_uids, find_archive_mailbox, find_by_message_id, find_mailbox_of_kind,
+    find_trash_mailbox, get_attachment_by_cid, get_attachment_by_filename,
+    get_cached_message_flags, get_cached_uids, get_cached_uids_missing_body,
+    get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
+    last_mail_with, list_attachments, list_messages, list_messages_virtual, list_thread_messages,
+    recent_uids, replace_message_addresses, search_messages, set_message_reply_to,
+    set_message_size, suggest_addrs, uids_with_message_id, update_message_body,
+    update_message_flags, upsert_message_header, upsert_message_render_body,
 };
 
 pub use readable::{
@@ -469,12 +470,37 @@ pub fn shows_unread_by_default(name: &str) -> bool {
 /// lists ("Junk E-mail", "Deleted Items"), so a folder whose name merely contains one ("Cabinet", "Spam Rules",
 /// "Consent") is a folder.
 const KIND_WORDS: [(&str, &[&str], &[&str]); 4] = [
-    ("sent", &["sent"], &["items", "mail", "messages"]),
-    ("drafts", &["draft", "drafts"], &[]),
+    (
+        "sent",
+        &["sent", "gesendet", "gesendete"],
+        &[
+            "items",
+            "mail",
+            "messages",
+            "elemente",
+            "objekte",
+            "nachrichten",
+        ],
+    ),
+    ("drafts", &["draft", "drafts", "entwürfe", "entwurf"], &[]),
     (
         "trash",
-        &["trash", "deleted", "bin"],
-        &["items", "messages", "recycle"],
+        &[
+            "trash",
+            "deleted",
+            "bin",
+            "papierkorb",
+            "gelöscht",
+            "gelöschte",
+        ],
+        &[
+            "items",
+            "messages",
+            "recycle",
+            "elemente",
+            "objekte",
+            "nachrichten",
+        ],
     ),
     ("junk", &["junk", "spam", "bulk"], &["e", "mail", "email"]),
 ];
@@ -486,7 +512,7 @@ const KIND_WORDS: [(&str, &[&str], &[&str]); 4] = [
 pub fn mailbox_kind(name: &str) -> &'static str {
     let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
     let leaf = if leaf.is_empty() { name } else { leaf };
-    let leaf = leaf.trim().to_lowercase();
+    let leaf = mailbox_title(leaf.trim()).to_lowercase();
     if leaf == "inbox" {
         return "inbox";
     }
@@ -501,7 +527,10 @@ pub fn mailbox_kind(name: &str) -> &'static str {
             return kind;
         }
     }
-    if words.iter().any(|w| matches!(*w, "archive" | "archives")) {
+    if words
+        .iter()
+        .any(|w| matches!(*w, "archive" | "archives" | "archiv"))
+    {
         "archive"
     } else {
         "folder"
@@ -583,6 +612,18 @@ pub async fn upsert_mailbox(
     .bind(delimiter)
     .bind(uidvalidity.map(|v| v as i64))
     .bind(subscribed as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Keeps a mailbox just made on the server, until the sync lists it.
+pub async fn note_mailbox(pool: &SqlitePool, account: MailAccountId<'_>, name: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO cached_mailboxes (account_id, name, subscribed) VALUES (?, ?, 1) ON CONFLICT DO NOTHING",
+    )
+    .bind(account.as_str())
+    .bind(name)
     .execute(pool)
     .await?;
     Ok(())
@@ -692,6 +733,15 @@ fn mailbox_kinds_as_the_frontend_reads_them() {
     assert_eq!(mailbox_kind("[Gmail]/Spam"), "junk");
     assert_eq!(mailbox_kind("Drafts"), "drafts");
     assert_eq!(mailbox_kind("Sent Items"), "sent");
+    for (name, kind) in [
+        ("Gesendete Objekte", "sent"),
+        ("Entw&APw-rfe", "drafts"),
+        ("INBOX.Papierkorb", "trash"),
+        ("Gel&APY-schte Elemente", "trash"),
+        ("Archiv", "archive"),
+    ] {
+        assert_eq!(mailbox_kind(name), kind, "{name}");
+    }
     assert_eq!(mailbox_kind("Projects"), "folder");
     assert_eq!(mailbox_kind("Junk E-mail"), "junk");
     assert_eq!(mailbox_kind("INBOX.Deleted Items"), "trash");

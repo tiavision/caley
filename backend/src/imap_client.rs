@@ -24,6 +24,9 @@ pub type ImapSession = async_imap::Session<tokio_rustls::client::TlsStream<Deadl
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The TLS handshake, the greeting and the sign-in.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// A message sent over SMTP, from its envelope to the server's word that it took it (RFC 5321 4.5.3.2 has clients wait
+/// 10 minutes for that alone).
+const SMTP_SEND_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// A connection on which nothing moves (no byte read or written while one is awaited) this long is dropped.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(300);
 /// The same for an IDLE connection, which waits 25 minutes between its commands (RFC 2177).
@@ -120,6 +123,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Deadline<S> {
 pub fn tls_config() -> rustls::ClientConfig {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    root_store.add_parsable_certificates(test_ca());
     // The provider installed at startup (ring; tests install it too).
     let provider = rustls::crypto::CryptoProvider::get_default()
         .cloned()
@@ -129,6 +134,17 @@ pub fn tls_config() -> rustls::ClientConfig {
         .expect("the provider supports TLS 1.2 and 1.3")
         .with_root_certificates(root_store)
         .with_no_client_auth()
+}
+
+/// The authority of the mail servers of `scripts/mail-test.sh` (`email/mail_server_tests.rs`), if they are tested.
+#[cfg(test)]
+fn test_ca() -> Vec<rustls_pki_types::CertificateDer<'static>> {
+    use rustls_pki_types::pem::PemObject;
+    std::env::var("MAIL_TEST_CA")
+        .ok()
+        .map(|path| rustls_pki_types::CertificateDer::from_pem_file(path).unwrap())
+        .into_iter()
+        .collect()
 }
 
 fn tls_connector() -> Result<TlsConnector> {
@@ -668,8 +684,9 @@ pub async fn set_flags(
 }
 
 /// Appends a transmitted RFC 5322 message to the account's existing sent mailbox.
-/// Returns the mailbox name when a suitable destination was found. `unless`: nothing is appended when a message
-/// with this Message-ID (bare) is there.
+/// Returns the mailbox name when a suitable destination was found (one is made in an account without). Nothing is
+/// appended when a message with its Message-ID (`id`, bare) is there: some servers, Gmail's among them, keep what goes
+/// out through them by themselves.
 pub async fn append_to_sent(
     servers: &ServerPolicy,
     host: &str,
@@ -677,16 +694,27 @@ pub async fn append_to_sent(
     username: &str,
     password: &str,
     raw_message: &[u8],
-    unless: Option<&str>,
+    id: Option<&str>,
 ) -> Result<Option<String>> {
     let mut session = connect(servers, host, port, username, password).await?;
-    let sent_mailbox = find_sent_mailbox(&mut session).await?;
+    let sent_mailbox = match find_sent_mailbox(&mut session).await? {
+        None => create_mailbox(&mut session, "Sent").await?,
+        found => found,
+    };
     if let Some(mailbox) = &sent_mailbox {
-        if let Some(id) = unless {
-            select_mailbox(&mut session, mailbox).await?;
-            if !search_message_id(&mut session, id).await?.is_empty() {
-                let _ = session.logout().await;
-                return Ok(sent_mailbox);
+        if let Some(id) = id {
+            let looked = async {
+                select_mailbox(&mut session, mailbox).await?;
+                search_message_id(&mut session, id).await
+            };
+            match looked.await {
+                Ok(there) if !there.is_empty() => {
+                    let _ = session.logout().await;
+                    return Ok(sent_mailbox);
+                }
+                Ok(_) => {}
+                // (rather twice than not at all)
+                Err(e) => eprintln!("[imap] looking for a sent message in {mailbox:?}: {e}"),
             }
         }
         append_message(&mut session, mailbox, "\\Seen", raw_message).await?;
@@ -715,7 +743,11 @@ pub async fn save_draft(
 ) -> Result<Option<DraftsChange>> {
     let mut session = connect(servers, host, port, username, password).await?;
     let result = async {
-        let Some(mailbox) = find_drafts_mailbox(&mut session).await? else {
+        let mailbox = match find_drafts_mailbox(&mut session).await? {
+            None => create_mailbox(&mut session, "Drafts").await?,
+            found => found,
+        };
+        let Some(mailbox) = mailbox else {
             return Ok(None);
         };
         append_message(&mut session, &mailbox, "\\Seen \\Draft", raw_message).await?;
@@ -889,6 +921,7 @@ async fn find_sent_mailbox(session: &mut ImapSession) -> Result<Option<String>> 
     find_special_mailbox(
         session,
         |a| matches!(a, async_imap::types::NameAttribute::Sent),
+        "sent",
         &[
             "sent",
             "sent mail",
@@ -907,25 +940,98 @@ async fn find_drafts_mailbox(session: &mut ImapSession) -> Result<Option<String>
     find_special_mailbox(
         session,
         |a| matches!(a, async_imap::types::NameAttribute::Drafts),
+        "drafts",
         // (names come as the server writes them, in modified UTF-7)
         &["drafts", "draft", "entw&apw-rfe", "entwürfe", "entwurf"],
     )
     .await
 }
 
-/// The mailbox with a special-use attribute (RFC 6154), else the first whose last part is one of `names`.
+/// The account's archive or trash (`kind`), by its special-use attribute, else by its name, else made. Without an
+/// archive the mailbox of all mail is it (Gmail's: a mail is archived by being there alone).
+pub async fn find_or_create_mailbox(
+    servers: &ServerPolicy,
+    account: &crate::email_db::ImapAccountRow,
+    kind: &str,
+) -> Result<Option<String>> {
+    use async_imap::types::NameAttribute::{All, Archive, Trash};
+    let port = account.port as u16;
+    let (user, password) = (&account.username, &account.password);
+    let mut session = connect(servers, &account.host, port, user, password).await?;
+    let result = async {
+        if kind == "trash" {
+            let found =
+                find_special_mailbox(&mut session, |a| matches!(a, Trash), kind, &[]).await?;
+            return match found {
+                None => create_mailbox(&mut session, "Trash").await,
+                found => Ok(found),
+            };
+        }
+        if let Some(name) =
+            find_special_mailbox(&mut session, |a| matches!(a, Archive), kind, &[]).await?
+        {
+            return Ok(Some(name));
+        }
+        match find_special_mailbox(&mut session, |a| matches!(a, All), "all", &[]).await? {
+            None => create_mailbox(&mut session, "Archive").await,
+            found => Ok(found),
+        }
+    }
+    .await;
+    let _ = session.logout().await;
+    result
+}
+
+/// Makes a mailbox an account does not have, for the copies of sent mails or the drafts: some servers make none by
+/// themselves, and those would be lost. Below the inbox where the server wants all mailboxes there; `None` when it refuses.
+async fn create_mailbox(session: &mut ImapSession, name: &str) -> Result<Option<String>> {
+    let delimiter = {
+        let mut stream = session.list(None, Some("INBOX")).await?;
+        let mut found = None;
+        while let Some(item) = stream.next().await {
+            found = found.or(item?.delimiter().map(str::to_owned));
+        }
+        found.unwrap_or_else(|| ".".to_owned())
+    };
+    for name in [name.to_owned(), format!("INBOX{delimiter}{name}")] {
+        match session.create(&name).await {
+            Ok(()) => {
+                let _ = session.subscribe(&name).await;
+                return Ok(Some(name));
+            }
+            Err(async_imap::error::Error::No(e)) => {
+                eprintln!("[imap] the server makes no mailbox {name:?}: {e}")
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(None)
+}
+
+/// The mailbox with a special-use attribute (RFC 6154), else the first whose last part is one of `names` or reads as
+/// `kind` (`mailbox_kind`).
 async fn find_special_mailbox(
     session: &mut ImapSession,
     special: impl Fn(&async_imap::types::NameAttribute<'_>) -> bool,
+    kind: &str,
     names: &[&str],
 ) -> Result<Option<String>> {
     let mut stream = session.list(None, Some("*")).await?;
-    let mut fallback = None;
+    // (read to its end: what is left of an answer would be taken for the next command's)
+    let (mut found, mut fallback) = (None, None);
     while let Some(item) = stream.next().await {
         let info = item?;
         let name = info.name().to_owned();
-        if info.attributes().iter().any(&special) {
-            return Ok(Some(name));
+        if info
+            .attributes()
+            .iter()
+            .any(|a| matches!(a, async_imap::types::NameAttribute::NoSelect))
+        {
+            continue;
+        }
+        if found.is_none() && info.attributes().iter().any(&special) {
+            found = Some(name);
+            continue;
         }
 
         let leaf = name
@@ -933,19 +1039,23 @@ async fn find_special_mailbox(
             .next()
             .unwrap_or(&name)
             .to_lowercase();
-        if fallback.is_none() && names.contains(&leaf.as_str()) {
+        if fallback.is_none()
+            && (names.contains(&leaf.as_str()) || crate::email_db::mailbox_kind(&name) == kind)
+        {
             fallback = Some(name);
         }
     }
-    Ok(fallback)
+    Ok(found.or(fallback))
 }
 
 /// What editing a draft needs beyond the cached row: its Bcc (kept in the draft, never in a sent message) and the
-/// message it answers (`<id>` lists, as the headers write them).
+/// message it answers or passes on (`<id>` lists, as the headers write them; the last in `X-Forwarded-Message-Id`, as
+/// Thunderbird writes it).
 pub struct DraftFields {
     pub bcc: Vec<String>,
     pub in_reply_to: Option<String>,
     pub references: Option<String>,
+    pub forwards: Option<String>,
 }
 
 /// The [`DraftFields`] of a message's header section.
@@ -966,11 +1076,18 @@ pub fn draft_fields(header_bytes: &[u8]) -> DraftFields {
             bcc: msg.bcc().map(address_to_clean_strings).unwrap_or_default(),
             in_reply_to: ids(msg.in_reply_to()),
             references: ids(msg.references()),
+            forwards: msg
+                .headers()
+                .value("X-Forwarded-Message-Id")
+                .and_then(|v| v.as_text())
+                .and_then(|v| v.split_whitespace().next())
+                .map(|id| format!("<{}>", id.trim_matches(['<', '>']))),
         },
         None => DraftFields {
             bcc: Vec::new(),
             in_reply_to: None,
             references: None,
+            forwards: None,
         },
     }
 }
@@ -1407,10 +1524,10 @@ pub async fn send_raw_email(
     raw_mime: &[u8],
 ) -> Result<()> {
     use lettre::{
-        AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
         address::{Address, Envelope},
-        transport::smtp::authentication::Credentials,
-        transport::smtp::client::{Tls, TlsParameters},
+        transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS},
+        transport::smtp::client::AsyncSmtpConnection,
+        transport::smtp::extension::ClientId,
     };
 
     let sender: Address = from
@@ -1429,52 +1546,67 @@ pub async fn send_raw_email(
 
     let creds = Credentials::new(username.to_owned(), password.to_owned());
     // Connected to an address `servers` allows, the one checked (lettre would resolve the name again): the
-    // transport's server is that address, its TLS parameters the host name, which the certificate is verified
-    // against (as `relay`/`starttls_relay` set them up).
+    // connection's server is that address, its TLS parameters the host name, which the certificate is verified
+    // against.
     let addrs = servers.connect_addrs(smtp_host, smtp_port).await?;
-    let tls =
-        TlsParameters::new(smtp_host.to_owned()).map_err(|e| anyhow!("SMTP TLS error: {e}"))?;
-    let tls = if smtp_port == 465 {
-        Tls::Wrapper(tls)
-    } else {
-        Tls::Required(tls)
-    };
-    let mut last = None;
-    for addr in &addrs {
-        let mailer = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(addr.ip().to_string())
-            .port(smtp_port)
-            .tls(tls.clone())
-            .credentials(creds.clone())
-            .build();
-        match mailer.send_raw(&envelope, raw_mime).await {
-            Ok(_) => return Ok(()),
-            // the next address only when this one took no connection (nothing was sent)
-            Err(e) if not_connected(&e) => last = Some(e),
-            Err(e) => return Err(anyhow::Error::new(e).context("SMTP send failed")),
+    let tls = smtp_tls(smtp_host)?;
+    let hello = ClientId::default();
+    let connect = async |addr: std::net::SocketAddr| {
+        let wrapped = (smtp_port == 465).then(|| tls.clone());
+        let mut conn =
+            AsyncSmtpConnection::connect_tokio1(addr, Some(CONNECT_TIMEOUT), &hello, wrapped, None)
+                .await?;
+        if smtp_port != 465 {
+            conn.starttls(tls.clone(), &hello).await?;
         }
+        Ok::<_, lettre::transport::smtp::Error>(conn)
+    };
+    // (lettre waits for a server's answers for ever: each step has its time here)
+    let mut last = anyhow!("SMTP send failed: {smtp_host} has no address");
+    for addr in addrs {
+        // the next address when this one could not be talked to: nothing was sent
+        let mut conn = match tokio::time::timeout(LOGIN_TIMEOUT, connect(addr)).await {
+            Ok(Ok(conn)) => conn,
+            Ok(Err(e)) => {
+                last = anyhow::Error::new(e).context("SMTP send failed");
+                continue;
+            }
+            Err(_) => {
+                last = timed_out(format!(
+                    "SMTP send failed: {smtp_host} does not answer on port {smtp_port}"
+                ));
+                continue;
+            }
+        };
+        tokio::time::timeout(LOGIN_TIMEOUT, conn.auth(DEFAULT_MECHANISMS, &creds))
+            .await
+            .map_err(|_| timed_out(format!("SMTP sign-in at {smtp_host} timed out")))?
+            .map_err(|e| anyhow::Error::new(e).context("SMTP send failed"))?;
+        tokio::time::timeout(SMTP_SEND_TIMEOUT, conn.send(&envelope, raw_mime))
+            .await
+            .map_err(|_| {
+                timed_out(format!(
+                    "{smtp_host} did not say that it took the mail: it may have gone out"
+                ))
+            })?
+            .map_err(|e| anyhow::Error::new(e).context("SMTP send failed"))?;
+        // (sent: how the connection ends does not matter)
+        let _ = tokio::time::timeout(Duration::from_secs(5), conn.quit()).await;
+        return Ok(());
     }
-    match last {
-        Some(e) => Err(anyhow::Error::new(e).context("SMTP send failed")),
-        None => Err(anyhow!("SMTP send failed: {smtp_host} has no address")),
-    }
+    Err(last)
 }
 
-/// Whether an SMTP error is a connection that was never made (refused, unreachable, timed out connecting).
-fn not_connected(e: &lettre::transport::smtp::Error) -> bool {
-    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
-    while let Some(err) = cur {
-        if let Some(io) = err.downcast_ref::<std::io::Error>() {
-            return matches!(
-                io.kind(),
-                std::io::ErrorKind::ConnectionRefused
-                    | std::io::ErrorKind::HostUnreachable
-                    | std::io::ErrorKind::NetworkUnreachable
-                    | std::io::ErrorKind::AddrNotAvailable
-            );
-        }
-        cur = err.source();
-    }
-    false
+fn smtp_tls(host: &str) -> Result<lettre::transport::smtp::client::TlsParameters> {
+    use lettre::transport::smtp::client::TlsParameters;
+    let tls = TlsParameters::builder(host.to_owned());
+    #[cfg(test)]
+    let tls = test_ca().into_iter().fold(tls, |tls, ca| {
+        tls.add_root_certificate(
+            lettre::transport::smtp::client::Certificate::from_der(ca.to_vec()).unwrap(),
+        )
+    });
+    tls.build().map_err(|e| anyhow!("SMTP TLS error: {e}"))
 }
 
 #[cfg(test)]

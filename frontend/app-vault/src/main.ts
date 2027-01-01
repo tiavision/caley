@@ -77,7 +77,7 @@ function shown(b: ReaderBody) {
 type Draft = Omit<ComposeDraft, 'files' | 'pictures'>;
 const full = (d: Partial<Draft>): ComposeDraft => ({
   mode: 'new', identity_id: '', to: '', cc: '', bcc: '', subject: '', body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
-  originalHtml: null, originalText: null, originalRef: null, files: [], pictures: [], encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: null, ...d,
+  originalHtml: null, originalText: null, originalRef: null, files: [], pictures: [], encrypt: false, decrypted: false, sign: false, signOptOut: false, message_id: null, forwards: null, ...d,
 });
 
 const local = (v: steps.VaultView) => v.active.find((d) => d.local);

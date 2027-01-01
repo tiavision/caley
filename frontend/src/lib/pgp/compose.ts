@@ -27,6 +27,8 @@ export interface ProtectedComposeMessage {
   /** written only into a draft (kept on the user's own server, where the Bcc is read back when it is edited): a
    * message to send never has a Bcc header */
   draftBcc?: string[];
+  /** written only into a draft, as the Bcc is: the mail it passes on, which is no business of its recipients */
+  draftForwards?: string | null;
 }
 
 const encoder = new TextEncoder();
@@ -192,6 +194,7 @@ function messageHeaderLines(message: ProtectedComposeMessage, date: string, mess
     `To: ${addressListHeader(message.to)}`,
     ...(message.cc.length ? [`Cc: ${addressListHeader(message.cc)}`] : []),
     ...(message.draftBcc?.length ? [`Bcc: ${addressListHeader(message.draftBcc)}`] : []),
+    ...(message.draftForwards ? [`X-Forwarded-Message-Id: ${idList(message.draftForwards)}`] : []),
     `Subject: ${encodedWord(message.subject)}`,
     'MIME-Version: 1.0',
   ];

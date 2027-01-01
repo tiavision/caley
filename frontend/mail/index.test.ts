@@ -281,7 +281,7 @@ test('a bulk archive moves each message to its account\'s archive; the failed on
   root.querySelector<HTMLButtonElement>('.bulk-menu button[data-tm-icon="archive"]')!.click();
   await settle();
   expect(lastAction(requests)).toMatchObject({ method: 'POST', path: '/api/email/messages/move' });
-  expect(lastAction(requests).body).toEqual({ messages: [{ ...ref(3), dest_mailbox: 'Archive' }, { ...ref(1), dest_mailbox: 'Archive' }] });
+  expect(lastAction(requests).body).toEqual({ messages: [{ ...ref(3), dest_mailbox: null }, { ...ref(1), dest_mailbox: null }] });
   expect(rows(root).filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.querySelector('.subject')!.textContent)).toEqual(['First']);
   expect(root.querySelector('.message-detail [role=alert]')!.textContent).toBe(m.mail_bulkActionError());
 });
@@ -1909,15 +1909,35 @@ test('Enter in a field sends nothing, Ctrl+Enter sends', async () => {
   root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
   await settle();
   const subject = root.querySelector<HTMLInputElement>('#compose-subject')!;
-  root.querySelector<HTMLInputElement>('#compose-to')!.value = 'a@x.example';
-  root.querySelector('#compose-to')!.dispatchEvent(new Event('input', { bubbles: true }));
+  const type = (field: HTMLInputElement, value: string) => { field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); };
+  type(root.querySelector('#compose-to')!, 'a@x.example');
   // a browser presses a form's first submit button at Enter: there must be none
   expect(root.querySelector('.compose-form button:not([type="button"]), .compose-form input[type="submit"]')).toBeNull();
   subject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await settle();
   expect(sent).toHaveLength(0);
-  subject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  // without a subject it asks first, until there is one
+  const press = async () => { subject.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); await settle(); };
+  const asked = () => root.querySelectorAll('.compose-lacks p').length;
+  await press();
+  expect([sent.length, asked()]).toEqual([0, 1]);
+  type(subject, 'Hi');
   await settle();
+  expect(asked()).toBe(0);
+  await press();
+  expect(sent).toHaveLength(1);
+});
+
+test('a mail without a subject is sent when that is meant', async () => {
+  const { root, settle } = await show({ 'GET /api/email/suggest-addrs': [] });
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="c"]')!.click();
+  await settle();
+  const press = async (selector: string) => { root.querySelector<HTMLButtonElement>(selector)!.click(); await settle(); };
+  await press('.compose-send');
+  await press('.compose-lacks button:last-child');
+  expect([sent.length, root.querySelector('.compose-lacks')]).toEqual([0, null]);
+  await press('.compose-send');
+  await press('.compose-lacks button');
   expect(sent).toHaveLength(1);
 });
 
@@ -2050,7 +2070,7 @@ test('undo: a message archived in the reader is moved back from the toast; what 
   await settle();
   root.querySelector<HTMLButtonElement>('.reader button[data-shortcut="e"]')!.click();
   await settle();
-  expect(requests.calls.find((c) => c.path === '/api/email/messages/move')).toMatchObject({ body: { messages: [{ account_id: 'work', mailbox: 'INBOX', uid: 2, dest_mailbox: 'Archive' }] } });
+  expect(requests.calls.find((c) => c.path === '/api/email/messages/move')).toMatchObject({ body: { messages: [{ account_id: 'work', mailbox: 'INBOX', uid: 2, dest_mailbox: null }] } });
   await afterNow();
   await settle();
   expect(toastText(root)).toEqual([m.mail_movedArchive()]);

@@ -65,6 +65,7 @@ import app.caley.core.OutgoingMail
 import app.caley.core.Repository
 import app.caley.core.UnreadCounts
 import app.caley.core.archiveFor
+import app.caley.core.mailboxTitle
 import app.caley.core.byAddress
 import app.caley.core.folderKind
 import app.caley.core.inOrder
@@ -81,10 +82,9 @@ class MailActions(private val caley: Caley) {
     private val repo = caley.repo
 
     fun archive(refs: List<MailRef>) {
-        val to = refs.associateWith { caley.offline.kept(repo.mailboxes(it.account))?.mailboxes?.archiveFor(it) }
-        // no archive folder, or several: moving it says where
-        if (to.values.any { it == null }) return caley.say(R.string.no_archive)
-        to.entries.groupBy({ it.value!! }, { it.key }).forEach { (box, list) -> caley.undoable(R.string.archived) { repo.move(list, box) } }
+        val list = refs.filter { folderKind(it.mailbox) != FolderKind.ARCHIVE }
+        if (list.isEmpty()) return caley.say(R.string.is_archived)
+        caley.undoable(R.string.archived) { repo.archive(list) { caley.offline.kept(repo.mailboxes(it.account))?.mailboxes?.archiveFor(it) } }
     }
 
     fun delete(refs: List<MailRef>) { if (refs.isNotEmpty()) caley.undoable(R.string.deleted) { repo.delete(refs) } }
@@ -94,7 +94,7 @@ class MailActions(private val caley: Caley) {
     fun star(mail: Mail) = caley.scope.launch { repo.setFlag(mail, MailView(mail.account, mail.mailbox), Repository.FLAGGED, !mail.isFlagged) }
 }
 
-fun boxName(name: String) = name.split('/').last()
+fun boxName(name: String) = mailboxTitle(name.split('/').last())
 
 @Composable fun folderLabel(name: String) = when (folderKind(name)) {
     FolderKind.INBOX -> stringResource(R.string.inbox)
@@ -103,7 +103,7 @@ fun boxName(name: String) = name.split('/').last()
     FolderKind.JUNK -> stringResource(R.string.junk)
     FolderKind.ARCHIVE -> if ('/' in name) boxName(name) else stringResource(R.string.archive_folder)
     FolderKind.TRASH -> stringResource(R.string.trash)
-    FolderKind.FOLDER -> name.replace("/", " / ")
+    FolderKind.FOLDER -> mailboxTitle(name).replace("/", " / ")
 }
 
 fun folderIcon(name: String) = when (folderKind(name)) {
@@ -280,6 +280,8 @@ else m.from?.let { MailAddress.name(it) } ?: stringResource(R.string.unknown_sen
                         color = if (m.isRead) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     )
                     val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (m.isAnswered) Icon(Icons.Reply, stringResource(R.string.answered), Modifier.size(15.dp), tint)
+                    if (m.isForwarded) Icon(Icons.Forward, stringResource(R.string.passed_on), Modifier.size(15.dp), tint)
                     if (m.isEncrypted) Icon(Icons.Lock, stringResource(R.string.encrypted), Modifier.size(15.dp), tint)
                     if (m.hasAttachments) Icon(Icons.Clip, stringResource(R.string.has_attachments), Modifier.size(15.dp), tint)
                     if (linked) Icon(Icons.Link, stringResource(R.string.has_task), Modifier.size(15.dp), MaterialTheme.colorScheme.primary)

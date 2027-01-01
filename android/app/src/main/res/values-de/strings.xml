@@ -17,6 +17,7 @@
     <string name="all_people">Alle Personen</string>
     <string name="another_day">Anderer Tag</string>
     <string name="answer_in_text">Im Text antworten</string>
+    <string name="answered">Beantwortet</string>
     <string name="appearance">Darstellung</string>
     <string name="appointments">Termine</string>
     <string name="archive">Archivieren</string>
@@ -63,6 +64,7 @@
     <string name="deleted">Gelöscht</string>
     <string name="details">Details</string>
     <string name="discard">Verwerfen</string>
+    <string name="discarded">Verworfen</string>
     <string name="done">Erledigt</string>
     <string name="done_task">%1$s als erledigt markieren</string>
     <string name="done_tasks">Erledigt</string>
@@ -107,12 +109,19 @@
     <string name="images_secret">Die Bilder dieser verschlüsselten Mail sind nicht geladen: Der Absender erführe sonst, dass du sie gelesen hast</string>
     <string name="in_minutes">In %1$d Min.</string>
     <string name="inbox">Posteingang</string>
+    <string name="is_archived">Das ist schon im Archiv.</string>
     <string name="italic">Kursiv</string>
     <string name="junk">Spam</string>
+    <string name="keep_writing">Weiterschreiben</string>
+    <string name="lacks_attachment">Im Text ist von einem Anhang die Rede, aber es ist keine Datei angehängt.</string>
+    <string name="lacks_subject">Diese E-Mail hat keinen Betreff.</string>
     <string name="later">Später</string>
     <string name="later_today">Später heute</string>
     <string name="leave_out">Weglassen</string>
     <string name="leave_text">Du hast die Seite geändert und nicht gespeichert.</string>
+    <string name="passed_on">Weitergeleitet</string>
+    <string name="send_anyway">Trotzdem senden</string>
+    <string name="send_anyway_ask">So senden?</string>
     <string name="sheet_leave">Eingaben verwerfen?</string>
     <string name="sheet_leave_text">Sie sind noch nicht gespeichert.</string>
     <string name="sheet_stay">Weiter bearbeiten</string>
@@ -159,7 +168,6 @@
     <string name="no_accounts">Noch kein Mailkonto. Füge in Caley im Browser eins hinzu: Mail, dann Konto hinzufügen.</string>
     <string name="no_answer">Noch keine Antwort</string>
     <string name="no_app">Keine App auf diesem Handy öffnet das</string>
-    <string name="no_archive">Dieses Konto hat keinen Archivordner oder mehrere. Halte die Mail und wähle Verschieben.</string>
     <string name="no_date">Ohne Datum</string>
     <string name="no_identity">Es gibt keine Absenderadresse</string>
     <string name="no_mail">Hier ist nichts</string>

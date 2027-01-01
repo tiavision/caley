@@ -136,6 +136,13 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
         hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
     ))
 
+    /** Moves mails to their accounts' archives; `known`: the archive's name where the phone knows it. An account without one gets it from the server. */
+    suspend fun archive(refs: List<MailRef>, known: (MailRef) -> String?): Long = offline.change(Change(
+        method = "POST", path = "/api/email/messages/move",
+        body = buildJsonObject { putJsonArray("messages") { refs.forEach { r -> addJsonObject { ref(r); put("dest_mailbox", known(r)) } } } },
+        hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
+    ))
+
     suspend fun delete(refs: List<MailRef>): Long = offline.change(Change(
         method = "POST", path = "/api/email/messages/delete", body = refsBody(refs),
         hides = refs.mapTo(HashSet()) { it.key }, touches = MAIL_LISTS, after = now() + UNDO_MS,
@@ -176,6 +183,7 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
             .addFormDataPart("envelope_bcc", addressArray(mail.bcc))
             .addFormDataPart("raw_mime", "message.eml", mail.mime(identity, draft = false).toRequestBody(RFC822))
         mail.draftId?.let { form.addFormDataPart("draft_message_id", it) }
+        mail.forwards?.let { form.addFormDataPart("forwards", it) }
         form.addFormDataPart("hold", "$HOLD_S")
         return client.send("POST", client.url("/api/email/send-raw"), form.build()).ifBlank { null }?.let { json.decodeFromString<Held>(it) }
     }
@@ -195,6 +203,11 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
             .addFormDataPart("identity_id", identity.id)
             .addFormDataPart("raw_mime", "draft.eml", mail.mime(identity, draft = true).toRequestBody(RFC822))
         return json.decodeFromString(client.send("POST", client.url("/api/email/draft"), form.build()))
+    }
+
+    /** Deletes a draft's copies in the drafts folder; none is no error. */
+    suspend fun dropDraft(identity: String, messageId: String) {
+        client.send("DELETE", client.url("/api/email/draft", "identity_id" to identity, "message_id" to messageId), null as JsonElement?)
     }
 
     private fun addressArray(list: List<String>) = buildJsonArray { list.forEach { a -> MailAddress.bare(a)?.let { add(it) } } }.toString()

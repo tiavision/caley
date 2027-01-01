@@ -34,9 +34,10 @@ impl Setup {
             envelope_bcc: Some(JsonField(vec!["c@example.org".into()])),
             raw_mime: Bytes::from_static(
                 b"From: user@example.com\r\nTo: b@example.org\r\nMessage-ID: <m1@caley.local>\r\n\
-                  Subject: The plan\r\n\r\nthe text\r\n",
+                  In-Reply-To: <answered@example.org>\r\nSubject: The plan\r\n\r\nthe text\r\n",
             ),
             draft_message_id: None,
+            forwards: Some("<passed-on@example.org>".into()),
             hold,
         };
         let r = send_raw_email(State(self.state.clone()), user(), TypedMultipart(form))
@@ -103,6 +104,59 @@ async fn a_held_mail_is_sent_when_its_time_is_over() {
     assert_eq!(s.sent(), 2);
 }
 
+/// The mails one answers and passes on are marked, every cached copy of the user's, once it was sent and not before.
+#[tokio::test]
+async fn a_mail_sent_marks_what_it_answers_and_passes_on() {
+    let s = setup().await;
+    for (uid, id, flags) in [
+        (1, "answered@example.org", "[\"\\\\Seen\"]"),
+        (2, "<passed-on@example.org>", "[]"),
+        (3, "another@example.org", "[]"),
+        (4, "answered@example.org", "[\"\\\\Draft\"]"),
+    ] {
+        sqlx::query(
+            "INSERT INTO cached_messages (account_id, mailbox, uid, message_id, flags)
+             SELECT account_id, 'INBOX', ?, ?, ? FROM imap_accounts",
+        )
+        .bind(uid)
+        .bind(id)
+        .bind(flags)
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    }
+    let account: String = sqlx::query_scalar("SELECT account_id FROM imap_accounts")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    let copies = async |user: &str, id: &str| {
+        crate::email_db::copies_of(&s.state.db, user, id)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        copies(USER, "answered@example.org").await,
+        [(account.clone(), "INBOX".into(), 1)]
+    );
+    assert_eq!(
+        copies(USER, "passed-on@example.org").await,
+        [(account, "INBOX".into(), 2)]
+    );
+    assert!(
+        copies("somebody-else", "answered@example.org")
+            .await
+            .is_empty()
+    );
+    let (_, held) = s.send(Some(60)).await;
+    let forwards: String = sqlx::query_scalar("SELECT forwards FROM outgoing_mails")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    assert_eq!(forwards, "passed-on@example.org");
+    dispatch(&s.state, held["id"].as_str().unwrap(), "held").await;
+    assert_eq!(s.sent(), 1);
+}
+
 /// The message sent names no Bcc; the user's own copy, the only one left in Sent, does.
 #[tokio::test]
 async fn only_the_users_copy_names_the_bcc() {
@@ -150,10 +204,11 @@ async fn an_unsent_mail_is_kept_as_a_draft_and_said() {
     assert_eq!(drafts(&s.fake), ["the text"]);
     let bcc = {
         let inner = s.fake.inner.lock().unwrap();
-        inner
-            .blobs
-            .values()
-            .any(|b| b.starts_with(b"Bcc: c@example.org\r\nFrom: "))
+        inner.blobs.values().any(|b| {
+            b.starts_with(
+                b"X-Forwarded-Message-Id: <passed-on@example.org>\r\nBcc: c@example.org\r\nFrom: ",
+            )
+        })
     };
     assert!(bcc);
     let (item, name) = s.notice().await.unwrap();

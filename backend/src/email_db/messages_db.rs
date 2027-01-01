@@ -524,7 +524,7 @@ pub async fn list_attachments(
     let account_id = account.as_str();
     let rows = sqlx::query(
         "SELECT filename, content_type, size, part_index, content_id
-         FROM cached_attachments WHERE account_id = ? AND mailbox = ? AND uid = ?",
+         FROM cached_attachments WHERE account_id = ? AND mailbox = ? AND uid = ? ORDER BY id",
     )
     .bind(account_id)
     .bind(mailbox)
@@ -532,16 +532,82 @@ pub async fn list_attachments(
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .iter()
-        .map(|r| AttachmentRow {
-            filename: r.get(0),
-            content_type: r.get(1),
-            size: r.get(2),
-            part_index: r.get(3),
-            content_id: r.get(4),
-        })
-        .collect())
+    Ok(names_apart(
+        rows.iter()
+            .map(|r| AttachmentRow {
+                filename: r.get(0),
+                content_type: r.get(1),
+                size: r.get(2),
+                part_index: r.get(3),
+                content_id: r.get(4),
+            })
+            .collect(),
+    ))
+}
+
+/// The attachments of one message, each with a name of its own: the later ones of a name (`image.png` several times, as
+/// pasted pictures are called) are `image-2.png`, … A name is what tells an attachment from the others everywhere.
+fn names_apart(mut rows: Vec<AttachmentRow>) -> Vec<AttachmentRow> {
+    use std::collections::{HashMap, HashSet};
+    let mut taken: HashSet<String> = rows.iter().filter_map(|r| r.filename.clone()).collect();
+    let mut last: HashMap<String, usize> = HashMap::new();
+    for row in &mut rows {
+        let Some(name) = row.filename.clone() else {
+            continue;
+        };
+        let Some(n) = last.get_mut(&name) else {
+            last.insert(name, 1);
+            continue;
+        };
+        let (stem, ext) = match name.rfind('.') {
+            Some(at) if at > 0 => name.split_at(at),
+            _ => (name.as_str(), ""),
+        };
+        loop {
+            *n += 1;
+            let other = format!("{stem}-{n}{ext}");
+            if taken.insert(other.clone()) {
+                row.filename = Some(other);
+                break;
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+#[test]
+fn attachments_of_one_name_are_told_apart() {
+    let row = |name: &str| AttachmentRow {
+        filename: Some(name.into()),
+        content_type: None,
+        size: None,
+        part_index: 0,
+        content_id: None,
+    };
+    let names = [
+        "image.png",
+        "image.png",
+        "image-2.png",
+        "notes",
+        "image.png",
+        "notes",
+    ];
+    let named: Vec<String> = names_apart(names.map(row).into())
+        .into_iter()
+        .filter_map(|r| r.filename)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "image.png",
+            "image-3.png",
+            "image-2.png",
+            "notes",
+            "image-4.png",
+            "notes-2"
+        ]
+    );
 }
 
 pub async fn get_attachment_by_cid(
@@ -573,6 +639,7 @@ pub async fn get_attachment_by_cid(
     }))
 }
 
+/// The attachment of this name, as `list_attachments` names them.
 pub async fn get_attachment_by_filename(
     pool: &SqlitePool,
     account: MailAccountId<'_>,
@@ -580,46 +647,71 @@ pub async fn get_attachment_by_filename(
     uid: u32,
     filename: &str,
 ) -> Result<Option<AttachmentRow>> {
-    let account_id = account.as_str();
-    let row = sqlx::query(
-        "SELECT filename, content_type, size, part_index, content_id
-         FROM cached_attachments
-         WHERE account_id = ? AND mailbox = ? AND uid = ? AND filename = ?",
-    )
-    .bind(account_id)
-    .bind(mailbox)
-    .bind(uid as i64)
-    .bind(filename)
-    .fetch_optional(pool)
-    .await?;
-
-    Ok(row.map(|r| AttachmentRow {
-        filename: r.get(0),
-        content_type: r.get(1),
-        size: r.get(2),
-        part_index: r.get(3),
-        content_id: r.get(4),
-    }))
+    Ok(list_attachments(pool, account, mailbox, uid)
+        .await?
+        .into_iter()
+        .find(|a| a.filename.as_deref() == Some(filename)))
 }
 
-/// The account's trash, by name: `trash_of` over its cached mailboxes.
+/// The account's trash among its cached mailboxes: as the server says (its special-use attribute), else by its name
+/// (`trash_of`).
 pub async fn find_trash_mailbox(
     pool: &SqlitePool,
     account: MailAccountId<'_>,
 ) -> Result<Option<String>> {
     let account_id = account.as_str();
-    let names: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM cached_mailboxes WHERE account_id = ? ORDER BY name")
-            .bind(account_id)
-            .fetch_all(pool)
-            .await?;
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT name, special FROM cached_mailboxes WHERE account_id = ? ORDER BY name",
+    )
+    .bind(account_id)
+    .fetch_all(pool)
+    .await?;
+    let said = rows.iter().find(|(_, s)| s.as_deref() == Some("trash"));
+    if let Some((name, _)) = said {
+        return Ok(Some(name.clone()));
+    }
+    let names: Vec<String> = rows.into_iter().map(|(name, _)| name).collect();
     Ok(trash_of(&names))
 }
 
+/// The account's archive among its cached mailboxes, by name.
+pub async fn find_archive_mailbox(
+    pool: &SqlitePool,
+    account: MailAccountId<'_>,
+) -> Result<Option<String>> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM cached_mailboxes WHERE account_id = ? AND subscribed = 1 ORDER BY name",
+    )
+    .bind(account.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(archive_of(&names))
+}
+
+/// Which of `names` is the archive: the one called just that, at the top rather than in a folder, else the only one that
+/// is called an archive of something ("Archive 2026"); none when there are several of those.
+fn archive_of(names: &[String]) -> Option<String> {
+    let leaf = |name: &str| {
+        let leaf = name.rsplit(['/', '.']).next().unwrap_or(name);
+        leaf.trim().to_lowercase()
+    };
+    let plain = names
+        .iter()
+        .filter(|n| matches!(leaf(n).as_str(), "archive" | "archives" | "archiv"))
+        .min_by_key(|n| n.matches(['/', '.']).count());
+    if plain.is_some() {
+        return plain.cloned();
+    }
+    let mut others = names.iter().filter(|n| super::mailbox_kind(n) == "archive");
+    match (others.next(), others.next()) {
+        (Some(one), None) => Some(one.clone()),
+        _ => None,
+    }
+}
+
 /// Which of `names` (sorted) is the trash: the first a trash by its words (`mailbox_kind`: "Trash", "Deleted Items",
-/// "[Gmail]/Bin", the frontend's reading too), else, as before, the first whose last part contains "trash",
-/// "deleted" or "bin" ("Rubbish Bin", "Deleted Mail"). Words first, so a "Cabinet" or "Robin" sorted before the
-/// real trash is not taken for it; the fallback stays, since dropping it would lose trashes named otherwise.
+/// "[Gmail]/Bin", the frontend's reading too), else the first whose last part contains "trash" or "deleted", or "bin" as
+/// a word ("Rubbish Bin", "Deleted Mail"); a "Cabinet" or "Robin" is none.
 fn trash_of(names: &[String]) -> Option<String> {
     if let Some(name) = names.iter().find(|n| super::mailbox_kind(n) == "trash") {
         return Some(name.clone());
@@ -632,7 +724,11 @@ fn trash_of(names: &[String]) -> Option<String> {
                 .next()
                 .unwrap_or(name)
                 .to_ascii_lowercase();
-            leaf.contains("trash") || leaf.contains("deleted") || leaf.contains("bin")
+            leaf.contains("trash")
+                || leaf.contains("deleted")
+                || leaf
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == "bin")
         })
         .cloned()
 }
@@ -686,6 +782,26 @@ pub async fn accounts_with_draft(
           WHERE a.user_id = ? AND m.message_id = ? AND m.flags LIKE '%Draft%'",
     )
     .bind(user_id)
+    .bind(message_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The user's cached copies of a mail (its bare Message-ID), not those in a drafts folder: account, mailbox and UID of
+/// at most 20.
+pub async fn copies_of(
+    pool: &SqlitePool,
+    user_id: &str,
+    message_id: &str,
+) -> Result<Vec<(String, String, u32)>> {
+    Ok(sqlx::query_as(
+        "SELECT m.account_id, m.mailbox, m.uid FROM cached_messages m
+           JOIN imap_accounts a ON a.account_id = m.account_id
+          WHERE a.user_id = ? AND m.message_id IN (?, '<' || ? || '>') AND COALESCE(m.flags, '') NOT LIKE '%Draft%'
+          LIMIT 20",
+    )
+    .bind(user_id)
+    .bind(message_id)
     .bind(message_id)
     .fetch_all(pool)
     .await?)
@@ -1405,9 +1521,32 @@ mod tests {
             Some("Deleted Mail")
         );
         assert_eq!(trash(&["TrashBin", "INBOX"]).as_deref(), Some("TrashBin"));
-        // as before: alone, a "bin" name is still taken; a localized name is not recognized
-        assert_eq!(trash(&["INBOX", "Cabinet"]).as_deref(), Some("Cabinet"));
-        assert_eq!(trash(&["INBOX", "Papierkorb"]), None);
+        // a name that only contains "bin" is none
+        assert_eq!(trash(&["INBOX", "Cabinet"]), None);
+        assert_eq!(
+            trash(&["INBOX", "Papierkorb"]).as_deref(),
+            Some("Papierkorb")
+        );
+    }
+
+    #[test]
+    fn the_archive_called_just_that_first() {
+        let archive =
+            |names: &[&str]| archive_of(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            archive(&["Archive", "Archive/2026", "Work/Archive"]).as_deref(),
+            Some("Archive")
+        );
+        assert_eq!(
+            archive(&["INBOX.Archiv", "INBOX.Alt.Archiv"]).as_deref(),
+            Some("INBOX.Archiv")
+        );
+        assert_eq!(
+            archive(&["INBOX", "Archive 2026"]).as_deref(),
+            Some("Archive 2026")
+        );
+        assert_eq!(archive(&["Archive 2025", "Archive 2026"]), None);
+        assert_eq!(archive(&["INBOX", "Trash"]), None);
     }
 }
 

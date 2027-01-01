@@ -232,6 +232,13 @@ $phone: 639px;
   h2 {
     font-size: var(--tm-text-md);
   }
+
+  // (the date filter comes with the page's bundle: its place is kept, so the buttons beside it stay where they are)
+  .date-filter {
+    display: inline-flex;
+    flex: none;
+    min-inline-size: var(--tm-control-h);
+  }
 }
 
 .folder-toggle {

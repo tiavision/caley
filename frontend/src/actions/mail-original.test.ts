@@ -1,7 +1,7 @@
 // Replies as they are sent and kept: the original mail as it is, its inline images as parts, the text formatted.
 import { expect, test, vi } from 'vitest';
-import { composeDraft, type Identity } from '../lib/mail.ts';
-import { editDraft, original, place, saveDraft, send, type ReaderBody } from './mail.ts';
+import { composeDraft, forwardDraft, type Identity } from '../lib/mail.ts';
+import { editDraft, forwardFiles, original, place, saveDraft, send, type ReaderBody } from './mail.ts';
 import type { Message } from '../lib/mail.ts';
 
 const identities = [{ identity_id: 'i1', account_id: 'work', name: 'Me', email: 'me@example.com', is_default: true, sort_order: 0 } as Identity];
@@ -79,4 +79,26 @@ test('nothing the sender wrote becomes markup or a style of the reply', async ()
   const style = (await quoted(`<div style="background-image:url(&quot;https://x.example/a');position:fixed;inset:0;(&quot;);width:200px;height:50px">x</div>`)).querySelector('div')!.getAttribute('style')!;
   expect(style).toContain("url('https://x.example/a%27%29;position:fixed;inset:0;%28')");
   expect(style.replace(/url\('[^']*'\)/, '')).not.toContain('position:fixed');
+});
+
+test('a forward says which attachments it lacks, a draft that lacks one is not opened, and the original is named to the server alone', async () => {
+  const att = (filename: string) => ({ filename, content_type: 'application/pdf', size: 1, content_id: null });
+  const msg = { account_id: 'work', mailbox: 'INBOX', uid: 1, to: [], cc: [], subject: 'Plans', attachments: [att('a.pdf'), att('b.pdf')], message_id: 'orig@x' } as unknown as Message;
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response('x', { status: String(url).endsWith('b.pdf') ? 404 : 200 }));
+  const got = await forwardFiles(msg, null);
+  expect([got.files.map((f) => f.name), got.missing]).toEqual([['a.pdf'], ['b.pdf']]);
+  const draft = forwardDraft(msg, null, identities, got.html, got.files, got.missing);
+  expect(draft).toMatchObject({ forwards: 'orig@x', in_reply_to: null });
+  expect(draft.notice).toBeTruthy();
+  await expect(editDraft(msg, { text: '' }, identities)).rejects.toThrow();
+  fetched.mockRestore();
+
+  let form = new FormData();
+  const ctx = { request: async (_url: string, init: { body: FormData }) => { form = init.body; return null; } } as unknown as Parameters<typeof send>[3];
+  const raw = async () => (form.get('raw_mime') as Blob).text();
+  await send({ ...draft, to: 'bob@example.com' }, identities, false, ctx);
+  expect(form.get('forwards')).toBe('orig@x');
+  expect(await raw()).not.toContain('orig@x');
+  await saveDraft(draft, identities, ctx);
+  expect(await raw()).toContain('X-Forwarded-Message-Id: <orig@x>\r\n');
 });

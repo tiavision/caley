@@ -121,6 +121,9 @@ pub struct DraftFields {
     /// `<id>` list, space-separated
     #[schema(required)]
     pub references: Option<String>,
+    /// the message it passes on, `<id>`
+    #[schema(required)]
+    pub forwards: Option<String>,
 }
 
 /// An attachment of a message (GET /email/attachment downloads it).
@@ -324,6 +327,7 @@ pub async fn get_message(
                         bcc: f.bcc,
                         in_reply_to: f.in_reply_to,
                         references: f.references,
+                        forwards: f.forwards,
                     });
                 }
             }
@@ -666,7 +670,9 @@ enum Change {
     Move {
         dest: String,
     },
-    /// to the account's trash; deleted outright in a trash mailbox or without one
+    /// to the account's archive (`apply_bulk` says which)
+    Archive,
+    /// to the account's trash (made when it has none); deleted outright in it, or when the server makes none
     Delete,
     /// reported as spam (`$Junk`, to the junk mailbox) or as not spam (`$NotJunk`, to the inbox): the keywords RFC 5788
     /// registers for this, which servers' spam filters learn from, as from the move itself
@@ -728,24 +734,30 @@ async fn apply(
 ) -> Vec<undo::Moved> {
     // A deletion outside the trash is a move to it.
     let in_trash = |mailbox: &str, trash: &Option<String>| {
-        if account.is_jmap() {
-            trash.as_deref() == Some(mailbox)
-        } else {
-            is_trash_mailbox_name(mailbox)
-        }
+        trash.as_deref() == Some(mailbox) || (!account.is_jmap() && is_trash_mailbox_name(mailbox))
     };
-    let trash = if account.is_jmap() {
-        jmap_db::jmap_mailbox_by_role(&state.db, &account.account_id, "trash")
-            .await
-            .unwrap_or(None)
-            .map(|(_, name)| name)
-    } else if changes
+    let trash = if changes
         .iter()
-        .any(|(m, c)| matches!(c, Change::Delete) && !is_trash_mailbox_name(&m.mailbox))
+        .any(|(m, c)| matches!(c, Change::Delete) && !in_trash(&m.mailbox, &None))
     {
-        email_db::find_trash_mailbox(&state.db, account.id())
-            .await
-            .unwrap_or(None)
+        match mailbox_for(state, user_id, account, "trash").await {
+            Ok(trash) => trash,
+            Err(e) => {
+                // (without an answer nothing is deleted for good: the messages stay)
+                eprintln!("[email] looking for the trash: {e:#}");
+                let mailboxes: HashSet<String> =
+                    changes.into_iter().map(|(m, _)| m.mailbox).collect();
+                for mailbox in mailboxes {
+                    let account_id = account.account_id.clone();
+                    let again = SseMessage::EmailsRefetch {
+                        account_id,
+                        mailbox,
+                    };
+                    state.sse_broadcaster.send(user_id, again);
+                }
+                return Vec::new();
+            }
+        }
     } else {
         None
     };
@@ -764,7 +776,7 @@ async fn apply(
         let (dest, report) = match change {
             Change::Move { dest } => (dest, false),
             Change::Report { dest, .. } => (dest, true),
-            Change::Flags { .. } | Change::Delete => continue,
+            Change::Flags { .. } | Change::Delete | Change::Archive => continue,
         };
         moved.extend(undo::before(state, account, m, dest, report).await);
     }
@@ -815,6 +827,7 @@ async fn apply(
                         Change::Move { dest } => {
                             imap_client::move_message_on_server(&mut session, m.uid, dest).await
                         }
+                        Change::Archive => Ok(()),
                         Change::Delete => imap_client::delete_on_server(&mut session, m.uid).await,
                         Change::Report { spam, dest } => {
                             let (set, clear) = Change::report_keywords(*spam);
@@ -877,6 +890,7 @@ async fn apply(
                     refetch.push(dest);
                 }
             }
+            Change::Archive => {}
             Change::Delete => cache_remove(state, user_id, account.id(), m).await,
         }
     }
@@ -896,6 +910,64 @@ async fn apply(
         );
     }
     moved
+}
+
+/// The account's mailbox for `kind`, `archive` or `trash`: the one it has, else one made on its server; `None` when that
+/// refuses. An error: the server could not be asked.
+async fn mailbox_for(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    kind: &str,
+) -> anyhow::Result<Option<String>> {
+    let cached = async || {
+        if account.is_jmap() {
+            let found = jmap_db::jmap_mailbox_by_role(&state.db, &account.account_id, kind).await?;
+            if let Some((_, name)) = found {
+                return Ok(Some(name));
+            }
+        }
+        if kind == "trash" {
+            email_db::find_trash_mailbox(&state.db, account.id()).await
+        } else {
+            email_db::find_archive_mailbox(&state.db, account.id()).await
+        }
+    };
+    if let Some(name) = cached().await? {
+        return Ok(Some(name));
+    }
+    let name = if kind == "trash" { "Trash" } else { "Archive" };
+    if !state.demo_mode && account.is_jmap() {
+        let client = state
+            .email_sync_manager
+            .jmap_client(account, user_id)
+            .await?;
+        if !client.create_mailbox(name, kind).await? {
+            return Ok(None);
+        }
+        state
+            .email_sync_manager
+            .jmap_sync(account, user_id, None)
+            .await?;
+        return cached().await;
+    }
+    let made = if state.demo_mode {
+        Some(name.to_owned())
+    } else {
+        let servers = &state.email_sync_manager.servers;
+        imap_client::find_or_create_mailbox(servers, account, kind).await?
+    };
+    if let Some(name) = &made {
+        // (the next sync reads its delimiter, and what it is for)
+        email_db::note_mailbox(&state.db, account.id(), name).await?;
+        state.sse_broadcaster.send(
+            user_id,
+            SseMessage::MailboxesChanged {
+                account_id: account.account_id.clone(),
+            },
+        );
+    }
+    Ok(made)
 }
 
 /// Demo mode moves a message in the cache alone: its copy in `dest`, with a new UID. The caller drops the old one.
@@ -953,6 +1025,7 @@ async fn apply_on_jmap(
                     vec![jmap::ops::Change::Flags { flags, set: *set }]
                 }
                 Change::Move { dest } => vec![jmap::ops::Change::Move { dest }],
+                Change::Archive => vec![],
                 Change::Delete => vec![jmap::ops::Change::Delete],
                 Change::Report { dest, .. } => vec![
                     jmap::ops::Change::Flags {
@@ -1081,6 +1154,40 @@ pub(super) async fn remove_cached(
     }
 }
 
+/// Marks the user's copies of the mails that one just sent answers and passes on (bare Message-IDs): `\\Answered` and
+/// `$Forwarded`, as other mail programs set them. A copy that has the mark already is left alone.
+pub(super) async fn mark_originals(
+    state: &AppState,
+    user_id: &str,
+    answers: Option<&str>,
+    forwards: Option<&str>,
+) {
+    for (id, flag) in [(answers, "\\Answered"), (forwards, "$Forwarded")] {
+        let Some(id) = id else { continue };
+        let copies = email_db::copies_of(&state.db, user_id, id)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("[email] looking for the mail answered: {e}");
+                Vec::new()
+            });
+        let changes = copies
+            .into_iter()
+            .map(|(account_id, mailbox, uid)| {
+                let flags = vec![flag.to_owned()];
+                let m = MessageRef {
+                    account_id,
+                    mailbox,
+                    uid,
+                };
+                (m, Change::Flags { flags, set: true })
+            })
+            .collect::<Vec<_>>();
+        if !changes.is_empty() {
+            apply_bulk(state, user_id, changes).await;
+        }
+    }
+}
+
 /// Runs one change per message, grouped by account; the messages whose account is unknown failed.
 async fn apply_bulk(
     state: &AppState,
@@ -1093,7 +1200,31 @@ async fn apply_bulk(
     let mut items: Vec<Option<(MessageRef, Change)>> = items.into_iter().map(Some).collect();
     let mut moved = Vec::new();
     for (account, idx) in groups {
-        let changes = idx.iter().filter_map(|&i| items[i].take()).collect();
+        let mut changes: Vec<(MessageRef, Change)> =
+            idx.iter().filter_map(|&i| items[i].take()).collect();
+        if changes.iter().any(|(_, c)| matches!(c, Change::Archive)) {
+            let archive = mailbox_for(state, user_id, &account, "archive").await;
+            let archive = archive.unwrap_or_else(|e| {
+                eprintln!("[email] looking for the archive: {e:#}");
+                None
+            });
+            let mut kept = Vec::new();
+            for (m, change) in changes {
+                match (change, &archive) {
+                    (Change::Archive, None) => failed.push(m),
+                    // (there already)
+                    (Change::Archive, Some(dest)) if *dest == m.mailbox => {}
+                    (Change::Archive, Some(dest)) => {
+                        kept.push((m, Change::Move { dest: dest.clone() }))
+                    }
+                    (change, _) => kept.push((m, change)),
+                }
+            }
+            changes = kept;
+            if changes.is_empty() {
+                continue;
+            }
+        }
         moved.extend(apply(state, user_id, &account, changes).await);
     }
     BulkResult::of(state, user_id, failed, moved)
@@ -1235,7 +1366,8 @@ fn move_change(body: MoveMessageBody) -> (MessageRef, Change) {
 
 // ── Bulk ──────────────────────────────────────────────────────────────────────
 
-/// What a bulk change could not do: the messages whose account does not exist (the others were changed).
+/// What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none (the
+/// others were changed).
 #[derive(serde::Serialize, ToSchema)]
 pub struct BulkResult {
     pub failed: Vec<MessageRef>,
@@ -1326,7 +1458,18 @@ fn check_flags(flags: &[String]) -> Result<(), Response> {
 /// Moves several messages, each to its `dest_mailbox`.
 #[derive(Deserialize, ToSchema)]
 pub struct BulkMoveBody {
-    pub messages: Vec<MoveMessageBody>,
+    pub messages: Vec<MoveOrArchive>,
+}
+
+/// A message, and where it goes.
+#[derive(Deserialize, ToSchema)]
+pub struct MoveOrArchive {
+    pub account_id: String,
+    pub mailbox: String,
+    pub uid: u32,
+    /// `null`: to the account's archive, which is made when it has none
+    #[serde(default)]
+    pub dest_mailbox: Option<String>,
 }
 
 /// Moves several messages (each as POST /email/message/move); `email_removed` and `emails_refetch` report them.
@@ -1347,7 +1490,22 @@ pub async fn bulk_move(
     if let Err(response) = check_bulk(body.messages.len()) {
         return response;
     }
-    let items = body.messages.into_iter().map(move_change).collect();
+    let items = body
+        .messages
+        .into_iter()
+        .map(|m| {
+            let change = match m.dest_mailbox {
+                Some(dest) => Change::Move { dest },
+                None => Change::Archive,
+            };
+            let m = MessageRef {
+                account_id: m.account_id,
+                mailbox: m.mailbox,
+                uid: m.uid,
+            };
+            (m, change)
+        })
+        .collect();
     Json(apply_bulk(&state, &user.user_id, items).await).into_response()
 }
 
@@ -2395,11 +2553,11 @@ mod raw_tests {
             StatusCode::BAD_REQUEST
         );
         let moves = (0..2001)
-            .map(|uid| MoveMessageBody {
+            .map(|uid| MoveOrArchive {
                 account_id: "nobody".into(),
                 mailbox: "INBOX".into(),
                 uid,
-                dest_mailbox: "Archive".into(),
+                dest_mailbox: None,
             })
             .collect();
         assert_eq!(

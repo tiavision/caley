@@ -19,6 +19,8 @@ use crate::sse::SseMessage;
 pub(crate) mod attachments;
 pub(crate) mod cut;
 pub(crate) mod locate;
+#[cfg(test)]
+mod mail_server_tests;
 pub(crate) mod messages;
 pub(crate) mod outgoing;
 pub(crate) mod reindex;

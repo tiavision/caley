@@ -14,7 +14,7 @@ import {
 import type { Account, Attachment, Identity, Mailbox, Message, ThreadNode, VirtualFolder } from './MailTypes.ts';
 import { formatAddress, isPlainAddress, lastEntryStart, parseEnvelopeAddresses } from './addresses.ts';
 import type { Body, ParseOptions } from '@tiavision/sinter-mail';
-import { formatMessageDateTime } from './mailUtils.ts';
+import { formatMessageDateTime, mailboxTitle } from './mailUtils.ts';
 import type { ReaderPart } from './mail-reader.ts';
 import { textAsMarkdown } from './mail-text.ts';
 import type { PendingKey } from './pgp-keys.ts';
@@ -113,7 +113,7 @@ export function folderName(name: string): string {
     case 'trash': return m.mail_folder_trash();
     case 'junk': return m.mail_folder_junk();
     case 'archive': return m.mail_folder_archive();
-    default: return name;
+    default: return mailboxTitle(name);
   }
 }
 
@@ -419,12 +419,10 @@ export function markedRead(msg: { flags: string[] }): Partial<Message> {
   return withFlag(msg, '\\Seen', true);
 }
 
-/** The archive mailbox to move `msg` to: the account's only subscribed archive folder. */
-export function archiveMailbox(msg: MessageRef | null, mailboxes: Mailbox[]): string | null {
-  if (!msg) return null;
-  const candidates = mailboxes.filter((mb) =>
-    mb.account_id === msg.account_id && mb.subscribed && mb.name !== msg.mailbox && folderKind(mb.name) === 'archive');
-  return candidates.length === 1 ? candidates[0].name : null;
+/** Whether `msg` can be archived: everywhere but in an archive. The server knows where to, and makes the folder for an
+ * account that has none. */
+export function canArchive(msg: MessageRef | null): boolean {
+  return !!msg && folderKind(msg.mailbox) !== 'archive';
 }
 
 /** The junk mailbox a report moves `msg` to: its account's subscribed one; null in it or without one. */
@@ -466,11 +464,17 @@ export function bulkOf(list: Message[], marked: string[], mailboxes: Mailbox[]):
     messages,
     account_id,
     targets: moveTargets(mailboxes, account_id, [...new Set(messages.map((msg) => msg.mailbox))]),
-    canArchive: messages.length > 0 && messages.every((msg) => archiveMailbox(msg, mailboxes) !== null),
+    canArchive: messages.length > 0 && messages.every(canArchive),
     inTrash: messages.some((msg) => folderKind(msg.mailbox) === 'trash'),
     canSpam: messages.length > 0 && messages.every((msg) => junkMailbox(msg, mailboxes) !== null),
     canNotSpam: messages.length > 0 && messages.every((msg) => inJunk(msg)),
   };
+}
+
+/** How a mail was answered: by a reply, passed on, or both (flags this and other programs set). */
+export function answeredAs(msg: { flags: string[] }): { replied: boolean; forwarded: boolean } {
+  const has = (flag: string) => msg.flags.some((f) => f.toLowerCase() === flag);
+  return { replied: has('\\answered'), forwarded: has('$forwarded') };
 }
 
 export function withFlag(msg: { flags: string[] }, flag: string, set: boolean): Partial<Message> {
@@ -482,7 +486,8 @@ export function flagBody(msg: MessageRef, flag: string, set: boolean) {
   return { account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid, flags: [flag], set };
 }
 
-export function moveBody(msg: MessageRef, dest_mailbox: string) {
+/** `dest_mailbox` null: to the account's archive. */
+export function moveBody(msg: MessageRef, dest_mailbox: string | null) {
   return { account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid, dest_mailbox };
 }
 
@@ -494,8 +499,8 @@ export function bulkFlagsBody(messages: MessageRef[], flag: string, set: boolean
 }
 
 /** The body of POST /email/messages/move: each message to `dest`, or with `dest` null to its account's archive. */
-export function bulkMoveBody(messages: MessageRef[], dest: string | null, mailboxes: Mailbox[]) {
-  return { messages: messages.map((msg) => moveBody(msg, dest ?? archiveMailbox(msg, mailboxes) ?? '')) };
+export function bulkMoveBody(messages: MessageRef[], dest: string | null) {
+  return { messages: messages.map((msg) => moveBody(msg, dest)) };
 }
 
 /** The body of POST /email/messages/delete. */
@@ -624,7 +629,7 @@ const SENT_NAMES = new Set([
 export function isSentMailbox(mailbox: string | null): boolean {
   if (!mailbox) return false;
   const leaf = mailbox.split(/[/.]/).pop() ?? '';
-  return SENT_NAMES.has(leaf.normalize('NFC').trim().toLowerCase());
+  return SENT_NAMES.has(mailboxTitle(leaf).normalize('NFC').trim().toLowerCase());
 }
 
 export function messageDateTime(ts: number | null): string {
@@ -792,6 +797,10 @@ export interface ComposeDraft {
   /** the Message-ID (bare) of the draft this is: set once it was saved, or when a saved draft is edited; saving it
    * again replaces that draft, sending it deletes it */
   message_id: string | null;
+  /** the Message-ID of the mail it passes on: the server marks that one when this is sent */
+  forwards: string | null;
+  /** said when it opens: what of the mail it comes from could not be loaded */
+  notice?: string;
 }
 
 function quoteHeaderLines(msg: Message, includeSubject: boolean): string[] {
@@ -907,7 +916,7 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
     mode: 'new', identity_id: (identities.find((i) => i.is_default) ?? identities[0])?.identity_id ?? '',
     to: '', cc: '', bcc: '', subject, body: '', signature: null, ccOpen: false, in_reply_to: null, references: null,
     originalHtml: null, originalText: null, originalRef: null, files, pictures: [], encrypt: false, decrypted: false, sign: false, signOptOut: false,
-    message_id: null,
+    message_id: null, forwards: null,
   };
   if (!msg || mode === 'new') return draft;
   draft.mode = mode;
@@ -919,6 +928,7 @@ export function composeDraft(mode: ComposeMode, msg: Message | null, identities:
     draft.originalHtml = forwardHtml(msg, html);
     draft.originalText = forwardQuote(msg, text);
     draft.originalRef = refOf(msg);
+    draft.forwards = msg.message_id;
     return draft;
   }
   const to = own ? msg.to : replyRecipients(msg);
@@ -977,9 +987,10 @@ export function replyDraft(mode: 'reply' | 'replyAll', msg: Message, b: DraftBod
 }
 
 
-/** A forward of the message the reader shows, `b` its body, with the HTML and attachments mail.forwardFiles gave. */
-export function forwardDraft(msg: Message, b: DraftBody | null, identities: Identity[], html: string | null, files: File[]): ComposeDraft {
-  return fromDecrypted(composeDraft('forward', replyOf(msg, b), identities, b?.text ?? '', html, files), b);
+/** A forward of the message the reader shows, `b` its body, with the HTML and attachments mail.forwardFiles gave; `missing`: the names of those that could not be loaded. */
+export function forwardDraft(msg: Message, b: DraftBody | null, identities: Identity[], html: string | null, files: File[], missing: string[] = []): ComposeDraft {
+  const draft = fromDecrypted(composeDraft('forward', replyOf(msg, b), identities, b?.text ?? '', html, files), b);
+  return missing.length ? { ...draft, notice: m.mail_forwardMissing({ names: missing.join(', ') }) } : draft;
 }
 
 /**
@@ -1353,7 +1364,6 @@ export function subscribed(mailboxes: Mailbox[], account_id: string): Mailbox[] 
   return mailboxes.filter((mb) => mb.account_id === account_id && mb.subscribed);
 }
 
-/** Each account's archive mailbox for the marked messages (bulk archive). */
 
 
 /** What the mail page reads of GET /api/contacts: names and e-mail addresses. */

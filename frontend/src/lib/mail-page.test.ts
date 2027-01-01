@@ -8,6 +8,7 @@ import {
   accountBody, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
   recipientHits, contactAddresses, canEncrypt, canSign, vaultUnlockNeeded, unvouchedNote, draftRecipients, isSentMailbox, junkMailbox, inJunk, isDraft, bulkOf, spamBody, type Account, type Mailbox, type Message, type VirtualFolder,
 } from './mail.ts';
+import { folderKind, mailboxTitle } from './mailUtils.ts';
 import { caldavBody, caldavDraft, enrollErrorText, keyImportError, withCalendarActive } from './settings.ts';
 import { loadErrorOr } from './errors.ts';
 import { m } from '@tiaforge-ui/sinter/messages';
@@ -334,6 +335,14 @@ describe('replies and forwards of encrypted mail', () => {
     // signing stays offered on a device of the vault: sending unlocks it
     expect(canSign(draft, ids, keys)).toBe(true);
     expect(canSign(draft, ids, { ...keys, vault: [] })).toBe(false);
+  });
+});
+
+describe('folder names', () => {
+  test('a folder is known by German names too, and letters beyond ASCII are read', () => {
+    const kinds = { 'Gesendete Objekte': 'sent', 'Entw&APw-rfe': 'drafts', 'INBOX.Papierkorb': 'trash', 'Gel&APY-schte Elemente': 'trash', Archiv: 'archive', Cabinet: 'folder' };
+    for (const [name, kind] of Object.entries(kinds)) expect(folderKind(name), name).toBe(kind);
+    expect(['B&APw-ro', 'Tom &- Jerry', 'R&D', 'Q&A-Notes', '&U,BTFw-'].map(mailboxTitle)).toEqual(['Büro', 'Tom & Jerry', 'R&D', 'Q&A-Notes', '台北']);
   });
 });
 

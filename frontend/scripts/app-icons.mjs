@@ -34,3 +34,5 @@ const core = '../../android/core/src/';
 for (const dir of ['main', 'test']) mkdirSync(here(`${core}${dir}/resources/`), { recursive: true });
 writeFileSync(here(`${core}main/resources/page-icons.json`), lines(subjects));
 writeFileSync(here(`${core}test/resources/page-icons.cases.json`), lines(read('../src/lib/page-icons.cases.json')));
+// (and the cases of another rule both have: src/lib/mail-forgotten.ts)
+writeFileSync(here(`${core}test/resources/mail-forgotten.cases.json`), lines(read('../src/lib/mail-forgotten.cases.json')));

@@ -17,6 +17,7 @@
     <string name="all_people">All people</string>
     <string name="another_day">Another day</string>
     <string name="answer_in_text">Answer in the text</string>
+    <string name="answered">Answered</string>
     <string name="app_name" translatable="false">Caley</string>
     <string name="appearance">Appearance</string>
     <string name="appointments">Appointments</string>
@@ -64,6 +65,7 @@
     <string name="deleted">Deleted</string>
     <string name="details">Details</string>
     <string name="discard">Discard</string>
+    <string name="discarded">Discarded</string>
     <string name="done">Done</string>
     <string name="done_task">Mark %1$s as done</string>
     <string name="done_tasks">Done</string>
@@ -108,12 +110,19 @@
     <string name="images_secret">The images of this encrypted mail are not loaded: that would tell its sender that you read it</string>
     <string name="in_minutes">In %1$d min</string>
     <string name="inbox">Inbox</string>
+    <string name="is_archived">This is in the archive already.</string>
     <string name="italic">Italic</string>
     <string name="junk">Junk</string>
+    <string name="keep_writing">Keep writing</string>
+    <string name="lacks_attachment">The text mentions an attachment, but no file is attached.</string>
+    <string name="lacks_subject">This mail has no subject.</string>
     <string name="later">Later</string>
     <string name="later_today">Later today</string>
     <string name="leave_out">Leave out</string>
     <string name="leave_text">You changed this page and have not saved it.</string>
+    <string name="passed_on">Forwarded</string>
+    <string name="send_anyway">Send anyway</string>
+    <string name="send_anyway_ask">Send it like this?</string>
     <string name="sheet_leave">Discard what you entered?</string>
     <string name="sheet_leave_text">It has not been saved.</string>
     <string name="sheet_stay">Keep editing</string>
@@ -160,7 +169,6 @@
     <string name="no_accounts">No mail account yet. Add one in Caley in your browser: Mail, then Add account.</string>
     <string name="no_answer">No answer yet</string>
     <string name="no_app">No app on this phone opens this</string>
-    <string name="no_archive">This account has no archive folder, or several. Hold the message and choose Move.</string>
     <string name="no_date">No date</string>
     <string name="no_identity">There is no address to send from</string>
     <string name="no_mail">Nothing here</string>
