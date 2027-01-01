@@ -142,6 +142,38 @@ export interface WikiRevisionShown extends WikiRevision {
   data: { title: string; body: string; stage?: WikiStage };
 }
 
+// ── What changed between two versions (src/lib/wiki-diff.ts) ───────────────────────────────────────────────
+
+export type WikiKind = 'added' | 'removed';
+/** A piece of a changed line of code. */
+export interface WikiPiece { text: string; hit: boolean }
+export interface WikiCodeLine { changed: WikiKind | null; parts: WikiPiece[] }
+/** A node of a comparison as <md-doc>'s slots get it: `as` a text or a note of Caley's own where it is no code, `lines` a
+ *  code block that was edited. */
+export interface WikiMarked { type: string; value: string; changed?: WikiKind; as?: 'text' | 'note'; lines?: WikiCodeLine[] }
+/** A stretch of the page: `folded` is all unchanged, and away from what changed. */
+export interface WikiPart { key: number; folded: boolean; doc: Root }
+export interface WikiChanged {
+  from: number;
+  to: number;
+  title: { text: string; changed: WikiKind | null }[];
+  stage: { from: string | null; to: string | null } | null;
+  parts: WikiPart[];
+  /** title, status and text are the same (the page was moved, say) */
+  nothing: boolean;
+}
+
+/** What a comparison says of a node, for the slots. */
+export const wikiMark = (node: object): Partial<WikiMarked> => node;
+
+/** The two versions to compare, the older first: `shown` with `against`, or with the one before it (0). None when
+ *  there is nothing older. */
+export function wikiCompared(versions: readonly { rev: number }[] | null | undefined, shown: number, against: number): { from: number; to: number } | null {
+  if (!shown) return null;
+  const other = against && against !== shown ? against : Math.max(0, ...(versions ?? []).map((v) => v.rev).filter((r) => r < shown));
+  return other ? { from: Math.min(other, shown), to: Math.max(other, shown) } : null;
+}
+
 export type WikiRole = 'owner' | 'editor' | 'viewer';
 
 /** A page as stored (a write's answer, or read by its id): its links to pages as `entry:<id>`. */
