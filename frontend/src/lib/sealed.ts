@@ -143,31 +143,3 @@ export async function unsealHead(key: WikiKeys, space: string, slug: string, sea
   const head = JSON.parse(await unseal(key, space, slug, 'head', sealed)) as Partial<SealedHead>;
   return { title: String(head.title ?? ''), stage: head.stage ? String(head.stage) : null };
 }
-
-/** The words of a search. */
-export const searchWords = (q: string): string[] => q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-
-/** Where `words` stand in `text`, as a search result shows it: a piece of the text around the first of them, in parts. */
-export function snippet(text: string, words: readonly string[]): { text: string; hit: boolean }[] {
-  const AROUND = 60, LENGTH = 180;
-  const line = text.replace(/\s+/g, ' ').trim(), low = line.toLocaleLowerCase();
-  // (lower case can be longer than the text, as `İ` is: the places would not fit)
-  const places = low.length === line.length ? words.map((w) => low.indexOf(w)).filter((i) => i >= 0) : [];
-  if (!places.length) return line ? [{ text: line.slice(0, LENGTH) + (line.length > LENGTH ? '…' : ''), hit: false }] : [];
-  const first = Math.min(...places);
-  const from = first > AROUND ? Math.max(0, line.lastIndexOf(' ', first - AROUND) + 1) : 0;
-  const to = Math.min(line.length, from + LENGTH);
-  const parts: { text: string; hit: boolean }[] = from ? [{ text: '…', hit: false }] : [];
-  for (let at = from; at < to; ) {
-    const next = words.map((w) => ({ at: low.indexOf(w, at), length: w.length })).filter((n) => n.at >= 0 && n.at < to)
-      .sort((a, b) => a.at - b.at || b.length - a.length)[0];
-    if (!next) {
-      parts.push({ text: line.slice(at, to), hit: false });
-      break;
-    }
-    if (next.at > at) parts.push({ text: line.slice(at, next.at), hit: false });
-    parts.push({ text: line.slice(next.at, next.at + next.length), hit: true });
-    at = next.at + next.length;
-  }
-  return to < line.length ? [...parts, { text: '…', hit: false }] : parts;
-}

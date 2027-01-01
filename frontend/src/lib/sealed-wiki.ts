@@ -13,7 +13,8 @@ import { unlockVault } from './pgp/unlock.ts';
 import { localActiveDevice, readVault } from './pgp/vault.ts';
 import { isLockedTheOldWay, lockWikiKey, openWikiKey, type EncryptedWiki } from './pgp/wiki-key.ts';
 import * as people from './sealed-people.ts';
-import { importWikiKey, newSlug, newWikiKey, seal, sealHead, searchWords, snippet, unseal, unsealHead, type SealedHead, type WikiKeys } from './sealed.ts';
+import { byRank, rank, searchable, snippet, stemsOf, wanted, type Rank, type Searchable, type Stem } from './sealed-search.ts';
+import { importWikiKey, newSlug, newWikiKey, seal, sealHead, unseal, unsealHead, type SealedHead, type WikiKeys } from './sealed.ts';
 import { sealedFileIds, sealedSpace, wikiConflict, wikiLockText, wikiSpaceId, wikiStage, wikiTrashed, type KeyAsk, type WikiCard, type WikiChange, type WikiHit, type WikiLock, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
 
 const API = '/wiki-api/admin/api';
@@ -28,7 +29,9 @@ const HITS = 30;
 interface Data { head: string; slug: string; body: string; files?: string[] }
 interface Entry { id: string; rev: number; parent_id: string | null; updated_at: string; published_at: string | null; data: Data }
 interface Listed { items: { id: string; rev: number; updated_at: string; data: Partial<Data> }[]; next: string | null }
-interface Text { rev: number; title: string; body: string }
+interface Text { rev: number; title: string; body: string; ready?: Searchable }
+/** A wiki's texts, by the pages' ids; `seq`: the last change of the wiki they are as new as (null: none is known). */
+interface Texts { seq: number | null; all: Map<string, Text> }
 type Node = WikiNode & { server: string; stage: string | null };
 
 /** A wiki's keys, the newest first, and the number of that one. */
@@ -37,10 +40,14 @@ export interface Ring { keys: WikiKeys; generation: number }
 type Lost = () => SealedHead;
 
 const rings = new Map<string, Ring>();
-const texts = new Map<string, Map<string, Text>>();
+const texts = new Map<string, Texts>();
+/** undefined: not asked for yet */
+let stems: Stem | null | undefined;
 onLock(() => {
   rings.clear();
   texts.clear();
+  // (they remember the words they were asked for)
+  stems = undefined;
 });
 
 export const id = (space: string) => wikiSpaceId(space) ?? '';
@@ -417,12 +424,21 @@ export async function board(space: string, ctx: CallContext): Promise<WikiCard[]
   return cards.filter((c) => c !== null).sort((a, b) => b.changed.localeCompare(a.changed));
 }
 
+/** The number of the wiki's last change: while it stays the same, so do the pages. */
+async function lastChange(space: string, ctx: CallContext): Promise<number | null> {
+  const at = new URLSearchParams({ collections: 'sealed', limit: '1', space: id(space) }).toString();
+  return ((await ctx.request(`${API}/changes?${at}`)) as { items: { seq: number }[] }).items[0]?.seq ?? null;
+}
+
 /** The texts of all pages, by id. Those read before are asked for again only once they have changed. */
 async function allTexts(space: string, ctx: CallContext): Promise<Map<string, Text>> {
-  const known = texts.get(space) ?? new Map<string, Text>();
-  const now = await listed('slug', space, ctx);
+  // (asked for before the pages: a change made meanwhile is read the next time)
+  const seq = await lastChange(space, ctx), had = texts.get(space);
+  if (had && had.seq === seq) return had.all;
+  const known = had?.all ?? new Map<string, Text>();
+  const now = await listed(known.size ? 'slug' : 'head,slug,body', space, ctx);
   const changed = now.filter((p) => known.get(p.data.slug ?? '')?.rev !== p.rev);
-  const fresh = changed.length > SINGLY
+  const fresh = !known.size ? now : changed.length > SINGLY
     ? await listed('head,slug,body', space, ctx)
     : await Promise.all(changed.map(async (p) => (await ctx.request(entryUrl(p.id, space))) as Entry));
   const all = new Map<string, Text>();
@@ -430,39 +446,64 @@ async function allTexts(space: string, ctx: CallContext): Promise<Map<string, Te
     const text = known.get(data.slug ?? '');
     if (text?.rev === rev) all.set(data.slug ?? '', text);
   }
-  await withKeys(space, ctx, ({ keys }, lost) => Promise.all(fresh.map(async ({ rev, data }) => {
-    const slug = data.slug ?? '';
-    if (all.get(slug)?.rev === rev) return;
-    try {
-      const { title } = await unsealHead(keys, id(space), slug, data.head ?? '');
-      all.set(slug, { rev, title, body: await unseal(keys, id(space), slug, 'body', data.body ?? '') });
-    } catch {
-      // (a page that does not open is not found by what it says)
-      lost();
-    }
-  })));
-  if (isUnlocked()) texts.set(space, all);
+  let unread = false;
+  await withKeys(space, ctx, ({ keys }, lost) => {
+    unread = false;
+    return Promise.all(fresh.map(async ({ rev, data }) => {
+      const slug = data.slug ?? '';
+      if (all.get(slug)?.rev === rev) return;
+      try {
+        const { title } = await unsealHead(keys, id(space), slug, data.head ?? '');
+        all.set(slug, { rev, title, body: await unseal(keys, id(space), slug, 'body', data.body ?? '') });
+      } catch {
+        // (a page that does not open is not found by what it says, and is tried again the next time)
+        unread = true;
+        lost();
+      }
+    }));
+  });
+  if (isUnlocked()) texts.set(space, { seq: unread ? -1 : seq, all });
   return all;
 }
 
-/** The pages that hold every word of `q`, those with all of them in the title first. */
-export async function search(q: string, space: string, ctx: CallContext): Promise<WikiHit[]> {
-  const words = searchWords(q);
-  if (!words.length) return [];
-  const holds = (text: string) => {
-    const low = text.toLocaleLowerCase();
-    return words.every((w) => low.includes(w));
-  };
-  const found: { hit: WikiHit; first: boolean }[] = [];
-  for (const [slug, { title, body }] of await allTexts(space, ctx)) {
-    // (the Markdown first: reading it is what takes time)
-    if (!holds(`${title}\n${body}`)) continue;
-    const text = plainText(parse(body));
-    if (!holds(`${title}\n${text}`)) continue;
-    found.push({ first: holds(title), hit: { id: slug, title, path: slug, snippet: { parts: snippet(text, words) } } });
+/** The stems of the language the server's search is set to, if any; without them words are found as they are written. */
+async function language(ctx: CallContext): Promise<Stem | null> {
+  if (stems !== undefined) return stems;
+  try {
+    const { search_language } = (await ctx.request('/api/user')) as { search_language?: string | null };
+    const found = await stemsOf(search_language ?? null);
+    if (isUnlocked()) stems = found;
+    return found;
+  } catch (e) {
+    ctx.signal?.throwIfAborted();
+    console.warn('[wiki] the forms of words could not be loaded', e);
+    return null;
   }
-  found.sort((a, b) => Number(b.first) - Number(a.first) || a.hit.title.localeCompare(b.hit.title));
-  return found.slice(0, HITS).map((f) => f.hit);
+}
+
+/** How long the texts are worked on before the page gets its turn, in ms. */
+const TURN = 30;
+
+/** The pages that hold every word of `q`, or another form of it, the best first (`byRank`). */
+export async function search(q: string, space: string, ctx: CallContext): Promise<WikiHit[]> {
+  if (!wanted(q, null).length) return [];
+  const [all, stem] = await Promise.all([allTexts(space, ctx), language(ctx)]);
+  const words = wanted(q, stem);
+  const found: { slug: string; page: Searchable; rank: Rank }[] = [];
+  let since = performance.now();
+  for (const [slug, text] of all) {
+    if (performance.now() - since > TURN) {
+      await new Promise((go) => setTimeout(go));
+      ctx.signal?.throwIfAborted();
+      since = performance.now();
+    }
+    // (once for a text: reading its Markdown and finding the stems is what takes time)
+    if (!text.ready || (stem && !text.ready.stems)) text.ready = searchable(text.title, plainText(parse(text.body)), stem);
+    const r = rank(text.ready, words);
+    if (r) found.push({ slug, page: text.ready, rank: r });
+  }
+  found.sort((a, b) => byRank(a.rank, b.rank) || a.page.title.localeCompare(b.page.title));
+  return found.slice(0, HITS).map(({ slug, page }) => ({ id: slug, title: page.title, path: slug, snippet: { parts: snippet(page.text, words, stem) } }));
 }
 
 /** The pages that link to `slug`. */
