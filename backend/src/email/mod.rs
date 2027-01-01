@@ -21,6 +21,7 @@ pub(crate) mod cut;
 pub(crate) mod locate;
 pub(crate) mod messages;
 pub(crate) mod outgoing;
+pub(crate) mod reindex;
 pub(crate) mod send;
 pub(crate) mod sender;
 pub(crate) mod source;

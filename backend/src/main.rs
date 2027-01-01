@@ -434,6 +434,11 @@ async fn main() -> anyhow::Result<()> {
     storage::spawn_cleanup(&state);
     demo::sandboxes::spawn_cleanup(&state);
     email::outgoing::resume(&state);
+    email::reindex::spawn(
+        state.db.clone(),
+        state.data_dir.clone(),
+        state.search_mode.clone(),
+    );
     let (sealed_live, live_db) = (Arc::clone(&state.sealed_live), state.db.clone());
     let app = app(state, session_store, &static_dir)?;
 

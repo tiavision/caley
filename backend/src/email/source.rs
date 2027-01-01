@@ -88,6 +88,24 @@ pub(crate) async fn with_source<T: Send + 'static>(
     .map_err(|e| SourceError::Read(std::io::Error::other(e)))?
 }
 
+/// As `with_source`, past the cache: for work through many messages, which would push out the one being read.
+pub(crate) async fn with_source_once<T: Send + 'static>(
+    path: PathBuf,
+    f: impl FnOnce(&[u8]) -> T + Send + 'static,
+) -> Result<T, SourceError> {
+    let permit = RUNNING
+        .acquire()
+        .await
+        .map_err(|e| SourceError::Read(std::io::Error::other(e)))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let compressed = std::fs::read(&path).map_err(read_error)?;
+        Ok(f(&decompress_capped(&compressed, MAX_EML_BYTES)?))
+    })
+    .await
+    .map_err(|e| SourceError::Read(std::io::Error::other(e)))?
+}
+
 /// The file a cache entry was read from: a source rewritten (a message stored again under its UID) is another.
 #[derive(PartialEq, Eq)]
 struct FileId {

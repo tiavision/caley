@@ -151,28 +151,14 @@ async fn every_search_mode_opens_the_wiki() {
     let db = crate::db::init_db(dir.join("t.db").to_str().unwrap())
         .await
         .unwrap();
-    for mode in [
-        "default",
-        "trigram",
-        "Arabic",
-        "Danish",
-        "Dutch",
-        "English",
-        "Finnish",
-        "French",
-        "German",
-        "Greek",
-        "Hungarian",
-        "Italian",
-        "Norwegian",
-        "Portuguese",
-        "Romanian",
-        "Russian",
-        "Spanish",
-        "Swedish",
-        "Tamil",
-        "Turkish",
-    ] {
+    let languages = crate::search::LANGUAGES
+        .iter()
+        .map(|l| SearchMode::Stemmed(*l).as_str());
+    for mode in ["default", "trigram"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(languages)
+    {
         open(
             &dir,
             "wiki",

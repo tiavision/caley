@@ -10,8 +10,52 @@ pub enum SearchMode {
     Stemmed(Algorithm),
 }
 
+/// The stemmer's generation: its stems are stored in the search index, so a version of `rust-stemmers` that stems some
+/// words differently (its README says so; 2 did) needs another one here, and everything is indexed again. The test
+/// `stems_are_those_of_the_stored_index` fails when that was forgotten.
+const STEMS: u32 = 2;
+
+/// The languages `SEARCH_MODE` may name: those the wiki's search knows too (hazel-cms).
+pub const LANGUAGES: &[Algorithm] = &[
+    Algorithm::Arabic,
+    Algorithm::Danish,
+    Algorithm::Dutch,
+    Algorithm::English,
+    Algorithm::Finnish,
+    Algorithm::French,
+    Algorithm::German,
+    Algorithm::Greek,
+    Algorithm::Hungarian,
+    Algorithm::Italian,
+    Algorithm::Norwegian,
+    Algorithm::Portuguese,
+    Algorithm::Romanian,
+    Algorithm::Russian,
+    Algorithm::Spanish,
+    Algorithm::Swedish,
+    Algorithm::Tamil,
+    Algorithm::Turkish,
+];
+
 impl SearchMode {
-    /// String key used to persist the active mode in `app_config`.
+    /// What the search index is made with, kept in `app_config`: another one, and it is made again.
+    pub fn index_key(&self) -> String {
+        match self {
+            Self::Stemmed(_) => format!("{}/{STEMS}", self.as_str()),
+            _ => self.as_str(),
+        }
+    }
+
+    /// Whether texts indexed under `key` (an `index_key`, or the bare name earlier versions kept) read as this
+    /// mode's: `default` and `trigram` both index a text as it is.
+    pub fn indexes_as(&self, key: &str) -> bool {
+        match self {
+            Self::Stemmed(_) => key == self.index_key(),
+            _ => matches!(key, "default" | "trigram"),
+        }
+    }
+
+    /// The mode's name, as `SEARCH_MODE` gives it.
     pub fn as_str(&self) -> String {
         match self {
             Self::Default => "default".to_owned(),
@@ -70,8 +114,10 @@ impl std::str::FromStr for SearchMode {
             "" | "default" => Ok(Self::Default),
             "trigram" => Ok(Self::Trigram),
             name => serde_json::from_str::<Algorithm>(&format!("\"{name}\""))
+                .ok()
+                .filter(|algo| LANGUAGES.contains(algo))
                 .map(Self::Stemmed)
-                .map_err(|_| {
+                .ok_or_else(|| {
                     format!(
                         "unknown search mode '{name}' — use 'default', 'trigram', or a Snowball \
                      algorithm name: Arabic, Danish, Dutch, English, Finnish, French, German, \
@@ -147,6 +193,36 @@ mod tests {
                 .map_err(|e| e.to_string())?;
         found.sort();
         Ok(found)
+    }
+
+    /// Fails when `rust-stemmers` stems words differently than before: then raise `STEMS`, which has every server
+    /// index its texts again, and write the new stems here.
+    #[test]
+    fn stems_are_those_of_the_stored_index() {
+        for (mode, text, stems) in [
+            (
+                "German",
+                "Köln Koeln Lehrer Lehrerinnen Artikeln arbeitet System Internet Verträge",
+                "koln koln lehr lehr artikel arbeit system internet vertrag",
+            ),
+            (
+                "English",
+                "Quarterly reports running universities generously",
+                "quarter report run universiti generous",
+            ),
+            ("French", "Les réunions annuelles", "le réunion annuel"),
+            ("Dutch", "De vergaderingen morgen", "de vergader morg"),
+        ] {
+            let mode: SearchMode = mode.parse().unwrap();
+            assert_eq!(mode.normalize_text(text), stems, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_the_wiki_does_not_know_is_refused() {
+        assert!("German".parse::<SearchMode>().is_ok());
+        assert!("Polish".parse::<SearchMode>().is_err());
+        assert!("DutchPorter".parse::<SearchMode>().is_err());
     }
 
     #[tokio::test]
