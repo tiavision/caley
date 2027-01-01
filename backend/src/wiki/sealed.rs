@@ -23,7 +23,8 @@ use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hazel_cms::SpaceRole;
+use hazel_cms::{Cms, SpaceRole};
+use hazel_cms_store::{MediaQuery, StoreError};
 use sqlx::SqlitePool;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -61,6 +62,44 @@ async fn encrypted_among(db: &SqlitePool, spaces: &[String]) -> sqlx::Result<Has
 /// Whether the space is an encrypted wiki.
 pub(super) async fn is_encrypted(db: &SqlitePool, space: &str) -> sqlx::Result<bool> {
     Ok(!encrypted_among(db, &[space.to_owned()]).await?.is_empty())
+}
+
+/// Keeps the files of the wikis in which something typed is not saved yet (`encrypted_wiki_live`) for another day. hazel-cms
+/// deletes files that no page names, and looks into unsaved texts for that; those of an encrypted wiki nobody can read
+/// here, so any of its files may be in one.
+pub(super) async fn keep_files_of_unsaved(cms: &Cms, db: &SqlitePool) -> anyhow::Result<()> {
+    let spaces: Vec<String> = sqlx::query_scalar("SELECT DISTINCT space FROM encrypted_wiki_live")
+        .fetch_all(db)
+        .await?;
+    let store = cms.store();
+    for id in spaces {
+        let Some(space) = store.get_space(&id).await? else {
+            continue;
+        };
+        let mut query = MediaQuery {
+            space: Some(space.scope),
+            space_only: true,
+            limit: 500,
+            ..Default::default()
+        };
+        loop {
+            let files = store.list_media(&query).await?;
+            for file in &files {
+                // (an update to what it is already: the time it has been unused starts again)
+                let same =
+                    store.update_media(&file.id, &file.alt, &file.filename, &file.updated_at);
+                match same.await {
+                    Ok(_) | Err(StoreError::NotFound) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            match files.last() {
+                Some(last) => query.before = Some(last.id.clone()),
+                None => break,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every space a request names, in its path or its query, as hazel-cms would read them; the user's own without any.

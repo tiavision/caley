@@ -447,7 +447,7 @@ async fn main() -> anyhow::Result<()> {
         });
     // The wiki's background work, which ends its open event streams when the server stops.
     let shutdown = CancellationToken::new();
-    let wiki_tasks = tokio::spawn(wiki.run(shutdown.clone()));
+    let wiki_tasks = tokio::spawn(wiki::run(wiki, live_db.clone(), shutdown.clone()));
     // the peer address tells a trusted proxy from a direct request (public_origin.rs)
     let server = axum::serve(
         listener,
