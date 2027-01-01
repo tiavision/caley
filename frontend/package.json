@@ -28,7 +28,7 @@
     "@tiaforge-ui/sinter": "^0.27.0",
     "@tiaforge-ui/sinter-markdown": "^0.27.0",
     "@tiaforge-ui/temper": "^0.5.0",
-    "@tiavision/hazel-cms-live": "^0.9.0",
+    "@tiavision/hazel-cms-live": "^0.10.0",
     "@tiavision/sinter-alloy": "^0.4.0",
     "@tiavision/sinter-mail": "^0.24.2",
     "@tiavision/sinter-richtext": "^0.7.0",
