@@ -261,7 +261,7 @@ export {
   wikiImportError,
   wikiPublicLink,
   rtKey, wikiCodeLanguages,
-  wikiEditorText,
+  wikiEditorText, wikiMark, wikiCompared,
 } from './lib/wiki.ts';
 export { wikiFileLink, wikiUploadHint } from './lib/wiki-files.ts';
 // The wiki and the rest of Caley: links to mails, events, contacts and tasks, pages made from a mail or an event.

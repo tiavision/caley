@@ -378,6 +378,34 @@
 }
 .wiki-version-of { display: flex; flex-direction: column; align-items: start; min-inline-size: 0; }
 .wiki-version { min-inline-size: 0; }
+.wiki-compare-with { display: flex; flex-wrap: wrap; gap: var(--tm-space-sm); align-items: center; select { inline-size: auto; } }
+.wiki-unchanged > summary { color: var(--tm-text-muted); font-size: var(--tm-text-sm); }
+
+// What changed between two versions (<wiki-changed>): put in underlined, taken out struck through, besides the colour.
+.wiki-version {
+  ins, del, [data-changed] { border-radius: 2px; }
+  ins, [data-changed='added'] { background: color-mix(in oklab, var(--tm-success) 18%, transparent); }
+  del, [data-changed='removed'] { background: color-mix(in oklab, var(--tm-danger) 14%, transparent); }
+  ins { color: inherit; text-decoration: underline; text-decoration-color: var(--tm-success); }
+  del { color: inherit; text-decoration: line-through; text-decoration-color: var(--tm-danger); }
+  del + ins { margin-inline-start: 2px; }
+  span[data-changed] { margin-inline: 0.2em; }
+  code[data-changed='removed'] { text-decoration: line-through; }
+  // (a break put in or taken out is one)
+  .wiki-changed :is(ins, del) { white-space: pre-line; }
+  // a whole block or picture
+  :is(div, span)[data-changed] { outline: 2px solid color-mix(in oklab, var(--tm-success) 45%, transparent); outline-offset: 2px; }
+  :is(div, span)[data-changed='removed'] { outline-color: color-mix(in oklab, var(--tm-danger) 45%, transparent); }
+}
+.wiki-version .wiki-changed-code {
+  overflow-x: auto;
+  span[data-changed] { margin: 0; outline: none; }
+  mark { background: color-mix(in oklab, var(--tm-danger) 30%, transparent); color: inherit; }
+  [data-changed='added'] mark { background: color-mix(in oklab, var(--tm-success) 32%, transparent); }
+  [data-changed]::before { content: '− '; }
+  [data-changed='added']::before { content: '+ '; }
+}
+.wiki-changed-note { padding-inline: var(--tm-space-xs); border-radius: var(--tm-radius-sm); background: color-mix(in oklab, var(--tm-success) 18%, transparent); }
 
 .wiki-trash-list {
   display: grid;
