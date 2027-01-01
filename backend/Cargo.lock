@@ -5036,9 +5036,9 @@ dependencies = [
 
 [[package]]
 name = "sinter-axum"
-version = "0.27.0"
+version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6886e8f6b1d9a24ba0688f15e58f0b3612958d3e81207440b616f79196773fba"
+checksum = "e26347742529da696a14506f1c1eee323409c30a05b516fca04095c7ddeabaf1"
 dependencies = [
  "axum",
  "bytes",
