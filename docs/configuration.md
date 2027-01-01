@@ -21,7 +21,7 @@ All backend configuration is via environment variables. `backend/.env` is loaded
 | `DATABASE_PATH` | SQLite database path. Default: `./data/caley.db`. | No |
 | `STATIC_DIR` | Frontend dist directory. Default: `../frontend/dist`. | No |
 | `SYNC_INTERVAL_MINS` | Background calendar/email sync interval. Default: `5`. | No |
-| `SEARCH_MODE` | Full-text strategy: `default`, `trigram`, or a Snowball algorithm name such as `English` or `German`. Changing it rebuilds FTS indexes on startup. Default: `default`. | No |
+| `SEARCH_MODE` | Full-text strategy: `default`, `trigram`, or a Snowball algorithm name such as `English` or `German`. After a change everything is indexed again: the texts of stored mails in the background after the start, and until that is done a search can miss some of them. Default: `default`. | No |
 | `D2_PATH` | The program that draws the wiki's D2 diagrams. Default: `caley-d2` beside the `caley` program, where the Docker image has it. | No |
 | `MAP_URL` | Fallback map URL template. Use `{q}` for the URL-encoded query. Default: `https://www.openstreetmap.org/search?query={q}`. | No |
 | `WIKI_MAX_FILE_MB` | The largest file that can go into a wiki page, in MB. Images and PDFs are shown up to 20 MB, whatever this is. Default: `1024` (1 GB). | No |

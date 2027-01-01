@@ -1325,127 +1325,33 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
             .fetch_optional(pool)
             .await?;
 
-    let mode_str = mode.as_str();
-    if stored.as_deref() == Some(mode_str.as_str()) {
+    let key = mode.index_key();
+    if stored.as_deref() == Some(key.as_str()) {
         return Ok(());
     }
 
-    println!("[search] mode changed to '{mode_str}', rebuilding FTS index…");
+    println!(
+        "[search] indexing again for '{key}' (before: '{}')…",
+        stored.as_deref().unwrap_or("default")
+    );
 
-    let old_is_trigram = stored.as_deref() == Some("trigram");
-    let new_is_trigram = mode_str == "trigram";
-
-    if old_is_trigram != new_is_trigram {
-        let tokenizer = mode.fts_tokenizer();
-        sqlx::query("DROP TRIGGER IF EXISTS events_fts_ai")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TRIGGER IF EXISTS events_fts_ad")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TRIGGER IF EXISTS events_fts_au")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TABLE IF EXISTS events_fts")
-            .execute(pool)
-            .await?;
-
-        sqlx::query(AssertSqlSafe(format!(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
-                summary_idx, description_idx, location_idx,
-                content='cached_events',
-                content_rowid='rowid',
-                tokenize='{tokenizer}'
-            )"
-        )))
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON cached_events BEGIN
-                INSERT INTO events_fts(rowid, summary_idx, description_idx, location_idx)
-                VALUES (new.rowid, new.summary_idx, new.description_idx, new.location_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON cached_events BEGIN
-                INSERT INTO events_fts(events_fts, rowid, summary_idx, description_idx, location_idx)
-                VALUES ('delete', old.rowid, old.summary_idx, old.description_idx, old.location_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON cached_events BEGIN
-                INSERT INTO events_fts(events_fts, rowid, summary_idx, description_idx, location_idx)
-                VALUES ('delete', old.rowid, old.summary_idx, old.description_idx, old.location_idx);
-                INSERT INTO events_fts(rowid, summary_idx, description_idx, location_idx)
-                VALUES (new.rowid, new.summary_idx, new.description_idx, new.location_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
-
-        sqlx::query("DROP TRIGGER IF EXISTS messages_fts_ai")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TRIGGER IF EXISTS messages_fts_ad")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TRIGGER IF EXISTS messages_fts_au")
-            .execute(pool)
-            .await?;
-        sqlx::query("DROP TABLE IF EXISTS messages_fts")
-            .execute(pool)
-            .await?;
-
-        sqlx::query(AssertSqlSafe(format!(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                subject_idx, body_idx, from_idx, to_idx,
-                content='cached_messages',
-                content_rowid='rowid',
-                tokenize='{tokenizer}'
-            )"
-        )))
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON cached_messages BEGIN
-                INSERT INTO messages_fts(rowid, subject_idx, body_idx, from_idx, to_idx)
-                VALUES (new.rowid, new.subject_idx, new.body_idx, new.from_idx, new.to_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON cached_messages BEGIN
-                INSERT INTO messages_fts(messages_fts, rowid, subject_idx, body_idx, from_idx, to_idx)
-                VALUES ('delete', old.rowid, old.subject_idx, old.body_idx, old.from_idx, old.to_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
-
-        sqlx::query(
-            "CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON cached_messages BEGIN
-                INSERT INTO messages_fts(messages_fts, rowid, subject_idx, body_idx, from_idx, to_idx)
-                VALUES ('delete', old.rowid, old.subject_idx, old.body_idx, old.from_idx, old.to_idx);
-                INSERT INTO messages_fts(rowid, subject_idx, body_idx, from_idx, to_idx)
-                VALUES (new.rowid, new.subject_idx, new.body_idx, new.from_idx, new.to_idx);
-            END",
-        )
-        .execute(pool)
-        .await?;
+    // all or nothing: a start stopped halfway begins again with the index as it was
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // The indexes are made anew below, so the texts change without them (the triggers would take every old text out of
+    // an index first).
+    for trigger in [
+        "DROP TRIGGER IF EXISTS events_fts_ai",
+        "DROP TRIGGER IF EXISTS events_fts_ad",
+        "DROP TRIGGER IF EXISTS events_fts_au",
+        "DROP TRIGGER IF EXISTS messages_fts_ai",
+        "DROP TRIGGER IF EXISTS messages_fts_ad",
+        "DROP TRIGGER IF EXISTS messages_fts_au",
+    ] {
+        sqlx::query(trigger).execute(&mut *tx).await?;
     }
 
     let rows = sqlx::query("SELECT rowid, summary, description, location FROM cached_events")
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
 
     for row in &rows {
@@ -1461,16 +1367,12 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
         .bind(mode.normalize_text(&description))
         .bind(mode.normalize_text(&location))
         .bind(rowid)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
 
-    sqlx::query("INSERT INTO events_fts(events_fts) VALUES('rebuild')")
-        .execute(pool)
-        .await?;
-
     let msg_rows = sqlx::query("SELECT rowid, subject, from_addr, to_addrs FROM cached_messages")
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
 
     for row in &msg_rows {
@@ -1485,7 +1387,7 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
             .map(|v| v.join(" "))
             .unwrap_or_default();
 
-        // body_idx stays: none says that the message's source is still to be fetched
+        // body_idx: see `email::reindex` (none says that the message's source is still to be fetched)
         sqlx::query(
             "UPDATE cached_messages
              SET subject_idx = ?, from_idx = ?, to_idx = ?
@@ -1495,23 +1397,119 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
         .bind(mode.normalize_text(&from_addr))
         .bind(mode.normalize_text(&to_plain))
         .bind(rowid)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     }
 
-    sqlx::query("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
-        .execute(pool)
+    let tokenizer = mode.fts_tokenizer();
+    sqlx::query("DROP TABLE IF EXISTS events_fts")
+        .execute(&mut *tx)
         .await?;
 
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+            summary_idx, description_idx, location_idx,
+            content='cached_events',
+            content_rowid='rowid',
+            tokenize='{tokenizer}'
+        )"
+    )))
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON cached_events BEGIN
+            INSERT INTO events_fts(rowid, summary_idx, description_idx, location_idx)
+            VALUES (new.rowid, new.summary_idx, new.description_idx, new.location_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON cached_events BEGIN
+            INSERT INTO events_fts(events_fts, rowid, summary_idx, description_idx, location_idx)
+            VALUES ('delete', old.rowid, old.summary_idx, old.description_idx, old.location_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON cached_events BEGIN
+            INSERT INTO events_fts(events_fts, rowid, summary_idx, description_idx, location_idx)
+            VALUES ('delete', old.rowid, old.summary_idx, old.description_idx, old.location_idx);
+            INSERT INTO events_fts(rowid, summary_idx, description_idx, location_idx)
+            VALUES (new.rowid, new.summary_idx, new.description_idx, new.location_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DROP TABLE IF EXISTS messages_fts")
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            subject_idx, body_idx, from_idx, to_idx,
+            content='cached_messages',
+            content_rowid='rowid',
+            tokenize='{tokenizer}'
+        )"
+    )))
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON cached_messages BEGIN
+            INSERT INTO messages_fts(rowid, subject_idx, body_idx, from_idx, to_idx)
+            VALUES (new.rowid, new.subject_idx, new.body_idx, new.from_idx, new.to_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON cached_messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject_idx, body_idx, from_idx, to_idx)
+            VALUES ('delete', old.rowid, old.subject_idx, old.body_idx, old.from_idx, old.to_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON cached_messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject_idx, body_idx, from_idx, to_idx)
+            VALUES ('delete', old.rowid, old.subject_idx, old.body_idx, old.from_idx, old.to_idx);
+            INSERT INTO messages_fts(rowid, subject_idx, body_idx, from_idx, to_idx)
+            VALUES (new.rowid, new.subject_idx, new.body_idx, new.from_idx, new.to_idx);
+        END",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO events_fts(events_fts) VALUES('rebuild')")
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+        .execute(&mut *tx)
+        .await?;
+
+    if !mode.indexes_as(stored.as_deref().unwrap_or("default")) {
+        crate::email::reindex::request(&mut tx).await?;
+    }
     sqlx::query(
         "INSERT INTO app_config(key, value) VALUES('search_mode', ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
-    .bind(mode_str)
-    .execute(pool)
+    .bind(key)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
-    println!("[search] FTS rebuild complete.");
+    println!("[search] indexed again.");
     Ok(())
 }
 
