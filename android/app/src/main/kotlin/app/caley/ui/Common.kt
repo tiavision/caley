@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -351,9 +352,11 @@ fun Modifier.tapOrHold(holdLabel: String, hold: () -> Unit, tap: () -> Unit) = c
 
 // ── Sheets ───────────────────────────────────────────────────────────────────
 
+/** `stays`: something is written or chosen in it, so a tap beside it does not close it (Back and a swipe down do). */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Sheet(title: String, sub: String = "", close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+@Composable fun Sheet(title: String, sub: String = "", close: () -> Unit, stays: Boolean = false, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
     close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    properties = ModalBottomSheetProperties(shouldDismissOnClickOutside = !stays),
 ) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
         SheetTitle(title, sub)

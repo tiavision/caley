@@ -95,7 +95,7 @@ fun withLinks(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val focus = remember { FocusRequester() }
     // (what is missing first)
     val start = remember { if (words.isEmpty() && typed.isNotEmpty()) 0 else 1 }
-    Sheet(stringResource(R.string.link), close = close) {
+    Sheet(stringResource(R.string.link), close = close, stays = true) {
         val wide = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 8.dp)
         OutlinedTextField(
             typed, { typed = it; wrong = false }, if (start == 1) wide.focusRequester(focus) else wide, label = { Text(stringResource(R.string.link_address)) }, singleLine = true, isError = wrong,

@@ -88,7 +88,7 @@ private fun save(caley: Caley, form: TaskForm, list: Calendar?) {
     val (all, own) = lists(form)
     // a part of a task is in its list
     val list = if (o.parent == null) own else all.firstOrNull { it.key == "${o.parent.account}|${o.parent.list}" }
-    Sheet(stringResource(if (o.parent == null) R.string.new_task else R.string.new_subtask), if (o.from.isEmpty()) o.parent?.summary.orEmpty() else stringResource(R.string.linked_to, o.from), close) {
+    Sheet(stringResource(if (o.parent == null) R.string.new_task else R.string.new_subtask), if (o.from.isEmpty()) o.parent?.summary.orEmpty() else stringResource(R.string.linked_to, o.from), close, stays = true) {
         if (o.secret) Note(Icons.Warn, stringResource(R.string.task_unencrypted))
         Title(d.title, R.string.task) { form.draft = form.draft.copy(title = it) }
         Due(form)
