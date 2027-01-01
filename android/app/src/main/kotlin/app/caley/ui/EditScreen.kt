@@ -265,9 +265,7 @@ import java.io.IOException
             // (others may have written meanwhile: the selection is where it is now)
             val now = t.body
             val at = if (placed) now.selection else TextRange(now.text.length)
-            val label = now.text.substring(at.min, at.max).ifBlank { title }
-            val new = (if (at.collapsed && at.min > 0 && !now.text[at.min - 1].isWhitespace() && now.text[at.min - 1] !in "([") " " else "") + linkText(label, url)
-            t.type(t.title, TextFieldValue(now.text.replaceRange(at.min, at.max, new), TextRange(at.min + new.length)))
+            t.type(t.title, linked(now.copy(selection = at), title, url))
             placed = true
         }
     }

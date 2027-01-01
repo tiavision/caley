@@ -166,7 +166,7 @@ class Nav(val controller: NavHostController, private val caley: Caley, val scope
 
     fun page(space: String, id: String, title: String = "") {
         // (what was opened lately is kept as it reads)
-        if (!isSealed(space)) opened("page", title, "/wiki/?space=${Uri.encode(space)}&id=${Uri.encode(id)}")
+        if (!isSealed(space)) opened("page", title, Target.pageLink(space, id))
         // (not `launchSingleTop`, which puts a page below in the place of the one it was opened from: Back goes there)
         val here = controller.currentBackStackEntry?.takeIf { it.destination.hasRoute<PageRoute>() }?.toRoute<PageRoute>()
         if (here != PageRoute(space, id)) controller.navigate(PageRoute(space, id))

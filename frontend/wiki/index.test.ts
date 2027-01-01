@@ -8,7 +8,7 @@ import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
 import { parse } from '@tiaforge-ui/sinter-markdown';
-import { app, scripts } from '../src/test-components.ts';
+import { app, scripts, noteLinks } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const API = '/wiki-api/admin/api';
@@ -57,7 +57,7 @@ async function show(url = '/wiki/', routes: Record<string, RouteResponse> = {}, 
     ...routes,
   });
   const stream = mockStream();
-  const actions = { wiki: { ...wiki, ...own }, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
+  const actions = { ...noteLinks, wiki: { ...wiki, ...own }, notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s } };
   const r = await render(page, { ...app,
     messages, requests, actions, helpers, locale: 'en', url, storage,
     streams: { '/api/events/stream': mockStream(), [`${API}/events`]: stream },

@@ -5,7 +5,7 @@ import { messages } from '../src/test-messages.ts';
 import { render, mockRequests, mockStream, type RouteResponse } from '@tiaforge-ui/sinter/testing';
 import * as helpers from '../src/sinter.helpers.ts';
 import page from './index.html?raw';
-import { app } from '../src/test-components.ts';
+import { app, noteLinks } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 
@@ -40,7 +40,7 @@ async function show(routes: Record<string, RouteResponse> = {}, url?: string) {
     'GET /api/contacts': { addressbooks: [], contacts: [] },
     ...routes,
   });
-  const actions = {
+  const actions = { ...noteLinks,
     wikiNote,
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },
