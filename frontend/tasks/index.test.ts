@@ -6,6 +6,7 @@ import '../src/islands/common.ts';                 // data-shortcut keys
 import { messages } from '../src/test-messages.ts';
 import page from './index.html?raw';
 import { app, scripts } from '../src/test-components.ts';
+import { RtVisualComponent } from '../node_modules/@tiavision/sinter-richtext/sinter/components/rt-visual.html';
 import type { Task } from '../src/lib/tasks.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
@@ -156,14 +157,16 @@ test('the form posts only the fields that changed', async () => {
 });
 
 test('notes are written in the editor and stored as Markdown that reads as plain text', async () => {
+  // (<rt-visual>'s own script needs a browser: this one says what it was given, and its `change` is sent below)
+  let given = '';
+  const RtVisual = class extends RtVisualComponent { connected() { given = this.props.value; } };
   const { root, requests, settle } = await show('/tasks/?list=acc%7C%2Fcal%2Fwork%2F', { 'GET /api/tasks': [{ ...report, description: 'Ask Ann\nor Ben' }] },
-    { 'note-editor': scripts['note-editor'] });
+    { 'note-editor': scripts['note-editor'], 'rt-visual': { RtVisual } });
   root.querySelector<HTMLButtonElement>('.task-row .task-title')!.click();
   await vi.waitFor(async () => { await settle(); expect(root.querySelector('#task-form [data-rt-editor]')).not.toBeNull(); });
   const dialog = root.querySelector<HTMLDialogElement>('#task-form')!;
-  // (<rt-visual>'s script needs a browser: its `change` is sent here)
   const editor = dialog.querySelector('[data-rt-editor]')!;
-  expect(editor.querySelector<HTMLInputElement>('.check')!.value).toBe('Ask Ann\\or Ben');
+  expect(given).toBe('Ask Ann\\\nor Ben');
   editor.dispatchEvent(new CustomEvent('change', { detail: 'Ask Ann\\\nor Ben\n\n- [ ] **today**', bubbles: true }));
   dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
   await settle();

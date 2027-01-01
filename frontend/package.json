@@ -23,15 +23,15 @@
     "inspect": "vite build && node scripts/inspect.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/figtree": "^5.3.1",
-    "@noble/post-quantum": "^0.8.1",
-    "@tiaforge-ui/sinter": "^0.26.3",
-    "@tiaforge-ui/sinter-markdown": "^0.26.3",
+    "@fontsource-variable/figtree": "^6.0.1",
+    "@noble/post-quantum": "^0.8.2",
+    "@tiaforge-ui/sinter": "^0.27.0",
+    "@tiaforge-ui/sinter-markdown": "^0.27.0",
     "@tiaforge-ui/temper": "^0.5.0",
     "@tiavision/hazel-cms-live": "^0.9.0",
     "@tiavision/sinter-alloy": "^0.4.0",
     "@tiavision/sinter-mail": "^0.24.2",
-    "@tiavision/sinter-richtext": "^0.6.0",
+    "@tiavision/sinter-richtext": "^0.7.0",
     "mermaid": "^13.0.0",
     "openpgp": "^6.4.0",
     "refractor": "^5.0.0",
@@ -41,10 +41,10 @@
   "devDependencies": {
     "@tiaforge-ui/temper-inspect": "^0.5.0",
     "jsdom": "~31.2.0",
-    "lucide-static": "^1.91.0",
+    "lucide-static": "^1.98.0",
     "sass-embedded": "^1.109.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "wawoff2": "^2.0.1"
   }

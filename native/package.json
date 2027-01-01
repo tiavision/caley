@@ -10,6 +10,6 @@
     "build:windows": "tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }
