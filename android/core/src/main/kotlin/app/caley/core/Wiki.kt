@@ -218,6 +218,8 @@ sealed interface Target {
         fun taskLink(uid: String) = "/tasks/?uid=" + encode(uid)
         /** `on`: to this occurrence of a series, else to its next */
         fun eventLink(e: Event, on: Boolean = true) = "/calendar/?uid=" + encode(e.uid) + (if (on && e.isRecurring) "&on=" + e.startDate else "")
+        /** a page by its id, which moving it does not change; `space`: '' for the user's own wiki */
+        fun pageLink(space: String, id: String) = "/wiki/?" + (if (space.isEmpty()) "" else "space=" + encode(space) + "&") + "id=" + encode(id)
         private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("_", "%5F")
     }
 }

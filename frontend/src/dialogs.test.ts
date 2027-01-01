@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 const pages = import.meta.glob<string>(['./components/*.html', '../*/index.html', '!../dist/**', '!../node_modules/**'], { query: '?raw', import: 'default', eager: true });
 /** dialogs with a field whose loss costs nothing: a search, a pick, how something is shown, a switch that saves at once */
-const NOTHING_LOST = ['email-origins', 'wiki-link', 'wiki-file', 'wiki-public', 'email-unread-counts', 'email-key-import', 'wiki-history'];
+const NOTHING_LOST = ['email-origins', 'wiki-link', 'note-link', 'wiki-file', 'wiki-public', 'email-unread-counts', 'email-key-import', 'wiki-history'];
 
 it('no dialog with something to fill in closes by a click outside', () => {
   const closing: string[] = [];

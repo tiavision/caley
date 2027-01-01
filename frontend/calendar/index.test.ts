@@ -8,7 +8,7 @@ import * as helpers from '../src/sinter.helpers.ts';
 import '../src/islands/common.ts';                 // data-shortcut keys
 import { threadRows } from '../src/lib/thread.ts';
 import page from './index.html?raw';
-import { app } from '../src/test-components.ts';
+import { app, noteLinks } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const NOW = new Date(2026, 10, 11, 12, 0); // Wednesday, Nov 11 2026
@@ -59,7 +59,7 @@ async function show(routes: Record<string, RouteResponse> = {}, storage = memory
     ...routes,
   });
   const stream = mockStream();
-  const actions = {
+  const actions = { ...noteLinks,
     wikiNote,
     notify: { status: () => ({ supported: false, permission: 'default', enabled: false }), toggle: async (s: unknown) => s },
     share: { native: () => false, prepare: async () => null, send: async () => {}, download: async () => {}, email: async () => {} },

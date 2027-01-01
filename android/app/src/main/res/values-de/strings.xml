@@ -414,6 +414,9 @@
     <string name="link_web">Weblink</string>
     <string name="link_web_text">Eine Adresse eingeben oder einfügen</string>
     <string name="link_shared">Andere können Links zu E-Mails, Terminen, Kontakten und Aufgaben nur öffnen, wenn sie diese selbst haben.</string>
+    <string name="link_mails_last">Zuletzt geöffnete E-Mails</string>
+    <string name="link_pages_last">Zuletzt geänderte Wiki-Seiten</string>
+    <string name="link_guests">Die Gäste bekommen die Notizen geschickt. Sie sehen den Link mit seinem Text, können ihn aber nicht öffnen.</string>
     <string name="status">Status</string>
     <string name="status_none">Status entfernen</string>
     <string name="stage_open">Offen</string>

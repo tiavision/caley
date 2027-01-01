@@ -394,6 +394,9 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     /** a page as it is stored: its links to other pages by their ids */
     fun page(space: String, id: String) = if (isSealed(space)) Query("${SECRET}page:$space:$id", Page.serializer(), "") { sealed.page(space, id) } else Query("page:$space:$id", Page.serializer(), "$WIKI/collections/pages/entries/$id", space(space))
 
+    /** the pages of a readable wiki changed last, by title only */
+    fun changedLast(space: String) = Query("changedLast:$space", PagesFound.serializer(), "$WIKI/collections/pages/entries", listOf("sort" to "-updated_at", "limit" to "5", "fields" to "title") + space(space))
+
     suspend fun searchWiki(space: String, q: String): List<WikiHit> =
         if (isSealed(space)) sealed.search(space, q) else client.read<WikiFound>(client.url("$WIKI/search", *space(space).toTypedArray(), "q" to q, "limit" to 20)).items
 

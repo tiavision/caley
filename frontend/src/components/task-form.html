@@ -20,6 +20,7 @@
     <sn-resource name="linkedTask" when="uid" src="/tasks?uid={uid}&tz={userTz()}"
                  then="$result[0] && navigate(tasksHref(taskListKey($result[0])), { replace: true }); $result[0] && (draft = editTaskDraft($result[0])); $result[0] && openDialog('task-form')"></sn-resource>
     <slot></slot>
+    <note-link data-sn-with="{ guests: false }">
     <dialog id="task-form" closedby="closerequest" style="--tm-dialog-width: 34rem"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
             data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (formError = m.draft_leave())"
@@ -60,7 +61,7 @@
           </label>
 
           <template data-sn-if="!draft.readOnly">
-            <note-editor data-sn-with="{ label: m.tasks_fieldNotes(), value: draft.description }"
+            <note-editor data-sn-with="{ label: m.tasks_fieldNotes(), value: draft.description, links: true }"
                          data-sn-on-note="draft.description = $event.detail; edited = true"></note-editor>
           </template>
           <template data-sn-else data-sn-if="draft.description">
@@ -176,6 +177,7 @@
         </form>
       </template>
     </dialog>
+    </note-link>
   </div>
 </template>
 

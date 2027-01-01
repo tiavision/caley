@@ -51,6 +51,9 @@ export class DialogShown extends DialogShownComponent {
     // sinter renders a dialog's contents at its `toggle` event, which the browser sends a task later: a frame could show
     // the dialog as it was last time. Sent now, it is filled before it is painted.
     d.dispatchEvent(new Event('toggle'));
+    // (sinter 0.27.0 tells the component scripts in it only after the next change of some state: without one an event's
+    // description showed the text of the event opened before. Not needed once sinter does so as a dialog opens.)
+    this.state.opened++;
   }
 
   #stop(): void {
