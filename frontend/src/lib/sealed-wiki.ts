@@ -15,7 +15,7 @@ import { isLockedTheOldWay, lockWikiKey, openWikiKey, type EncryptedWiki } from 
 import * as people from './sealed-people.ts';
 import { byRank, rank, searchable, snippet, stemsOf, wanted, type Rank, type Searchable, type Stem } from './sealed-search.ts';
 import { importWikiKey, newSlug, newWikiKey, seal, sealHead, unseal, unsealHead, type SealedHead, type WikiKeys } from './sealed.ts';
-import { sealedFileIds, sealedSpace, wikiConflict, wikiLockText, wikiSpaceId, wikiStage, wikiTrashed, type KeyAsk, type WikiCard, type WikiChange, type WikiHit, type WikiLock, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
+import { sealedFileIds, sealedSpace, wikiConflict, wikiLockText, wikiSpaceId, wikiStage, wikiTrashed, type KeyAsk, type WikiCard, type WikiChange, type WikiHit, type WikiLock, type WikiLogged, type WikiNode, type WikiRecent, type WikiRevision, type WikiRevisionShown, type WikiSaved, type WikiShown, type WikiSpace, type WikiTrashed, type WikiTrashItem } from './wiki.ts';
 
 const API = '/wiki-api/admin/api';
 const PAGES = `${API}/collections/sealed`;
@@ -411,6 +411,14 @@ export async function recent(space: string, ctx: CallContext): Promise<WikiRecen
   return withKeys(space, ctx, ({ keys }, lost) => Promise.all(items.map(async (p) => {
     const slug = p.data.slug ?? '', { title } = await unsealHead(keys, id(space), slug, p.data.head ?? '').catch(lost);
     return { id: slug, path: slug, updated_at: p.updated_at, data: { title } };
+  })));
+}
+
+/** The log of changes with the pages' titles opened and named as the pages are here: by their slugs, the last part of the path. */
+export async function openedLog(log: readonly WikiLogged[], space: string, ctx: CallContext): Promise<WikiLogged[]> {
+  return withKeys(space, ctx, ({ keys }, lost) => Promise.all(log.map(async (c) => {
+    const slug = c.path?.split('/').at(-1) ?? '';
+    return { ...c, id: slug, title: c.title && slug ? (await unsealHead(keys, id(space), slug, c.title).catch(lost)).title : null };
   })));
 }
 
