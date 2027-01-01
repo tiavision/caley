@@ -30,7 +30,7 @@
   padding: var(--tm-space-md) var(--tm-space-lg) var(--tm-space-xl);
 }
 
-.wiki-article, .wiki-recent {
+.wiki-article, .wiki-recent, .wiki-dids {
   inline-size: 100%;
   max-inline-size: 52rem;
 }
@@ -380,6 +380,10 @@
 .wiki-version { min-inline-size: 0; }
 .wiki-compare-with { display: flex; flex-wrap: wrap; gap: var(--tm-space-sm); align-items: center; select { inline-size: auto; } }
 .wiki-unchanged > summary { color: var(--tm-text-muted); font-size: var(--tm-text-sm); }
+
+// Recent changes (<wiki-changes>)
+.wiki-did { display: flex; flex-wrap: wrap; gap: var(--tm-space-sm); align-items: center; justify-content: space-between; }
+.wiki-did-of { display: grid; flex: 1 1 10rem; min-inline-size: 0; overflow-wrap: anywhere; }
 
 // What changed between two versions (<wiki-changed>): put in underlined, taken out struck through, besides the colour.
 .wiki-version {

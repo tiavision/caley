@@ -1,10 +1,10 @@
-<!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision) from
+<!-- A page's history (#wiki-history), opened by `wiki-versions` ({ id, rev }: the page and its current revision; `shown`, `against`: the two versions to begin with) from
      its content: every save, newest first; of the one chosen what it changed (the words taken out and put in marked, compared with the
      version before it or any other: `against`, src/lib/wiki-diff.ts) or the page as it was (`whole`), and "Restore", which makes it the page again
      (a new revision: nothing is lost), for who may write (`writable`). In a shared space it says who saved it. Emits `wiki-restored`. -->
 <template data-sn-props="{ space: string; writable: boolean }" data-sn-emits="{ 'wiki-versions': WikiVersion; 'wiki-restored': WikiSaved }">
   <div class="wiki-root" data-sn-state="{ of: /** @type {WikiVersion|null} */ (null), shown: 0, view: { against: 0, whole: false }, busy: false, historyError: '' }"
-       data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.rev; view = { against: 0, whole: false }; openDialog('wiki-history')">
+       data-sn-on-wiki-versions="of = $event.detail; shown = $event.detail.shown ?? $event.detail.rev; view = { against: $event.detail.against ?? 0, whole: false }; openDialog('wiki-history')">
     <sn-resource name="plainVersions" when="of && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions?limit=100&space={space || null}"></sn-resource>
     <sn-resource name="plainVersion" when="of && shown && !wikiSealed(space)" src="wiki:/admin/api/collections/pages/entries/{of?.id}/revisions/{shown}?space={space || null}"></sn-resource>
     <sn-resource name="sealedVersions" when="of && wikiSealed(space)" call="wiki.sealedVersions(of?.id ?? '', space)" key="rev"></sn-resource>
@@ -50,7 +50,7 @@
               <template data-sn-if="!version.current && writable">
                 <button type="button" data-tm-size="sm" data-tm-icon="undo-2" data-sn-attr="{ disabled: busy }"
                         data-sn-on-click="busy = true; historyError = ''"
-                        data-sn-call="wiki.restore(of?.id ?? '', shown, of?.rev ?? 0, space)"
+                        data-sn-call="wiki.restore(of?.id ?? '', shown, versions?.find((v) => v.current)?.rev ?? of?.rev ?? 0, space)"
                         data-sn-then="busy = false; closeDialog(); emit('wiki-restored', $result)"
                         data-sn-catch="busy = false; historyError = $error.status === 409 ? m.wiki_restoreConflict() : m.wiki_restoreError()"
                         data-sn-text="m.wiki_restore()"></button>
