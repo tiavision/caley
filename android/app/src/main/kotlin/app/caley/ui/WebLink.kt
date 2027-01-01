@@ -81,7 +81,8 @@ fun withLinks(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val isAddress = link == null && LinkText.isAddress(chosen.trim())
     val said = remember { link?.words ?: if (isAddress) "" else chosen.replace(Regex("\\s+"), " ").trim() }
     var words by remember { mutableStateOf(said) }
-    var typed by remember { mutableStateOf(link?.url?.replace(Regex("^(mailto|tel):", RegexOption.IGNORE_CASE), "")?.let { if (LinkText.address(it) == link.url) it else link.url } ?: if (isAddress) chosen.trim() else "") }
+    val given = remember { link?.url?.replace(Regex("^(mailto|tel):", RegexOption.IGNORE_CASE), "")?.let { if (LinkText.address(it) == link.url) it else link.url } ?: if (isAddress) chosen.trim() else "" }
+    var typed by remember { mutableStateOf(given) }
     var wrong by remember { mutableStateOf(false) }
     fun put(text: String) {
         val now = link?.let { l -> LinkText.find(value.text).filter { it.source == l.source && it.url == l.url }.minByOrNull { kotlin.math.abs(it.start - l.start) } }
@@ -95,7 +96,7 @@ fun withLinks(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val focus = remember { FocusRequester() }
     // (what is missing first)
     val start = remember { if (words.isEmpty() && typed.isNotEmpty()) 0 else 1 }
-    Sheet(stringResource(R.string.link), close = close, stays = true) {
+    Sheet(stringResource(R.string.link), close = close, stays = true, unsaved = words != said || typed != given) {
         val wide = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 8.dp)
         OutlinedTextField(
             typed, { typed = it; wrong = false }, if (start == 1) wide.focusRequester(focus) else wide, label = { Text(stringResource(R.string.link_address)) }, singleLine = true, isError = wrong,

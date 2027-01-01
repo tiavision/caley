@@ -353,7 +353,7 @@ object Maps {
     var template by rememberSaveable(space) { mutableStateOf<String?>(null) }
     val templates = tree?.templates().orEmpty()
     val mine = stringResource(R.string.my_wiki)
-    Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close, stays = true) {
+    Sheet(stringResource(R.string.new_page), if (o.from.isEmpty()) "" else stringResource(R.string.linked_to, o.from), close, stays = true, unsaved = title != o.title) {
         Title(title, R.string.title) { title = it; taken = false }
         if (taken) Text(stringResource(R.string.title_taken), Modifier.padding(horizontal = 22.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         if (spaces.size > 1) Group(stringResource(R.string.wiki)) { Choices(spaces, spaces.firstOrNull { it.param == space }, { if (it.personal) mine else it.name }) { space = it.param; parent = null; taken = false } }

@@ -373,6 +373,10 @@ test('leaving the page is refused while the open event form has been edited, wit
   await settle();
   expect(await leave()).toBe(true);
   expect(form.querySelector('[role=alert]')!.textContent).toBe(m.draft_leave());
+  // Escape and a phone's Back ask to close it: refused as well, but not a file picker's `cancel`, which bubbles
+  const cancel = (el: Element) => { const e = new Event('cancel', { bubbles: el !== form, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+  expect(cancel(form)).toBe(true);
+  expect(cancel(summary)).toBe(false);
   form.close();
   await settle();
   expect(await leave()).toBe(false);

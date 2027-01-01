@@ -1161,6 +1161,9 @@ test('leaving the page is refused while the open draft has been edited, with a n
   await settle();
   expect(await leave()).toBe(true);
   expect(dialog.querySelector('[role=alert]')!.textContent).toBe(m.mail_leaveDraft());
+  const back = new Event('cancel', { cancelable: true });               // Escape, a phone's Back
+  dialog.dispatchEvent(back);
+  expect(back.defaultPrevented).toBe(true);
 
   root.querySelector<HTMLButtonElement>(`#email-compose footer button[commandfor="email-compose"]`)!.click();   // Discard
   await settle();

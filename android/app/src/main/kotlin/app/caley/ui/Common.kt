@@ -1,5 +1,9 @@
 package app.caley.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.animation.core.animateDpAsState
 import android.text.format.DateFormat
@@ -352,16 +356,31 @@ fun Modifier.tapOrHold(holdLabel: String, hold: () -> Unit, tap: () -> Unit) = c
 
 // ── Sheets ───────────────────────────────────────────────────────────────────
 
-/** `stays`: something is written or chosen in it, so a tap beside it does not close it (Back and a swipe down do). */
+/**
+ * `stays`: something is written or chosen in it, so a tap beside it does not close it. Back and a swipe down do, but
+ * ask first while there is something `unsaved`.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Sheet(title: String, sub: String = "", close: () -> Unit, stays: Boolean = false, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
-    close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    properties = ModalBottomSheetProperties(shouldDismissOnClickOutside = !stays),
-) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
-        SheetTitle(title, sub)
-        content()
+@Composable fun Sheet(title: String, sub: String = "", close: () -> Unit, stays: Boolean = false, unsaved: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var leaving by remember { mutableStateOf(false) }
+    val asks = rememberUpdatedState(unsaved)
+    // (a swipe that is refused lets the sheet come up again)
+    val mayHide = remember { { to: SheetValue -> (to != SheetValue.Hidden || !asks.value).also { if (!it) leaving = true } } }
+    ModalBottomSheet(
+        close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayHide), containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !unsaved, shouldDismissOnClickOutside = !stays),
+    ) {
+        BackHandler(unsaved) { leaving = true }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            SheetTitle(title, sub)
+            content()
+        }
     }
+    if (leaving) AlertDialog(
+        { leaving = false }, title = { Text(stringResource(R.string.sheet_leave)) }, text = { Text(stringResource(R.string.sheet_leave_text)) },
+        confirmButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.sheet_stay)) } },
+        dismissButton = { TextButton({ leaving = false; close() }) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
+    )
 }
 
 @Composable fun SheetTitle(title: String, sub: String = "") = Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 10.dp)) {

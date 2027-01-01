@@ -113,6 +113,9 @@
     <string name="later_today">Später heute</string>
     <string name="leave_out">Weglassen</string>
     <string name="leave_text">Du hast die Seite geändert und nicht gespeichert.</string>
+    <string name="sheet_leave">Eingaben verwerfen?</string>
+    <string name="sheet_leave_text">Sie sind noch nicht gespeichert.</string>
+    <string name="sheet_stay">Weiter bearbeiten</string>
     <string name="leave_title">Änderungen speichern?</string>
     <string name="light">Hell</string>
     <string name="like_phone">Wie das Handy</string>

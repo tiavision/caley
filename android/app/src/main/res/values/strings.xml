@@ -114,6 +114,9 @@
     <string name="later_today">Later today</string>
     <string name="leave_out">Leave out</string>
     <string name="leave_text">You changed this page and have not saved it.</string>
+    <string name="sheet_leave">Discard what you entered?</string>
+    <string name="sheet_leave_text">It has not been saved.</string>
+    <string name="sheet_stay">Keep editing</string>
     <string name="leave_title">Save your changes?</string>
     <string name="light">Light</string>
     <string name="like_phone">Like the phone</string>

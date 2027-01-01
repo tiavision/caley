@@ -73,6 +73,7 @@
          and so is a picture pasted (a screenshot) -->
     <dialog id="email-compose" class="compose-dialog" closedby="closerequest" data-tm-layout="stack" data-tm-gap="none" data-tm-pad="none"
             data-sn-on-close="composeError = ''; sending = false; draftNote = ''; edited = false"
+            data-sn-on-cancel="edited && $event.target === $el && $event.preventDefault(); edited && $event.target === $el && (composeError = m.mail_leaveDraft())"
             data-sn-on-toggle="!$el.open && (work.linking = []); !$el.open && (work.asked = []); !$el.open && work.uploaded.length && run('compose-withdraw')"
             data-sn-on-paste="compose && pastedFiles($event).length && (compose.files = [...compose.files, ...pastedFiles($event)]); compose && pastedFiles($event).length && (edited = true); compose && pastedFiles($event).length && $event.preventDefault()"
             data-sn-on-dragover="compose && hasFiles($event) && $event.preventDefault()"

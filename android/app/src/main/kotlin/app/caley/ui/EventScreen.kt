@@ -323,7 +323,7 @@ private fun nextHour() = LocalTime.now().plusHours(1).withMinute(0).withSecond(0
     val d = form.draft
     val all = calendars(form)
     val saving = rememberSaving(close)
-    Sheet(stringResource(R.string.new_event), if (o.from.isEmpty()) "" else stringResource(R.string.from_thing, o.from), close, stays = true) {
+    Sheet(stringResource(R.string.new_event), if (o.from.isEmpty()) "" else stringResource(R.string.from_thing, o.from), close, stays = true, unsaved = form.edited) {
         EventTitle(form)
         Suggestions(form)
         Group(stringResource(R.string.day_label)) { Days(d.firstDay, false) { day -> day?.let { form.draft = form.draft.begin(it.atTime(form.draft.start.toLocalTime())) } } }

@@ -49,7 +49,9 @@ import java.time.LocalTime
 /** What the task form begins with and holds. */
 class TaskForm(private val first: TaskDraft, /** what it is made from, and whether that is encrypted */ val from: String = "", val secret: Boolean = false) {
     var draft by mutableStateOf(first)
-    val edited get() = draft != first || (first.task == null && draft.title.isNotBlank())
+    /** something was typed or chosen in it; one made from a mail or a page has its title already */
+    val touched get() = draft != first
+    val edited get() = touched || (first.task == null && draft.title.isNotBlank())
 }
 
 /** The lists it can be in, and the one it is in: of a new one the list used last, unless one is chosen. */
@@ -88,7 +90,7 @@ private fun save(caley: Caley, form: TaskForm, list: Calendar?) {
     val (all, own) = lists(form)
     // a part of a task is in its list
     val list = if (o.parent == null) own else all.firstOrNull { it.key == "${o.parent.account}|${o.parent.list}" }
-    Sheet(stringResource(if (o.parent == null) R.string.new_task else R.string.new_subtask), if (o.from.isEmpty()) o.parent?.summary.orEmpty() else stringResource(R.string.linked_to, o.from), close, stays = true) {
+    Sheet(stringResource(if (o.parent == null) R.string.new_task else R.string.new_subtask), if (o.from.isEmpty()) o.parent?.summary.orEmpty() else stringResource(R.string.linked_to, o.from), close, stays = true, unsaved = form.touched) {
         if (o.secret) Note(Icons.Warn, stringResource(R.string.task_unencrypted))
         Title(d.title, R.string.task) { form.draft = form.draft.copy(title = it) }
         Due(form)

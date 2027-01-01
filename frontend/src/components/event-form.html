@@ -29,6 +29,7 @@
             data-sn-on-toggle="$event.target === $el && $el.open && $el.querySelector('input')?.select()"
             data-sn-on-input="edited = true" data-sn-on-change="edited = true"
             data-sn-on-sn-navigate="edited && $event.preventDefault(); edited && (eventError = m.draft_leave())"
+            data-sn-on-cancel="edited && $event.target === $el && $event.preventDefault(); edited && $event.target === $el && (eventError = m.draft_leave()); edited && $event.target === $el && $el.scrollTo(0, 0)"
             data-sn-on-close="eventError = ''; summaryHints = false; attendeeRow = -1; edited = false">
       <header>
         <h2 data-sn-text="draft?.mode === 'edit' ? m.event_edit() : m.event_create()"></h2>
