@@ -7,9 +7,6 @@ import java.nio.ByteBuffer
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody
-import okio.BufferedSink
 
 /**
  * Large files of an encrypted wiki, encrypted and decrypted piece by piece while they are sent and read, as the web's
@@ -32,25 +29,26 @@ object SealedPieces {
     /** Fills `into` up to `n`; how much there was. */
     private fun InputStream.fill(into: ByteArray, n: Int): Int { var have = 0; while (have < n) { val got = read(into, have, n - have); if (got < 0) break; have += got }; return have }
 
-    /** What is uploaded: `before` (the head), then the `size` bytes of `open` as pieces. It is sent once only: the same key must not meet another content. */
-    class Body(private val before: ByteArray, private val key: ByteArray, private val size: Long, private val sent: (Long) -> Unit, private val open: () -> InputStream) : RequestBody() {
-        override fun contentType() = "application/octet-stream".toMediaType()
-        override fun contentLength() = before.size + size + count(size) * TAG
-        override fun isOneShot() = true
-        override fun writeTo(sink: BufferedSink) = open().use { from ->
-            val secret = SecretKeySpec(key, "AES"); val plain = ByteArray(PIECE)
-            sink.write(before)
-            for (n in 0 until count(size)) {
-                val length = minOf(PIECE.toLong(), size - n * PIECE).toInt()
-                if (from.fill(plain, length) != length) throw IOException("the file changed")
-                val piece = cipher(Cipher.ENCRYPT_MODE, secret, n).doFinal(plain, 0, length)
-                // (in small parts, so that what has gone is known)
-                for (at in piece.indices step SOME) { sink.write(piece, at, minOf(SOME, piece.size - at)); sink.flush(); sent(minOf(size, n * PIECE + at + SOME)) }
-            }
-            if (from.read() >= 0) throw IOException("the file changed")
+    /** A file to encrypt: its random `name`, its head and the key of its pieces, which are new for each upload; `generation`: which of the wiki's keys the head takes. */
+    class File(val name: String, val before: ByteArray, val key: ByteArray, val generation: Int, val size: Long, val open: () -> InputStream)
+
+    /** How large such a file is. */
+    fun size(before: ByteArray, size: Long) = before.size + size + count(size) * TAG
+
+    /** What is uploaded, in parts: `before` (the head) with the first piece, then the other pieces of the `size` bytes that come from `from`. */
+    fun parts(from: InputStream, before: ByteArray, key: ByteArray, size: Long): Sequence<ByteArray> {
+        val secret = SecretKeySpec(key, "AES")
+        return plain(from, size).mapIndexed { n, part -> cipher(Cipher.ENCRYPT_MODE, secret, n.toLong()).doFinal(part).let { if (n == 0) before + it else it } }
+    }
+
+    /** The same of a file that is sent as it is. */
+    fun plain(from: InputStream, size: Long): Sequence<ByteArray> = sequence {
+        for (n in 0 until count(size)) {
+            val part = ByteArray(minOf(PIECE.toLong(), size - n * PIECE).toInt())
+            if (from.fill(part, part.size) != part.size || n == count(size) - 1 && from.read() >= 0) throw IOException("the file changed")
+            yield(part)
         }
     }
-    private const val SOME = 256 * 1024
 
     /** The head in a file's first bytes, still encrypted, and where the pieces begin; null for a file encrypted whole. */
     fun head(first: ByteArray): Pair<ByteArray, Int>? {

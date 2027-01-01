@@ -2,6 +2,7 @@
 // cannot send) and the revision a change started from (`If-Match`; a page changed meanwhile is a 409), which an
 // action attribute cannot give. `space` is the wiki the page is in, '' the user's own (src/lib/wiki.ts). An encrypted wiki's
 // pages go through src/lib/sealed-wiki.ts, which encrypts and decrypts them here.
+import { wikiFileMax } from '../lib/wiki-files.ts';
 import { Stopped, stopUploads, uploadFile } from '../lib/wiki-upload.ts';
 import { insertMarkdown, mergeText, placeFile, type RtFiles } from '@tiavision/sinter-richtext';
 import { parse } from '@tiaforge-ui/sinter-markdown';
@@ -234,10 +235,10 @@ export async function copyLink(id: string, _ctx: CallContext): Promise<void> {
 }
 
 /** Uploads a file into the wiki shown; null: the user stopped it. */
-export async function upload(file: File, space: string, ctx: CallContext): Promise<WikiFile | null> {
+export async function upload(file: File, space: string, maxMb: number | undefined, ctx: CallContext): Promise<WikiFile | null> {
   try {
-    if (wikiSealed(space)) return await (await import('../lib/sealed-files.ts')).upload(file, space, ctx);
-    return await uploadFile(file, at('', space), ctx);
+    if (wikiSealed(space)) return await (await import('../lib/sealed-files.ts')).upload(file, space, ctx, undefined, wikiFileMax(maxMb));
+    return await uploadFile(file, at('', space), ctx, wikiFileMax(maxMb));
   } catch (e) {
     if (e instanceof Stopped) return null;
     throw e;
@@ -308,12 +309,12 @@ export async function insert(markdown: string, block: boolean, _ctx: CallContext
 
 /** Uploads the files pasted or dropped into the editor in `#wiki-editor`, and puts each where it was dropped. One that fails
  *  leaves nothing in the text; the others go in, and then the first error is thrown. */
-export async function place({ files }: RtFiles, space: string, ctx: CallContext): Promise<void> {
+export async function place({ files }: RtFiles, space: string, maxMb: number | undefined, ctx: CallContext): Promise<void> {
   const editor = document.getElementById('wiki-editor');
   const errors: unknown[] = [];
   for (const { id, file } of files) {
     try {
-      const made = await upload(file, space, ctx);
+      const made = await upload(file, space, maxMb, ctx);
       if (!made) { await placeFile(editor, id, null); continue; }
       const { text, block } = wikiFileInsert(made);
       await placeFile(editor, id, text, { block });

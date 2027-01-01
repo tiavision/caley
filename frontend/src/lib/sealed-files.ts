@@ -1,17 +1,20 @@
 // The files of an encrypted wiki: encrypted here before they are uploaded, decrypted here to be shown or saved
 // (<wiki-files>). hazel-cms stores them without looking into them (`?opaque=true`), under a random name; the name a file had
-// is inside. One larger than an image may be is encrypted in pieces (sealed-pieces.ts). The server sees how large each is and which pages use it (it deletes files that none does).
+// is inside. One larger than an image may be is encrypted in pieces (sealed-pieces.ts), each sent as soon as it is made
+// (upload-parts.ts). The server sees how large each is and which pages use it (it deletes files that none does).
 import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
 import { apiFetch, request } from './api.ts';
 import { fileType } from './file-type.ts';
 import { withoutLocation } from './photo-location.ts';
+import { randomBytes } from './pgp/kek.ts';
 import { onLock } from './pgp/session.ts';
-import { beforePieces, headOf, Incoming, sealPieces, unsealPieces } from './sealed-pieces.ts';
+import { beforePieces, headOf, Incoming, piecesSize, sealPieces, unsealPieces } from './sealed-pieces.ts';
 import { headers, id, withKeys } from './sealed-wiki.ts';
 import { newSlug, sealFile, sealPiecesHead, unsealFile, unsealPiecesHead } from './sealed.ts';
-import { WIKI_FILE_MAX, WIKI_SHOWN_MAX, wikiTooLarge } from './wiki-files.ts';
-import { send, transferring, type Send } from './wiki-upload.ts';
+import { WIKI_SHOWN_MAX, wikiFileMax, wikiTooLarge } from './wiki-files.ts';
+import { uploadInParts } from './upload-parts.ts';
+import { send, transferring, uploading, type Send } from './wiki-upload.ts';
 import { sealedFileUrl, wikiUploadError } from './wiki.ts';
 
 const OTHER = 'application/octet-stream';
@@ -27,19 +30,32 @@ onLock(() => opened.clear());
 const refused = (status: number) => new Error(wikiUploadError(status));
 
 /** Encrypts a file and uploads it; one that is too large is an error that says so. */
-export async function upload(file: File, space: string, ctx: CallContext, by: Send = send): Promise<WikiFile> {
-  if (file.size > WIKI_FILE_MAX) throw wikiTooLarge(WIKI_FILE_MAX);
+export async function upload(file: File, space: string, ctx: CallContext, by: Send = send, max = wikiFileMax()): Promise<WikiFile> {
+  if (file.size > max) throw wikiTooLarge(max);
   const type = await typeOf(file), large = file.size > WIKI_SHOWN_MAX, image = type.startsWith('image/');
   if (large && image) throw wikiTooLarge(WIKI_SHOWN_MAX, true);
   const slug = newSlug(), query = new URLSearchParams({ opaque: 'true', space: id(space) }).toString();
-  // (a new key of the wiki's changes only the head)
-  const pieces = large ? await transferring(file.name, false, (moved) => sealPieces(file, moved)) : null;
-  const bytes = pieces ? null : new Uint8Array(await file.arrayBuffer());
+  if (large) {
+    const made = await uploading(file.name, (moved, signal) => withKeys(space, ctx, async (ring) => {
+      const before = async (key: Uint8Array) => beforePieces(await sealPiecesHead(ring.keys, id(space), slug, { name: file.name, size: file.size, key }));
+      const size = (await before(new Uint8Array(32))).length + piecesSize(file.size);
+      // (a key of its own each time the file is sent from its beginning)
+      async function* parts() {
+        const key = randomBytes(32);
+        let head: Uint8Array | null = await before(key);
+        for await (const piece of sealPieces(file, key)) {
+          yield new Blob((head ? [head, piece] : [piece]) as BlobPart[]);
+          head = null;
+        }
+      }
+      return uploadInParts({ name: `${slug}.sealed`, size, parts, query: `?space=${encodeURIComponent(id(space))}`, headers: headers(undefined, ring), moved, signal }, ctx);
+    }));
+    return { ...made, filename: file.name, mime_type: type };
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
   const made = await withKeys(space, ctx, async (ring) => {
-    const sealed = pieces
-      ? [beforePieces(await sealPiecesHead(ring.keys, id(space), slug, { name: file.name, size: file.size, key: pieces.key })), ...pieces.pieces]
-      : [await sealFile(ring.keys, id(space), slug, { name: file.name, bytes: image ? withoutLocation(bytes!) : bytes! })];
-    return by(new Blob(sealed as BlobPart[]), `${slug}.sealed`, `?${query}`, headers(undefined, ring), ctx, file.name);
+    const sealed = await sealFile(ring.keys, id(space), slug, { name: file.name, bytes: image ? withoutLocation(bytes) : bytes });
+    return by(new Blob([sealed as BlobPart]), `${slug}.sealed`, `?${query}`, headers(undefined, ring), ctx, file.name);
   });
   return { ...made, filename: file.name, mime_type: type };
 }

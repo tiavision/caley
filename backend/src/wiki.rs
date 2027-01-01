@@ -37,8 +37,9 @@ pub const BASE: &str = "/wiki-api";
 const WRITE_HEADER: HeaderName = HeaderName::from_static("x-cms-request");
 /// The largest image or PDF that is shown, in MB: hazel-cms looks into those, whole in memory.
 const MAX_SHOWN_MB: u64 = 20;
-/// The largest file of any other kind, in MB: a download, stored as it comes (`?opaque=true`) and never whole in memory.
-const MAX_FILE_MB: u64 = 1024;
+/// The largest file of any other kind, in MB, unless `WIKI_MAX_FILE_MB` says otherwise: a download, stored as it comes
+/// (`?opaque=true`) and never whole in memory.
+pub const MAX_FILE_MB: u64 = 1024;
 /// A file that no page has used for this long is deleted: not in its text, an earlier version or a text being edited.
 /// Until then someone may still be writing the page it is for.
 const UNUSED_FILE_DAYS: u32 = 1;
@@ -46,6 +47,8 @@ const UNUSED_FILE_DAYS: u32 = 1;
 /// so too (`wiki_deleteText`, `wiki_trashHint`).
 const TRASH_DAYS: u32 = 30;
 const UPLOAD_PATH: &str = "/admin/api/media";
+/// Files that come in parts, each beginning here (`…/{id}`, `…/{id}/finish`): stored as they come, too.
+const PARTS_PATH: &str = "/admin/api/media/uploads";
 /// The space that is the user's own wiki.
 pub const HOME: &str = "home";
 /// The largest answer to a save: a page's text, with what JSON makes of it.
@@ -63,15 +66,15 @@ fn sealed_model() -> anyhow::Result<Model> {
     )?)
 }
 
-fn config(search: &SearchMode) -> Config {
+fn config(search: &SearchMode, max_file_mb: u64) -> Config {
     let mut config = Config {
         base_path: BASE.to_owned(),
         admin_ui: false,
         ..Config::default()
     };
-    config.media.max_size_mb = MAX_SHOWN_MB;
-    // (the browser's limit is MAX_FILE_MB; encrypted, a file is a little larger)
-    config.media.opaque_max_size_mb = MAX_FILE_MB + 1;
+    config.media.max_size_mb = MAX_SHOWN_MB.min(max_file_mb);
+    // (the browser and the app keep to the limit itself; encrypted, a file is a little larger)
+    config.media.opaque_max_size_mb = max_file_mb + 1;
     // files that are only downloaded, and all of an encrypted wiki's
     config
         .media
@@ -89,7 +92,7 @@ pub fn spec() -> anyhow::Result<serde_json::Value> {
     let models = Models::new(vec![pages_model()?, sealed_model()?])?;
     Ok(hazel_cms::openapi::admin(
         &models,
-        &config(&SearchMode::Default),
+        &config(&SearchMode::Default, MAX_FILE_MB),
     ))
 }
 
@@ -99,10 +102,11 @@ pub async fn open(
     dir: &Path,
     name: &str,
     search: &SearchMode,
+    max_file_mb: u64,
     users: SqlitePool,
 ) -> anyhow::Result<Cms> {
     Ok(Cms::builder()
-        .config(&config(search))
+        .config(&config(search, max_file_mb))
         .models(vec![pages_model()?, sealed_model()?])
         .database(Database::path(dir.join(format!("{name}.db"))))
         .media(Media::fs(dir.join(format!("{name}-media"))))
@@ -188,14 +192,15 @@ impl Identity for SessionIdentity {
 /// A file uploaded to hazel-cms without a space is everybody's: here it is then the uploader's own. With `space` it
 /// belongs to that space, whose members alone see it.
 async fn no_shared_uploads(mut request: Request, next: Next) -> Response {
-    if request.method() == Method::POST && request.uri().path() == UPLOAD_PATH {
+    let path = request.uri().path();
+    if request.method() == Method::POST && path == UPLOAD_PATH || path.starts_with(PARTS_PATH) {
         let query = request.uri().query().unwrap_or_default();
         if !query
             .split('&')
             .any(|p| p.split('=').next() == Some("space"))
         {
             let and = if query.is_empty() { "" } else { "&" };
-            let uri = format!("{UPLOAD_PATH}?{query}{and}space={HOME}");
+            let uri = format!("{path}?{query}{and}space={HOME}");
             match uri.parse() {
                 Ok(uri) => *request.uri_mut() = uri,
                 Err(_) => return StatusCode::BAD_REQUEST.into_response(),

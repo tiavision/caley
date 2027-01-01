@@ -10,13 +10,12 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import okio.Buffer
 
 class SealedPiecesTest {
     private val key = ByteArray(32) { it.toByte() }
     private val plain = ByteArray(2 * SealedPieces.PIECE + 10) { (it % 251).toByte() }
     private val before = "caleywf2".toByteArray() + ByteBuffer.allocate(4).putInt(3).array() + byteArrayOf(7, 8, 9)
-    private fun sealed(size: Long = plain.size.toLong()): ByteArray { val body = SealedPieces.Body(before, key, size, {}) { plain.inputStream() }; return Buffer().also(body::writeTo).readByteArray().also { assertEquals(body.contentLength(), it.size.toLong()) } }
+    private fun sealed(size: Long = plain.size.toLong()): ByteArray = SealedPieces.parts(plain.inputStream(), before, key, size).reduce(ByteArray::plus).also { assertEquals(SealedPieces.size(before, size), it.size.toLong()) }
     private fun open(b: ByteArray) = ByteArrayOutputStream().also { SealedPieces.open(ByteArrayInputStream(b, 15, b.size - 15), key, plain.size.toLong(), it) {} }.toByteArray()
 
     @Test fun `the pieces are the web's`() {

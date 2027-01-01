@@ -10,24 +10,67 @@ import { fileType } from './file-type.ts';
 import { open, savedName, upload } from './sealed-files.ts';
 import { createCipheriv, createHash } from 'node:crypto';
 import { Incoming, MAGIC, PIECE, unsealPieces } from './sealed-pieces.ts';
-import { post, Stopped, transfers, watchUploads } from './wiki-upload.ts';
+import { Stopped, transfers, watchUploads } from './wiki-upload.ts';
 import { create } from './sealed-wiki.ts';
+import { wikiFileMax } from './wiki-files.ts';
 import { sealedFileUrl } from './wiki.ts';
 
 const text = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const PDF = text('%PDF-1.7 a secret contract');
 const stored: { address: string; name: string; bytes: Uint8Array }[] = [];
-let key = '';
+let key = '', generation = 1;
+/** An upload in parts, at a server that keeps what it is sent; `trouble` may answer in its place. */
+const parts = { name: '', size: 0, sent: [] as Uint8Array[], begun: 0, asked: [] as string[], trouble: null as null | ((what: string, offset: number) => number | 'lost' | void) };
+const UPLOADS = '/wiki-api/admin/api/media/uploads';
+const offset = () => parts.sent.reduce((n, b) => n + b.length, 0);
+const status = (n: number, body: unknown = null) => Object.assign(new Error(String(n)), { status: n, body });
+const store = (address: string, name: string, bytes: Uint8Array) => {
+  stored.push({ address, name, bytes });
+  return { id: 'x', url: `/wiki-api/media/${String(stored.length).padStart(26, '0')}/${name}`, filename: name, mime_type: 'application/octet-stream', alt: '' };
+};
+class Xhr {
+  upload: { onprogress?: (e: object) => void } = {};
+  status = 0; responseText = ''; from = 0; gone = false;
+  onload?: () => void; onerror?: () => void; onabort?: () => void; onloadend?: () => void;
+  open(method: string, url: string) { parts.asked.push(method); expect(url).toBe(`${UPLOADS}/u${parts.begun}?space=S`); }
+  setRequestHeader(k: string, v: string) { if (k === 'Upload-Offset') this.from = Number(v); }
+  abort() { this.gone = true; this.onabort?.(); this.onloadend?.(); }
+  async send(body: Blob) {
+    const bytes = new Uint8Array(await body.arrayBuffer());
+    if (this.gone) return;
+    this.upload.onprogress?.({ lengthComputable: true, loaded: bytes.length / 2, total: bytes.length });
+    if (this.gone) return;
+    const trouble = parts.trouble?.('PATCH', this.from), arrives = !trouble || trouble === 'lost';
+    if (arrives && this.from === offset()) parts.sent.push(bytes);
+    else if (arrives) this.status = 409;
+    this.status ||= trouble === 'lost' ? 0 : trouble || 200;
+    this.responseText = JSON.stringify(this.status === 409 ? { code: 'upload_offset', offset: offset() } : {});
+    if (this.status) this.onload?.(); else this.onerror?.();
+    this.onloadend?.();
+  }
+}
 const ctx = { request: async (address: string, init: { method?: string; body?: any } = {}) => {
+  if (address.startsWith(UPLOADS)) {
+    const what = `${init.method}${address.includes('/finish') ? ' finish' : ''}`;
+    parts.asked.push(what);
+    const trouble = parts.trouble?.(what, offset());
+    if (typeof trouble === 'number') throw status(trouble, trouble === 409 ? { code: 'wiki_key_changed' } : null);
+    if (what === 'POST') { Object.assign(parts, { name: init.body.filename, size: init.body.size, sent: [] }); return { id: `u${++parts.begun}`, offset: 0 }; }
+    if (what === 'GET') return { offset: offset() };
+    if (what === 'DELETE') return void (parts.sent = []);
+    expect(offset()).toBe(parts.size);
+    return store(address, parts.name, new Uint8Array(Buffer.concat(parts.sent)));
+  }
   if (address === '/api/wiki/encrypted/keys') return void (key = init.body.keys[0].key);
-  if (address === '/api/wiki/encrypted') return init.method ? { space: 'S', name: 'P', key: null } : [{ space: 'S', name: 'P', role: 'owner', key }];
+  if (address === '/api/wiki/encrypted') return init.method ? { space: 'S', name: 'P', key: null } : [{ space: 'S', name: 'P', role: 'owner', key, generation, key_generation: generation }];
   const file = (init.body as FormData).get('file') as File;
-  stored.push({ address, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-  return { id: 'x', url: `/wiki-api/media/${String(stored.length).padStart(26, '0')}/${file.name}`, filename: file.name, mime_type: 'application/octet-stream', alt: '' };
+  return store(address, file.name, new Uint8Array(await file.arrayBuffer()));
 } } as unknown as CallContext;
 
 beforeEach(async () => {
   stored.length = 0;
+  Object.assign(parts, { sent: [], begun: 0, asked: [], trouble: null });
+  vi.stubGlobal('XMLHttpRequest', Xhr);
   const mine = (await openpgp.generateKey({ userIDs: [{ email: 'me@work.example' }], format: 'object' })).privateKey;
   openVault((await generateVaultKey()).key, new Map([['k', mine]]));
   await create('P', ctx);
@@ -69,6 +112,7 @@ test('locked, an opened file is not kept', async () => {
 test('any file goes in, a photo without its place; one too large is refused before it is read', async () => {
   const large = (type: Uint8Array, size: number) => new Proxy(new File([type], 'a'), { get: (f, k) => (k === 'size' ? size : typeof f[k as 'name'] === 'function' ? (f[k as 'arrayBuffer'] as () => unknown).bind(f) : f[k as 'name']) });
   await expect(upload(large(PDF, (1 << 30) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_fileTooLarge({ size: '1 GB' }));
+  await expect(upload(large(PDF, (50 << 20) + 1), 'e.S', ctx, undefined, wikiFileMax(50))).rejects.toThrow(m.wiki_fileTooLarge({ size: '50 MB' }));
   await expect(upload(large(text('GIF89a'), (20 << 20) + 1), 'e.S', ctx)).rejects.toThrow(m.wiki_imageTooLarge({ size: '20 MB' }));
   expect(stored).toHaveLength(0);
   const photo = await upload(new File([text('\xff\xd8\xff <x exif:GPSLatitude="52,31.2N"/>')], 'a.jpg'), 'e.S', ctx);
@@ -81,7 +125,7 @@ test('any file goes in, a photo without its place; one too large is refused befo
 
 test('a large file goes in pieces, and opens only whole, in order and as the file it is', async () => {
   const bytes = new Uint8Array(21 * 1024 * 1024 + 5).map((_, i) => (i >> 12) * 31 + i);
-  const made = await upload(new File([bytes], 'Holiday film.mp4'), 'e.S', ctx, post);
+  const made = await upload(new File([bytes], 'Holiday film.mp4'), 'e.S', ctx);
   const { bytes: sent } = stored[0]!;
   expect(sent.subarray(0, 8)).toEqual(MAGIC);
   const from = 12 + new DataView(sent.buffer).getUint32(8);
@@ -123,11 +167,60 @@ test('the pieces are what the app makes and reads', async () => {
   expect(Buffer.compare(Buffer.from(await new Blob(opened).arrayBuffer()), Buffer.from(plain))).toBe(0);
 });
 
-test('a large file under way can be stopped', async () => {
-  const large = new File([new Uint8Array(21 * 1024 * 1024)], 'a.zip');
-  const stop = watchUploads(() => transfers(false)[0]?.stop());
-  await expect(upload(large, 'e.S', ctx)).rejects.toThrow(Stopped);
+const film = new File([new Uint8Array(21 * 1024 * 1024).map((_, i) => i >> 10)], 'film.mp4');
+const opens = async (url: string) => Buffer.compare(Buffer.from(await (await open(url, 'e.S')).data.arrayBuffer()), Buffer.from(await film.arrayBuffer()));
+
+test('a large file is sent piece by piece, and its bar fills once', async () => {
+  const shares: number[] = [], stop = watchUploads(() => transfers(false).forEach((t) => shares.push(t.share)));
+  const { url } = await upload(film, 'e.S', ctx);
   stop();
+  expect(parts.asked).toEqual(['POST', ...Array(6).fill('PATCH'), 'POST finish']);
+  expect(Math.max(...parts.sent.map((b) => b.length))).toBeLessThan(PIECE + 64 * 1024);
+  expect(shares).toEqual([...shares].sort((a, b) => a - b));
+  expect([shares[0], shares.at(-1)]).toEqual([0, 1]);
+  expect(stored[0]!.address).toBe(`${UPLOADS}/u1/finish?space=S`);
+  expect(await opens(url)).toBe(0);
+});
+
+test('a broken connection costs at most the piece under way', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  // the third piece does not arrive at first; the fourth does, but its answer is lost, and the next question too
+  let n = 0;
+  parts.trouble = (what) => {
+    if (what === 'PATCH') { n++; return n === 3 ? 502 : n === 5 ? 'lost' : undefined; }
+    if (what === 'GET' && n === 5 && parts.asked.filter((a) => a === 'GET').length === 2) return 503;
+  };
+  const made = upload(film, 'e.S', ctx);
+  let over = false;
+  void made.finally(() => { over = true; });
+  while (!over) { await vi.advanceTimersByTimeAsync(1000); await new Promise((r) => setImmediate(r)); }
+  vi.useRealTimers();
+  expect(parts.asked.filter((a) => a === 'PATCH')).toHaveLength(7);
+  expect(parts.begun).toBe(1);
+  expect(await opens((await made).url)).toBe(0);
+});
+
+test('a server that knows nothing of the upload any more, or a new key of the wiki, has it begin again with another key', async () => {
+  for (const [what, code] of [['PATCH', 404], ['POST finish', 409]] as const) {
+    let once = true;
+    const heads: string[] = [];
+    parts.begun = 0;
+    parts.trouble = (asked, at) => {
+      if (asked === 'PATCH' && at && offset() === at && parts.sent.length === 1) heads.push(Buffer.from(parts.sent[0]!.slice(-64)).toString('hex'));
+      if (asked === what && offset() > PIECE && once) { once = false; if (code === 409) generation++; return code; }
+    };
+    const { url } = await upload(film, 'e.S', ctx);
+    expect(parts.begun).toBe(2);
+    expect(new Set(heads).size).toBe(2);
+    expect(await opens(url)).toBe(0);
+  }
+});
+
+test('a large file under way can be stopped, and what has come of it is deleted', async () => {
+  const stop = watchUploads(() => { if (transfers(false)[0]?.share) transfers(false)[0]!.stop(); });
+  await expect(upload(film, 'e.S', ctx)).rejects.toThrow(Stopped);
+  stop();
+  expect(parts.asked).toEqual(['POST', 'PATCH', 'DELETE']);
   expect(stored).toHaveLength(0);
 });
 

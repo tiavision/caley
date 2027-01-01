@@ -9,7 +9,7 @@ import './src/test-dom.ts';                 // jsdom: dialogs, popovers, command
 
 const options = { ...app, helpers: { localeUrl, pagePath } };
 
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 
 async function show(routes: Record<string, RouteResponse> = {}) {
   const requests = mockRequests({

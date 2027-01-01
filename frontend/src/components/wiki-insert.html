@@ -87,10 +87,10 @@
           <span data-sn-text="m.wiki_upload()"></span>
           <input type="file"
                  data-sn-on-change="chosen = $el.files?.[0] ?? null; fileError = ''; uploading = !!chosen; run('wiki-upload')">
-          <small data-tm-muted data-sn-text="wikiUploadHint()"></small>
+          <small data-tm-muted data-sn-text="wikiUploadHint(user?.wiki_max_file_mb)"></small>
         </label>
         </template>
-        <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space)"
+        <span hidden id="wiki-upload" data-sn-when="chosen" data-sn-call="wiki.upload(chosen, space, user?.wiki_max_file_mb)"
               data-sn-then="uploading = false; $result && (put = wikiFileInsert($result)); $result && closeDialog('wiki-file'); $result && run('wiki-put')"
               data-sn-catch="uploading = false; fileError = $error.status ? wikiUploadError($error.status) : loadErrorOr($error, $error.detail ?? m.wiki_uploadError())"></span>
         <span hidden id="wiki-upload-stop" data-sn-call="wiki.stopUploading()"></span>

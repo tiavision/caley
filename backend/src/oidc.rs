@@ -98,6 +98,8 @@ pub struct AppState {
     pub oidc_enabled: bool,
     pub search_mode: SearchMode,
     pub map_url: String,
+    /// the largest file of a wiki page, in MB (`WIKI_MAX_FILE_MB`)
+    pub wiki_max_file_mb: u64,
     pub data_dir: PathBuf,
     pub webauthn: Arc<Webauthn>,
     pub demo_mode: bool,
@@ -225,6 +227,8 @@ pub struct User {
     pub oidc_enabled: bool,
     /// the map URL template for locations, `{q}` the query (`MAP_URL`)
     pub map_url: String,
+    /// the largest file a wiki page can have, in MB (`WIKI_MAX_FILE_MB`)
+    pub wiki_max_file_mb: u64,
     /// whether the user's OIDC sign-in is kept for mail accounts that sign in with it (JMAP)
     pub oidc_signed_in: bool,
     /// the session's logout token: `GET /logout?t=<token>` ends the session, nothing else does
@@ -282,6 +286,7 @@ pub async fn user_info(
         has_caldav: has_settings,
         oidc_enabled: state.oidc_enabled,
         map_url: state.map_url,
+        wiki_max_file_mb: state.wiki_max_file_mb,
         logout_token,
     })
 }

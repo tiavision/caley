@@ -42,6 +42,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
         &dir,
         "wiki",
         &crate::search::SearchMode::Default,
+        crate::wiki::MAX_FILE_MB,
         db.clone(),
     )
     .await
@@ -49,6 +50,7 @@ pub(crate) async fn app_state_with(servers: crate::public_net::ServerPolicy) -> 
     AppState {
         visitors: Arc::default(),
         wiki,
+        wiki_max_file_mb: crate::wiki::MAX_FILE_MB,
         undos: Arc::default(),
         diagrams: Arc::new(crate::diagrams::Diagrams::new(None)),
         agents: Arc::new(crate::agents::Agents::new().unwrap()),

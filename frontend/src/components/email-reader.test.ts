@@ -60,7 +60,7 @@ const calendars = [
 
 async function show(msg: Message, routes: Record<string, RouteResponse> = {}, storage = memoryStorage()) {
   const requests = mockRequests({
-    'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', oidc_signed_in: false },
+    'GET /api/user': { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024, oidc_signed_in: false },
     'GET /api/email/mailboxes': { mailboxes: [{ account_id: 'work', name: 'INBOX', delimiter: '/', subscribed: true, show_unread: true }] },
     'GET /api/storages': [],
     'GET /api/email/identities': { identities: [{ identity_id: 'i1', account_id: 'work', name: 'Demo User', email: 'me@work.example', is_default: true, sort_order: 0, signature: '' }] },

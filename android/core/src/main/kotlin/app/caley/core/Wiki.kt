@@ -134,12 +134,13 @@ object WikiFiles {
 
     /** the largest picture, and the largest PDF the server looks into */
     const val MAX = 20L * 1024 * 1024
+    /** the largest of any other kind, unless the server says otherwise ([User.wikiMost]) */
     const val MOST = 1024L * 1024 * 1024
     const val OTHER = "application/octet-stream"
     private val images = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
     private val names = Regex("\\.(png|jpe?g|gif|webp|avif)$", RegexOption.IGNORE_CASE)
 
-    fun takes(name: String, type: String, size: Long) = size <= if (type.substringBefore(';').trim().lowercase() in images || names.containsMatchIn(name)) MAX else MOST
+    fun takes(name: String, type: String, size: Long, most: Long = MOST) = size <= if (type.substringBefore(';').trim().lowercase() in images || names.containsMatchIn(name)) minOf(MAX, most) else most
 
     /** Whether the server looks into it; what it does not is a download. */
     fun isShown(type: String, size: Long) = type != OTHER && size <= MAX

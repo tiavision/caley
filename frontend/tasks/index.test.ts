@@ -10,7 +10,7 @@ import type { Task } from '../src/lib/tasks.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
 const NOW = new Date(2026, 11, 1, 10, 0);
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 const cal = (href: string, name: string, extra: object = {}) =>
   ({ account_id: 'acc', href, name, color: '#3b82f6', is_active: true, has_events: false, has_tasks: true, read_only: false, server_read_only: false, ...extra });
 const calendars = [

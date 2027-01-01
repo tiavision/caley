@@ -108,10 +108,10 @@ class SealedWikis(private val caley: Caley) : Sealed {
     }
 
     internal suspend fun inPieces(space: String, file: WikiUpload, sent: (Long) -> Unit): WikiFile {
-        suspend fun send(again: Boolean): WikiFile {
+        suspend fun send(again: Boolean) = caley.repo.uploadSealed(space, { sent(minOf(it, file.size)) }) {
             val head = read<Head>("wikiPiecesHead", space) { put("name", file.name); put("size", file.size); put("again", again) }
-            return caley.repo.uploadSealed(space, head.name, SealedPieces.Body(bytes(head.before), bytes(head.key), file.size, sent, file.open), head.generation).copy(type = file.type)
-        }
+            SealedPieces.File(head.name, bytes(head.before), bytes(head.key), head.generation, file.size, file.open)
+        }.copy(type = file.type)
         // (the wiki has got a new key)
         return try { send(false) } catch (e: HttpError) { if (e.status != 409) throw e; send(true) }
     }

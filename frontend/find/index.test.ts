@@ -7,7 +7,7 @@ import page from './index.html?raw';
 import { app } from '../src/test-components.ts';
 import '../src/test-dom.ts';                 // jsdom: dialogs, popovers, commandfor
 
-const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '' };
+const user = { display_name: 'Demo User', has_settings: true, has_caldav: true, oidc_enabled: false, map_url: '', wiki_max_file_mb: 1024 };
 const contact = (uid: string, fn_name: string, extra: object = {}) => ({
   account_id: 'acc', uid, addressbook_href: '/ab/', fn_name, emails: [], phones: [], addresses: [], org: '', company: false, has_photo: false, ...extra,
 });

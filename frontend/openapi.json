@@ -11767,6 +11767,7 @@
           "has_caldav",
           "oidc_enabled",
           "map_url",
+          "wiki_max_file_mb",
           "oidc_signed_in",
           "logout_token"
         ],
@@ -11793,6 +11794,12 @@
           "map_url": {
             "type": "string",
             "description": "the map URL template for locations, `{q}` the query (`MAP_URL`)"
+          },
+          "wiki_max_file_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the largest file a wiki page can have, in MB (`WIKI_MAX_FILE_MB`)",
+            "minimum": 0
           },
           "oidc_signed_in": {
             "type": "boolean",
