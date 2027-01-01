@@ -446,12 +446,13 @@ class Encryption(private val context: Context, private val caley: Caley) {
 
     /** Encrypts and signs a mail, and sends it, as [app.caley.core.Repository.send] does. */
     suspend fun send(w: Writing, identity: Identity, all: List<Identity>, sign: Boolean): Held? {
-        val going = w.files.filter { it.contentId == null }.map { f -> "${count.incrementAndGet()}" to f }
+        // (the original's images the page reads itself; the pictures in the text go along)
+        val going = w.files.filter { f -> f.contentId.let { it == null || "](cid:$it" in w.mail.body } }.map { f -> "${count.incrementAndGet()}" to f }
         for ((n, f) in going) files[n] = { f.outgoing().bytes().inputStream() }
         try {
             return json.decodeFromString<Held?>(ask("send", buildJsonObject {
                 put("draft", draft(w, identity, sign)); put("identities", identities(all))
-                putJsonArray("files") { for ((n, f) in going) addJsonObject { put("name", f.name); put("type", f.type); put("url", "/file/$n") } }
+                putJsonArray("files") { for ((n, f) in going) addJsonObject { put("name", f.name); put("type", f.type); put("url", "/file/$n"); f.contentId?.let { put("cid", it) } } }
             }).first)
         } finally {
             for ((n, _) in going) files.remove(n)

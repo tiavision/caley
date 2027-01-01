@@ -1,0 +1,10 @@
+<!-- Around the editor of a mail's text (email-compose.html): shows the pictures in it, whose addresses are content ids
+     (src/lib/mail-pictures.ts) that no browser loads. Its script puts the file's data there; the editor takes no notice of that.
+     Any other picture came with pasted text and is not in the mail: `picture-foreign` says its address, for the page to take it out. -->
+<template data-sn-props="{ pictures: ComposePicture[]; body: string }" data-sn-emits="{ 'picture-foreign': string }">
+  <div class="pictures-root"><slot></slot></div>
+</template>
+
+<style>
+  :scope { display: contents; }
+</style>

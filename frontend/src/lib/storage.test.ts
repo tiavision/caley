@@ -1,7 +1,7 @@
 import '../test-messages.ts';
 import { expect, test } from 'vitest';
 import {
-  filesForLinks, filesTooLarge, linkBody, linkDraft, linkMarkdown, linksWanted, noLinkWork, storageCrumbs, storageDraft, storagePasswordNeeded,
+  filesForLinks, filesLarge, filesTooLarge, linkBody, linkDraft, linkMarkdown, linksWanted, noLinkWork, storageCrumbs, storageDraft, storagePasswordNeeded,
   storageSaveError, withLinkChanged, withoutLink, type SharedFile,
 } from './storage.ts';
 
@@ -13,12 +13,17 @@ const link: SharedFile = {
 };
 
 test('the largest files go as links until the rest is small', () => {
+  const text = { body: '', pictures: [] };
   const files = [file('a', 3 * MB), file('b', 20 * MB), file('c', 4 * MB)];
-  expect(filesForLinks({ files }).map((f) => f.name)).toEqual(['b', 'c']);
-  expect(filesTooLarge({ files, encrypt: false })).toBe(true);
-  expect(filesTooLarge({ files: files.slice(1, 2), encrypt: false })).toBe(false);
-  expect(filesTooLarge({ files: files.slice(1, 2), encrypt: true })).toBe(true);
-  expect(filesForLinks({ files: [files[0]!] })).toEqual([]);
+  expect(filesForLinks({ files, ...text }).map((f) => f.name)).toEqual(['b', 'c']);
+  expect(filesTooLarge({ files, ...text, encrypt: false })).toBe(true);
+  expect(filesTooLarge({ files: files.slice(1, 2), ...text, encrypt: false })).toBe(false);
+  expect(filesTooLarge({ files: files.slice(1, 2), ...text, encrypt: true })).toBe(true);
+  expect(filesForLinks({ files: [files[0]!], ...text })).toEqual([]);
+  // a picture counts while it stands in the text, and cannot be a link
+  const shown = { body: '![](cid:1@x)', pictures: [{ cid: '1@x', file: file('p', 6 * MB) }, { cid: '2@x', file: file('q', 90 * MB) }] };
+  expect(filesForLinks({ files: [files[0]!], ...shown })).toEqual([files[0]]);
+  expect([filesLarge({ files: [], ...shown }), filesTooLarge({ files: [], ...shown, encrypt: false })]).toEqual([false, false]);
 });
 
 test('a link in the text: its name is no Markdown, it goes with what stands behind it, and its date follows', () => {

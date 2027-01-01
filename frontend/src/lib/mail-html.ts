@@ -54,7 +54,7 @@ export function draftFromHtml(html: string, asHtml: (markdown: string, signature
   const body = own?.getAttribute('data-caley-text'), originalText = original?.getAttribute('data-caley-original') ?? null;
   if (body == null || (original && originalText === null) || more.length) return null;
   const signature = own!.getAttribute('data-caley-signature') ?? '';
-  const says = (el: { textContent: string | null }) => (el.textContent ?? '').replace(/\s+/g, '');
+  const says = (el: globalThis.Element) => [(el.textContent ?? '').replace(/\s+/g, ''), ...[...el.querySelectorAll('img')].map((i) => i.getAttribute('src'))].join('\n');
   const same = (el: globalThis.Element, now: string) => says(el) === says(new DOMParser().parseFromString(now, 'text/html').body);
   const plain = !!original?.hasAttribute('data-caley-plain');
   if (!same(own, asHtml(body, signature)) || (plain && !same(original, plainAsHtml(originalText!)))) return null;

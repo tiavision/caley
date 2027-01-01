@@ -3,8 +3,8 @@
 import type { RtFormat } from '@tiavision/sinter-richtext';
 import { wikiMdText } from './wiki-links.ts';
 
-/** What the text of a mail may be formatted with: all the editor knows but images, which are attached. */
-const FORMATS: RtFormat[] = ['heading', 'bold', 'italic', 'strikethrough', 'code', 'link', 'bulletList', 'orderedList', 'taskList', 'quote', 'codeBlock', 'divider', 'table'];
+/** What the text of a mail may be formatted with: all the editor knows. */
+const FORMATS: RtFormat[] = ['heading', 'bold', 'italic', 'strikethrough', 'code', 'link', 'bulletList', 'orderedList', 'taskList', 'quote', 'codeBlock', 'divider', 'table', 'image'];
 export const mailFormats = () => FORMATS;
 
 /** Plain text as the Markdown that reads as exactly that text: its paragraphs, its lines, its `>` quotes as quotes. */

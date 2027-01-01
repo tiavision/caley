@@ -2,6 +2,8 @@ import { parse } from '@tiavision/sinter-mail';
 import { expect, test } from 'vitest';
 import { mailBody, originalHtml, textAsHtml, signedBody } from './mail-format.ts';
 import { draftFromHtml, draftHtml } from './mail-html.ts';
+import { m } from '@tiaforge-ui/sinter/messages';
+import { withoutPicture, withoutPictures } from './mail-pictures.ts';
 import { mailTemplateName, pageForMail, textAsMarkdown } from './mail-text.ts';
 
 test('a formatted mail is sent as HTML and reads well as plain text', () => {
@@ -21,6 +23,20 @@ test('what others wrote stays text, and links into Caley or to a script are none
   const doc = new DOMParser().parseFromString(html, 'text/html');
   expect(doc.querySelector('img, a, script')).toBeNull();
   expect(doc.body.textContent).toContain('<img src=x onerror=alert(1)> a b');
+});
+
+test('a picture of the mail is shown, as wide as chosen; any other is what it shows, in words', () => {
+  const { html, text, plain } = mailBody('![A "boat"|300](cid:1@caley.local)\n\n![](cid:2@caley.local)\n\n![else](cid:3@caley.local)', new Set(['1@caley.local', '2@caley.local']));
+  const imgs = [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img')];
+  expect(imgs.map((i) => [i.getAttribute('src'), i.alt, i.getAttribute('width')])).toEqual([['cid:1@caley.local', 'A "boat"', '300'], ['cid:2@caley.local', '', null]]);
+  expect(text).toBe(`[A "boat"]\n\n[${m.mail_picture()}]\n\nelse`);
+  expect(plain).toBe(false);
+});
+
+test('a picture is taken out of the text as the editor wrote it', () => {
+  const body = 'a ![x \\] y|20](https://x.example/a.png?b=(1) "t") b\n\n![](cid:1@caley.local)';
+  expect(withoutPicture(body, 'https://x.example/a.png?b=(1)')).toBe('a  b\n\n![](cid:1@caley.local)');
+  expect(withoutPictures(body).trim()).toBe(body.split('\n')[0]);
 });
 
 test('a mail without formatting needs no HTML', () => {

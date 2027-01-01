@@ -6,6 +6,7 @@ import type { CallContext } from '@tiaforge-ui/sinter';
 import type { WikiFile } from '../sinter.types.ts';
 import { apiFetch, request } from './api.ts';
 import { fileType } from './file-type.ts';
+import { dataUrlOf } from './dropped-files.ts';
 import { withoutLocation } from './photo-location.ts';
 import { randomBytes } from './pgp/kek.ts';
 import { onLock } from './pgp/session.ts';
@@ -105,12 +106,7 @@ export function open(url: string, space: string): Promise<OpenedFile> {
 /** An image as a `data:` URL (the CSP takes no `blob:` image). */
 export function imageUrl(file: OpenedFile): Promise<string> {
   if (!file.type.startsWith('image/')) return Promise.reject(refused(415));
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsDataURL(file.data);
-  });
+  return dataUrlOf(file.data);
 }
 
 const ENDINGS: Record<string, string[]> = {

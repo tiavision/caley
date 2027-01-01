@@ -4,6 +4,7 @@
 import { m } from '@tiaforge-ui/sinter/messages';
 import { dateFormat } from './date-format.ts';
 import type { ComposeDraft } from './mail.ts';
+import { picturesIn } from './mail-pictures.ts';
 import { humanSize } from './mailUtils.ts';
 
 export interface FileStorage {
@@ -154,24 +155,29 @@ export function filesMax(draft: Pick<ComposeDraft, 'encrypt'>): number {
 
 const sum = (files: File[]) => files.reduce((n, f) => n + f.size, 0);
 
-export function filesTooLarge(draft: Pick<ComposeDraft, 'encrypt' | 'files'>): boolean {
-  return sum(draft.files) > filesMax(draft);
+type Carried = Pick<ComposeDraft, 'files' | 'body' | 'pictures'>;
+
+/** What a mail carries: its attachments and the pictures in its text. */
+const carried = (draft: Carried) => sum([...draft.files, ...picturesIn(draft).map((p) => p.file)]);
+
+export function filesTooLarge(draft: Carried & Pick<ComposeDraft, 'encrypt'>): boolean {
+  return carried(draft) > filesMax(draft);
 }
 
-/** Whether to offer links instead: well below what a mail holds. */
-export function filesLarge(draft: Pick<ComposeDraft, 'files'>): boolean {
-  return sum(draft.files) > LINKS_FROM;
+/** Whether to offer links for the attachments instead: well below what a mail holds. */
+export function filesLarge(draft: Carried): boolean {
+  return draft.files.length > 0 && carried(draft) > LINKS_FROM;
 }
 
-export function filesTooLargeText(draft: Pick<ComposeDraft, 'encrypt' | 'files'>): string {
-  const size = humanSize(sum(draft.files));
+export function filesTooLargeText(draft: Carried & Pick<ComposeDraft, 'encrypt'>): string {
+  const size = humanSize(carried(draft));
   return filesTooLarge(draft) ? m.mail_filesTooLarge({ size, max: humanSize(filesMax(draft)) }) : m.mail_filesLarge({ size });
 }
 
 /** The files to send as links so that what is left is no longer large: the largest first. */
-export function filesForLinks(draft: Pick<ComposeDraft, 'files'>): File[] {
+export function filesForLinks(draft: Carried): File[] {
   const links: File[] = [];
-  let left = sum(draft.files);
+  let left = carried(draft);
   for (const file of [...draft.files].sort((a, b) => b.size - a.size)) {
     if (left <= LINKS_FROM) break;
     links.push(file);

@@ -96,7 +96,7 @@ async function show(msg: Message, routes: Record<string, RouteResponse> = {}, st
           forwardCids: null, pending: false, wholeSize: 0, ...bodyExtra,
         };
       },
-      wipe: () => {}, headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, signatureText: async (text: string) => text, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
+      wipe: () => {}, place: async () => ({ pictures: [], files: [], failed: false }), headers: async () => rawHeaders(), copyText: async (t: string) => { copied.push(t); }, verify: () => {}, openPart: () => {}, signatureText: async (text: string) => text, unlock: async () => { unlocks++; return true; }, popout: () => {}, composeKeys: async () => keysOf(),
       original: async () => html || null, forwardFiles: async () => ({ files: [], html: null }), send: async () => null, saveDraft: async () => ({ mailbox: 'Drafts', message_id: 'd@x' }), editDraft: async () => null, icsFile: async () => new File(['x'], 'x.ics'), importKey: async () => null,
       pendingCompose: () => null,
     },
