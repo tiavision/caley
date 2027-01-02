@@ -573,6 +573,7 @@
   "mail_more": "Weitere Aktionen",
   "mail_bulkDeleteConfirm": "Ausgewählte Nachrichten, die bereits im Papierkorb sind, endgültig löschen? Dies kann nicht rückgängig gemacht werden.",
   "mail_bulkActionError": "Einige ausgewählte Nachrichten konnten nicht aktualisiert werden. Versuche es erneut.",
+  "mail_notMoved": "Diese Nachricht konnte nicht verschoben oder gelöscht werden. Sie ist noch da, wo sie war.",
   "pgp_tabEncryption": "Verschlüsselung",
   "pgp_importHeading": "Privaten Schlüssel importieren",
   "pgp_importArmoredKey": "Gepanzerter privater Schlüssel",

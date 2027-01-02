@@ -2393,6 +2393,9 @@
           },
           "500": {
             "description": "database error (plain text)"
+          },
+          "502": {
+            "description": "the mail server refused it or could not be reached: nothing was changed (plain text)"
           }
         }
       }
@@ -2474,6 +2477,9 @@
           },
           "500": {
             "description": "database error (plain text)"
+          },
+          "502": {
+            "description": "the mail server refused it or could not be reached: nothing was changed (plain text)"
           }
         }
       }
@@ -2501,6 +2507,9 @@
           },
           "500": {
             "description": "database error (plain text)"
+          },
+          "502": {
+            "description": "the mail server refused it or could not be reached: nothing was changed (plain text)"
           }
         }
       }
@@ -7652,7 +7661,7 @@
       },
       "BulkResult": {
         "type": "object",
-        "description": "What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none (the\nothers were changed).",
+        "description": "What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none, and\nthose the mail server refused to change or could not be reached for (the others were changed).",
         "required": [
           "failed",
           "undo",

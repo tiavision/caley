@@ -1371,21 +1371,16 @@ pub async fn ensure_fts_schema(pool: &SqlitePool, mode: &SearchMode) -> anyhow::
         .await?;
     }
 
-    let msg_rows = sqlx::query("SELECT rowid, subject, from_addr, to_addrs FROM cached_messages")
-        .fetch_all(&mut *tx)
-        .await?;
+    let msg_rows =
+        sqlx::query("SELECT rowid, subject, from_addr, to_addrs, cc_addrs FROM cached_messages")
+            .fetch_all(&mut *tx)
+            .await?;
 
     for row in &msg_rows {
         let rowid: i64 = row.get(0);
         let subject: String = row.get::<Option<String>, _>(1).unwrap_or_default();
         let from_addr: String = row.get::<Option<String>, _>(2).unwrap_or_default();
-        let to_addrs_json: Option<String> = row.get(3);
-
-        let to_plain = to_addrs_json
-            .as_deref()
-            .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
-            .map(|v| v.join(" "))
-            .unwrap_or_default();
+        let to_plain = crate::email_db::recipients_text(row.get(3), row.get(4));
 
         // body_idx: see `email::reindex` (none says that the message's source is still to be fetched)
         sqlx::query(

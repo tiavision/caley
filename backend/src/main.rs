@@ -434,6 +434,10 @@ async fn main() -> anyhow::Result<()> {
     storage::spawn_cleanup(&state);
     demo::sandboxes::spawn_cleanup(&state);
     email::outgoing::resume(&state);
+    if !args.demo_mode {
+        state.email_sync_manager.start_all();
+        state.sync_manager.start_all();
+    }
     email::reindex::spawn(
         state.db.clone(),
         state.data_dir.clone(),

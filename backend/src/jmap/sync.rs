@@ -19,9 +19,7 @@ use tokio::time::{Duration, sleep};
 
 use super::{Auth, Client, Email};
 use crate::email_db::{self, ImapAccountRow, MailAccountId, jmap_db};
-use crate::email_sync::{
-    EmailSyncManager, EmailSyncTrigger, PUSH_PING_SECS, Reconnect, eml_path, mailbox_dir,
-};
+use crate::email_sync::{EmailSyncManager, EmailSyncTrigger, PUSH_PING_SECS, Reconnect, eml_path};
 use crate::imap_client;
 use crate::sse::SseMessage;
 
@@ -229,7 +227,7 @@ impl EmailSyncManager {
             match names.get(&row.mailbox_id) {
                 Some(name) if *name == row.name => {}
                 renamed => {
-                    self.jmap_drop_mailbox(account_id, &row.name).await?;
+                    self.drop_mailbox(account_id, &row.name).await?;
                     jmap_db::delete_jmap_mailbox(&self.db, account_id, &row.mailbox_id).await?;
                     if renamed.is_some() {
                         requery.push(row.mailbox_id);
@@ -345,7 +343,13 @@ impl EmailSyncManager {
         let header_bytes = email.header_bytes();
         for mailbox in want.iter().filter(|m| !have_names.contains(*m)) {
             let uid = jmap_db::next_uid(&self.db, account_id, mailbox).await?;
-            let h = imap_client::header_from_bytes(uid, &header_bytes, &flags, email.size);
+            let h = imap_client::header_from_bytes(
+                uid,
+                &header_bytes,
+                &flags,
+                email.size,
+                email.received(),
+            );
             let notify = notify && mailbox.eq_ignore_ascii_case("INBOX");
             // An email that cannot be stored is skipped (the sync's state still advances, and it is
             // tried again when it changes or the account is listed again), nothing of it left: its UID
@@ -416,20 +420,6 @@ impl EmailSyncManager {
                 mailbox: mailbox.to_owned(),
             },
         );
-    }
-
-    /// Drops a mailbox from the cache: its messages, their files, its row.
-    async fn jmap_drop_mailbox(&self, account_id: &str, name: &str) -> Result<()> {
-        email_db::delete_attachments_for_mailbox(&self.db, account_id, name).await?;
-        email_db::delete_messages_for_mailbox(&self.db, account_id, name).await?;
-        let _ = tokio::fs::remove_dir_all(mailbox_dir(
-            &self.data_dir,
-            MailAccountId::internal(account_id),
-            name,
-        ))
-        .await;
-        jmap_db::delete_cached_mailbox(&self.db, account_id, name).await?;
-        Ok(())
     }
 
     /// Downloads the sources of the messages that have none yet and caches them as an IMAP body fetch would. An

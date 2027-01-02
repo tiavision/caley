@@ -45,7 +45,7 @@
       <template data-sn-for="msg in shownMessages(message, body, open)" data-sn-key="messageKey(msg)">
         <div class="reader" data-tm-layout="stack" data-tm-gap="none" data-tm-grow
              data-sn-attr="{'aria-busy': open && !isRef(msg, open) ? 'true' : null}"
-             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false, taskError: false, composeError: '' }"
+             data-sn-state="{ meta: false, attsOpen: false, notice: true, mode: '', moveOpen: false, keyError: '', unlockError: '', imageVersion: 0, consent: false, taskError: false, composeError: '', refused: /** @type {MessageRef|null} */ (null) }"
              data-sn-let="{
                b: bodyOf(body, msg),
                editable: isDraft(msg),
@@ -190,7 +190,7 @@
                   <template data-sn-if="archive">
                     <button type="button" role="menuitem" data-tm-icon="archive" data-shortcut="e" aria-keyshortcuts="E"
                             data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, null)] }"
-                            data-sn-then="$result.undo && (moved = movedMail($result, 'archive')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'archive')); refused = $result.failed[0] ?? null; refused || emit('mail-removed', refOf(msg))" data-sn-catch="refused = refOf(msg)">
                       <span data-sn-text="m.mail_archive()"></span><kbd aria-hidden="true">E</kbd>
                     </button>
                   </template>
@@ -199,14 +199,14 @@
                   <template data-sn-if="junk">
                     <button type="button" role="menuitem" data-tm-icon="shield-alert" data-shortcut="!" aria-keyshortcuts="!"
                             data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], true)"
-                            data-sn-then="$result.undo && (moved = movedMail($result, 'spam')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'spam')); refused = $result.failed[0] ?? null; refused || emit('mail-removed', refOf(msg))" data-sn-catch="refused = refOf(msg)">
                       <span data-sn-text="m.mail_reportSpam()"></span><kbd aria-hidden="true">!</kbd>
                     </button>
                   </template>
                   <template data-sn-if="inJunk(msg)">
                     <button type="button" role="menuitem" data-tm-icon="shield-check"
                             data-sn-post="/email/messages/spam" data-sn-body="spamBody([msg], false)"
-                            data-sn-then="$result.undo && (moved = movedMail($result, 'notSpam')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))"
+                            data-sn-then="$result.undo && (moved = movedMail($result, 'notSpam')); refused = $result.failed[0] ?? null; refused || emit('mail-removed', refOf(msg))" data-sn-catch="refused = refOf(msg)"
                             data-sn-text="m.mail_notSpam()"></button>
                   </template>
                   <button type="button" role="menuitem" data-tm-icon="folder-input" data-sn-attr="{'aria-expanded': moveOpen ? 'true' : 'false'}"
@@ -219,7 +219,7 @@
                       <template data-sn-for="mb in moveTargets(mailboxes, msg.account_id, [msg.mailbox])">
                         <button type="button" role="menuitem" data-sn-let="{ kind: folderKind(mb.name) }"
                                 data-sn-post="/email/messages/move" data-sn-body="{ messages: [moveBody(msg, mb.name)] }"
-                                data-sn-then="$result.undo && (moved = movedMail($result, 'move', mb.name)); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                                data-sn-then="$result.undo && (moved = movedMail($result, 'move', mb.name)); refused = $result.failed[0] ?? null; refused || emit('mail-removed', refOf(msg))" data-sn-catch="refused = refOf(msg)">
                           <email-folder-icon data-sn-with="{ kind }"></email-folder-icon>
                           <span data-tm-truncate data-sn-text="folderName(mb.name)"></span>
                         </button>
@@ -230,7 +230,7 @@
                   <button type="button" role="menuitem" data-tm-icon="trash-2" data-tm-tone="danger" data-shortcut="#" aria-keyshortcuts="#"
                           data-sn-post="/email/messages/delete" data-sn-body="bulkBody([msg])"
                           data-sn-confirm="inTrash(msg) ? m.mail_deleteMessageConfirm() : null"
-                          data-sn-then="$result.undo && (moved = movedMail($result, 'delete')); $result.failed.length === 0 && emit('mail-removed', refOf(msg))">
+                          data-sn-then="$result.undo && (moved = movedMail($result, 'delete')); refused = $result.failed[0] ?? null; refused || emit('mail-removed', refOf(msg))" data-sn-catch="refused = refOf(msg)">
                     <span data-sn-text="m.mail_delete()"></span><kbd aria-hidden="true">#</kbd>
                   </button>
                 </div>
@@ -314,6 +314,8 @@
               </div>
               <template data-sn-if="taskError"><p role="alert" data-tm-tone="danger" data-sn-text="m.cal_taskSaveError()"></p></template>
             </template>
+            <!-- An archive, move, deletion or spam report that did not work: the message is still where it was. -->
+            <template data-sn-if="refused && isRef(msg, refused)"><p role="alert" data-tm-tone="danger" data-sn-text="m.mail_notMoved()"></p></template>
             <template data-sn-if="composeError"><p role="alert" data-tm-tone="danger" data-sn-text="composeError"></p></template>
             <!-- The wiki pages that link to this mail (GET /linked-pages); nothing when none. -->
             <template data-sn-if="pages.length > 0">

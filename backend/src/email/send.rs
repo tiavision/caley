@@ -909,8 +909,13 @@ pub(super) async fn store_demo(
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .map_or(raw.len(), |i| i + 4);
-    let header =
-        imap_client::header_from_bytes(uid, &raw[..header_end], flags, Some(raw.len() as i64));
+    let header = imap_client::header_from_bytes(
+        uid,
+        &raw[..header_end],
+        flags,
+        Some(raw.len() as i64),
+        None,
+    );
     let (render, has_attach, attachments) = imap_client::parse_body_bytes(raw)?;
     let manager = &state.email_sync_manager;
     manager

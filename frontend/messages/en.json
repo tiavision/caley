@@ -573,6 +573,7 @@
   "mail_more": "More actions",
   "mail_bulkDeleteConfirm": "Permanently delete the selected messages that are already in Trash? This cannot be undone.",
   "mail_bulkActionError": "Some selected messages could not be updated. Try again.",
+  "mail_notMoved": "This message could not be moved or deleted. It is still where it was.",
   "pgp_tabEncryption": "Encryption",
   "pgp_importHeading": "Import private key",
   "pgp_importArmoredKey": "Armored private key",

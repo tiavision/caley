@@ -15,6 +15,10 @@ pub enum SearchMode {
 /// `stems_are_those_of_the_stored_index` fails when that was forgotten.
 const STEMS: u32 = 2;
 
+/// At the end of an `index_key`: what is indexed of a mail besides its text. Another one, and all of that is indexed
+/// again, the texts left alone.
+const FIELDS: &str = "+cc";
+
 /// The languages `SEARCH_MODE` may name: those the wiki's search knows too (hazel-cms).
 pub const LANGUAGES: &[Algorithm] = &[
     Algorithm::Arabic,
@@ -41,16 +45,17 @@ impl SearchMode {
     /// What the search index is made with, kept in `app_config`: another one, and it is made again.
     pub fn index_key(&self) -> String {
         match self {
-            Self::Stemmed(_) => format!("{}/{STEMS}", self.as_str()),
-            _ => self.as_str(),
+            Self::Stemmed(_) => format!("{}/{STEMS}{FIELDS}", self.as_str()),
+            _ => format!("{}{FIELDS}", self.as_str()),
         }
     }
 
     /// Whether texts indexed under `key` (an `index_key`, or the bare name earlier versions kept) read as this
     /// mode's: `default` and `trigram` both index a text as it is.
     pub fn indexes_as(&self, key: &str) -> bool {
+        let key = key.strip_suffix(FIELDS).unwrap_or(key);
         match self {
-            Self::Stemmed(_) => key == self.index_key(),
+            Self::Stemmed(_) => key == format!("{}/{STEMS}", self.as_str()),
             _ => matches!(key, "default" | "trigram"),
         }
     }
@@ -221,6 +226,18 @@ mod tests {
             let mode: SearchMode = mode.parse().unwrap();
             assert_eq!(mode.normalize_text(text), stems, "{mode:?}");
         }
+    }
+
+    /// An index from before the Cc was in it is made again, the texts only where their stems changed.
+    #[test]
+    fn what_an_index_from_before_needs() {
+        let german: SearchMode = "German".parse().unwrap();
+        for (mode, before) in [(&SearchMode::Default, "default"), (&german, "German/2")] {
+            assert_ne!(mode.index_key(), before);
+            assert!(mode.indexes_as(before) && mode.indexes_as(&mode.index_key()));
+        }
+        assert!(!german.indexes_as("German/1") && !german.indexes_as("default+cc"));
+        assert!(SearchMode::Trigram.indexes_as("default+cc"));
     }
 
     #[test]

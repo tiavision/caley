@@ -351,7 +351,7 @@ async fn imap_back(
     moved: &[Moved],
     back: &mut HashSet<usize>,
 ) -> anyhow::Result<()> {
-    imap_client::select_mailbox(session, dest).await?;
+    let (_, exists) = imap_client::select_mailbox(session, dest).await?;
     let mut wanted: Vec<usize> = (0..moved.len())
         .filter(|&i| moved[i].dest == dest)
         .collect();
@@ -369,7 +369,7 @@ async fn imap_back(
     }
     for newest in [false, true] {
         if newest && !wanted.is_empty() {
-            candidates = imap_client::fetch_all_uids(session).await?;
+            candidates = imap_client::fetch_all_uids(session, exists).await?;
             candidates.sort_unstable_by(|a, b| b.cmp(a));
             candidates.truncate(wanted.len() + NEWEST);
         }

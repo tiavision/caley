@@ -157,3 +157,92 @@ async fn hidden_mailboxes_are_left_out_of_the_counts() {
             .unwrap()
     );
 }
+
+async fn mail(db: &SqlitePool, mailbox: &str, uid: i64, sent_at: i64, addrs: &[(&str, &str)]) {
+    sqlx::query(
+        "INSERT INTO cached_messages (account_id, mailbox, uid, sent_at, flags) VALUES (?, ?, ?, ?, '[]')",
+    )
+    .bind(ACC)
+    .bind(mailbox)
+    .bind(uid)
+    .bind(sent_at)
+    .execute(db)
+    .await
+    .unwrap();
+    for (field, addr) in addrs {
+        sqlx::query("INSERT INTO message_addresses VALUES (?, ?, ?, ?, ?)")
+            .bind(ACC)
+            .bind(mailbox)
+            .bind(uid)
+            .bind(field)
+            .bind(addr)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn suggests_those_written_to_first_and_nobody_from_junk() {
+    let db = pool().await;
+    upsert_mailbox(&db, ACC, "Sent", Some("."), Some(1), true)
+        .await
+        .unwrap();
+    upsert_mailbox(&db, ACC, "Odd", Some("."), Some(1), true)
+        .await
+        .unwrap();
+    set_mailbox_special(&db, ACC, "Odd", "junk").await.unwrap();
+    mail(&db, "INBOX", 10, 900, &[("from", "ann.news@shop.example")]).await;
+    mail(&db, "INBOX", 11, 800, &[("from", "ann_o@old.example")]).await;
+    mail(&db, "Junk", 10, 999, &[("from", "ann@spam.example")]).await;
+    mail(&db, "Odd", 10, 999, &[("from", "ann@spam2.example")]).await;
+    mail(&db, "Sent", 10, 100, &[("to", "ann@friend.example")]).await;
+    mail(
+        &db,
+        "Sent",
+        11,
+        110,
+        &[("to", "joann@work.example"), ("cc", "ann@friend.example")],
+    )
+    .await;
+    let sent = [(ACC.to_owned(), "Sent".to_owned())];
+    let found = async |q: &str| suggest_addrs(&db, USER, q, &sent, 5).await.unwrap();
+    assert_eq!(
+        found("Ann").await,
+        [
+            "ann@friend.example",
+            "joann@work.example",
+            "ann.news@shop.example",
+            "ann_o@old.example"
+        ]
+    );
+    assert_eq!(found("n_o").await, ["ann_o@old.example"]);
+}
+
+#[tokio::test]
+async fn a_folder_counts_a_message_once() {
+    let db = pool().await;
+    let rules: &[(Option<&str>, Option<&str>)] = &[(None, None), (Some(ACC), Some("INBOX"))];
+    create_virtual_folder(&db, "twice", USER, "Twice", rules, false, false)
+        .await
+        .unwrap();
+    let (messages, total) =
+        list_messages_virtual(&db, USER, "twice", 50, None, PageDirection::Forward, None)
+            .await
+            .unwrap();
+    assert_eq!((messages.len(), total), (4, 4));
+}
+
+/// More than SQLite takes as single values.
+#[tokio::test]
+async fn forgets_any_number_of_messages_at_once() {
+    let db = pool().await;
+    let uids: Vec<u32> = (1..=50_000).collect();
+    delete_attachments_by_uids(&db, ACC, "INBOX", &uids)
+        .await
+        .unwrap();
+    delete_messages_by_uids(&db, ACC, "INBOX", &uids)
+        .await
+        .unwrap();
+    assert!(get_cached_uids(&db, ACC, "INBOX").await.unwrap().is_empty());
+}

@@ -278,8 +278,13 @@ fn header_fields_become_the_header_section_the_parser_reads() {
         ],
     }))
     .unwrap();
-    let h =
-        crate::imap_client::header_from_bytes(7, &email.header_bytes(), &email.flags(), Some(10));
+    let h = crate::imap_client::header_from_bytes(
+        7,
+        &email.header_bytes(),
+        &email.flags(),
+        Some(10),
+        None,
+    );
     assert_eq!(h.uid, 7);
     assert_eq!(h.subject.as_deref(), Some("a long subject"));
     assert_eq!(h.from_emails, vec!["ann@example.org"]);

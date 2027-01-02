@@ -12,6 +12,10 @@ use crate::jmap::api_tests::{USER, app_state, save, user};
 
 /// Alice's account, nobody's mailbox before: Dovecot takes any name. `None`: no servers to test with.
 async fn account(smtp_port: u16) -> Option<(AppState, ImapAccountRow)> {
+    account_of("alice", smtp_port).await
+}
+
+async fn account_of(name: &str, smtp_port: u16) -> Option<(AppState, ImapAccountRow)> {
     if std::env::var("MAIL_TEST_CA").is_err() {
         eprintln!("skipped: MAIL_TEST_CA is not set (scripts/mail-test.sh)");
         return None;
@@ -27,7 +31,7 @@ async fn account(smtp_port: u16) -> Option<(AppState, ImapAccountRow)> {
             auth: None,
             host: "localhost".into(),
             port: 1993,
-            username: "alice".into(),
+            username: name.into(),
             password: Some("secret".into()),
             use_tls: Some(true),
             smtp_host: Some("localhost".into()),
@@ -342,4 +346,141 @@ async fn an_smtp_server_that_says_nothing_is_given_up_on() {
     .await;
     let e = r.unwrap_err();
     assert!(format!("{e:#}").contains("does not answer"), "{e:#}");
+}
+
+/// What the cache has of a mailbox, in the order of the list: subject, and whether the source is there.
+async fn listed(state: &AppState, mailbox: &str) -> Vec<(String, bool)> {
+    sqlx::query_as(
+        "SELECT subject, body_idx IS NOT NULL FROM cached_messages WHERE mailbox = ? ORDER BY sent_at DESC, rowid DESC",
+    )
+    .bind(mailbox)
+    .fetch_all(&state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn mail_server_has_its_mails_and_folders_followed() {
+    let name = format!("sync{}", chrono::Utc::now().timestamp_micros());
+    let Some((state, account)) = account_of(&name, 465).await else {
+        return;
+    };
+    let mgr = &state.email_sync_manager;
+    let mut s =
+        crate::imap_client::connect(&mgr.servers, "localhost", 1993, &name, &account.password)
+            .await
+            .unwrap();
+    s.create("Projects").await.unwrap();
+    s.create("Projects.Old").await.unwrap();
+    let dated = |subject: &str, date: &str| {
+        format!("From: bob@example.org\r\n{date}Subject: {subject}\r\n\r\nhello\r\n")
+    };
+    let now = chrono::Utc::now();
+    let an_hour_ago = now - chrono::Duration::hours(1);
+    let header = |at: chrono::DateTime<chrono::Utc>| format!("Date: {}\r\n", at.to_rfc2822());
+    for raw in [
+        dated("far ahead", "Date: Fri, 1 Jan 2088 00:00:00 +0000\r\n"),
+        dated("no date", ""),
+        dated("an hour ago", &header(an_hour_ago)),
+    ] {
+        s.append("INBOX", None, None, raw).await.unwrap();
+    }
+    s.append("Projects.Old", None, None, dated("old", ""))
+        .await
+        .unwrap();
+    let id = account.account_id.clone();
+    mgr.sync_and_report(&id, None).await.unwrap();
+
+    // neither the one without a date nor the one from the future is out of the order they came in
+    let inbox = listed(&state, "INBOX").await;
+    let mut subjects: Vec<&str> = inbox.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(subjects.pop(), Some("an hour ago"));
+    subjects.sort();
+    assert_eq!(subjects, ["far ahead", "no date"]);
+    assert!(inbox.iter().all(|(_, source)| *source));
+    let flags: Vec<String> = sqlx::query_scalar("SELECT flags FROM cached_messages")
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
+    assert!(flags.iter().all(|f| f == "[]"), "{flags:?}");
+    assert_eq!(listed(&state, "Projects.Old").await.len(), 1);
+
+    // a folder renamed elsewhere: under its new name only, the files of the old one gone
+    let files = crate::email_sync::mailbox_dir(&state.data_dir, account.id(), "Projects.Old");
+    assert!(files.exists());
+    s.rename("Projects.Old", "Projects.New").await.unwrap();
+    mgr.sync_and_report(&id, None).await.unwrap();
+    let mut names = email_db::mailbox_names(&state.db, &id).await.unwrap();
+    names.sort();
+    assert_eq!(names, ["INBOX", "Projects", "Projects.New"]);
+    assert!(listed(&state, "Projects.Old").await.is_empty() && !files.exists());
+    assert_eq!(listed(&state, "Projects.New").await.len(), 1);
+
+    // a move into a folder that is not there: the server refuses, the mail stays
+    let uid: u32 = sqlx::query_scalar(
+        "SELECT uid FROM cached_messages WHERE mailbox = 'INBOX' AND subject = 'no date'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let r = super::messages::move_message(
+        State(state.clone()),
+        user(),
+        axum::Json(super::messages::MoveMessageBody {
+            account_id: id.clone(),
+            mailbox: "INBOX".into(),
+            uid,
+            dest_mailbox: "Nowhere".into(),
+        }),
+    )
+    .await
+    .into_response();
+    assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(listed(&state, "INBOX").await.len(), 3);
+}
+
+/// Mails that come in quick succession, as the connection that waits for them (IDLE) hears of them: each is there at
+/// once, not with the next sync minutes later, and is announced once, though two syncs run at the same time.
+#[tokio::test]
+async fn mail_server_announces_each_new_mail_once_and_soon() {
+    let name = format!("idle{}", chrono::Utc::now().timestamp_micros());
+    let Some((state, account)) = account_of(&name, 465).await else {
+        return;
+    };
+    let mgr = &state.email_sync_manager;
+    mgr.sync_and_report(&account.account_id, None)
+        .await
+        .unwrap();
+    let mut told = state.sse_broadcaster.subscribe(USER);
+    mgr.ensure_task_for(&account.account_id);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let mut s =
+        crate::imap_client::connect(&mgr.servers, "localhost", 1993, &name, &account.password)
+            .await
+            .unwrap();
+    for n in 0..8 {
+        s.append("INBOX", None, None, mail(&format!("{n}@x"), "", "x"))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(70 * n)).await;
+    }
+    mgr.trigger(
+        &account.account_id,
+        crate::email_sync::EmailSyncTrigger::Full,
+    );
+    let mut new = Vec::new();
+    let wait = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+    while let Ok(Ok(message)) = tokio::time::timeout_at(wait, told.recv()).await {
+        if let crate::sse::SseMessage::NewEmail { uid, .. } = message {
+            new.push(uid);
+        }
+    }
+    new.sort();
+    assert_eq!(new, (1..=8).collect::<Vec<u32>>());
+    assert!(
+        listed(&state, "INBOX")
+            .await
+            .iter()
+            .all(|(_, source)| *source)
+    );
 }

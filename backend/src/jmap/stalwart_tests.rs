@@ -277,7 +277,13 @@ async fn stalwart_session_headers_and_keywords() {
     let id = import(&client, &[&mbox], raw.as_bytes(), &["$seen", "$flagged"]).await;
     let e = email(&client, &id).await.unwrap();
     // the raw header fields read as the IMAP path reads a header fetch
-    let h = crate::imap_client::header_from_bytes(1, &e.header_bytes(), &e.flags(), e.size);
+    let h = crate::imap_client::header_from_bytes(
+        1,
+        &e.header_bytes(),
+        &e.flags(),
+        e.size,
+        e.received(),
+    );
     assert_eq!(
         h.subject.as_deref(),
         Some(format!("{t} a long subject").as_str())

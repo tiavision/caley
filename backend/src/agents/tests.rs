@@ -1248,7 +1248,8 @@ async fn store(caley: &Caley, account: &str, folder: &str, uid: u32, raw: &[u8],
     use crate::imap_client;
     let manager = &caley.state.email_sync_manager;
     let end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-    let header = imap_client::header_from_bytes(uid, &raw[..end], flags, Some(raw.len() as i64));
+    let header =
+        imap_client::header_from_bytes(uid, &raw[..end], flags, Some(raw.len() as i64), None);
     manager
         .store_header(account, ALICE, folder, &header, false)
         .await

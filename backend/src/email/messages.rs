@@ -650,11 +650,11 @@ fn dedupe_thread_messages(
 //
 // One message (the reader, a dragged row) or many (the list's bulk menu): both run `apply`, which makes the
 // changes of one account's messages on its IMAP server over one connection, then in the cache, and reports each
-// with `email_updated` / `email_removed` (and `emails_refetch` for a move's destination). A server error is
-// logged, not reported: the cache changes either way and the next sync corrects it.
+// with `email_updated` / `email_removed` (and `emails_refetch` for a move's destination). What the
+// server refuses stays in the cache as it was, and the answer says so.
 
 /// A message: its account, mailbox and UID.
-#[derive(Clone, Deserialize, serde::Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Deserialize, serde::Serialize, ToSchema)]
 pub struct MessageRef {
     pub account_id: String,
     pub mailbox: String,
@@ -731,7 +731,7 @@ async fn apply(
     user_id: &str,
     account: &email_db::ImapAccountRow,
     changes: Vec<(MessageRef, Change)>,
-) -> Vec<undo::Moved> {
+) -> Applied {
     // A deletion outside the trash is a move to it.
     let in_trash = |mailbox: &str, trash: &Option<String>| {
         trash.as_deref() == Some(mailbox) || (!account.is_jmap() && is_trash_mailbox_name(mailbox))
@@ -745,17 +745,12 @@ async fn apply(
             Err(e) => {
                 // (without an answer nothing is deleted for good: the messages stay)
                 eprintln!("[email] looking for the trash: {e:#}");
-                let mailboxes: HashSet<String> =
-                    changes.into_iter().map(|(m, _)| m.mailbox).collect();
-                for mailbox in mailboxes {
-                    let account_id = account.account_id.clone();
-                    let again = SseMessage::EmailsRefetch {
-                        account_id,
-                        mailbox,
-                    };
-                    state.sse_broadcaster.send(user_id, again);
-                }
-                return Vec::new();
+                let refused: Vec<MessageRef> = changes.into_iter().map(|(m, _)| m).collect();
+                still_there(state, user_id, &refused);
+                return Applied {
+                    moved: Vec::new(),
+                    refused,
+                };
             }
         }
     } else {
@@ -857,21 +852,24 @@ async fn apply(
         }
     }
     moved.retain(|m| !refused.contains(&refuse(&m.from)));
+    // The cache keeps what the server did not do as it was: on JMAP nothing would ever put it back, since nothing
+    // changed there.
+    let (kept, changes): (Vec<_>, Vec<_>) = changes
+        .into_iter()
+        .partition(|(m, _)| refused.contains(&refuse(m)));
+    let refused: Vec<MessageRef> = kept.into_iter().map(|(m, _)| m).collect();
+    still_there(state, user_id, &refused);
 
     // IMAP: what is read again at once (JMAP's sync is asked for in `apply_on_jmap`). The cache has a moved message
-    // again only once its new mailbox is synced, and until then no link finds it; one the server did not move is
-    // still where it was.
+    // again only once its new mailbox is synced, and until then no link finds it; where the server refused something,
+    // the cache may be behind it.
     let mut resync: Vec<String> = Vec::new();
     if !state.demo_mode && !account.is_jmap() {
-        for (m, change) in &changes {
-            let (Change::Move { dest } | Change::Report { dest, .. }) = change else {
-                continue;
-            };
-            let mailbox = if refused.contains(&refuse(m)) {
-                &m.mailbox
-            } else {
-                dest
-            };
+        let moved_to = changes.iter().filter_map(|(_, change)| match change {
+            Change::Move { dest } | Change::Report { dest, .. } => Some(dest),
+            Change::Flags { .. } | Change::Delete | Change::Archive => None,
+        });
+        for mailbox in refused.iter().map(|m| &m.mailbox).chain(moved_to) {
             if !resync.contains(mailbox) {
                 resync.push(mailbox.clone());
             }
@@ -909,7 +907,32 @@ async fn apply(
             crate::email_sync::EmailSyncTrigger::Mailbox(mailbox),
         );
     }
-    moved
+    Applied { moved, refused }
+}
+
+/// What `apply` did.
+struct Applied {
+    /// for the undo
+    moved: Vec<undo::Moved>,
+    /// what the server refused, or could not be asked for: unchanged
+    refused: Vec<MessageRef>,
+}
+
+/// Has the lists read these messages' mailboxes again: a page may show them changed already.
+fn still_there(state: &AppState, user_id: &str, messages: &[MessageRef]) {
+    let mailboxes: HashSet<(&str, &str)> = messages
+        .iter()
+        .map(|m| (m.account_id.as_str(), m.mailbox.as_str()))
+        .collect();
+    for (account_id, mailbox) in mailboxes {
+        state.sse_broadcaster.send(
+            user_id,
+            SseMessage::EmailsRefetch {
+                account_id: account_id.to_owned(),
+                mailbox: mailbox.to_owned(),
+            },
+        );
+    }
 }
 
 /// The account's mailbox for `kind`, `archive` or `trash`: the one it has, else one made on its server; `None` when that
@@ -1056,10 +1079,13 @@ async fn apply_on_jmap(
                 all()
             }
         };
-    // the moved messages' UIDs in their destinations come with the account's next sync
-    if changes
-        .iter()
-        .any(|(_, c)| matches!(c, Change::Move { .. } | Change::Report { .. }))
+    // the moved messages' UIDs in their destinations come with the account's next sync, as does what became of those
+    // the server does not know any more
+    let refused: HashSet<(String, u32)> = refused;
+    if !refused.is_empty()
+        || changes
+            .iter()
+            .any(|(_, c)| matches!(c, Change::Move { .. } | Change::Report { .. }))
     {
         state.email_sync_manager.trigger(
             &account.account_id,
@@ -1225,7 +1251,9 @@ async fn apply_bulk(
                 continue;
             }
         }
-        moved.extend(apply(state, user_id, &account, changes).await);
+        let applied = apply(state, user_id, &account, changes).await;
+        moved.extend(applied.moved);
+        failed.extend(applied.refused);
     }
     BulkResult::of(state, user_id, failed, moved)
 }
@@ -1251,6 +1279,7 @@ pub struct FlagsBody {
         (status = 200, description = "applied (empty body)"),
         (status = 400, description = "a flag that is neither an IMAP system flag nor a keyword (plain text)"),
         (status = 404, description = "no such account (plain text)"),
+        (status = 502, description = "the mail server refused it or could not be reached: nothing was changed (plain text)"),
         (status = 500, description = "database error (plain text)")
     )
 )]
@@ -1275,8 +1304,7 @@ pub async fn update_flags(
         flags: body.flags,
         set: body.set,
     };
-    apply(&state, &user.user_id, &account, vec![(m, change)]).await;
-    StatusCode::OK.into_response()
+    applied_one(&state, &user.user_id, &account, m, change, StatusCode::OK).await
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -1295,6 +1323,7 @@ pub struct DeleteMessageQuery {
     responses(
         (status = 204, description = "deleted"),
         (status = 404, description = "no such account (plain text)"),
+        (status = 502, description = "the mail server refused it or could not be reached: nothing was changed (plain text)"),
         (status = 500, description = "database error (plain text)")
     )
 )]
@@ -1312,8 +1341,8 @@ pub async fn delete_message(
         mailbox: q.mailbox,
         uid: q.uid,
     };
-    apply(&state, &user.user_id, &account, vec![(m, Change::Delete)]).await;
-    StatusCode::NO_CONTENT.into_response()
+    let done = StatusCode::NO_CONTENT;
+    applied_one(&state, &user.user_id, &account, m, Change::Delete, done).await
 }
 
 /// Moves a message to another mailbox of its account.
@@ -1333,6 +1362,7 @@ pub struct MoveMessageBody {
     responses(
         (status = 204, description = "moved"),
         (status = 404, description = "no such account (plain text)"),
+        (status = 502, description = "the mail server refused it or could not be reached: nothing was changed (plain text)"),
         (status = 500, description = "database error (plain text)")
     )
 )]
@@ -1346,8 +1376,29 @@ pub async fn move_message(
         Err(r) => return r,
     };
     let (m, change) = move_change(body);
-    apply(&state, &user.user_id, &account, vec![(m, change)]).await;
-    StatusCode::NO_CONTENT.into_response()
+    let done = StatusCode::NO_CONTENT;
+    applied_one(&state, &user.user_id, &account, m, change, done).await
+}
+
+/// Makes one change: `done`, or 502 when the mail server refused it or could not be reached.
+async fn applied_one(
+    state: &AppState,
+    user_id: &str,
+    account: &email_db::ImapAccountRow,
+    m: MessageRef,
+    change: Change,
+    done: StatusCode,
+) -> Response {
+    let applied = apply(state, user_id, account, vec![(m, change)]).await;
+    if applied.refused.is_empty() {
+        done.into_response()
+    } else {
+        (
+            StatusCode::BAD_GATEWAY,
+            "the mail server did not change the message",
+        )
+            .into_response()
+    }
 }
 
 fn move_change(body: MoveMessageBody) -> (MessageRef, Change) {
@@ -1366,8 +1417,8 @@ fn move_change(body: MoveMessageBody) -> (MessageRef, Change) {
 
 // ── Bulk ──────────────────────────────────────────────────────────────────────
 
-/// What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none (the
-/// others were changed).
+/// What a bulk change could not do: the messages whose account does not exist, or has no archive and makes none, and
+/// those the mail server refused to change or could not be reached for (the others were changed).
 #[derive(serde::Serialize, ToSchema)]
 pub struct BulkResult {
     pub failed: Vec<MessageRef>,
@@ -1613,7 +1664,14 @@ pub async fn report_spam(
             })
             .flatten()
             .collect();
-        moved.extend(apply(&state, &user.user_id, &account, changes).await);
+        let applied = apply(&state, &user.user_id, &account, changes).await;
+        moved.extend(applied.moved);
+        // (a report in the mailbox it leads to is two changes of one message)
+        for m in applied.refused {
+            if !failed.contains(&m) {
+                failed.push(m);
+            }
+        }
     }
     Json(BulkResult::of(&state, &user.user_id, failed, moved)).into_response()
 }
@@ -1870,9 +1928,12 @@ pub async fn suggest_addrs(
     if query.trim().is_empty() {
         return Json(AddrSuggestions { addrs: Vec::new() }).into_response();
     }
-    let addrs = email_db::suggest_addrs(&state.db, &user.user_id, &query, 5)
+    let addrs = super::sender::suggested(&state.db, &user.user_id, query.trim(), 5)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| {
+            eprintln!("[email] suggesting addresses: {e}");
+            Vec::new()
+        });
     Json(AddrSuggestions { addrs }).into_response()
 }
 
@@ -1918,11 +1979,15 @@ pub async fn search(
         .into_response();
     }
 
-    let fts_query = if raw_q.is_empty() {
-        String::new()
-    } else {
-        state.search_mode.build_fts_query(&raw_q)
-    };
+    let fts_query = state.search_mode.build_fts_query(&raw_q);
+    // what has no word to look for ("?!", or two letters in trigram mode) finds nothing, rather than every mail
+    if !raw_q.is_empty() && fts_query.is_empty() {
+        return Json(SearchResponse {
+            messages: Vec::new(),
+            has_more: false,
+        })
+        .into_response();
+    }
     let cursor = parse_cursor(q.cursor_sent_at, q.cursor_rowid);
     let direction = parse_direction(q.direction.as_deref());
     let limit = q.limit.unwrap_or(51).clamp(1, 200);
