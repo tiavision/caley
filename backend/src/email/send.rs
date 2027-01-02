@@ -1293,8 +1293,10 @@ pub(super) mod tests {
         let id = identity(&state, &account).await;
         save(&state, &id, draft("first")).await;
         let mailbox = "Drafts";
+        // (the sync that saving starts may have stored it already)
         sqlx::query(
-            "INSERT INTO cached_messages (account_id, mailbox, uid, message_id, flags) VALUES (?, ?, 1, ?, '[\"\\\\Draft\"]')",
+            "INSERT INTO cached_messages (account_id, mailbox, uid, message_id, flags) VALUES (?, ?, 1, ?, '[\"\\\\Draft\"]')
+             ON CONFLICT DO NOTHING",
         )
         .bind(&account.account_id)
         .bind(mailbox)
