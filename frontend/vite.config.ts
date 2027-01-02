@@ -8,11 +8,6 @@ import pageIcons from './src/lib/page-icons.json' with { type: 'json' };
 
 const root = import.meta.dirname;
 
-// sinter runs the build's helper calls a second time in a fresh copy of the helpers (SN534), by default in a worker, which
-// runs out of memory on Caley's helpers; sinter then runs the check on the build's thread after all (half a minute lost,
-// sinter 0.27.1). '0' runs it there from the start.
-process.env.SN_CROSS_LATE ??= '0';
-
 export default defineConfig({
   appType: 'mpa',
   plugins: [

@@ -2193,9 +2193,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caa30871d964f0bb590bc0256d743f457864c239f72346e51b11e1336f8c84ea"
+checksum = "1c162108373ff3f0aaa0bc6bbd442476deeadc8c1753e829cae8704d6a672b4e"
 dependencies = [
  "axum",
  "figment",
@@ -2215,9 +2215,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-core"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c986adb48d0f0363495ffea364319ee180429c31e9013d17e07ceabbf51f8fd4"
+checksum = "cd65c5e1a943b0f8e5460df9e9c4a7b9f7bc4ee349eb3fede2095f49a52af4f9"
 dependencies = [
  "deunicode",
  "emojis",
@@ -2236,9 +2236,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-http"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7ecb9ff5b88e1f009f656bda567a70e18ee9cab915cddf9c65a709e7259446e"
+checksum = "6e0009e29177a0ef789633e7a06b4a54e0a3493a192ef00fd55ffe5048757e07"
 dependencies = [
  "async-trait",
  "axum",
@@ -2277,9 +2277,9 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-images"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4182cc396d4183d3fbfbfa19345bc8a4901b25e285d2d00c8995b0a253cfd4fe"
+checksum = "b20b0926797456a3cc6fa8005fbfe56da5ba2f25c78a2b914690419a3f11363e"
 dependencies = [
  "avif-serialize",
  "fast_image_resize",
@@ -2293,15 +2293,16 @@ dependencies = [
 
 [[package]]
 name = "hazel-cms-store"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f191e9152398371c34f5e30a5510fe0d0a569f2d02ce53963b592e22167fdf79"
+checksum = "a30b249fe21691cca65de47a641c281027a437c764e2f9c692fe35bf6bebbfc1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
  "futures-util",
  "hazel-cms-core",
+ "libsqlite3-sys",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5036,9 +5037,9 @@ dependencies = [
 
 [[package]]
 name = "sinter-axum"
-version = "0.27.1"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e26347742529da696a14506f1c1eee323409c30a05b516fca04095c7ddeabaf1"
+checksum = "7bd46121b95100a87daad370215e1e4d90a99becb337df22a8e9a9e774d76378"
 dependencies = [
  "axum",
  "bytes",
