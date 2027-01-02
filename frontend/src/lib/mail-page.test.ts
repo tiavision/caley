@@ -2,12 +2,13 @@ import '../test-messages.ts';
 // The mail page's state helpers (src/lib/mail.ts "Page state", keys) and the settings helpers they sit next to.
 import { describe, expect, test } from 'vitest';
 import {
-  accountUi, addableSender, afterBulk, bodyOf, canDrop, dragOf, mailboxOfKey, messageKey, cleared, currentView, folderView, inMailbox, mailboxView, noView, listStatus, markedRead, noReader, noSearch,
-  noSelection, openedAt, opensRow, pageKey, readerOn, rowClick, scrollTopFor, searchActive, senderAdded, sharedDraft,
+  accountUi, addableSender, afterBulk, bodyOf, canDrop, mailboxOfKey, messageKey, cleared, currentView, folderView, inMailbox, mailboxView, noView, listStatus, markedRead, noReader, noSearch,
+  noSelection, openedAt, opensRow, pageKey, readerOn, scrollTopFor, searchActive, senderAdded, sharedDraft,
   siblingRow, unmarked, urlRef, urlView, shownView, viewHref, urlLags, noSearchBox, mailSearch, newAccount, editAccount, discovered,
   accountBody, needsPassword, passwordAgain, secretAgain, accountSaveError, signsInAtServer, replyDraft, forwardDraft, missingKeys, recipientToken, withRecipient,
   recipientHits, contactAddresses, canEncrypt, canSign, vaultUnlockNeeded, unvouchedNote, draftRecipients, isSentMailbox, junkMailbox, inJunk, isDraft, bulkOf, spamBody, type Account, type Mailbox, type Message, type VirtualFolder,
 } from './mail.ts';
+import { allMarked, dragOf, folding, mailRows, neighbor, pageSpan, rowClick, rowMarked, rowShows, tabRow, unfolding } from './mail-rows.ts';
 import { folderKind, mailboxTitle } from './mailUtils.ts';
 import { caldavBody, caldavDraft, enrollErrorText, keyImportError, withCalendarActive } from './settings.ts';
 import { loadErrorOr } from './errors.ts';
@@ -18,34 +19,88 @@ import { attachedKey, fingerprintText, keyState } from './pgp-keys.ts';
 const msg = (uid: number, extra: Partial<Message> = {}) => ({ uid, account_id: 'a', mailbox: 'INBOX', flags: [], ...extra }) as unknown as Message;
 const list = [msg(1), msg(2), msg(3)];
 const key = (uid: number) => `a INBOX ${uid}`;
+const rows = mailRows(list, []);
 const click = (init: Partial<MouseEvent> = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, ...init });
+
+describe('conversations', () => {
+  const talk = (uid: number, conversation: number, extra: Partial<Message> = {}) =>
+    msg(uid, { conversation, rowid: uid, sent_at: uid, is_read: true, from: `P${uid} <p${uid}@x>`, subject: 'Re: Plan', ...extra });
+  // 1 was sent first; 4 is the newest in the inbox, 3 an answer of one's own
+  const found = [talk(4, 9), talk(2, 9, { is_read: false }), talk(1, 9, { subject: 'Plan', is_flagged: true }), talk(3, 9, { mailbox: 'Sent', elsewhere: true }), talk(7, 7, { subject: 'Else' })];
+  const opened = { ...noSelection(), unfolded: [key(4)] };
+  const sent = 'a Sent 3';
+
+  test('one row per conversation: everyone in it, its first subject, opened at the first unread mail', () => {
+    const [row, single, ...more] = mailRows(found, []);
+    expect(more).toEqual([]);
+    expect(row).toMatchObject({ kind: 'talk', open: false, who: 'P4, Me, P2, P1', face: 'P4', subject: 'Plan', sent_at: 4, unread: true, flagged: true, msg: { uid: 2 } });
+    expect([row!.mails.length, row!.all.map((x) => x.uid)]).toEqual([3, [1, 2, 3, 4]]);
+    expect(single).toMatchObject({ kind: 'mail', key: key(7), subject: 'Else' });
+    expect([rowShows(row!, found[3]!), rowShows(single!, found[3]!)]).toEqual([true, false]);
+    // everything read: the newest; the last of the mailbox gone: no row for what is elsewhere
+    expect(mailRows(found.map((x) => ({ ...x, is_read: true })), [])[0]!.msg.uid).toBe(4);
+    expect(mailRows([found[3]!], [])).toEqual([]);
+  });
+  test('unfolded: its mails below it, the oldest first, with a subject only where it is another', () => {
+    const rows = mailRows(found, opened.unfolded);
+    expect(rows.map((r) => [r.kind, r.msg.uid, r.subject])).toEqual([['talk', 2, 'Plan'], ['part', 1, ''], ['part', 2, ''], ['part', 3, ''], ['part', 4, ''], ['mail', 7, 'Else']]);
+    expect(rowShows(rows[0]!, found[0]!)).toBe(false);
+    expect(mailRows(found, folding(opened, rows[0]!).unfolded)).toHaveLength(2);
+    expect(unfolding(mailRows(found, []), noSelection(), found[2]!).unfolded).toHaveLength(4);
+    expect(unfolding(rows, opened, found[4]!)).toBe(opened);
+    expect([tabRow(rows, null), tabRow(rows, key(7)), tabRow(mailRows(found, []), key(1)), tabRow([], null)]).toEqual(['talk 9', key(7), 'talk 9', null]);
+  });
+  test('j and k go through the mails shown', () => {
+    const folded = mailRows(found, []), rows = mailRows(found, opened.unfolded);
+    expect([neighbor(folded, null, 1)?.uid, neighbor(folded, key(4), 1)?.uid, neighbor(folded, key(7), -1)?.uid, neighbor(folded, key(7), 1)]).toEqual([2, 7, 2, null]);
+    expect([neighbor(rows, key(2), 1)?.uid, neighbor(rows, key(4), 1)?.uid, neighbor(rows, key(7), -1)?.uid, neighbor(rows, 'talk 9', 1)?.uid, neighbor(rows, 'talk 9', -1)]).toEqual([3, 7, 4, 1, null]);
+  });
+  test('marks and drags take the mails of this mailbox, one from elsewhere only by itself', () => {
+    const rows = mailRows(found, opened.unfolded), ctrl = click({ ctrlKey: true });
+    const all = [key(4), key(2), key(1)];
+    let sel = rowClick(ctrl, opened, 'talk 9', rows);
+    expect(sel.keys).toEqual(all);
+    expect([rowMarked(rows[0]!, sel.keys), rowMarked(rows[3]!, sel.keys), rowMarked(rows[5]!, sel.keys)]).toEqual([true, false, false]);
+    expect(rowClick(ctrl, sel, 'talk 9', rows).keys).toEqual([]);
+    expect(rowClick(ctrl, opened, sent, rows).keys).toEqual([sent]);
+    sel = rowClick(ctrl, sel, key(2), rows);
+    expect([sel.keys, rowMarked(rows[0]!, sel.keys)]).toEqual([[key(4), key(1)], false]);
+    expect(rowClick(click({ shiftKey: true }), { ...opened, keys: [key(1)], anchor: key(1) }, key(7), rows).keys).toEqual([key(1), key(2), key(4), key(7)]);
+    expect(new Set(allMarked(opened, rows).keys)).toEqual(new Set([...all, key(7)]));
+    expect(dragOf(rows, [], 'talk 9').msgs.map((x) => x.uid)).toEqual([4, 2, 1]);
+    expect(dragOf(rows, [found[0]!, found[4]!], key(7)).msgs).toHaveLength(2);
+  });
+  test('the page counts conversations', () => {
+    expect([pageSpan(2, 130), pageSpan(3, 130), pageSpan(1, 0), pageSpan(null, null)]).toEqual([{ start: 51, end: 100, total: 130 }, { start: 101, end: 130, total: 130 }, { start: 0, end: 0, total: 0 }, { start: 0, end: 0, total: 0 }]);
+  });
+});
 
 describe('selection', () => {
   test('a plain click moves the cursor and unmarks; Ctrl marks one, Shift a range', async () => {
     const { messageKey } = await import('./mail.ts');
     const keys = list.map(messageKey);
-    let sel = rowClick(click({ ctrlKey: true }), noSelection(), keys[0]!, list);
+    let sel = rowClick(click({ ctrlKey: true }), noSelection(), keys[0]!, rows);
     expect([sel.keys, sel.anchor]).toEqual([[keys[0]], keys[0]]);
-    sel = rowClick(click({ shiftKey: true }), { ...sel, error: 'x', move: true }, keys[2]!, list);
+    sel = rowClick(click({ shiftKey: true }), { ...sel, error: 'x', move: true }, keys[2]!, rows);
     expect([sel.keys, sel.error, sel.move]).toEqual([keys, '', false]);
-    sel = rowClick(click({ metaKey: true }), sel, keys[1]!, list);
+    sel = rowClick(click({ metaKey: true }), sel, keys[1]!, rows);
     expect(sel.keys).toEqual([keys[0], keys[2]]);
-    sel = rowClick(click(), sel, keys[1]!, list);
+    sel = rowClick(click(), sel, keys[1]!, rows);
     expect(sel).toMatchObject({ keys: [], anchor: null, cursor: keys[1] });
     expect([opensRow(click() as MouseEvent, sel), opensRow(click({ shiftKey: true }) as MouseEvent, sel)]).toEqual([true, false]);
   });
 
   test('selection mode: a plain tap marks and unmarks, opens nothing; an action that fails for none ends it', async () => {
-    const { messageKey, selecting, allMarked, bulkBack, afterBulk, cleared } = await import('./mail.ts');
+    const { messageKey, selecting, bulkBack, afterBulk, cleared } = await import('./mail.ts');
     const keys = list.map(messageKey);
     let sel = selecting(noSelection());
-    sel = rowClick(click(), sel, keys[1]!, list);
-    sel = rowClick(click(), sel, keys[2]!, list);
+    sel = rowClick(click(), sel, keys[1]!, rows);
+    sel = rowClick(click(), sel, keys[2]!, rows);
     expect([sel.selecting, sel.keys]).toEqual([true, [keys[1], keys[2]]]);
     expect(opensRow(click() as MouseEvent, sel)).toBe(false);
-    sel = rowClick(click(), sel, keys[1]!, list);
+    sel = rowClick(click(), sel, keys[1]!, rows);
     expect(sel.keys).toEqual([keys[2]]);
-    expect(allMarked(sel, list).keys).toEqual(keys);
+    expect(allMarked(sel, rows).keys).toEqual(keys);
     expect(bulkBack({ ...sel, more: true })).toMatchObject({ selecting: true, more: false, keys: [keys[2]] });
     expect(bulkBack({ ...sel, selecting: false })).toMatchObject({ keys: [] });
     expect(afterBulk({ ...sel, more: true }, [list[2]!])).toMatchObject({ selecting: true, more: true, keys: [keys[2]] });
@@ -54,12 +109,12 @@ describe('selection', () => {
   });
   test('with nothing marked, the open message counts as the first one marked', () => {
     const open = list[0]!;
-    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(3), list, open)).toMatchObject({ keys: [key(1), key(3)], anchor: key(3) });
-    expect(rowClick(click({ shiftKey: true }), noSelection(), key(3), list, open)).toMatchObject({ keys: [key(1), key(2), key(3)], anchor: key(1) });
-    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(1), list, open).keys).toEqual([key(1)]);
+    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(3), rows, open)).toMatchObject({ keys: [key(1), key(3)], anchor: key(3) });
+    expect(rowClick(click({ shiftKey: true }), noSelection(), key(3), rows, open)).toMatchObject({ keys: [key(1), key(2), key(3)], anchor: key(1) });
+    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(1), rows, open).keys).toEqual([key(1)]);
     // Marks already there are kept as they are; an open message not in the list is not added.
-    expect(rowClick(click({ ctrlKey: true }), { ...noSelection(), keys: [key(2)] }, key(3), list, open).keys).toEqual([key(2), key(3)]);
-    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(3), list, msg(9)).keys).toEqual([key(3)]);
+    expect(rowClick(click({ ctrlKey: true }), { ...noSelection(), keys: [key(2)] }, key(3), rows, open).keys).toEqual([key(2), key(3)]);
+    expect(rowClick(click({ ctrlKey: true }), noSelection(), key(3), rows, msg(9)).keys).toEqual([key(3)]);
   });
   test('unmarked keeps the anchor and the menu; cleared drops them; both end selection mode; openedAt puts the cursor on the open one', () => {
     const sel = { cursor: 'c', keys: ['k'], anchor: 'k', error: 'e', move: true, busy: true, selecting: true, more: true };
@@ -142,8 +197,8 @@ describe('reader and list', () => {
     const other = { ...msg(2), mailbox: 'Archive' };
     expect(canDrop([msg(1), other], mb('a', 'Archive'))).toBe(false);
     expect(canDrop([msg(1), other], mb('a', 'Trash'))).toBe(true);
-    expect(dragOf([msg(1), msg(2), msg(3)], [msg(2), msg(3)], messageKey(msg(3))).msgs).toEqual([msg(2), msg(3)]);
-    expect(dragOf([msg(1), msg(2), msg(3)], [msg(2), msg(3)], messageKey(msg(1))).msgs).toEqual([msg(1)]);
+    expect(dragOf(rows, [msg(2), msg(3)], messageKey(msg(3))).msgs).toEqual([msg(2), msg(3)]);
+    expect(dragOf(rows, [msg(2), msg(3)], messageKey(msg(1))).msgs).toEqual([msg(1)]);
     expect(mailboxOfKey('acc|Work/Projects|x')).toBe('Work/Projects|x');
     expect(markedRead({ flags: ['\\Flagged'] })).toEqual({ flags: ['\\Flagged', '\\Seen'], is_read: true, is_flagged: true });
   });

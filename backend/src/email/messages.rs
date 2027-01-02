@@ -42,13 +42,18 @@ pub struct ListMessagesQuery {
     pub direction: Option<String>,
     /// rows to skip instead of a cursor
     pub offset: Option<i64>,
+    /// `true`: as conversations, the one with the newest mail first, unless the user has switched them off
+    /// (`PUT /email/conversations`; the list is then as without this, `conversation` null). `limit`, `offset` (no cursor) and `total` then
+    /// count conversations, and `messages` has all mails of the page's, one conversation after the other, newest mail
+    /// first, then those that are in other mailboxes (`elsewhere`). In Junk, Trash and Drafts each mail is one
+    pub conversations: Option<bool>,
 }
 
 /// A page of messages (list rows: no body, no attachments).
 #[derive(serde::Serialize, ToSchema)]
 pub struct MessagesResponse {
     pub messages: Vec<Message>,
-    /// the number of messages in the mailbox or folder
+    /// the number of messages (or conversations) in the mailbox or folder
     pub total: i64,
 }
 
@@ -108,6 +113,11 @@ pub struct Message {
     /// /email/message; null otherwise and in lists
     #[schema(required)]
     pub draft: Option<DraftFields>,
+    /// the same number for the mails of one conversation; GET /email/messages with `conversations` only, null otherwise
+    #[schema(required)]
+    pub conversation: Option<i64>,
+    /// with `conversation`: a mail of it that is not in the mailbox or folder listed (an answer in Sent, say)
+    pub elsewhere: bool,
 }
 
 /// A draft's fields that only its source has.
@@ -219,7 +229,19 @@ pub async fn list_messages(
     let direction = parse_direction(q.direction.as_deref());
     let offset = q.offset.map(|o| o.max(0));
 
+    let conversations = q.conversations.unwrap_or(false)
+        && crate::db::groups_mails(&state.db, &user.user_id)
+            .await
+            .unwrap_or(true);
+
     let result = if let Some(folder_id) = q.folder_id {
+        if conversations {
+            let folder = email_db::Folder::Virtual {
+                user_id: &user.user_id,
+                folder_id: &folder_id,
+            };
+            return conversations_page(&state, folder, limit, offset).await;
+        }
         email_db::list_messages_virtual(
             &state.db,
             &user.user_id,
@@ -246,6 +268,10 @@ pub async fn list_messages(
             Ok(account) => account,
             Err(response) => return response,
         };
+        if conversations {
+            let folder = email_db::Folder::Mailbox(account.id(), &mailbox);
+            return conversations_page(&state, folder, limit, offset).await;
+        }
         email_db::list_messages(
             &state.db,
             account.id(),
@@ -265,6 +291,61 @@ pub async fn list_messages(
         }
         Err(e) => {
             eprintln!("[email] list_messages error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
+        }
+    }
+}
+
+/// Whether the user's mail lists are shown as conversations.
+#[derive(Deserialize, ToSchema)]
+pub struct ConversationsBody {
+    pub on: bool,
+}
+
+/// The user's setting: mail lists as conversations, or mail by mail (`GET /user`'s `group_mails`).
+#[utoipa::path(
+    put,
+    path = "/email/conversations",
+    request_body = ConversationsBody,
+    responses(
+        (status = 200, body = crate::api::StatusOk),
+        (status = 500, description = "database error (plain text)")
+    )
+)]
+pub async fn set_conversations(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<ConversationsBody>,
+) -> impl IntoResponse {
+    match crate::db::set_groups_mails(&state.db, &user.user_id, body.on).await {
+        Ok(()) => Json(crate::api::StatusOk::OK).into_response(),
+        Err(e) => {
+            eprintln!("[email] set_conversations error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
+        }
+    }
+}
+
+async fn conversations_page(
+    state: &AppState,
+    folder: email_db::Folder<'_>,
+    limit: i64,
+    offset: Option<i64>,
+) -> axum::response::Response {
+    match email_db::list_conversations(&state.db, folder, limit, offset.unwrap_or(0)).await {
+        Ok((messages, total)) => {
+            let messages = messages
+                .iter()
+                .map(|m| Message {
+                    conversation: Some(m.conversation),
+                    elsewhere: m.elsewhere,
+                    ..message_to_json(&m.message)
+                })
+                .collect();
+            Json(MessagesResponse { messages, total }).into_response()
+        }
+        Err(e) => {
+            eprintln!("[email] list_conversations error: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
         }
     }
@@ -2135,6 +2216,8 @@ pub(super) fn message_to_json_with_attachments(
             })
             .collect(),
         draft: None,
+        conversation: None,
+        elsewhere: false,
         flags,
     }
 }
@@ -2158,6 +2241,7 @@ pub(super) fn thread_message_to_json(m: &email_db::MessageRow) -> ThreadNode {
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_messages))
+        .routes(routes!(set_conversations))
         .routes(routes!(get_message, delete_message))
         .routes(routes!(get_raw_message))
         .routes(routes!(get_thread))
@@ -2452,6 +2536,7 @@ mod raw_tests {
                     cursor_rowid: None,
                     direction: direction.map(Into::into),
                     offset,
+                    conversations: None,
                 }),
             )
             .await

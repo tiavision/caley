@@ -76,17 +76,14 @@ const val PRIVACY = "https://github.com/tiavision/caley/blob/main/docs/privacy.m
                 for ((l, label) in listOf(Look.PHONE to R.string.like_phone, Look.LIGHT to R.string.light, Look.DARK to R.string.dark)) FilterChip(look == l, { caley.settings.setLook(l) }, { Text(stringResource(label)) })
             }
             Head(stringResource(R.string.notifications))
-            Row(
-                Modifier.fillMaxWidth().toggleable(on, enabled = distributor || on, role = Role.Switch) { if (it && Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else switch(it) }.heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp),
-                Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.notify), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(if (distributor) R.string.notify_text else R.string.notify_needs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(on, null, enabled = distributor || on)
+            SwitchRow(stringResource(R.string.notify), stringResource(if (distributor) R.string.notify_text else R.string.notify_needs), on, enabled = distributor || on) {
+                if (it && Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) else switch(it)
             }
             Head(stringResource(R.string.mail))
+            // (the server's, so the web shows mails the same way; null: it knows no conversations)
+            user?.groupMails?.let { grouped ->
+                SwitchRow(stringResource(R.string.conversations), stringResource(R.string.conversations_text), grouped) { caley.change { groupMails(it) } }
+            }
             LinkRow(Icons.Image, stringResource(R.string.image_sources), stringResource(R.string.image_sources_settings)) { sources = true }
             Head(stringResource(R.string.account))
             LinkRow(Icons.Person, user?.displayName.orEmpty(), caley.settings.server) {}
@@ -109,6 +106,17 @@ const val PRIVACY = "https://github.com/tiavision/caley/blob/main/docs/privacy.m
         dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.cancel)) } },
     )
     if (deleting) DeleteAccount { deleting = false }
+}
+
+@Composable private fun SwitchRow(title: String, text: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change).heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+    Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(on, null, enabled = enabled)
 }
 
 /** Deletes the account at the server, with everything Caley keeps there, and signs out. */

@@ -63,6 +63,14 @@
               <option data-sn-attr="{ value: localeUrl('de'), selected: $locale === 'de' }">Deutsch</option>
             </select>
           </label>
+          <!-- the mail lists as conversations, here and in the app -->
+          <label data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
+            <span data-tm-icon="messages-square" data-tm-muted></span>
+            <span data-tm-grow data-sn-text="m.settings_conversations()"></span>
+            <input type="checkbox" role="switch" data-sn-attr="{ checked: user?.group_mails ?? true }"
+                   data-sn-put="/email/conversations" data-sn-trigger="change" data-sn-body="{ on: $el.checked }"
+                   data-sn-optimistic="merge(user, { group_mails: $el.checked })">
+          </label>
           <hr />
         </div>
 

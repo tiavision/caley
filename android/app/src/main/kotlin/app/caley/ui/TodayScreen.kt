@@ -58,7 +58,7 @@ import java.time.temporal.ChronoUnit
     val tasks = load(repo.tasks(), Topic.TASKS).value.orEmpty().filter { t -> t.key !in gone && t.status != "cancelled" && !t.isDone && t.day?.let { it <= "$today" } == true }.sortedBy { it.day }
     val accounts = load(repo.accounts).value?.accounts.orEmpty()
     val contacts = load(repo.contacts).value?.contacts.orEmpty()
-    val mails = load(accounts.map { repo.mails(MailView(it.id, "INBOX")) }, Topic.MAIL).all.flatMap { it.messages }.filter { !it.isRead && it.ref.key !in gone }.sortedByDescending { it.sentAt ?: 0 }
+    val mails = load(accounts.map { repo.mails(MailView(it.id, "INBOX")) }, Topic.MAIL).all.flatMap { it.messages }.filter { !it.isRead && !it.elsewhere && it.ref.key !in gone }.sortedByDescending { it.sentAt ?: 0 }
     Box(Modifier.fillMaxSize()) {
         Column {
             TopBar(formatDay(today, "EEEEdMMMM")) {

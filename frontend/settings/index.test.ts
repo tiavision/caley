@@ -209,6 +209,21 @@ test('the accounts are reordered with a handle\'s keys; the order is saved', asy
   expect(names()).toEqual(['Work', 'Home']);
 });
 
+test('mails as conversations: a switch, on until the user says otherwise, back when it cannot be saved', async () => {
+  let fail = false;
+  const { root, settle, requests } = await show({ 'PUT /api/email/conversations': () => { if (fail) throw { status: 500, body: '' }; return { status: 'ok' }; } });
+  const box = root.querySelector<HTMLInputElement>('label:has([data-tm-icon="messages-square"]) input')!;
+  expect(box.checked).toBe(true);
+  box.click();
+  await settle();
+  expect(requests.calls.at(-1)).toMatchObject({ method: 'PUT', body: { on: false } });
+  expect(box.checked).toBe(false);
+  fail = true;
+  box.click();
+  await settle();
+  expect(box.checked).toBe(false);
+});
+
 test('no accounts: the hint', async () => {
   const { root } = await show({ 'GET /api/caldav/accounts': { accounts: [] } });
   expect(root.querySelector('main article')).toBeNull();

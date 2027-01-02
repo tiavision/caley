@@ -3,11 +3,13 @@ use sqlx::{Row, SqlitePool};
 
 use crate::crypto;
 
+mod conversations;
 pub(crate) mod folders_db;
 pub(crate) mod jmap_db;
 pub(crate) mod messages_db;
 mod readable;
 
+pub use conversations::{Folder, list_conversations};
 pub use folders_db::{
     add_image_blacklist, add_image_origin, create_virtual_folder, delete_virtual_folder,
     get_image_blacklist, get_image_whitelist, is_origin_whitelisted, list_virtual_folders,
@@ -738,6 +740,8 @@ pub async fn get_unread_counts_virtual(
     Ok(counts.into_iter().collect())
 }
 
+#[cfg(test)]
+mod conversations_tests;
 #[cfg(test)]
 mod unread_tests;
 

@@ -52,9 +52,10 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     val ignoredOrigins = Query("ignoredOrigins", ImageOrigins.serializer(), "/api/email/image-blacklist")
     fun mailboxes(account: String) = Query("mailboxes:$account", Mailboxes.serializer(), "/api/email/mailboxes", listOf("account_id" to account))
 
+    /** A folder's mails, in conversations unless the user has that off ([asLines]; [limit] counts those then). */
     fun mails(view: MailView, limit: Int = PAGE) = Query(
         "mails:${view.key}", MailList.serializer(), "/api/email/messages",
-        (view.folder?.let { listOf("folder_id" to it) } ?: listOf("account_id" to view.account!!, "mailbox" to view.mailbox!!)) + ("limit" to "$limit"),
+        (view.folder?.let { listOf("folder_id" to it) } ?: listOf("account_id" to view.account!!, "mailbox" to view.mailbox!!)) + ("limit" to "$limit") + ("conversations" to "true"),
     )
 
     fun mail(ref: MailRef) = Query("mail:${ref.key}", Mail.serializer(), "/api/email/message", refParams(ref))
@@ -109,6 +110,12 @@ class Repository(val client: Client, val offline: Offline, private val zone: () 
     suspend fun forgetImages(origin: String) = images {
         for (q in listOf(this.origins, ignoredOrigins)) if (origin in offline.kept(q)?.origins.orEmpty()) client.send("DELETE", client.url(q.path, "origin" to origin), null as kotlinx.serialization.json.JsonElement?)
     }
+    /** Whether mails are shown as conversations, on the web too. */
+    suspend fun groupMails(on: Boolean) {
+        client.send("PUT", client.url("/api/email/conversations"), buildJsonObject { put("on", on) })
+        offline.edit(user) { it.copy(groupMails = on) }
+    }
+
     private suspend fun images(change: suspend () -> Unit) {
         try { change() } finally { offline.refresh(origins); offline.refresh(ignoredOrigins) }
     }

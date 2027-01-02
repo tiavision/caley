@@ -123,9 +123,11 @@
            search: mailSearch(searchBox, $url.q, $url.sender, $url.after, $url.before, !!$url.unread),
            searching: searchActive(search),
            list: searching ? results : messages,
+           rows: mailRows(list, sel.unfolded),
            listPending: searching ? $meta.results.loading
              : $meta.messages.loading
                || (!accounts.length && !$meta.accounts.loadedAt && !$meta.accounts.error),
+           grouped: user?.group_mails ?? true,
            bulk: bulkOf(list, sel.keys, mailboxes),
            addressBook: contactAddresses(contacts ?? []),
            ownThread: !threadRef || threadRef.current,
@@ -138,19 +140,19 @@
          data-sn-on-mail-moved="refresh(unread)"
          data-sn-on-mail-removed="run('reader-close'); sel = unmarked(sel)"
          data-sn-on-mail-open="$url.account_id = $event.detail.account_id; $url.mailbox = $event.detail.mailbox; $url.uid = $event.detail.uid;
-                               sel = openedAt(sel, messageKey($event.detail))"
+                               sel = openedAt(unfolding(rows, sel, $event.detail), messageKey($event.detail))"
          data-sn-on-thread-open="threadRef = $event.detail; openDialog('thread-dialog')"
          data-sn-on-decrypt="wiped = ''"
          data-sn-on-view-removed="view = currentView(noView(), accounts, mailboxes, folders); sel = unmarked(sel);
                                   navigate(viewHref(view), { replace: true })"
-         data-sn-on-mail-view="sel = cleared(sel, null); searchBox = noSearchBox()"
-         data-sn-on-list-step="hit = bulk.messages.length ? null : neighbor(list, open ? messageKey(open) : sel.cursor, Number($event.detail));
+         data-sn-on-mail-view="sel = { ...cleared(sel, null), unfolded: [] }; searchBox = noSearchBox()"
+         data-sn-on-list-step="hit = bulk.messages.length ? null : neighbor(rows, open ? messageKey(open) : sel.cursor, Number($event.detail));
                                hit && emit('mail-open', hit);
                                hit && elementIn($el, '.message-detail')?.focus();
                                !hit && !bulk.messages.length && page(list, $event.detail > 0 ? 'next' : 'prev')"
          data-sn-on-reader-back="sel.cursor = open ? messageKey(open) : sel.cursor; $event.detail === 'button' ? run('reader-leave') : run('reader-close')">
       <sn-resource name="messages"
-                   src="/email/messages?account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}"
+                   src="/email/messages?account_id={cur.account_id}&mailbox={cur.mailbox}&folder_id={cur.folder_id}&conversations=true"
                    when="(cur.mailbox || cur.folder_id) && !searching" cache then="view = cur"
                    paginate="{ numbered: 'offset', size: 50, model: $url.page }"></sn-resource>
       <sn-resource name="results"
@@ -162,7 +164,7 @@
       <!-- The page's server events (shares the rail's connection). -->
       <sn-sync src="/events/stream" heartbeat="30s">
         <sn-event name="emails_refetch" resource="messages" op="refresh" type="MailboxEvent"
-                  when="!cur.folder_id && $event.account_id === cur.account_id && $event.mailbox === cur.mailbox"></sn-event>
+                  when="changesList($event, cur, grouped)"></sn-event>
         <!-- The unread counts: not once per message while a bulk action runs (each load would abort the one before, and
              the count would hang on the last of a burst), but once when it has answered (its then and catch). -->
         <sn-event name="emails_refetch" resource="unread" op="refresh" type="MailboxEvent" when="!sel.busy"></sn-event>
@@ -220,7 +222,7 @@
              dragged message can go there); a marked row takes the marked ones along. The keyboard's way is the Move
              menu (reader, bulk menu). The move is the bulk one; the server's email_removed events take the rows out. -->
         <alloy-drop data-sn-with="{ ghost: drag.msgs.length > 1 ? m.mail_selectedCount({n: drag.msgs.length}) : '' }"
-                    data-sn-on-lift="drag = dragOf(list, bulk.messages, $event.detail)"
+                    data-sn-on-lift="drag = dragOf(rows, bulk.messages, $event.detail)"
                     data-sn-on-cancel="drag = noDrag()"
                     data-sn-post="/email/messages/move" data-sn-trigger="move"
                     data-sn-on-move="dropped = mailboxOfKey($event.detail.target)"
@@ -492,8 +494,8 @@
                         data-sn-attr="{disabled: sel.busy, 'aria-label': m.mail_cancel()}"></button>
                 <strong data-tm-grow data-tm-truncate role="status"
                         data-sn-text="bulk.messages.length ? m.mail_selectedCount({n: bulk.messages.length}) : m.mail_selectPrompt()"></strong>
-                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="check-check" data-sn-on-click="sel = allMarked(sel, list)"
-                        data-sn-attr="{disabled: sel.busy || bulk.messages.length === list.length}" data-sn-text="m.mail_selectAll()"></button>
+                <button type="button" data-tm-variant="ghost" data-tm-size="sm" data-tm-icon="check-check" data-sn-on-click="sel = allMarked(sel, rows)"
+                        data-sn-attr="{disabled: sel.busy || bulk.messages.length >= list.filter((msg) => !msg.elsewhere).length}" data-sn-text="m.mail_selectAll()"></button>
               </div>
             </template>
             <template data-sn-if="cur.folder_id || cur.mailbox">
@@ -508,14 +510,14 @@
             <template data-sn-if="searching && !$meta.results.loading">
               <small data-tm-muted data-sn-text="results.length === 1 ? m.mail_result1() : m.mail_resultsN({n: results.length})"></small>
             </template>
-            <template data-sn-if="listPending && list.length > 0">
+            <template data-sn-if="listPending && rows.length > 0">
               <progress class="list-progress" data-sn-attr="{'aria-label': m.mail_loading()}"></progress>
             </template>
           </div>
 
           <div class="message-list-scroll" data-tm-layout="stack" data-tm-gap="none" data-tm-scroll="y" data-tm-grow
-               data-sn-attr="{'aria-busy': listPending && list.length > 0 && (searching || !!$meta.messages.loadedAt) ? 'true' : null}">
-            <template data-sn-if="listPending && !list.length">
+               data-sn-attr="{'aria-busy': listPending && rows.length > 0 && (searching || !!$meta.messages.loadedAt) ? 'true' : null}">
+            <template data-sn-if="listPending && !rows.length">
               <div class="list-placeholder" data-tm-layout="stack" data-tm-gap="none" aria-busy="true" data-sn-attr="{'aria-label': m.mail_loading()}">
                 <template data-sn-for="w in [62, 48, 70, 55, 66, 42, 58, 50]" data-sn-key="w">
                   <div class="placeholder-row" data-tm-layout="stack" data-tm-gap="xs" data-tm-pad="sm">
@@ -526,42 +528,48 @@
               </div>
             </template>
             <template data-sn-else>
-              <template data-sn-if="!list.length">
+              <template data-sn-if="!rows.length">
                 <p class="list-status" data-tm-muted
                    data-sn-text="listStatus(searching, search.q, accounts.length, cur)"></p>
               </template>
             </template>
-            <template data-sn-for="msg in list">
+            <!-- rows: a mail; a conversation (`talk`: a click unfolds it and opens its first unread mail, another folds it;
+                 marks and drags take its mails of this mailbox); its mails below it (`part`, also those elsewhere) -->
+            <template data-sn-for="row in rows" data-sn-key="row.key">
               <button type="button" class="message-row" data-tm-variant="item" data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none" data-tm-align="center"
-                      data-sn-let="{ k: messageKey(msg), who: senderName(msg.from) || m.mail_unknownSender() }"
-                      data-sn-class="{unread: !msg.is_read, cursor: k === sel.cursor}"
+                      data-sn-class="{unread: row.unread, cursor: row.key === sel.cursor, part: row.kind === 'part'}"
                       data-sn-attr="{
-                        'data-al-drag': k,
-                        'aria-pressed': sel.keys.includes(k) ? 'true' : 'false',
-                        'aria-current': !bulk.messages.length && isRef(open, msg) ? 'true' : null,
-                        tabindex: k === sel.cursor || (!sel.cursor && list[0] === msg) ? '0' : '-1',
+                        'data-al-drag': row.key,
+                        'aria-pressed': rowMarked(row, sel.keys) ? 'true' : 'false',
+                        'aria-current': !bulk.messages.length && rowShows(row, open) ? 'true' : null,
+                        'aria-expanded': row.kind === 'talk' ? (row.open ? 'true' : 'false') : null,
+                        tabindex: row.key === tabRow(rows, sel.cursor) ? '0' : '-1',
                       }"
-                      data-sn-on-focusin="sel.cursor = k"
-                      data-sn-on-click="sel = rowClick($event, sel, k, list, open); opensRow($event, sel) && emit('mail-open', msg)"
-                      data-sn-on-keydown-mod-space="sel = rowClick($event, sel, k, list, open)"
-                      data-sn-on-keydown-shift-space="sel = rowClick($event, sel, k, list, open)"
+                      data-sn-on-focusin="sel.cursor = row.key"
+                      data-sn-on-click="sel = rowClick($event, sel, row.key, rows, open);
+                                        opensRow($event, sel, $el) && emit('mail-open', row.msg)"
+                      data-sn-on-keydown-mod-space="sel = rowClick($event, sel, row.key, rows, open)"
+                      data-sn-on-keydown-shift-space="sel = rowClick($event, sel, row.key, rows, open)"
+                      data-sn-on-keydown-arrowright="row.kind === 'talk' && (sel = unfolding(rows, sel, row.msg))"
+                      data-sn-on-keydown-arrowleft="row.open && (sel = folding(sel, row))"
                       data-sn-on-keydown-arrowdown="siblingRow($el, 1)?.focus(); !siblingRow($el, 1) && page(list, 'next')"
                       data-sn-on-keydown-arrowup="siblingRow($el, -1)?.focus(); !siblingRow($el, -1) && page(list, 'prev')">
-                <span class="row-avatar" data-tm-avatar aria-hidden="true" data-sn-attr="{'data-hue': nameSeed(who)}" data-sn-text="nameInitial(who)"></span>
+                <span class="row-avatar" data-tm-avatar aria-hidden="true" data-sn-attr="{'data-hue': nameSeed(row.face)}" data-sn-text="nameInitial(row.face)"></span>
                 <span class="row-lines" data-tm-layout="stack" data-tm-gap="none" data-tm-grow>
                 <span data-tm-layout="row" data-tm-gap="sm" data-tm-wrap="none">
                   <template data-sn-if="sel.selecting">
-                    <template data-sn-if="sel.keys.includes(k)"><span class="row-check" data-tm-icon="square-check" aria-hidden="true"></span></template>
+                    <template data-sn-if="rowMarked(row, sel.keys)"><span class="row-check" data-tm-icon="square-check" aria-hidden="true"></span></template>
                     <template data-sn-else><span class="row-check" data-tm-icon="square" data-tm-muted aria-hidden="true"></span></template>
                   </template>
-                  <span class="from" data-tm-truncate data-tm-grow><template data-sn-if="!msg.is_read"><span class="unread-dot" aria-label="Unread"></span></template><span data-sn-text="who"></span></span>
-                  <small class="date" data-tm-muted data-sn-text="formatDate(msg.sent_at)"></small>
+                  <span class="from" data-tm-truncate data-tm-grow><template data-sn-if="row.unread"><span class="unread-dot" aria-label="Unread"></span></template><span data-sn-text="row.who"></span></span>
+                  <template data-sn-if="row.kind === 'talk'"><small class="row-count" data-sn-attr="{'aria-label': m.mail_conversationCount({n: row.all.length}), title: m.mail_conversationCount({n: row.all.length})}"><span data-sn-text="row.all.length"></span><span class="caret" data-tm-icon="chevron-down" aria-hidden="true"></span></small></template>
+                  <small class="date" data-tm-muted data-sn-text="formatDate(row.sent_at)"></small>
                 </span>
                 <span data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none">
-                  <span class="subject" data-tm-truncate data-tm-grow data-sn-text="msg.subject || m.mail_noSubject()"></span>
-                  <email-marks data-sn-early="off" data-sn-with="{ flags: msg.flags }"></email-marks>
-                  <template data-sn-if="msg.is_flagged"><span class="flag-star" data-tm-icon="star" role="img" data-sn-attr="{'aria-label': m.mail_flaggedTitle(), title: m.mail_flaggedTitle()}"></span></template>
-                  <template data-sn-if="msg.has_attachments && !msg.is_encrypted"><span data-tm-icon="paperclip" data-tm-muted role="img" data-sn-attr="{'aria-label': m.mail_hasAttachments(), title: m.mail_hasAttachments()}"></span></template>
+                  <span class="subject" data-tm-truncate data-tm-grow data-sn-text="row.subject || (row.kind === 'part' ? folderName(row.msg.mailbox) : m.mail_noSubject())"></span>
+                  <email-marks data-sn-early="off" data-sn-with="{ flags: row.flags }"></email-marks>
+                  <template data-sn-if="row.flagged"><span class="flag-star" data-tm-icon="star" role="img" data-sn-attr="{'aria-label': m.mail_flaggedTitle(), title: m.mail_flaggedTitle()}"></span></template>
+                  <template data-sn-if="row.attachments"><span data-tm-icon="paperclip" data-tm-muted role="img" data-sn-attr="{'aria-label': m.mail_hasAttachments(), title: m.mail_hasAttachments()}"></span></template>
                 </span>
                 </span>
               </button>
@@ -615,7 +623,7 @@
                 <button type="button" class="page-status" data-tm-variant="ghost" data-tm-size="sm" popovertarget="email-page-jump"
                         data-sn-on-click="pageValue = $meta.messages.page ?? null"
                         data-sn-attr="{title: m.mail_jumpToPageAria()}"
-                        data-sn-text="m.mail_pageStatus({start: $meta.messages.from ?? 0, end: $meta.messages.to ?? 0, total: $meta.messages.total ?? 0})"></button>
+                        data-sn-text="m.mail_pageStatus(pageSpan($meta.messages.page, $meta.messages.total))"></button>
                 <form popover id="email-page-jump" class="page-jump" data-tm-layout="row" data-tm-gap="xs" data-tm-wrap="none" data-tm-pad="xs"
                       data-sn-on-submit="$event.preventDefault(); pageValue && page(messages, pageValue); sel = pageValue ? unmarked(sel) : sel; $el.hidePopover()">
                   <input class="page-input" data-tm-size="sm" type="number" min="1" autofocus data-sn-model="pageValue"

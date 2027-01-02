@@ -124,6 +124,10 @@ export interface Message {
   attachments: Attachment[];
   /** a draft's fields only its source has (GET /email/message, for a draft); null otherwise */
   draft?: DraftFields | null;
+  /** the list as conversations (GET /email/messages?conversations=true): which one it is in, and whether it is in another
+   * mailbox than the one listed; else null, false */
+  conversation?: number | null;
+  elsewhere?: boolean;
 }
 
 /** What editing a draft needs beyond the message's other fields. */

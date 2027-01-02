@@ -325,6 +325,15 @@
         <item quantity="one">%d event</item>
         <item quantity="other">%d events</item>
     </plurals>
+    <string name="conversations">Group mails into conversations</string>
+    <string name="conversations_text">On the web too</string>
+    <string name="me">Me</string>
+    <string name="unfolded">Unfolded</string>
+    <string name="folded">Folded</string>
+    <plurals name="messages">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
     <plurals name="more_mails">
         <item quantity="one">%d more message</item>
         <item quantity="other">%d more messages</item>

@@ -333,6 +333,34 @@ $phone: 639px;
     background: color-mix(in oklch, var(--tm-accent) 16%, transparent);
   }
 
+  // How many mails a conversation has; the arrow turns while they are shown.
+  .row-count {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    padding-inline: var(--tm-space-xs) 2px;
+    border-radius: var(--tm-radius-full);
+    background: var(--tm-fill);
+    color: var(--tm-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &[aria-expanded='true'] .caret {
+    rotate: 180deg;
+  }
+
+  // A mail of the unfolded conversation above it.
+  &.part {
+    margin-inline-start: var(--tm-space-lg);
+    inline-size: auto;
+
+    .row-avatar {
+      --tm-avatar-size: 1.75rem;
+      font-size: var(--tm-text-xs);
+    }
+  }
+
   .date {
     flex-shrink: 0;
     white-space: nowrap;
