@@ -225,7 +225,7 @@
                     data-sn-post="/email/messages/move" data-sn-trigger="move"
                     data-sn-on-move="dropped = mailboxOfKey($event.detail.target)"
                     data-sn-body="bulkMoveBody(drag.msgs, mailboxOfKey($event.detail.target))"
-                    data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', dropped)); drag.msgs.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag()"
+                    data-sn-then="$result.undo && (movedNow = movedMail($result, 'move', dropped)); drag.msgs.some(x => isRef(open, x)) && !$result.failed.some(x => isRef(open, x)) && run('reader-close'); sel = afterBulk(sel, $result.failed); drag = noDrag()"
                     data-sn-catch="drag = noDrag()">
         <alloy-split class="mail-columns" data-sn-on-change="$event.target === $el && (sidebarW = $event.detail)"
                      data-sn-with="{ value: sidebarW, initial: 220, min: 140, max: 400, label: m.mail_resizeFolders() }">

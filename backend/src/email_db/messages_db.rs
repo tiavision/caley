@@ -3,7 +3,7 @@ use anyhow::Result;
 use super::MailAccountId;
 use std::collections::HashMap;
 
-use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
 
 // ── Message types ─────────────────────────────────────────────────────────────
 
@@ -352,20 +352,16 @@ pub async fn delete_messages_by_uids(
     mailbox: &str,
     uids: &[u32],
 ) -> Result<()> {
-    if uids.is_empty() {
-        return Ok(());
-    }
-    let placeholders = uids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-    let sql = format!(
-        "DELETE FROM cached_messages WHERE account_id = ? AND mailbox = ? AND uid IN ({placeholders})"
-    );
-    let mut q = sqlx::query(AssertSqlSafe(sql))
-        .bind(account_id)
-        .bind(mailbox);
-    for uid in uids {
-        q = q.bind(*uid as i64);
-    }
-    q.execute(pool).await?;
+    // (as one value: SQLite takes only so many of them, and a mailbox can lose more messages at once)
+    sqlx::query(
+        "DELETE FROM cached_messages
+          WHERE account_id = ? AND mailbox = ? AND uid IN (SELECT value FROM json_each(?))",
+    )
+    .bind(account_id)
+    .bind(mailbox)
+    .bind(serde_json::to_string(uids)?)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -375,20 +371,16 @@ pub async fn delete_attachments_by_uids(
     mailbox: &str,
     uids: &[u32],
 ) -> Result<()> {
-    if uids.is_empty() {
-        return Ok(());
-    }
-    let placeholders = uids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-    let sql = format!(
-        "DELETE FROM cached_attachments WHERE account_id = ? AND mailbox = ? AND uid IN ({placeholders})"
-    );
-    let mut q = sqlx::query(AssertSqlSafe(sql))
-        .bind(account_id)
-        .bind(mailbox);
-    for uid in uids {
-        q = q.bind(*uid as i64);
-    }
-    q.execute(pool).await?;
+    // (as one value: SQLite takes only so many of them, and a mailbox can lose more messages at once)
+    sqlx::query(
+        "DELETE FROM cached_attachments
+          WHERE account_id = ? AND mailbox = ? AND uid IN (SELECT value FROM json_each(?))",
+    )
+    .bind(account_id)
+    .bind(mailbox)
+    .bind(serde_json::to_string(uids)?)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -480,6 +472,27 @@ pub async fn get_cached_uids_missing_body(
             )
         })
         .collect())
+}
+
+/// Those of `uids` whose source is not stored yet, newest first.
+pub async fn still_missing_body(
+    pool: &SqlitePool,
+    account_id: &str,
+    mailbox: &str,
+    uids: &[u32],
+) -> Result<Vec<u32>> {
+    let uids = sqlx::query_scalar(
+        "SELECT uid FROM cached_messages
+          WHERE account_id = ? AND mailbox = ? AND body_idx IS NULL
+            AND uid IN (SELECT value FROM json_each(?))
+          ORDER BY uid DESC",
+    )
+    .bind(account_id)
+    .bind(mailbox)
+    .bind(serde_json::to_string(uids)?)
+    .fetch_all(pool)
+    .await?;
+    Ok(uids)
 }
 
 // ── Attachments ───────────────────────────────────────────────────────────────
@@ -733,23 +746,26 @@ fn trash_of(names: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// The account's mailbox of a kind (`mailbox_kind`: `junk`, `drafts`, …) by its cached name: a subscribed one first,
-/// then by name.
+/// The account's mailbox of a kind (`mailbox_kind`: `junk`, `drafts`, …) : the one the server marks as it, else by its
+/// cached name, a subscribed one first, then by name.
 pub async fn find_mailbox_of_kind(
     pool: &SqlitePool,
     account: MailAccountId<'_>,
     kind: &str,
 ) -> Result<Option<String>> {
-    let rows = sqlx::query(
-        "SELECT name FROM cached_mailboxes WHERE account_id = ? ORDER BY subscribed DESC, name",
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT name, special FROM cached_mailboxes WHERE account_id = ? ORDER BY subscribed DESC, name",
     )
     .bind(account.as_str())
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .iter()
-        .map(|row| row.get::<String, _>(0))
-        .find(|name| super::mailbox_kind(name) == kind))
+    // (`special` is only ever `junk` or `trash`)
+    let said = rows.iter().find(|(_, s)| s.as_deref() == Some(kind));
+    let named = || {
+        rows.iter()
+            .find(|(name, _)| super::mailbox_kind(name) == kind)
+    };
+    Ok(said.or_else(named).map(|(name, _)| name.clone()))
 }
 
 /// The UIDs of a mailbox's cached messages with this Message-ID (bare, as the cache keeps it).
@@ -954,7 +970,7 @@ pub async fn list_messages_virtual(
     offset: Option<i64>,
 ) -> Result<(Vec<MessageRow>, i64)> {
     let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM cached_messages m
+        "SELECT COUNT(DISTINCT m.rowid) FROM cached_messages m
          JOIN imap_accounts a ON a.account_id = m.account_id
          JOIN virtual_folder_rules r ON r.folder_id = ?
              AND (r.account_id = '' OR r.account_id = m.account_id)
@@ -1341,26 +1357,56 @@ pub async fn search_messages(
     Ok(messages)
 }
 
+/// The user's correspondents whose address contains `query`: those they have written to (in a mailbox of `sent`, by
+/// account and name) first, the ones written to most before the others, then by how recent their latest mail is. Junk
+/// and trash suggest nobody.
 pub async fn suggest_addrs(
     pool: &SqlitePool,
     user_id: &str,
     query: &str,
+    sent: &[(String, String)],
     limit: i64,
 ) -> Result<Vec<String>> {
-    let pattern = format!("%{}%", query.to_lowercase());
-    sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT ma.addr
-           FROM message_addresses ma
-           JOIN imap_accounts a ON a.account_id = ma.account_id
-          WHERE a.user_id = ? AND ma.addr LIKE ?
-          LIMIT ?",
+    let mailboxes: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT m.account_id, m.name, m.special FROM cached_mailboxes m
+           JOIN imap_accounts a ON a.account_id = m.account_id WHERE a.user_id = ?",
     )
     .bind(user_id)
-    .bind(&pattern)
+    .fetch_all(pool)
+    .await?;
+    let unwanted: Vec<(&str, &str)> = mailboxes
+        .iter()
+        .filter(|(_, name, special)| {
+            matches!(special.as_deref(), Some("junk" | "trash"))
+                || matches!(super::mailbox_kind(name), "junk" | "trash")
+        })
+        .map(|(account, name, _)| (account.as_str(), name.as_str()))
+        .collect();
+    let query = query.to_lowercase();
+    let addrs = sqlx::query_scalar(
+        "WITH unwanted AS (SELECT value ->> 0 AS account_id, value ->> 1 AS name FROM json_each(?1)),
+              sent AS (SELECT value ->> 0 AS account_id, value ->> 1 AS name FROM json_each(?2))
+         SELECT ma.addr
+           FROM message_addresses ma
+           JOIN imap_accounts a ON a.account_id = ma.account_id
+           JOIN cached_messages m
+             ON m.account_id = ma.account_id AND m.mailbox = ma.mailbox AND m.uid = ma.uid
+          WHERE a.user_id = ?3 AND instr(ma.addr, ?4) > 0
+            AND (ma.account_id, ma.mailbox) NOT IN (SELECT account_id, name FROM unwanted)
+          GROUP BY ma.addr
+          ORDER BY SUM(ma.field <> 'from'
+                       AND (ma.account_id, ma.mailbox) IN (SELECT account_id, name FROM sent)) DESC,
+                   MAX(m.sent_at) DESC, ma.addr
+          LIMIT ?5",
+    )
+    .bind(serde_json::to_string(&unwanted)?)
+    .bind(serde_json::to_string(sent)?)
+    .bind(user_id)
+    .bind(query)
     .bind(limit)
     .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)
+    .await?;
+    Ok(addrs)
 }
 
 #[cfg(test)]

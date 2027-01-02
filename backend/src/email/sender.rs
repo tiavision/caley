@@ -279,6 +279,17 @@ async fn sent_mailboxes(
         .collect())
 }
 
+/// The addresses to offer for what is being typed (`email_db::suggest_addrs`).
+pub(super) async fn suggested(
+    db: &SqlitePool,
+    user_id: &str,
+    query: &str,
+    limit: i64,
+) -> anyhow::Result<Vec<String>> {
+    let sent: Vec<(String, String)> = sent_mailboxes(db, user_id).await?.into_iter().collect();
+    email_db::suggest_addrs(db, user_id, query, &sent, limit).await
+}
+
 /// Whether the user has written to `address`: it is a recipient (To, Cc) of a cached message in one of the user's
 /// Sent mailboxes (`sent_mailboxes`).
 async fn written_to(db: &SqlitePool, user_id: &str, address: &str) -> anyhow::Result<bool> {

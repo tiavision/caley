@@ -35,7 +35,7 @@ pub async fn apply_changes(
     let mut unknown = Vec::new();
     let mut patches: HashMap<String, Map<String, Value>> = HashMap::new();
     let mut destroy: HashSet<String> = HashSet::new();
-    let mut place_of: HashMap<String, (String, u32)> = HashMap::new();
+    let mut places_of: HashMap<String, HashSet<(String, u32)>> = HashMap::new();
     let mut mailbox_ids: HashMap<String, Option<String>> = HashMap::new();
 
     for (mailbox, uid, change) in changes {
@@ -47,7 +47,8 @@ pub async fn apply_changes(
             ));
             continue;
         };
-        place_of.insert(email_id.clone(), ((*mailbox).to_owned(), *uid));
+        let places = places_of.entry(email_id.clone()).or_default();
+        places.insert(((*mailbox).to_owned(), *uid));
         match change {
             Change::Flags { flags, set } => {
                 let patch = patches.entry(email_id).or_default();
@@ -108,9 +109,10 @@ pub async fn apply_changes(
     };
     Ok(unknown
         .into_iter()
-        .chain(failed.into_iter().map(|(id, reason)| {
-            let place = place_of.get(&id).cloned().unwrap_or_default();
-            (place, reason)
+        .chain(failed.into_iter().flat_map(|(id, reason)| {
+            // (an email in several mailboxes is one message in each)
+            let places = places_of.remove(&id).unwrap_or_default();
+            places.into_iter().map(move |place| (place, reason.clone()))
         }))
         .collect())
 }

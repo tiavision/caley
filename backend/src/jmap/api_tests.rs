@@ -435,6 +435,26 @@ async fn flag_and_delete_handlers_change_the_server() {
     );
 }
 
+/// What the server did not do is not done in the cache: nothing would ever put it back, since nothing changed there.
+#[tokio::test]
+async fn a_message_the_server_does_not_move_stays() {
+    use crate::email::messages::*;
+    let fake = FakeJmap::start().await;
+    let inbox = fake.mailbox_id("inbox");
+    fake.deliver(&[&inbox], &mail("Stays", "a@example.org"), &[]);
+    let (state, id) = synced(&fake).await;
+    let uid = cached_uid(&state, &id, "INBOX").await;
+    let to_nowhere = MoveMessageBody {
+        account_id: id.clone(),
+        mailbox: "INBOX".into(),
+        uid,
+        dest_mailbox: "Nowhere".into(),
+    };
+    let r = move_message(State(state.clone()), user(), Json(to_nowhere)).await;
+    assert_eq!(r.into_response().status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(cached_uid(&state, &id, "INBOX").await, uid);
+}
+
 #[tokio::test]
 async fn emptying_a_jmap_trash_by_date_is_unsupported() {
     let fake = FakeJmap::start().await;
@@ -608,7 +628,7 @@ async fn a_mail_waits_for_another_writer() {
         let (state, id) = (state.clone(), id.clone());
         async move {
             let raw = mail("Hello", "a@example.org");
-            let h = crate::imap_client::header_from_bytes(1, raw.as_ref(), &[], Some(1));
+            let h = crate::imap_client::header_from_bytes(1, raw.as_ref(), &[], Some(1), None);
             state
                 .email_sync_manager
                 .store_header(&id, USER, "INBOX", &h, false)

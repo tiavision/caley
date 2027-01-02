@@ -460,7 +460,7 @@ mod endpoint {
             "Date: Mon, 2 Mar 2026 10:00:00 +0000\r\n"
         };
         let raw = format!("{headers}{date}Subject: s\r\n\r\nbody");
-        let h = crate::imap_client::header_from_bytes(uid, raw.as_bytes(), &[], None);
+        let h = crate::imap_client::header_from_bytes(uid, raw.as_bytes(), &[], None, None);
         email_db::upsert_mailbox(&state.db, ACCOUNT, mailbox, Some("/"), Some(1), true)
             .await
             .unwrap();

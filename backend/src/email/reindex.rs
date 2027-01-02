@@ -243,11 +243,11 @@ mod tests {
         crate::db::ensure_fts_schema(&db, &german).await.unwrap();
         assert_eq!(
             stored(&db).await,
-            (Some("German/2".into()), Some("null".into()))
+            (Some("German/2+cc".into()), Some("null".into()))
         );
         assert_eq!(run(&db, &dir, &german).await.unwrap(), Some(123));
         assert_eq!(search(&db, &german, "Köln Lehrer").await.len(), 123);
-        assert_eq!(stored(&db).await, (Some("German/2".into()), None));
+        assert_eq!(stored(&db).await, (Some("German/2+cc".into()), None));
         let kept: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT body_idx FROM cached_messages WHERE uid >= 2000 ORDER BY uid",
         )
@@ -281,7 +281,7 @@ mod tests {
         crate::db::ensure_fts_schema(&db, &SearchMode::Trigram)
             .await
             .unwrap();
-        assert_eq!(stored(&db).await, (Some("trigram".into()), None));
+        assert_eq!(stored(&db).await, (Some("trigram+cc".into()), None));
         assert_eq!(
             search(&db, &SearchMode::Trigram, "ehrerinn").await.len(),
             24

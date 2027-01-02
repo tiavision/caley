@@ -243,10 +243,12 @@ pub async fn list_mailboxes(session: &mut ImapSession) -> Result<Vec<ServerMailb
         let name_info = item?;
         let name = name_info.name().to_owned();
         let delim = name_info.delimiter().map(|d| d.to_owned());
-        let subscribed = !name_info
-            .attributes()
-            .iter()
-            .any(|a| matches!(a, NameAttribute::NoSelect));
+        let subscribed = !name_info.attributes().iter().any(|a| match a {
+            NameAttribute::NoSelect => true,
+            // (RFC 5258: only there because mailboxes below it are)
+            NameAttribute::Extension(other) => other.eq_ignore_ascii_case("\\NonExistent"),
+            _ => false,
+        });
         let special = name_info
             .attributes()
             .iter()
@@ -281,9 +283,24 @@ pub async fn select_mailbox(session: &mut ImapSession, mailbox: &str) -> Result<
     Ok((uidvalidity, exists))
 }
 
-/// Returns all UIDs in the currently-selected mailbox.
-pub async fn fetch_all_uids(session: &mut ImapSession) -> Result<Vec<u32>> {
+/// Whether the server says that it has no such mailbox (one it only lets nobody open counts as gone, too). Nothing is
+/// selected afterwards.
+pub async fn is_gone(session: &mut ImapSession, mailbox: &str) -> Result<bool> {
+    match session.select(mailbox).await {
+        Ok(_) => Ok(false),
+        Err(async_imap::error::Error::No(_)) => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Returns all UIDs in the currently-selected mailbox, which held `exists` messages when it was selected.
+pub async fn fetch_all_uids(session: &mut ImapSession, exists: u32) -> Result<Vec<u32>> {
     let uid_set = session.uid_search("ALL").await?;
+    // (async-imap gives no UIDs when the server refuses the search: every cached message would count as deleted)
+    anyhow::ensure!(
+        exists == 0 || !uid_set.is_empty(),
+        "the server listed none of the mailbox's {exists} messages"
+    );
     let mut v: Vec<u32> = uid_set.into_iter().collect();
     v.sort_unstable();
     Ok(v)
@@ -318,7 +335,8 @@ fn flag_name(flag: async_imap::types::Flag<'_>) -> String {
         async_imap::types::Flag::Flagged => "\\Flagged".to_owned(),
         async_imap::types::Flag::Deleted => "\\Deleted".to_owned(),
         async_imap::types::Flag::Draft => "\\Draft".to_owned(),
-        async_imap::types::Flag::Recent => "\\Recent".to_owned(),
+        // (about the connection that was told of the message first, nothing of the message)
+        async_imap::types::Flag::Recent => String::new(),
         async_imap::types::Flag::Custom(c) => c.to_string(),
         _ => String::new(),
     }
@@ -358,7 +376,7 @@ pub async fn fetch_headers(session: &mut ImapSession, uids: &[u32]) -> Result<Ve
         return Ok(vec![]);
     }
     let uid_set = uids_to_set(uids);
-    let fetch_items = "(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])";
+    let fetch_items = "(FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])";
 
     let mut stream = session.uid_fetch(&uid_set, fetch_items).await?;
     let mut headers = Vec::new();
@@ -376,18 +394,20 @@ pub async fn fetch_headers(session: &mut ImapSession, uids: &[u32]) -> Result<Ve
             fetch.header().unwrap_or_default(),
             &flags,
             size,
+            fetch.internal_date().map(|d| d.timestamp()),
         ));
     }
     Ok(headers)
 }
 
 /// The cached header row of a message from its header section (an IMAP header fetch, or a JMAP email's raw header
-/// fields), its flags and size.
+/// fields), its flags and size, and when the server received it.
 pub(crate) fn header_from_bytes(
     uid: u32,
     header_bytes: &[u8],
     flags: &[String],
     size: Option<i64>,
+    received: Option<i64>,
 ) -> MessageHeader {
     let flags_json = serde_json::to_string(flags).unwrap_or_default();
     let (
@@ -416,13 +436,23 @@ pub(crate) fn header_from_bytes(
         cc_addrs: cc_addrs.map(|v| serde_json::to_string(&v).unwrap_or_default()),
         reply_to_addrs: Some(serde_json::to_string(&reply_to_addrs).unwrap_or_default()),
         subject,
-        sent_at,
+        sent_at: believable_date(sent_at, received),
         flags: Some(flags_json),
         has_attachments: false,
         size,
         from_emails,
         to_emails,
         cc_emails,
+    }
+}
+
+/// When a message was sent: its Date, but when the server received it where the Date is missing or lies more than a
+/// day after that. The lists are sorted by it, so the one would never be seen and the other stay on top.
+fn believable_date(date: Option<i64>, received: Option<i64>) -> Option<i64> {
+    const DAY: i64 = 24 * 60 * 60;
+    match (date.filter(|date| *date > 0), received) {
+        (Some(date), Some(received)) if date > received.saturating_add(DAY) => Some(received),
+        (date, received) => date.or(received),
     }
 }
 
@@ -556,62 +586,18 @@ pub async fn move_message_on_server(
     uid: u32,
     dest_mailbox: &str,
 ) -> Result<()> {
-    let uid_str = uid.to_string();
-    let has_move = session.capabilities().await?.has_str("MOVE");
-    if has_move {
-        session.uid_mv(&uid_str, dest_mailbox).await?;
+    if session.capabilities().await?.has_str("MOVE") {
+        session.uid_mv(&uid.to_string(), dest_mailbox).await?;
     } else {
-        session.uid_copy(&uid_str, dest_mailbox).await?;
-        {
-            let mut stream = session.uid_store(&uid_str, "+FLAGS (\\Deleted)").await?;
-            while let Some(r) = stream.next().await {
-                let _ = r;
-            }
-        }
-        let uidplus = session.capabilities().await?.has_str("UIDPLUS");
-        if uidplus {
-            let mut stream = Box::pin(session.uid_expunge(&uid_str).await?);
-            while let Some(r) = stream.next().await {
-                let _ = r;
-            }
-        } else {
-            let mut stream = Box::pin(session.expunge().await?);
-            while let Some(r) = stream.next().await {
-                let _ = r;
-            }
-        }
+        session.uid_copy(&uid.to_string(), dest_mailbox).await?;
+        delete_on_server_batch(session, &[uid]).await?;
     }
     Ok(())
 }
 
 /// Stores the \Deleted flag and expunges on the server.
 pub async fn delete_on_server(session: &mut ImapSession, uid: u32) -> Result<()> {
-    let uid_str = uid.to_string();
-    {
-        // Scope the stream so the borrow on session ends before expunge
-        let mut stream = session.uid_store(&uid_str, "+FLAGS (\\Deleted)").await?;
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
-    }
-    // Expunge only the targeted UID when the server supports UIDPLUS, so other
-    // messages flagged \Deleted aren't purged as collateral; otherwise fall back
-    // to a mailbox-wide EXPUNGE. Both return a stream of untagged responses that
-    // must be polled to completion (and aren't Unpin, so box-pin them) or the
-    // command isn't driven and its responses corrupt the next one.
-    let uidplus = session.capabilities().await?.has_str("UIDPLUS");
-    if uidplus {
-        let mut stream = Box::pin(session.uid_expunge(&uid_str).await?);
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
-    } else {
-        let mut stream = Box::pin(session.expunge().await?);
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
-    }
-    Ok(())
+    delete_on_server_batch(session, &[uid]).await
 }
 
 /// Stores the \Deleted flag for a UID set and expunges it on the server.
@@ -620,24 +606,18 @@ pub async fn delete_on_server_batch(session: &mut ImapSession, uids: &[u32]) -> 
         return Ok(());
     }
     let uid_set = uids_to_set(uids);
-    {
-        let mut stream = session.uid_store(&uid_set, "+FLAGS (\\Deleted)").await?;
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
-    }
-    let uidplus = session.capabilities().await?.has_str("UIDPLUS");
-    if uidplus {
-        let mut stream = Box::pin(session.uid_expunge(&uid_set).await?);
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
+    // (run so that a refusal is an error: async-imap's own commands for these do not tell)
+    session
+        .run_command_and_check_ok(format!("UID STORE {uid_set} +FLAGS.SILENT (\\Deleted)"))
+        .await?;
+    // Expunge only the targeted UIDs when the server supports UIDPLUS, so other messages flagged \Deleted aren't purged
+    // as collateral; otherwise fall back to a mailbox-wide EXPUNGE.
+    let expunge = if session.capabilities().await?.has_str("UIDPLUS") {
+        format!("UID EXPUNGE {uid_set}")
     } else {
-        let mut stream = Box::pin(session.expunge().await?);
-        while let Some(r) = stream.next().await {
-            let _ = r;
-        }
-    }
+        "EXPUNGE".to_owned()
+    };
+    session.run_command_and_check_ok(expunge).await?;
     Ok(())
 }
 
@@ -669,17 +649,13 @@ pub async fn set_flags(
         flags.iter().all(|f| is_storable_flag(f)),
         "not an IMAP flag: {flags:?}"
     );
-    let uid_str = uid.to_string();
-    let flag_list = flags.join(" ");
-    let cmd = if set {
-        format!("+FLAGS ({flag_list})")
-    } else {
-        format!("-FLAGS ({flag_list})")
-    };
-    let mut stream = session.uid_store(&uid_str, &cmd).await?;
-    while let Some(r) = stream.next().await {
-        let _ = r;
-    }
+    let sign = if set { '+' } else { '-' };
+    session
+        .run_command_and_check_ok(format!(
+            "UID STORE {uid} {sign}FLAGS.SILENT ({})",
+            flags.join(" ")
+        ))
+        .await?;
     Ok(())
 }
 
@@ -1281,7 +1257,20 @@ pub(crate) fn parse_body_bytes(
         });
 
     let attachments = extract_attachments(&msg);
-    let has_attachments = !attachments.is_empty();
+    // for the lists' paperclip: not the pictures the text itself shows (a signature's logo), nor a signature
+    let shown = shown_pictures(&msg);
+    let has_attachments = attachments.iter().any(|a| {
+        let content_type = a.content_type.to_ascii_lowercase();
+        let signature = matches!(
+            content_type.as_str(),
+            "application/pgp-signature"
+                | "application/pkcs7-signature"
+                | "application/x-pkcs7-signature"
+        );
+        let picture = content_type.starts_with("image/")
+            && a.content_id.as_ref().is_some_and(|id| shown.contains(id));
+        !signature && !picture
+    });
 
     Ok((
         MessageRenderBody {
@@ -1291,6 +1280,21 @@ pub(crate) fn parse_body_bytes(
         has_attachments,
         attachments,
     ))
+}
+
+/// The content ids the message's HTML shows (`cid:` addresses).
+fn shown_pictures(msg: &mail_parser::Message<'_>) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    for html in msg.html_bodies() {
+        for (at, _) in html.match_indices("cid:") {
+            let rest = &html[at + 4..];
+            let end = rest
+                .find(|c: char| matches!(c, '"' | '\'' | '>' | '<' | ')') || c.is_whitespace())
+                .unwrap_or(rest.len());
+            ids.insert(rest[..end].replace("%40", "@"));
+        }
+    }
+    ids
 }
 
 fn extract_attachments(msg: &mail_parser::Message<'_>) -> Vec<AttachmentPart> {
@@ -1878,6 +1882,35 @@ pub(crate) mod tests {
         assert!(has_attachments);
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].filename.as_deref(), Some("invite.ics"));
+    }
+
+    /// The lists' paperclip is for files, not for a signature's logo or an OpenPGP signature.
+    #[test]
+    fn a_picture_the_text_shows_is_no_attachment_to_speak_of() {
+        let mail = |html: &str, more: &str| {
+            format!(
+                "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n{html}\r\n--b\r\nContent-Type: image/png; name=logo.png\r\nContent-Disposition: inline\r\nContent-ID: <logo@x>\r\n\r\nPNG\r\n{more}--b--\r\n"
+            )
+        };
+        let clip = |raw: String| parse_body_bytes(raw.as_bytes()).unwrap().1;
+        assert!(!clip(mail("<img src=\"cid:logo@x\">", "")));
+        assert!(!clip(mail("<img src='cid:logo%40x'>", "")));
+        assert!(clip(mail("<p>see the picture</p>", "")));
+        let part = |t: &str| format!("--b\r\nContent-Type: {t}; name=a\r\n\r\nx\r\n");
+        let shown = "<img src=cid:logo@x>";
+        assert!(!clip(mail(shown, &part("application/pgp-signature"))));
+        assert!(clip(mail(shown, &part("application/pdf"))));
+    }
+
+    #[test]
+    fn a_date_that_cannot_be_is_when_it_came() {
+        const DAY: i64 = 86_400;
+        assert_eq!(believable_date(Some(100), Some(200)), Some(100));
+        assert_eq!(believable_date(Some(200 + DAY), Some(200)), Some(200 + DAY));
+        assert_eq!(believable_date(Some(201 + DAY), Some(200)), Some(200));
+        assert_eq!(believable_date(None, Some(200)), Some(200));
+        assert_eq!(believable_date(Some(0), Some(200)), Some(200));
+        assert_eq!(believable_date(Some(100), None), Some(100));
     }
 
     #[test]

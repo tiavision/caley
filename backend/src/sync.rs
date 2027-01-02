@@ -20,6 +20,9 @@ use crate::sse::{SseBroadcaster, SseMessage};
 /// A background task's sender in its manager's map, by user or account id.
 pub(crate) type TaskMap<T> = Mutex<HashMap<String, mpsc::UnboundedSender<T>>>;
 
+/// How long the accounts' syncs wait for one another when the server starts.
+pub(crate) const START_APART: Duration = Duration::from_millis(500);
+
 /// A task's entry in its map, removed however the task ends (a panic included), so `ensure_task_for`
 /// starts it again; an entry a newer task put there is left alone. `tx` is the task's sender, weak (it
 /// must not keep the task's channel open).
@@ -117,6 +120,26 @@ impl SyncManager {
             Arc::clone(&mgr).run_user_loop(uid, rx).await;
         });
         true
+    }
+
+    /// Starts the sync tasks of every user with a CalDAV account, one after another: reminders and the phones have the
+    /// calendars as they are, whether or not anyone has opened a page since the server started.
+    pub fn start_all(self: &Arc<Self>) {
+        let mgr = Arc::clone(self);
+        tokio::spawn(async move {
+            let users: Vec<String> =
+                match sqlx::query_scalar("SELECT DISTINCT user_id FROM caldav_accounts")
+                    .fetch_all(&mgr.db)
+                    .await
+                {
+                    Ok(users) => users,
+                    Err(e) => return eprintln!("[sync] failed to list the users: {e}"),
+                };
+            for id in users {
+                mgr.ensure_task_for(&id);
+                sleep(START_APART).await;
+            }
+        });
     }
 
     /// Send a trigger to an existing user task (no-op if task not running).

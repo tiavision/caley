@@ -138,7 +138,7 @@ async fn never_finds_another_users_mail() {
 }
 
 /// Archives INBOX uid 1 of the account "work", whose server cannot be reached.
-async fn archive(state: &AppState) {
+async fn archive(state: &AppState) -> axum::response::Response {
     use crate::email::messages::{BulkMoveBody, MoveOrArchive, bulk_move};
     let messages = vec![MoveOrArchive {
         account_id: "work".into(),
@@ -151,7 +151,7 @@ async fn archive(state: &AppState) {
         user(),
         Json(BulkMoveBody { messages }),
     )
-    .await;
+    .await
 }
 
 #[tokio::test]
@@ -161,12 +161,36 @@ async fn a_move_the_server_refused_has_its_mailbox_read_again() {
     account(&state, USER, "work").await;
     message(&state, "work", "INBOX", 1, "m@example.org", 100).await;
     let mut triggers = state.email_sync_manager.triggers("work");
-    archive(&state).await;
+    let answer = archive(&state).await;
+    let answer = axum::body::to_bytes(answer.into_body(), 10_000).await;
+    let answer: serde_json::Value = serde_json::from_slice(&answer.unwrap()).unwrap();
     let Ok(EmailSyncTrigger::Mailbox(mailbox)) = triggers.try_recv() else {
         panic!("no sync of a mailbox")
     };
     assert_eq!(mailbox, "INBOX");
     assert!(triggers.try_recv().is_err());
+    // it is where it was, and the page is told
+    assert_eq!(answer["failed"][0]["uid"], 1, "{answer}");
+    assert_eq!(answer["undo"], serde_json::Value::Null);
+    let id = email_db::MailAccountId::internal("work");
+    let kept = email_db::get_message(&state.db, id, "INBOX", 1).await;
+    assert!(kept.unwrap().is_some());
+}
+
+/// Mails come in, and reach the phones, from the server's start on, not once somebody opens a page.
+#[tokio::test]
+async fn every_accounts_sync_starts_with_the_server() {
+    let state = app_state().await;
+    account(&state, USER, "work").await;
+    account(&state, "someone@example.com", "theirs").await;
+    state.email_sync_manager.start_all();
+    for _ in 0..100 {
+        if ["work", "theirs"].map(|id| state.email_sync_manager.runs(id)) == [true, true] {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    panic!("not every account is synced");
 }
 
 #[tokio::test]

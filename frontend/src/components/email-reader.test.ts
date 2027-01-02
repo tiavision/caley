@@ -653,3 +653,13 @@ test('the wiki pages that link to this mail are listed under the sender; none, n
   expect(line.querySelector('li:last-child')!.textContent).toContain('Family');
   expect((await show(message())).root.querySelector('.mail-pages')).toBeNull();
 });
+
+test('a message the mail server does not delete stays open, and the reader says so', async () => {
+  const msg = message();
+  const ref = { account_id: msg.account_id, mailbox: msg.mailbox, uid: msg.uid };
+  const { root, settle } = await show(msg, { 'POST /api/email/messages/delete': { failed: [ref], undo: null } });
+  root.querySelector<HTMLButtonElement>('button[data-shortcut="#"]')!.click();
+  await settle();
+  const alerts = [...root.querySelectorAll('.reader [role=alert]')].map((a) => a.textContent);
+  expect(alerts).toContain(m.mail_notMoved());
+});

@@ -214,10 +214,18 @@ pub struct Email {
     #[serde(default)]
     pub size: Option<i64>,
     #[serde(default)]
+    pub received_at: Option<String>,
+    #[serde(default)]
     pub headers: Vec<Header>,
 }
 
 impl Email {
+    /// When the server received it, as a Unix time.
+    pub fn received(&self) -> Option<i64> {
+        let at = chrono::DateTime::parse_from_rfc3339(self.received_at.as_deref()?);
+        at.ok().map(|at| at.timestamp())
+    }
+
     /// The header section the fields came from, for the IMAP path's header parser.
     pub fn header_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();

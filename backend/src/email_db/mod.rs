@@ -23,7 +23,7 @@ pub use messages_db::{
     get_cached_uids_sent_before, get_message, get_message_render_body, insert_attachment,
     last_mail_with, list_attachments, list_messages, list_messages_virtual, list_thread_messages,
     recent_uids, replace_message_addresses, search_messages, set_message_reply_to,
-    set_message_size, suggest_addrs, uids_with_message_id, update_message_body,
+    set_message_size, still_missing_body, suggest_addrs, uids_with_message_id, update_message_body,
     update_message_flags, upsert_message_header, upsert_message_render_body,
 };
 
@@ -602,7 +602,7 @@ pub async fn upsert_mailbox(
         "INSERT INTO cached_mailboxes (account_id, name, delimiter, uidvalidity, subscribed)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(account_id, name) DO UPDATE SET
-            delimiter   = excluded.delimiter,
+            delimiter   = COALESCE(excluded.delimiter, cached_mailboxes.delimiter),
             uidvalidity = COALESCE(excluded.uidvalidity, cached_mailboxes.uidvalidity),
             subscribed  = excluded.subscribed,
             last_synced = strftime('%s','now')",
@@ -615,6 +615,22 @@ pub async fn upsert_mailbox(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// A message's recipients as the search index has them (`to_idx`), from its To and Cc as they are cached (JSON arrays).
+pub fn recipients_text(to: Option<&str>, cc: Option<&str>) -> String {
+    let all = [to, cc].into_iter().flatten();
+    let all = all.filter_map(|json| serde_json::from_str::<Vec<String>>(json).ok());
+    all.flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// The names of an account's cached mailboxes.
+pub async fn mailbox_names(pool: &SqlitePool, account_id: &str) -> Result<Vec<String>> {
+    let names = sqlx::query_scalar("SELECT name FROM cached_mailboxes WHERE account_id = ?")
+        .bind(account_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(names)
 }
 
 /// Keeps a mailbox just made on the server, until the sync lists it.

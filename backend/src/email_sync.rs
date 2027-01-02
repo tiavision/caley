@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_imap::extensions::idle::IdleResponse;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{Duration, Instant, sleep};
+use tokio::time::{Duration, Instant, sleep, sleep_until};
 
 use crate::email_db::{self, MailAccountId};
 use crate::imap_client;
@@ -125,6 +125,10 @@ pub struct EmailSyncManager {
     /// one JMAP sync of an account at a time (a task restarted while its last sync runs would otherwise give an
     /// email two UIDs in one mailbox)
     pub(crate) jmap_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// one sync of an IMAP mailbox's list at a time, by account and mailbox: two would report a new mail twice
+    mailbox_locks: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
+    /// the messages whose sources a sync is fetching, by account, mailbox and UID: another leaves them to it
+    fetching: Mutex<HashSet<(String, String, u32)>>,
     /// one renewal of a JMAP account's own OAuth sign-in at a time
     pub(crate) oauth_locks: crate::jmap::oauth::Locks,
     /// messages an undo moves back: found again, they are no new mail
@@ -148,6 +152,8 @@ impl EmailSyncManager {
             servers,
             oidc_tokens,
             jmap_locks: Mutex::new(HashMap::new()),
+            mailbox_locks: Default::default(),
+            fetching: Default::default(),
             oauth_locks: Default::default(),
             returning: Default::default(),
             db,
@@ -160,6 +166,25 @@ impl EmailSyncManager {
             idle_tasks: Mutex::new(HashMap::new()),
             demo_mode,
         })
+    }
+
+    /// Starts the sync tasks of every account, one after another: mail comes in, and reaches the phones, whether or not
+    /// anyone has opened a page since the server started.
+    pub fn start_all(self: &Arc<Self>) {
+        let mgr = Arc::clone(self);
+        tokio::spawn(async move {
+            let ids: Vec<String> = match sqlx::query_scalar("SELECT account_id FROM imap_accounts")
+                .fetch_all(&mgr.db)
+                .await
+            {
+                Ok(ids) => ids,
+                Err(e) => return eprintln!("[email_sync] failed to list the accounts: {e}"),
+            };
+            for id in ids {
+                mgr.ensure_task_for(&id);
+                sleep(crate::sync::START_APART).await;
+            }
+        });
     }
 
     /// Start sync tasks for all accounts belonging to this user (called on login / SSE connect).
@@ -252,6 +277,12 @@ impl EmailSyncManager {
         }
     }
 
+    /// Whether the account has a sync task.
+    #[cfg(test)]
+    pub(crate) fn runs(&self, account_id: &str) -> bool {
+        self.tasks.lock().unwrap().contains_key(account_id)
+    }
+
     /// Receives the account's triggers in place of its sync task.
     #[cfg(test)]
     pub(crate) fn triggers(&self, account_id: &str) -> mpsc::UnboundedReceiver<EmailSyncTrigger> {
@@ -265,58 +296,53 @@ impl EmailSyncManager {
         account_id: String,
         mut rx: mpsc::UnboundedReceiver<EmailSyncTrigger>,
     ) {
-        // Initial sync
-        if let Err(e) = self.sync_and_report(&account_id, None).await {
-            eprintln!("[email_sync] initial sync failed for account {account_id}: {e}");
-        }
-
+        // The whole account is synced beside the mailboxes asked for, each with a connection of its own: a first sync
+        // can take an hour, and new mail does not wait for it.
+        let whole = || {
+            let (mgr, id) = (Arc::clone(&self), account_id.clone());
+            tokio::spawn(async move {
+                if let Err(e) = mgr.sync_and_report(&id, None).await {
+                    eprintln!("[email_sync] sync failed for account {id}: {e}");
+                }
+            })
+        };
+        let mut running = Some(whole());
+        let mut again = false;
+        let mut next = Instant::now();
         loop {
             tokio::select! {
-                _ = sleep(self.sync_interval) => {
-                    if let Err(e) = self.sync_and_report(&account_id, None).await {
-                        eprintln!("[email_sync] periodic sync failed for account {account_id}: {e}");
-                    }
+                // (a sync that panicked ended, too)
+                _ = async { running.as_mut().unwrap().await }, if running.is_some() => {
+                    running = std::mem::take(&mut again).then(&whole);
+                    next = Instant::now() + self.sync_interval;
                 }
+                _ = sleep_until(next), if running.is_none() => running = Some(whole()),
                 msg = rx.recv() => {
-                    match msg {
-                        Some(EmailSyncTrigger::Full) => {
-                            // a burst of triggers (pushed changes) is one sync
-                            let mut mailboxes = Vec::new();
-                            while let Ok(next) = rx.try_recv() {
-                                if let EmailSyncTrigger::Mailbox(mb) = next {
-                                    mailboxes.push(mb);
-                                }
-                            }
-                            if let Err(e) = self.sync_and_report(&account_id, None).await {
-                                eprintln!("[email_sync] full sync failed for account {account_id}: {e}");
-                            }
-                            for mb in mailboxes {
-                                if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
-                                    eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
-                                }
-                            }
+                    let Some(first) = msg else { break };
+                    // a burst (mails archived one after another, pushed changes) is one sync of each mailbox
+                    let mut mailboxes: Vec<String> = Vec::new();
+                    let mut full = false;
+                    let mut trigger = Some(first);
+                    while let Some(one) = trigger {
+                        match one {
+                            EmailSyncTrigger::Mailbox(mb) if mailboxes.contains(&mb) => {}
+                            EmailSyncTrigger::Mailbox(mb) => mailboxes.push(mb),
+                            EmailSyncTrigger::Full => full = true,
                         }
-                        Some(EmailSyncTrigger::Mailbox(mb)) => {
-                            // a burst (mails archived one after another) is one sync of each mailbox
-                            let mut mailboxes = vec![mb];
-                            let mut full = false;
-                            while let Ok(next) = rx.try_recv() {
-                                match next {
-                                    EmailSyncTrigger::Mailbox(mb) if mailboxes.contains(&mb) => {}
-                                    EmailSyncTrigger::Mailbox(mb) => mailboxes.push(mb),
-                                    EmailSyncTrigger::Full => full = true,
-                                }
-                            }
-                            for mb in mailboxes {
-                                if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
-                                    eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
-                                }
-                            }
-                            if full && let Err(e) = self.sync_and_report(&account_id, None).await {
-                                eprintln!("[email_sync] full sync failed for account {account_id}: {e}");
-                            }
+                        trigger = rx.try_recv().ok();
+                    }
+                    if full {
+                        // (one that runs may be past what this one is about)
+                        if running.is_some() {
+                            again = true;
+                        } else {
+                            running = Some(whole());
                         }
-                        None => break,
+                    }
+                    for mb in mailboxes {
+                        if let Err(e) = self.sync_and_report(&account_id, Some(&mb)).await {
+                            eprintln!("[email_sync] mailbox sync failed for {mb}: {e}");
+                        }
                     }
                 }
             }
@@ -403,9 +429,11 @@ impl EmailSyncManager {
         }
         let (mut session, user_id) = self.load_session(account_id).await?;
 
-        // Discover + cache mailboxes
-        let server_mailboxes = imap_client::list_mailboxes(&mut session).await?;
-        let mut changed = false;
+        // Discover + cache mailboxes. (The cached ones are read first: one made meanwhile is not gone.)
+        let cached = email_db::mailbox_names(&self.db, account_id).await?;
+        let mut server_mailboxes = imap_client::list_mailboxes(&mut session).await?;
+        // new mail first
+        server_mailboxes.sort_by_key(|m| !m.name.eq_ignore_ascii_case("INBOX"));
         for mailbox in &server_mailboxes {
             email_db::upsert_mailbox(
                 &self.db,
@@ -419,10 +447,20 @@ impl EmailSyncManager {
             email_db::set_mailbox_special(&self.db, account_id, &mailbox.name, mailbox.special)
                 .await?;
         }
-        if !server_mailboxes.is_empty() {
-            changed = true;
+        // Deleted or renamed on the server: gone here too, when the server also refuses to open it (a listing it broke
+        // off names fewer than there are)
+        for name in &cached {
+            if name.eq_ignore_ascii_case("INBOX")
+                || server_mailboxes.is_empty()
+                || server_mailboxes.iter().any(|m| m.name == *name)
+                || !imap_client::is_gone(&mut session, name).await?
+            {
+                continue;
+            }
+            eprintln!("[email_sync] {account_id}: mailbox {name} is not on the server any more");
+            self.drop_mailbox(account_id, name).await?;
         }
-        if changed {
+        if !server_mailboxes.is_empty() {
             self.broadcaster.send(
                 &user_id,
                 SseMessage::MailboxesChanged {
@@ -580,14 +618,14 @@ impl EmailSyncManager {
                         .done()
                         .await
                         .map_err(|e| anyhow::anyhow!("IDLE done failed: {e}"))?;
-                    self.trigger(account_id, EmailSyncTrigger::Mailbox("INBOX".to_owned()));
-                    // Brief pause so the sync task can consume the trigger before we re-IDLE
-                    sleep(Duration::from_millis(500)).await;
                     handle = session.idle();
                     handle
                         .init()
                         .await
                         .map_err(|e| anyhow::anyhow!("IDLE re-init failed: {e}"))?;
+                    // Only now that it listens again: what the server says between two IDLEs is told to nobody, and
+                    // the sync finds it
+                    self.trigger(account_id, EmailSyncTrigger::Mailbox("INBOX".to_owned()));
                 }
                 IdleResponse::Timeout => {
                     // Keep the connection alive by sending DONE and re-issuing IDLE
@@ -616,7 +654,36 @@ impl EmailSyncManager {
         user_id: &str,
         mailbox: &str,
     ) -> anyhow::Result<()> {
-        let (uidvalidity, _exists) = imap_client::select_mailbox(session, mailbox).await?;
+        let unstored = self
+            .sync_mailbox_list(session, account_id, user_id, mailbox)
+            .await?;
+        self.sync_mailbox_bodies(session, account_id, mailbox, &unstored)
+            .await
+    }
+
+    /// Selects a mailbox and makes the cache list its messages as the server does: those gone, flags, new ones (their
+    /// headers, newest first). The new ones that could not be stored.
+    async fn sync_mailbox_list(
+        &self,
+        session: &mut imap_client::ImapSession,
+        account_id: &str,
+        user_id: &str,
+        mailbox: &str,
+    ) -> anyhow::Result<HashSet<u32>> {
+        let lock = {
+            let mut locks = self.mailbox_locks.lock().unwrap();
+            let key = (account_id.to_owned(), mailbox.to_owned());
+            Arc::clone(locks.entry(key).or_default())
+        };
+        let _one = lock.lock().await;
+
+        // (before the server's: a message moved away in between would be stored again as a new one)
+        let mut cached_uids: HashSet<u32> =
+            email_db::get_cached_uids(&self.db, account_id, mailbox)
+                .await?
+                .into_iter()
+                .collect();
+        let (uidvalidity, exists) = imap_client::select_mailbox(session, mailbox).await?;
         let cached_uidvalidity =
             email_db::get_mailbox_uidvalidity(&self.db, account_id, mailbox).await?;
         let notify_new_inbox_mail =
@@ -626,6 +693,7 @@ impl EmailSyncManager {
         if cached_uidvalidity.map_or(false, |v| v != uidvalidity) {
             email_db::delete_attachments_for_mailbox(&self.db, account_id, mailbox).await?;
             email_db::delete_messages_for_mailbox(&self.db, account_id, mailbox).await?;
+            cached_uids.clear();
             // Delete the mailbox's entire .eml directory
             let _ = tokio::fs::remove_dir_all(mailbox_dir(
                 &self.data_dir,
@@ -645,11 +713,7 @@ impl EmailSyncManager {
         email_db::upsert_mailbox(&self.db, account_id, mailbox, None, Some(uidvalidity), true)
             .await?;
 
-        let server_uids: HashSet<u32> = imap_client::fetch_all_uids(session)
-            .await?
-            .into_iter()
-            .collect();
-        let cached_uids: HashSet<u32> = email_db::get_cached_uids(&self.db, account_id, mailbox)
+        let server_uids: HashSet<u32> = imap_client::fetch_all_uids(session, exists)
             .await?
             .into_iter()
             .collect();
@@ -711,9 +775,20 @@ impl EmailSyncManager {
         }
 
         // New on server — fetch headers
-        let new_uids: Vec<u32> = server_uids.difference(&cached_uids).copied().collect();
+        let mut new_uids: Vec<u32> = server_uids.difference(&cached_uids).copied().collect();
+        new_uids.sort_unstable_by(|a, b| b.cmp(a));
         let mut unstored: HashSet<u32> = HashSet::new();
+        let refetch = || {
+            self.broadcaster.send(
+                user_id,
+                SseMessage::EmailsRefetch {
+                    account_id: account_id.to_owned(),
+                    mailbox: mailbox.to_owned(),
+                },
+            );
+        };
         let mut fetched_headers = false;
+        let mut shown = false;
         // a few hundred at a time: a large mailbox's answer is not held at once
         for chunk in new_uids.chunks(imap_client::HEADER_FETCH_UIDS) {
             let headers = imap_client::fetch_headers(session, chunk).await?;
@@ -728,17 +803,26 @@ impl EmailSyncManager {
                     unstored.insert(h.uid as u32);
                 }
             }
+            // the newest at once, the others when they are all there
+            if fetched_headers && !shown {
+                shown = true;
+                refetch();
+            }
         }
-        if fetched_headers {
-            self.broadcaster.send(
-                user_id,
-                SseMessage::EmailsRefetch {
-                    account_id: account_id.to_owned(),
-                    mailbox: mailbox.to_owned(),
-                },
-            );
+        if fetched_headers && new_uids.len() > imap_client::HEADER_FETCH_UIDS {
+            refetch();
         }
+        Ok(unstored)
+    }
 
+    /// Fetches the sources the cache of the selected mailbox still misses, but for those in `unstored`.
+    async fn sync_mailbox_bodies(
+        &self,
+        session: &mut imap_client::ImapSession,
+        account_id: &str,
+        mailbox: &str,
+        unstored: &HashSet<u32>,
+    ) -> anyhow::Result<()> {
         // Fetch bodies + attachments eagerly for any cached messages missing them (the new ones among them),
         // a bounded number of bytes at a time: a fetch's answers are held in memory until they are stored
         let missing: Vec<(u32, Option<u64>)> =
@@ -762,6 +846,13 @@ impl EmailSyncManager {
         // the first failed batch is the result, the others are still tried
         let mut failure = None;
         for batch in body_batches(&missing, BODY_BATCH_MESSAGES, BODY_BATCH_BYTES) {
+            // (another sync of the mailbox may have them by now, or be at it)
+            let claim = self.claim(account_id, mailbox, batch);
+            let batch =
+                email_db::still_missing_body(&self.db, account_id, mailbox, &claim.uids).await?;
+            if batch.is_empty() {
+                continue;
+            }
             let fetched = match imap_client::fetch_bodies(
                 session,
                 &batch,
@@ -789,6 +880,35 @@ impl EmailSyncManager {
         failure.map_or(Ok(()), Err)
     }
 
+    /// Those of `uids` whose sources no other sync is fetching, kept from others until the answer is dropped.
+    fn claim(&self, account_id: &str, mailbox: &str, uids: Vec<u32>) -> Claim<'_> {
+        let mut all = self.fetching.lock().unwrap();
+        let uids = uids
+            .into_iter()
+            .filter(|uid| all.insert((account_id.to_owned(), mailbox.to_owned(), *uid)))
+            .collect();
+        Claim {
+            fetching: &self.fetching,
+            account_id: account_id.to_owned(),
+            mailbox: mailbox.to_owned(),
+            uids,
+        }
+    }
+
+    /// Drops a mailbox from the cache: its messages, their files, its row.
+    pub(crate) async fn drop_mailbox(&self, account_id: &str, name: &str) -> anyhow::Result<()> {
+        email_db::delete_attachments_for_mailbox(&self.db, account_id, name).await?;
+        email_db::delete_messages_for_mailbox(&self.db, account_id, name).await?;
+        let _ = tokio::fs::remove_dir_all(mailbox_dir(
+            &self.data_dir,
+            MailAccountId::internal(account_id),
+            name,
+        ))
+        .await;
+        email_db::jmap_db::delete_cached_mailbox(&self.db, account_id, name).await?;
+        Ok(())
+    }
+
     /// Caches a message's header row and addresses (both or neither); `new_email` reports it when `notify`
     /// and it is unread.
     pub(crate) async fn store_header(
@@ -807,11 +927,9 @@ impl EmailSyncManager {
             .from_addr
             .as_deref()
             .map(|s| self.search_mode.normalize_text(s));
-        let to_idx = h
-            .to_addrs
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
-            .map(|addrs| self.search_mode.normalize_text(&addrs.join(" ")));
+        let recipients = email_db::recipients_text(h.to_addrs.as_deref(), h.cc_addrs.as_deref());
+        let to_idx = (h.to_addrs.is_some() || h.cc_addrs.is_some())
+            .then(|| self.search_mode.normalize_text(&recipients));
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         email_db::upsert_message_header(
             &mut *tx,
@@ -959,6 +1077,23 @@ impl EmailSyncManager {
     }
 }
 
+/// Messages a sync fetches the sources of (`EmailSyncManager::claim`).
+struct Claim<'a> {
+    fetching: &'a Mutex<HashSet<(String, String, u32)>>,
+    account_id: String,
+    mailbox: String,
+    uids: Vec<u32>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut all = self.fetching.lock().unwrap();
+        for uid in &self.uids {
+            all.remove(&(self.account_id.clone(), self.mailbox.clone(), *uid));
+        }
+    }
+}
+
 struct PreparedMessage {
     uid: u32,
     has_attach: bool,
@@ -1074,6 +1209,18 @@ mod tests {
         let fifty_big: Vec<(u32, Option<u64>)> = (1..=50).map(|uid| (uid, Some(25 * mb))).collect();
         assert_eq!(body_batches(&fifty_big, 50, 32 * mb).len(), 50);
         assert!(body_batches(&[], 50, 32 * mb).is_empty());
+    }
+
+    /// Two syncs of a mailbox do not fetch the same sources.
+    #[tokio::test]
+    async fn a_source_is_fetched_by_one_sync() {
+        let state = crate::jmap::api_tests::app_state().await;
+        let mgr = &state.email_sync_manager;
+        let first = mgr.claim("a", "INBOX", vec![3, 2]);
+        assert_eq!(mgr.claim("a", "INBOX", vec![4, 3]).uids, [4]);
+        assert_eq!(mgr.claim("a", "Sent", vec![3]).uids, [3]);
+        drop(first);
+        assert_eq!(mgr.claim("a", "INBOX", vec![4, 3]).uids, [4, 3]);
     }
 
     /// Connections that never last wait longer and longer; one that lasted starts over.
