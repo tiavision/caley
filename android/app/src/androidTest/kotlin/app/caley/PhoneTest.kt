@@ -3,6 +3,7 @@ package app.caley
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -57,6 +58,8 @@ class PhoneTest {
 
     private fun text(id: Int) = instrument.targetContext.getString(id)
     private fun node(test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        // (what Android keeps of the screen can go on saying where something was while it slid in)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) instrument.uiAutomation.clearCache()
         fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? = n?.let { if (test(it)) it else (0 until it.childCount).firstNotNullOfOrNull { i -> find(it.getChild(i)) } }
         return find(instrument.uiAutomation.rootInActiveWindow)
     }
@@ -73,9 +76,12 @@ class PhoneTest {
         }
     }
     private fun await(text: String) = try { wait(text) { true.takeIf { has(text) } } } catch (e: AssertionError) { picture("failed"); throw e }
-    private fun tap(text: String) {
-        val at = Rect().also { wait(text) { node { it.text?.toString() == text } }.getBoundsInScreen(it) }
-        shell("input tap ${at.centerX()} ${at.centerY()}")
+    private fun tap(text: String) = tap(place(text) { it.text?.toString() == text })
+    private fun tap(at: Rect) { shell("input tap ${at.centerX()} ${at.centerY()}") }
+    /** Where it is once it stands still: a tap at where a sheet or a screen sliding in has it goes beside it. */
+    private fun place(what: String, test: (AccessibilityNodeInfo) -> Boolean): Rect {
+        var before: Rect? = null
+        return wait(what) { val now = node(test)?.let { n -> Rect().also(n::getBoundsInScreen) }; now.takeIf { it == before }.also { before = now } }.also { Log.i("CaleyTest", "$what at $it") }
     }
     private fun shell(command: String) = instrument.uiAutomation.executeShellCommand(command).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().decodeToString() } }
 
@@ -133,9 +139,9 @@ class PhoneTest {
     @Test fun an_open_mail_can_be_deleted() {
         val mail = runBlocking { app.repo.searchMail("digest") }.first { it.mailbox == "INBOX" }
         openMail(mail.ref); await(mail.subject!!); Thread.sleep(1000)
-        val bin = Rect().also { wait("the delete button") { node { it.contentDescription?.toString() == text(R.string.delete) } }.getBoundsInScreen(it) }
+        val bin = place("the delete button") { it.contentDescription?.toString() == text(R.string.delete) }
         assertTrue("$bin", bin.width() >= 48 * instrument.targetContext.resources.displayMetrics.density - 1 && bin.right <= screen().width)
-        shell("input tap ${bin.centerX()} ${bin.centerY()}")
+        tap(bin)
         await(text(R.string.undo))
         wait("the mail to be gone from the server") { runBlocking { app.repo.searchMail("digest") }.none { it.ref == mail.ref }.takeIf { it } }
     }
@@ -177,7 +183,8 @@ class PhoneTest {
         tap(text(R.string.my_wiki)); await("Diary"); Thread.sleep(1000); picture("wikis"); tap("Diary")
         withPin("how the wiki stands") { has(text(R.string.set_up)) || has("Garden") }
         if (has(text(R.string.set_up))) {
-            picture("wiki-closed"); joinTheVault(); Thread.sleep(1000)
+            picture("wiki-closed"); joinTheVault()
+            wait("the wiki or its lock") { (has("Garden") || has(text(R.string.vault_unlock_button))).takeIf { it } }
             if (has(text(R.string.vault_unlock_button))) tap(text(R.string.vault_unlock_button))
             withPin("the wiki's pages") { has("Garden") }
         }
@@ -236,8 +243,7 @@ class PhoneTest {
         await(text(R.string.stage_waiting)); picture("wiki-status")
         writeTogether("/en/wiki/?space=$at&path=${garden.path}", "wiki-together")
         back()
-        val search = Rect().also { wait("the search") { node { it.contentDescription?.toString() == text(R.string.search) } }.getBoundsInScreen(it) }
-        shell("input tap ${search.centerX()} ${search.centerY()}")
+        tap(place("the search") { it.contentDescription?.toString() == text(R.string.search) })
         wait("its field") { node { it.isEditable } }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "blue tin") })
         await("Seeds"); picture("wiki-found")
 
@@ -281,11 +287,11 @@ class PhoneTest {
         assertTrue(saved, saved.startsWith("By the phone. ## Plan") && saved.endsWith("Written by nobody and by the web, which saw it"))
     }
 
-    /** Waits, and gives the phone's PIN whenever its lock asks for it. */
+    /** Waits for what the app shows (the prompt of the phone's lock has the same words), and gives the phone's PIN whenever its lock asks for it. */
     private fun withPin(what: String, there: () -> Boolean) = try {
         wait(what) {
             if (instrument.uiAutomation.rootInActiveWindow?.packageName == "com.android.systemui" && node { it.isEditable || it.isPassword } != null) { Log.i("CaleyTest", "PIN for $what"); shell("input text 1234"); shell("input keyevent 66"); Thread.sleep(2500) }
-            true.takeIf { there() }
+            true.takeIf { instrument.uiAutomation.rootInActiveWindow?.packageName == instrument.targetContext.packageName && there() }
         }
     } catch (e: AssertionError) {
         picture("failed-vault")
