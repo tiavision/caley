@@ -25,8 +25,8 @@ import java.io.IOException
 /** as people read an address: without the `https://` nearly all have */
 fun originName(origin: String) = origin.removePrefix("https://")
 
-/** Changes where images are loaded from, and says when that did not reach the server. */
-fun Caley.images(change: suspend Repository.() -> Unit) {
+/** Changes something the server keeps (image sources, a setting), and says when that did not reach it. */
+fun Caley.change(change: suspend Repository.() -> Unit) {
     scope.launch {
         try { repo.change() } catch (_: IOException) { say(R.string.needs_connection) } catch (_: HttpError) { say(R.string.server_trouble) } catch (_: SignedOut) { say(R.string.needs_connection) }
     }
@@ -44,14 +44,14 @@ fun Caley.images(change: suspend Repository.() -> Unit) {
     val blocked = inMail.orEmpty().filter { it !in allowed && it !in ignored }.sortedBy(::originName)
     Sheet(stringResource(R.string.image_sources), stringResource(R.string.image_sources_text), close) {
         if (blocked.isNotEmpty()) Head(stringResource(R.string.images_not_loaded), "${blocked.size}")
-        for (o in blocked) Source(o, load = true) { Act(Icons.Ban, stringResource(R.string.ignore_source, originName(o))) { caley.images { ignoreImages(o) } } }
+        for (o in blocked) Source(o, load = true) { Act(Icons.Ban, stringResource(R.string.ignore_source, originName(o))) { caley.change { ignoreImages(o) } } }
         for ((label, list) in listOf(R.string.images_loaded to of(allowed), R.string.images_ignored to of(ignored))) {
             if (list.isEmpty() && inMail != null) continue
             Head(stringResource(label), if (list.isEmpty()) "" else "${list.size}")
             if (list.isEmpty()) Text(stringResource(R.string.none_yet), Modifier.padding(horizontal = 18.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            for (o in list) Source(o, load = label == R.string.images_ignored) { Act(Icons.Close, stringResource(R.string.remove_source, originName(o))) { caley.images { forgetImages(o) } } }
+            for (o in list) Source(o, load = label == R.string.images_ignored) { Act(Icons.Close, stringResource(R.string.remove_source, originName(o))) { caley.change { forgetImages(o) } } }
         }
-        if (blocked.size > 1) SheetButton(stringResource(R.string.load_all)) { caley.images { allowImages(blocked) }; close() }
+        if (blocked.size > 1) SheetButton(stringResource(R.string.load_all)) { caley.change { allowImages(blocked) }; close() }
     }
 }
 
@@ -59,7 +59,7 @@ fun Caley.images(change: suspend Repository.() -> Unit) {
     val caley = LocalCaley.current
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 18.dp, end = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
         Text(originName(origin), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-        if (load) TextButton({ caley.images { allowImages(listOf(origin)) } }) { Text(stringResource(R.string.load_images)) }
+        if (load) TextButton({ caley.change { allowImages(listOf(origin)) } }) { Text(stringResource(R.string.load_images)) }
         more()
     }
 }

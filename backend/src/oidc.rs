@@ -234,6 +234,8 @@ pub struct User {
     pub search_language: Option<String>,
     /// whether the user's OIDC sign-in is kept for mail accounts that sign in with it (JMAP)
     pub oidc_signed_in: bool,
+    /// whether the mail lists are shown as conversations (the user's setting, `PUT /email/conversations`)
+    pub group_mails: bool,
     /// the session's logout token: `GET /logout?t=<token>` ends the session, nothing else does
     pub logout_token: String,
 }
@@ -281,7 +283,12 @@ pub async fn user_info(
     let _ = state.sync_manager.ensure_task_for(&user.user_id);
     let oidc_signed_in = state.oidc_enabled && state.oidc_tokens.has(&user.user_id).await;
 
+    let group_mails = db::groups_mails(&state.db, &user.user_id)
+        .await
+        .unwrap_or(true);
+
     Json(User {
+        group_mails,
         id: opaque_id(&user.user_id),
         oidc_signed_in,
         display_name,

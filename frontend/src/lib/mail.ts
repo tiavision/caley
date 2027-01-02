@@ -244,23 +244,6 @@ export function filterActive(f: SearchFilter): boolean {
   return f.addrs.length > 0 || f.from !== '' || f.to !== '' || f.unread;
 }
 
-/** Marks the messages between the anchor and `key` (in list order), or just `key` without an anchor in the list. */
-export function markRange(list: Message[], marked: string[], anchor: string | null, key: string): string[] {
-  const keys = list.map(messageKey);
-  const from = anchor ? keys.indexOf(anchor) : -1;
-  const to = keys.indexOf(key);
-  if (from < 0 || to < 0) return marked.includes(key) ? marked : [...marked, key];
-  const range = keys.slice(Math.min(from, to), Math.max(from, to) + 1);
-  return [...marked, ...range.filter((k) => !marked.includes(k))];
-}
-
-/** The message `step` rows from `key` (or the first/last one without a key), or null at the end of the page. */
-export function neighbor(list: Message[], key: string | null, step: number): Message | null {
-  const index = key ? list.findIndex((msg) => messageKey(msg) === key) : -1;
-  if (index < 0) return (step > 0 ? list[0] : list.at(-1)) ?? null;
-  return list[index + step] ?? null;
-}
-
 // ── Page state ────────────────────────────────────────────────────────────────
 
 /** The message in the reader, and whether its overlay is shown (below 1024px). */
@@ -292,10 +275,12 @@ export function inMailbox(ref: MessageRef | null, view: Pick<MailView, 'account_
 export interface Selection {
   cursor: string | null; keys: string[]; anchor: string | null; error: string; move: boolean; busy: boolean;
   selecting: boolean; more: boolean;
+  /** mails whose conversations show their mails (src/lib/mail-rows.ts) */
+  unfolded: string[];
 }
 
 export function noSelection(): Selection {
-  return { cursor: null, keys: [], anchor: null, error: '', move: false, busy: false, selecting: false, more: false };
+  return { cursor: null, keys: [], anchor: null, error: '', move: false, busy: false, selecting: false, more: false, unfolded: [] };
 }
 
 /** No rows marked any more (the list changed under them), and no selection mode. */
@@ -313,11 +298,6 @@ export function selecting(sel: Selection): Selection {
   return { ...cleared(sel), selecting: true };
 }
 
-/** Every row of the list (this page) marked. */
-export function allMarked(sel: Selection, list: Message[]): Selection {
-  return { ...sel, keys: list.map(messageKey), error: '', move: false };
-}
-
 /** Back from the bulk menu: in selection mode to the list with the marks kept, else the marks cleared. */
 export function bulkBack(sel: Selection): Selection {
   return sel.selecting ? { ...sel, more: false, move: false } : cleared(sel);
@@ -328,27 +308,10 @@ export function openedAt(sel: Selection, key: string): Selection {
   return { ...sel, cursor: key, keys: [] };
 }
 
-type Modifiers = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>;
-
-/**
- * The selection after a click on the row `key` (or Ctrl/Cmd+Space, Shift+Space on it): Ctrl (Cmd) marks or
- * unmarks it, Shift marks the rows from the anchor; a plain click unmarks all and puts the cursor there (the page
- * opens the message, see opensRow()). With no rows marked, the message `open` in the reader (when it is in the
- * list) counts as the first one marked: Ctrl adds the row to it, Shift marks the rows from it.
- */
-export function rowClick(e: Modifiers, sel: Selection, key: string, list: Message[], open: MessageRef | null = null): Selection {
-  if (sel.selecting) return { ...sel, keys: toggled(sel.keys, key), anchor: key, cursor: key, error: '', move: false };
-  if (!e.ctrlKey && !e.metaKey && !e.shiftKey) return { ...sel, keys: [], anchor: null, error: '', cursor: key };
-  const opened = !sel.keys.length && open && list.some((msg) => isRef(msg, open)) ? messageKey(open) : null;
-  const keys = opened ? [opened] : sel.keys;
-  const anchor = opened ?? sel.anchor;
-  if (e.shiftKey && !e.ctrlKey && !e.metaKey) return { ...sel, keys: markRange(list, keys, anchor, key), anchor, error: '', move: false };
-  return { ...sel, keys: opened === key ? keys : toggled(keys, key), anchor: key, error: '', move: false };
-}
-
-/** Whether a click on a row opens its message (one without Ctrl, Cmd or Shift, outside selection mode). */
-export function opensRow(e: MouseEvent, sel: Selection): boolean {
-  return !sel.selecting && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+/** Whether a click on a row opens its message (one without Ctrl, Cmd or Shift, outside selection mode; not on an unfolded
+ *  conversation, `row`, which it folds). */
+export function opensRow(e: MouseEvent, sel: Selection, row: Element | null = null): boolean {
+  return !sel.selecting && !e.ctrlKey && !e.metaKey && !e.shiftKey && row?.getAttribute('aria-expanded') !== 'true';
 }
 
 /** After a bulk action: the messages it failed for stay marked, with the error; none failed, selection mode ends. */
@@ -395,13 +358,6 @@ export interface Drag { msgs: Message[] }
 
 export function noDrag(): Drag {
   return { msgs: [] };
-}
-
-/** What a drag picks up from the row `key`: the marked messages when the row is one of them, else that one. */
-export function dragOf(list: Message[], marked: Message[], key: string): Drag {
-  if (marked.some((msg) => messageKey(msg) === key)) return { msgs: marked };
-  const msg = list.find((x) => messageKey(x) === key);
-  return { msgs: msg ? [msg] : [] };
 }
 
 /** Whether the dragged messages can be dropped on `mb`: a mailbox of their account that none of them is in. */

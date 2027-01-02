@@ -78,6 +78,26 @@ pub async fn init_db(path: &str) -> anyhow::Result<SqlitePool> {
     Ok(pool)
 }
 
+/// Whether the user's mail lists are shown as conversations (their setting, on at first).
+pub async fn groups_mails(pool: &SqlitePool, user_id: &str) -> anyhow::Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT group_mails FROM user_settings WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(true),
+    )
+}
+
+pub async fn set_groups_mails(pool: &SqlitePool, user_id: &str, on: bool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE user_settings SET group_mails = ? WHERE user_id = ?")
+        .bind(on)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Ensure a user-identity row exists. Called on every successful login so that
 /// `user_settings` (referenced by the cache/contacts/email tables) is present
 /// even before any CalDAV account is configured.

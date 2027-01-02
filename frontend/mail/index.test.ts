@@ -1319,14 +1319,14 @@ const remembered = (storage: Storage) => JSON.parse(storage.getItem('sn:mail') ?
 test('the inbox the page settles on is remembered for the next visit', async () => {
   const { storage, requests } = await show();
   expect(remembered(storage)).toEqual({ account_id: 'work', mailbox: 'INBOX', folder_id: null });
-  expect(listUrls(requests)).toEqual(['/api/email/messages?account_id=work&mailbox=INBOX&offset=0&limit=50']);
+  expect(listUrls(requests)).toEqual(['/api/email/messages?account_id=work&mailbox=INBOX&conversations=true&offset=0&limit=50']);
 });
 
 test('a remembered mailbox is the first list requested', async () => {
   const storage = memoryStorage();
   storage.setItem('sn:mail', JSON.stringify({ view: { account_id: 'work', mailbox: 'Archive', folder_id: null }, collapsed: [] }));
   const { root, requests } = await show({}, null, storage);
-  expect(listUrls(requests)[0]).toBe('/api/email/messages?account_id=work&mailbox=Archive&offset=0&limit=50');
+  expect(listUrls(requests)[0]).toBe('/api/email/messages?account_id=work&mailbox=Archive&conversations=true&offset=0&limit=50');
   expect(root.querySelector('.message-list-header h2')!.textContent).toBe('Archive');
 });
 
@@ -1335,7 +1335,7 @@ test('a remembered folder that is gone gives way to the inbox', async () => {
   storage.setItem('sn:mail', JSON.stringify({ view: { account_id: null, mailbox: null, folder_id: 'gone' }, collapsed: [] }));
   const { root, requests } = await show({ 'GET /api/email/search': { messages: [] } }, null, storage);
   expect(root.querySelector('.message-list-header h2')!.textContent).toBe('Inbox');
-  expect(listUrls(requests).at(-1)).toBe('/api/email/messages?account_id=work&mailbox=INBOX&offset=0&limit=50');
+  expect(listUrls(requests).at(-1)).toBe('/api/email/messages?account_id=work&mailbox=INBOX&conversations=true&offset=0&limit=50');
   expect(remembered(storage)).toEqual({ account_id: 'work', mailbox: 'INBOX', folder_id: null });
 });
 
@@ -1354,7 +1354,7 @@ const query = (url: string) => Object.fromEntries(new URL(url).searchParams);
 
 test('a link names the view, the message open and the page', async () => {
   const { root, requests, opened } = await show({}, null, memoryStorage(), 'http://localhost/mail/?account_id=work&mailbox=Archive&uid=2&page=2');
-  expect(listUrls(requests)[0]).toBe('/api/email/messages?account_id=work&mailbox=Archive&offset=50&limit=50');
+  expect(listUrls(requests)[0]).toBe('/api/email/messages?account_id=work&mailbox=Archive&conversations=true&offset=50&limit=50');
   expect(root.querySelector('.message-list-header h2')!.textContent).toBe('Archive');
   expect(opened).toContainEqual({ account_id: 'work', mailbox: 'Archive', uid: 2 });
   expect(root.querySelector('.message-detail')!.classList.contains('is-open')).toBe(true);
@@ -2170,4 +2170,37 @@ test('undo: another mail being written is not replaced by one that could not be 
   expect(dialog.querySelector<HTMLInputElement>('#compose-subject')!.value).toBe('');
   expect(toastText(root)).toEqual([m.mail_unsentShort()]);
   expect(requests.calls.some((c) => c.method === 'DELETE')).toBe(false);
+});
+
+const talk = (uid: number, subject: string, extra: Partial<Message> = {}) => msg(uid, subject, { conversation: 1, elsewhere: false, ...extra });
+
+test('conversations: one row, unfolded and opened at the first unread mail by a click, folded by another; actions take its mails of this mailbox', async () => {
+  const talks = [talk(5, 'Re: Plan'), talk(4, 'Re: Plan', { flags: [], is_read: false }), talk(1, 'Plan'), talk(9, 'Re: Plan', { mailbox: 'Sent', elsewhere: true, sent_at: 1_700_000_002 }), msg(2, 'Alone', { conversation: 2 })];
+  const bodies: unknown[] = [];
+  const urls: string[] = [];
+  const { root, settle, opened } = await show({
+    'GET /api/email/messages': (r) => { urls.push(r.url); return { messages: talks, total: 2 }; },
+    'PATCH /api/email/message/flags': null,
+    'PATCH /api/email/messages/flags': (r) => { bodies.push(r.body); return { failed: [] }; },
+  });
+  expect(urls[0]).toContain('conversations=true');
+  expect(rows(root)).toHaveLength(2);
+  expect(rows(root)[0]!.querySelector('.row-count')!.textContent).toBe('4');
+  expect(rows(root)[0]!.getAttribute('aria-expanded')).toBe('false');
+  expect(root.querySelector('.page-status')!.textContent).toBe('1–2 of 2');
+  rows(root)[0]!.click();
+  await settle();
+  expect(opened).toMatchObject([{ uid: 4 }]);
+  expect(rows(root)).toHaveLength(6);
+  expect(rows(root).map((r) => r.getAttribute('aria-current'))).toEqual([null, null, null, 'true', null, null]);
+  rows(root)[0]!.click();
+  await settle();
+  expect(rows(root).map((r) => r.getAttribute('aria-current'))).toEqual(['true', null]);
+  expect(opened).toHaveLength(1);
+  rows(root)[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  await settle();
+  expect(root.querySelector('.detail-subject')!.textContent).toBe(m.mail_selectedCount({ n: 3 }));
+  root.querySelector<HTMLButtonElement>('.bulk-menu [data-tm-icon="mail-open"]')!.click();
+  await settle();
+  expect((bodies[0] as { messages: { uid: number }[] }).messages.map((x) => x.uid)).toEqual([5, 4, 1]);
 });

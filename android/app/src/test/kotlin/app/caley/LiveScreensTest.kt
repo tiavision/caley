@@ -36,7 +36,9 @@ import app.caley.core.Trash
 import app.caley.core.Version
 import app.caley.core.Versions
 import app.caley.core.MailAddress
+import app.caley.core.MailLine
 import app.caley.core.MailView
+import app.caley.core.asLines
 import app.caley.core.EventDraft
 import app.caley.core.OutgoingMail
 import app.caley.core.Page
@@ -125,7 +127,7 @@ class LiveScreensTest {
 
     private fun tour() {
         shot("mail")
-        tap("Bob Chen"); await("Reply"); shot("read")
+        tap("Bob Chen", true); await("Reply"); shot("read")
         tap("Turn into"); await("Task"); shot("turn"); back()
         tap("Reply"); await("Your message"); shot("reply"); back(); back()
         tap("Calendar"); await("Day"); shot("day")
@@ -141,7 +143,7 @@ class LiveScreensTest {
     }
 
     private fun sheets() {
-        rule.onAllNodesWithText("Bob Chen").onFirst().performTouchInput { longClick() }; await("Select"); shot("held"); tap("Select several"); await("1 selected"); shot("chosen"); back()
+        rule.onAllNodesWithText("Bob Chen", substring = true).onFirst().performTouchInput { longClick() }; await("Select"); shot("held"); tap("Select several"); await("2 selected"); shot("chosen"); back()
         tap("All inboxes"); await("Archive"); shot("folders"); back()
         tap("Urgent", true); await("Reply"); shot("warned")
         tap("Turn into"); tap("Task"); await("Add task"); shot("turn-task"); back()
@@ -219,14 +221,14 @@ class LiveScreensTest {
     /** A narrow phone, long words, large type: every action of an open mail is there whole, and deleting it takes it out of the list. */
     @Test @Config(qualifiers = "+de-w360dp-h780dp", fontScale = 1.3f) fun deleting_what_is_open() {
         prefix = "narrow-"
-        tap("Bob Chen"); await("Antworten"); shot("read")
+        tap("Bob Chen", true); await("Antworten"); shot("read")
         val screen = rule.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
         for (label in listOf("Archivieren", "Löschen")) {
             val at = rule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
             assertTrue("$label: $at", at.right - at.left >= 48.dp && at.right <= screen.right && at.left >= screen.left)
         }
         tapLabel("Löschen"); await("Rückgängig"); shot("deleted")
-        rule.onAllNodesWithText("Bob Chen").assertCountEquals(0)
+        rule.onAllNodesWithText("Bob Chen", substring = true).assertCountEquals(0)
         tap("Rückgängig"); await("Bob Chen")
     }
 
@@ -403,6 +405,28 @@ class LiveScreensTest {
         rule.onNodeWithText(s(R.string.unread)).performScrollTo().performClick(); shot("unread")
         back(); await(s(R.string.all_inboxes))
     }
+    /** A conversation: one line, which a tap unfolds and opens; folded again; one line per mail with the setting off. */
+    private fun conversations() {
+        val app = (rule.activity.application as CaleyApp).caley
+        fun s(id: Int, vararg args: Any) = rule.activity.getString(id, *args)
+        fun none(text: String) = rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+        val list = app.repo.mails(MailView("demo-work", "INBOX"))
+        val talk = runBlocking { app.offline.refresh(list); app.offline.kept(list)!!.messages }.asLines().first { it.kind == MailLine.Kind.TALK && null in it.who }
+        val who = talk.who.joinToString { it ?: s(R.string.me) }
+        tap(s(R.string.mail)); await("Alice Brennan")
+        val rows = { rule.onNode(hasScrollToNodeAction()) }
+        rows().performScrollToNode(hasText(who, substring = true)); shot("folded")
+        tap(who, true); await(s(R.string.reply)); back(); await(who); rows().performScrollToNode(hasText(s(R.string.to, "").trim(), substring = true)); shot("unfolded")
+        rows().performScrollToNode(hasText(who, substring = true)); tap(who, true); none(s(R.string.to, "James"))
+        rule.onNodeWithText(who, substring = true).performTouchInput { longClick() }; await(s(R.string.select_several)); shot("sheet"); tap(s(R.string.select_several))
+        await(rule.activity.resources.getQuantityString(R.plurals.chosen, talk.mails.size, talk.mails.size)); shot("chosen"); back()
+        fun set(on: Boolean) = runBlocking { app.repo.groupMails(on); app.topics.emit(Topic.MAIL) }
+        try { set(false); none(who); shot("off") } finally { set(true) }
+        await(who)
+    }
+    @Test fun mail_conversations() { prefix = "talks-"; conversations() }
+    @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun mail_conversations_on_a_small_phone() { prefix = "talks-de-"; conversations() }
+
     @Test fun mail_search() { prefix = "search-"; mailSearch() }
     @Test @Config(qualifiers = "+de-w360dp-h780dp-night", fontScale = 1.3f) fun mail_search_on_a_small_phone() { prefix = "search-de-"; mailSearch() }
 
@@ -623,7 +647,7 @@ class LiveScreensTest {
         val app = rule.activity.caley
         val title = "Linked ${System.currentTimeMillis()}"
         fun field(id: Int) = rule.onAllNodes(hasText(s(id)) and hasSetTextAction()).onFirst()
-        tap("Bob Chen"); await(s(R.string.reply)); back()
+        tap("Bob Chen", true); await(s(R.string.reply)); back()
         val mail = runBlocking { Nav.openedLately(app).first { it.kind == "mail" } }
         tap(s(R.string.tasks)); await(s(R.string.overdue)); tapLabel(s(R.string.new_task)); await(s(R.string.add_task))
         field(R.string.task).performTextInput(title); tap(s(R.string.more_options)); await(s(R.string.priority))

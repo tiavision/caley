@@ -18,7 +18,7 @@ Caley is a self-hosted groupware web app: calendars, tasks, contacts, encrypted 
 - **Calendar:** CalDAV calendars with recurring and multi-day events, reminders, drag and drop, ICS import and search.
 - **Tasks:** CalDAV task lists as a list or a board, with subtasks, repeats and priorities. They also show up in the calendar.
 - **Invitations:** accept, decline or say maybe right in the mail; changes and cancellations update your calendar with one tap. Invite guests to your own events; Caley asks before it mails them.
-- **Email:** several IMAP or JMAP accounts side by side, with threads, search, virtual folders, formatted mails, templates, signatures and drafts, and undo for what you moved, deleted or just sent.
+- **Email:** several IMAP or JMAP accounts side by side, with mails grouped into conversations, search, virtual folders, formatted mails, templates, signatures and drafts, and undo for what you moved, deleted or just sent.
 - **Encryption:** OpenPGP mail with keys kept in a synced vault that your passkey unlocks. [Post-quantum safe encryption](docs/security.md#post-quantum-safe-encryption) (ML-KEM-768 with X25519) for mail, the vault and encrypted wikis, once everyone's keys have it.
 - **Mail safety:** warnings about phishing links, forged senders and risky attachments; remote images load only when you allow them.
 - **Wiki:** your own and shared wikis, edited together live, with tables, diagrams, formulas, templates and full history. Pages can be made public, and wikis can be [encrypted](docs/security.md#encrypted-wikis) so that the server cannot read their pages.

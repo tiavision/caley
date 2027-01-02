@@ -1580,6 +1580,36 @@
         }
       }
     },
+    "/email/conversations": {
+      "put": {
+        "summary": "The user's setting: mail lists as conversations, or mail by mail (`GET /user`'s `group_mails`).",
+        "operationId": "set_conversations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOk"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "database error (plain text)"
+          }
+        }
+      }
+    },
     "/email/draft": {
       "post": {
         "summary": "Keeps a draft in its account's drafts mailbox (`\\\\Draft`, read) and deletes its earlier copies there (the messages\nwith its Message-ID). Sending it with `draft_message_id` deletes it. `email_removed` reports the replaced copies,\nthe sync of the drafts mailbox the new one.",
@@ -2682,6 +2712,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "conversations",
+            "in": "query",
+            "description": "`true`: as conversations, the one with the newest mail first, unless the user has switched them off\n(`PUT /email/conversations`; the list is then as without this, `conversation` null). `limit`, `offset` (no cursor) and `total` then\ncount conversations, and `messages` has all mails of the page's, one conversation after the other, newest mail\nfirst, then those that are in other mailboxes (`elsewhere`). In Junk, Trash and Drafts each mail is one",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -8033,6 +8072,18 @@
           }
         }
       },
+      "ConversationsBody": {
+        "type": "object",
+        "description": "Whether the user's mail lists are shown as conversations.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
       "CreateCalendarForm": {
         "type": "object",
         "required": [
@@ -9686,7 +9737,9 @@
           "is_encrypted",
           "is_signed",
           "attachments",
-          "draft"
+          "draft",
+          "conversation",
+          "elsewhere"
         ],
         "properties": {
           "uid": {
@@ -9830,6 +9883,18 @@
                 "type": "null"
               }
             ]
+          },
+          "conversation": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the same number for the mails of one conversation; GET /email/messages with `conversations` only, null otherwise"
+          },
+          "elsewhere": {
+            "type": "boolean",
+            "description": "with `conversation`: a mail of it that is not in the mailbox or folder listed (an answer in Sent, say)"
           }
         }
       },
@@ -9921,7 +9986,7 @@
           "total": {
             "type": "integer",
             "format": "int64",
-            "description": "the number of messages in the mailbox or folder"
+            "description": "the number of messages (or conversations) in the mailbox or folder"
           }
         }
       },
@@ -11880,6 +11945,7 @@
           "wiki_max_file_mb",
           "search_language",
           "oidc_signed_in",
+          "group_mails",
           "logout_token"
         ],
         "properties": {
@@ -11922,6 +11988,10 @@
           "oidc_signed_in": {
             "type": "boolean",
             "description": "whether the user's OIDC sign-in is kept for mail accounts that sign in with it (JMAP)"
+          },
+          "group_mails": {
+            "type": "boolean",
+            "description": "whether the mail lists are shown as conversations (the user's setting, `PUT /email/conversations`)"
           },
           "logout_token": {
             "type": "string",

@@ -324,6 +324,15 @@
         <item quantity="one">%d Termin</item>
         <item quantity="other">%d Termine</item>
     </plurals>
+    <string name="conversations">Mails zu Unterhaltungen gruppieren</string>
+    <string name="conversations_text">Auch im Web</string>
+    <string name="me">Ich</string>
+    <string name="unfolded">Aufgeklappt</string>
+    <string name="folded">Zugeklappt</string>
+    <plurals name="messages">
+        <item quantity="one">%d Nachricht</item>
+        <item quantity="other">%d Nachrichten</item>
+    </plurals>
     <plurals name="more_mails">
         <item quantity="one">%d weitere Mail</item>
         <item quantity="other">%d weitere Mails</item>

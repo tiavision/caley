@@ -18,6 +18,8 @@ val json = Json {
     @SerialName("display_name") val displayName: String = "",
     @SerialName("map_url") val mapUrl: String = "",
     @SerialName("wiki_max_file_mb") private val wikiMaxFileMb: Long = 1024,
+    /** whether mails are shown as conversations, here and on the web; null from a server that cannot */
+    @SerialName("group_mails") val groupMails: Boolean? = null,
 ) {
     /** the largest file a wiki takes */
     val wikiMost get() = wikiMaxFileMb * 1024 * 1024
@@ -71,7 +73,10 @@ val json = Json {
     val key get() = "$account|$mailbox|$uid"
 }
 
-@Serializable data class MailList(val messages: List<Mail> = emptyList(), val total: Int = 0)
+@Serializable data class MailList(val messages: List<Mail> = emptyList(), val total: Int = 0) {
+    /** how many of the [total] are here: a conversation counts once, whatever mails of other folders came along */
+    val shown get() = messages.filter { !it.elsewhere }.distinctBy { it.conversation ?: it.ref }.size
+}
 @Serializable data class MailFound(val messages: List<Mail> = emptyList(), @SerialName("has_more") val hasMore: Boolean = false)
 @Serializable data class Mail(
     val uid: Long,
@@ -98,6 +103,10 @@ val json = Json {
     val draft: DraftFields? = null,
     /** its place among the found */
     val rowid: Long? = null,
+    /** in a folder's list: which mails are one conversation ([asLines]); null for a mail by itself */
+    val conversation: Long? = null,
+    /** in a folder's list: a conversation's mail from another folder, such as one's own answer */
+    val elsewhere: Boolean = false,
 ) {
     val ref get() = MailRef(account, mailbox, uid)
     /** how it was answered: by a reply, passed on, or both (flags this and other programs set; the web's answeredAs) */

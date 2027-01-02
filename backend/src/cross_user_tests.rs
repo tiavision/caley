@@ -60,6 +60,7 @@ const NO_FOREIGN_IDS: &[(&str, &str, &str)] = &[
         "/storage/link",
         "puts the file on the caller's own storage, named by none",
     ),
+    ("PUT", "/email/conversations", "the caller's own setting"),
     (
         "GET",
         "/email/account/error",
@@ -340,6 +341,16 @@ fn cases() -> Vec<Case> {
         case(
             "GET",
             format!("/api/email/messages?folder_id={A_FOLDER}"),
+            Payload::None,
+        ),
+        case(
+            "GET",
+            format!("/api/email/messages?account_id={A_MAIL}&mailbox=INBOX&conversations=true"),
+            Payload::None,
+        ),
+        case(
+            "GET",
+            format!("/api/email/messages?folder_id={A_FOLDER}&conversations=true"),
             Payload::None,
         ),
         case("GET", format!("/api/email/message?{MSG}"), Payload::None),

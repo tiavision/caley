@@ -421,7 +421,7 @@ private fun domain(address: String?) = address?.substringAfterLast('@')?.lowerca
     val asking = if (ignored.value == null && !ignored.looked) emptySet() else wanted - ignored.value?.origins.orEmpty().toSet()
     val blocked = asking - known
     if (!consent && asking.any { it in known }) Note(Icons.Image, stringResource(R.string.images_secret), action = stringResource(R.string.load_images) to { consent = true })
-    else if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { consent = true; caley.images { allowImages(blocked) } })
+    else if (blocked.size == 1) Note(Icons.Image, stringResource(R.string.images_blocked_one, originName(blocked.first())), action = stringResource(R.string.load_images) to { consent = true; caley.change { allowImages(blocked) } })
     else if (blocked.isNotEmpty()) Note(Icons.Image, stringResource(R.string.images_blocked, blocked.size), action = stringResource(R.string.choose) to { consent = true; sources(wanted) })
     content.parts.forEachIndexed { i, part ->
         if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 20.dp))

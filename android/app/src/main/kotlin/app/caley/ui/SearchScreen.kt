@@ -125,7 +125,7 @@ private suspend fun search(caley: Caley, q: String): Found = coroutineScope {
     // those who wrote last, from the inboxes the phone has
     val inboxes = load(accounts.map { caley.repo.mails(app.caley.core.MailView(it.id, "INBOX")) }).all
     val last = remember(inboxes, contacts) {
-        val wrote = inboxes.flatMap { it.messages }.sortedByDescending { it.sentAt ?: 0 }.mapNotNull { m -> contacts.byAddress(m.fromAddress ?: m.from?.let { MailAddress.bare(it) }) }
+        val wrote = inboxes.flatMap { it.messages }.filter { !it.elsewhere }.sortedByDescending { it.sentAt ?: 0 }.mapNotNull { m -> contacts.byAddress(m.fromAddress ?: m.from?.let { MailAddress.bare(it) }) }
         (wrote + contacts.filter { !it.company }.sortedBy { it.name.lowercase() }).distinctBy { it.key }.take(12)
     }
     val opened by produceState(emptyList<Opened>()) { value = Nav.openedLately(caley) }
